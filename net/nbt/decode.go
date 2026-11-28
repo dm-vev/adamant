@@ -339,9 +339,12 @@ func (d *Decoder) readInternedKey() (string, error) {
 	if n == 1 {
 		return string(b), nil
 	}
+	if s, ok := lookupStaticKey(b); ok {
+		return s, nil
+	}
 	if d.depth > 1 {
 		if sc := d.strCache; sc != nil && n <= 32 {
-			h := (uint32(b[0]) | uint32(b[n-1])<<8 | uint32(b[n>>1])<<16 | uint32(n)<<24) * 0x9e3779b1
+			h := staticHashBytes(b)
 			idx := h >> 26
 			if cached := sc.keys[idx]; len(cached) == n && cached == string(b) {
 				return cached, nil
@@ -367,8 +370,11 @@ func (d *Decoder) readInternedVal() (string, error) {
 	if n == 1 {
 		return string(b), nil
 	}
+	if s, ok := lookupStaticVal(b); ok {
+		return s, nil
+	}
 	if sc := d.strCache; sc != nil && n <= 32 {
-		h := (uint32(b[0]) | uint32(b[n-1])<<8 | uint32(b[n>>1])<<16 | uint32(n)<<24) * 0x9e3779b1
+		h := staticHashBytes(b)
 		idx := h >> 27
 		if cached := sc.vals[idx]; len(cached) == n && cached == string(b) {
 			return cached, nil
@@ -409,7 +415,17 @@ func (d *Decoder) readInt64Slice() ([]int64, error) {
 
 // unmarshalCompoundAny decodes a TAG_Compound directly into a freshly allocated map[string]any without reflection.
 func (d *Decoder) unmarshalCompoundAny() (map[string]any, error) {
-	m := make(map[string]any)
+	hint := 0
+	if d.depth == 1 {
+		if rem := len(d.r.rem); rem >= 400 {
+			hint = 32
+		} else if rem >= 120 {
+			hint = 16
+		} else if rem >= 32 {
+			hint = 8
+		}
+	}
+	m := make(map[string]any, hint)
 	for {
 		nestedTagType, nestedTagName, err := d.tagInterned()
 		if err != nil {
@@ -498,10 +514,27 @@ func (d *Decoder) unmarshalByteArrayAny() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if length == 16 && d.r.hasBytes(16) {
-		var a [16]byte
-		_ = d.r.readInto(a[:])
-		return a, nil
+	switch length {
+	case 0:
+		return [0]byte{}, nil
+	case 4:
+		if d.r.hasBytes(4) {
+			var a [4]byte
+			_ = d.r.readInto(a[:])
+			return a, nil
+		}
+	case 8:
+		if d.r.hasBytes(8) {
+			var a [8]byte
+			_ = d.r.readInto(a[:])
+			return a, nil
+		}
+	case 16:
+		if d.r.hasBytes(16) {
+			var a [16]byte
+			_ = d.r.readInto(a[:])
+			return a, nil
+		}
 	}
 	if d.r.hasBytes(int64(length)) {
 		arr := reflect.New(reflect.ArrayOf(int(length), byteType))
@@ -670,7 +703,7 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 		}
 		if length == 0 {
 			d.depth--
-			return []any{}, nil
+			return emptyAnySlice, nil
 		}
 		b, err := d.r.fixed(int64(length))
 		if err != nil {
@@ -693,7 +726,15 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 		d.depth--
 		return s, nil
 	default:
-		s, err := d.unmarshalGenericSliceAny(listType)
+		length, err := d.readInt32()
+		if err != nil {
+			return nil, err
+		}
+		if length == 0 {
+			d.depth--
+			return emptyAnySlice, nil
+		}
+		s, err := d.unmarshalGenericSliceAny(listType, length)
 		if err != nil {
 			return nil, err
 		}
@@ -702,11 +743,7 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 	}
 }
 
-func (d *Decoder) unmarshalGenericSliceAny(listType tagType) ([]any, error) {
-	length, err := d.readInt32()
-	if err != nil {
-		return nil, err
-	}
+func (d *Decoder) unmarshalGenericSliceAny(listType tagType, length int32) ([]any, error) {
 	n, err := d.r.capacity(int64(length))
 	if err != nil {
 		return nil, BufferOverrunError{Op: "Slice"}

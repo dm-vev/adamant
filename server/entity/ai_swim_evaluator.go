@@ -16,21 +16,26 @@ type swimNodeEvaluator struct {
 
 	m                                      *Mob
 	scratch                                *pathSearchScratch
+	reg                                    world.BlockRegistry
+	airRID                                 uint32
 	minY, maxY                             int
 	entityWidth, entityHeight, entityDepth int
 }
 
 func (w *swimNodeEvaluator) pathWorld(m *Mob) pathWorld { return m.tx }
 
-func (w *swimNodeEvaluator) prepare(m *Mob, scratch *pathSearchScratch, _ *pathTypeCache) {
+func (w *swimNodeEvaluator) prepare(m *Mob, scratch *pathSearchScratch, cache *pathTypeCache) {
 	w.m = m
 	w.scratch = scratch
+	w.reg = m.tx.World().BlockRegistry()
+	w.airRID = w.reg.AirRuntimeID()
 	scratch.malus = pathMaluses
 	for t, malus := range m.AI.maluses {
 		scratch.malus[t] = malus
 	}
 	scratch.nodes.reset()
 	scratch.types.reset()
+	scratch.reader.init(m.tx, cache)
 	rng := m.tx.Range()
 	w.minY, w.maxY = rng.Min(), rng.Max()
 	bb := m.BBox()
@@ -39,7 +44,7 @@ func (w *swimNodeEvaluator) prepare(m *Mob, scratch *pathSearchScratch, _ *pathT
 	w.entityDepth = w.entityWidth
 }
 
-func (w *swimNodeEvaluator) done() { w.m, w.scratch = nil, nil }
+func (w *swimNodeEvaluator) done() { w.m, w.scratch, w.reg = nil, nil, nil }
 
 func (w *swimNodeEvaluator) node(x, y, z int) *pathNodeData {
 	return w.scratch.nodes.getOrAlloc(x, y, z, &w.scratch.arena)
@@ -101,7 +106,11 @@ func (w *swimNodeEvaluator) neighbours(out []*pathNodeData, pos *pathNodeData) i
 // findAcceptedNode ports SwimNodeEvaluator.findAcceptedNode: water, or the
 // air a breaching mob leaps through at a cost.
 func (w *swimNodeEvaluator) findAcceptedNode(x, y, z int) *pathNodeData {
-	t := w.cachedType(x, y, z)
+	key := pathNodeKey(x, y, z)
+	if n := w.scratch.nodes.get(key); n != nil && n.evaluated {
+		return n
+	}
+	t := w.cachedType(key, x, y, z)
 	if (!w.allowBreaching || t != PathBreach) && t != PathWater {
 		return nil
 	}
@@ -113,16 +122,17 @@ func (w *swimNodeEvaluator) findAcceptedNode(x, y, z int) *pathNodeData {
 	n.typ = t
 	n.costMalus = max(n.costMalus, float32(cost))
 	if t == PathBreach {
-		// PathWater guarantees water at (x, y, z); only PathBreach may lack liquid there.
-		if _, liquid := w.m.tx.LiquidRID(cube.Pos{x, y, z}); !liquid {
+		if w.entityWidth == 1 && w.entityHeight == 1 && w.entityDepth == 1 {
+			n.costMalus += 8
+		} else if cell := w.swimCellAt(x, y, z); cell != swimCellWaterClear && cell != swimCellWaterSolid {
 			n.costMalus += 8
 		}
 	}
+	n.evaluated = true
 	return n
 }
 
-func (w *swimNodeEvaluator) cachedType(x, y, z int) PathType {
-	key := pathNodeKey(x, y, z)
+func (w *swimNodeEvaluator) cachedType(key int64, x, y, z int) PathType {
 	if t, ok := w.scratch.types.get(key); ok {
 		return t
 	}
@@ -131,54 +141,111 @@ func (w *swimNodeEvaluator) cachedType(x, y, z int) PathType {
 	return t
 }
 
-func (w *swimNodeEvaluator) isAirAt(tx *world.Tx, airRID uint32, pos cube.Pos) bool {
-	if pos[1] < w.minY || pos[1] > w.maxY {
-		return true
+func (w *swimNodeEvaluator) computeSwimCell(x, y, z int) uint8 {
+	tx := w.m.tx
+	pos := cube.Pos{x, y, z}
+	lrid, liquid := tx.LiquidRID(pos)
+	if !liquid {
+		if y < w.minY || y > w.maxY {
+			return swimCellDryAir
+		}
+		rid, ok := tx.BlockRID(pos)
+		if !ok || rid == w.airRID {
+			return swimCellDryAir
+		}
+		return swimCellDryNonAir
+	}
+	if kind, _, _ := w.reg.LiquidInfo(lrid); kind != liquidKindWater {
+		return swimCellDryNonAir
+	}
+	if y < w.minY || y > w.maxY {
+		return swimCellWaterClear
 	}
 	rid, ok := tx.BlockRID(pos)
-	return !ok || rid == airRID
+	if !ok {
+		return swimCellWaterClear
+	}
+	flags := w.reg.BlockFlags(rid)
+	if flags.EmptyCollision() {
+		return swimCellWaterClear
+	}
+	if flags.FullCubeCollision() {
+		return swimCellWaterSolid
+	}
+	if len(w.blockAt(pos).Model().BBox(pos, tx)) == 0 {
+		return swimCellWaterClear
+	}
+	return swimCellWaterSolid
+}
+
+func (w *swimNodeEvaluator) swimCellAt(x, y, z int) uint8 {
+	r := &w.scratch.reader
+	if r.cache == nil || !r.keySafeY || y < r.minY || y > r.maxY ||
+		(uint64(x+(1<<25))|uint64(z+(1<<25))) >= (1<<26) {
+		return w.computeSwimCell(x, y, z)
+	}
+	cx, cz := int32(x>>4), int32(z>>4)
+	var ver uint64
+	var loaded bool
+	if r.hasLast && r.lastCX == cx && r.lastCZ == cz {
+		ver, loaded = r.lastVer, r.lastLoad
+	} else {
+		ver, loaded = r.chunkVersionSlow(cx, cz)
+	}
+	if !loaded {
+		return swimCellDryAir
+	}
+	if ver == 0 || ver >= ptcMaxVer {
+		return w.computeSwimCell(x, y, z)
+	}
+	key := pathNodeKey(x, y, z)
+	idx := pathTypeCacheSlot(key)
+	e := &r.cache.entries[idx]
+	if e.key == key && (e.verType>>ptcVerShift) == ver {
+		if sc := uint8((e.verType & ptcSwimMask) >> ptcSwimShift); sc != swimCellUnset {
+			return sc
+		}
+		sc := w.computeSwimCell(x, y, z)
+		e.verType = (e.verType &^ ptcSwimMask) | (uint64(sc) << ptcSwimShift)
+		return sc
+	}
+	sc := w.computeSwimCell(x, y, z)
+	*e = pathTypeCacheEntry{key: key, verType: (ver << ptcVerShift) | (uint64(sc) << ptcSwimShift) | ptcRawUnset}
+	return sc
 }
 
 // pathTypeOfMob ports SwimNodeEvaluator.getPathTypeOfMob: water the whole
 // mob fits in, the air above water a mob may breach into, or blocked.
 func (w *swimNodeEvaluator) pathTypeOfMob(x, y, z int) PathType {
-	tx := w.m.tx
-	reg := tx.World().BlockRegistry()
-	airRID := reg.AirRuntimeID()
-	var last cube.Pos
+	if w.entityWidth == 1 && w.entityHeight == 1 && w.entityDepth == 1 {
+		switch w.swimCellAt(x, y, z) {
+		case swimCellWaterClear:
+			return PathWater
+		case swimCellDryAir:
+			if w.swimCellAt(x, y-1, z) == swimCellWaterClear {
+				return PathBreach
+			}
+			return PathBlocked
+		default:
+			return PathBlocked
+		}
+	}
+	var lastCell uint8
 	for xx := x; xx < x+w.entityWidth; xx++ {
 		for yy := y; yy < y+w.entityHeight; yy++ {
 			for zz := z; zz < z+w.entityDepth; zz++ {
-				last = cube.Pos{xx, yy, zz}
-				lrid, liquid := tx.LiquidRID(last)
-				if !liquid {
-					if pathfindableWater(w.m, cube.Pos{xx, yy - 1, zz}) && w.isAirAt(tx, airRID, last) {
+				cell := w.swimCellAt(xx, yy, zz)
+				lastCell = cell
+				if cell != swimCellWaterClear && cell != swimCellWaterSolid {
+					if cell == swimCellDryAir && w.swimCellAt(xx, yy-1, zz) == swimCellWaterClear {
 						return PathBreach
 					}
-					return PathBlocked
-				}
-				if kind, _, _ := reg.LiquidInfo(lrid); kind != liquidKindWater {
 					return PathBlocked
 				}
 			}
 		}
 	}
-	// Every cell in the box including last is confirmed water; only collision clearance remains.
-	if last[1] < w.minY || last[1] > w.maxY {
-		return PathWater
-	}
-	rid, ok := tx.BlockRID(last)
-	if !ok {
-		return PathWater
-	}
-	flags := reg.BlockFlags(rid)
-	if flags.EmptyCollision() {
-		return PathWater
-	}
-	if flags.FullCubeCollision() {
-		return PathBlocked
-	}
-	if len(w.blockAt(last).Model().BBox(last, tx)) == 0 {
+	if lastCell == swimCellWaterClear {
 		return PathWater
 	}
 	return PathBlocked

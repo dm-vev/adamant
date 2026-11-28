@@ -219,9 +219,29 @@ func (chunk *Chunk) CloneBlocks() *Chunk {
 	n := len(chunk.sub)
 	sub := make([]*SubChunk, n)
 	subBacking := make([]SubChunk, n)
+	totalStorages := 0
+	for _, s := range chunk.sub {
+		totalStorages += len(s.storages)
+	}
+	var storagePtrs []*PalettedStorage
+	if totalStorages > 0 {
+		storagePtrs = make([]*PalettedStorage, totalStorages)
+	}
+	off := 0
 	for i, s := range chunk.sub {
-		s.cloneBlocksInto(&subBacking[i])
-		sub[i] = &subBacking[i]
+		dst := &subBacking[i]
+		dst.air = s.air
+		if k := len(s.storages); k != 0 {
+			slice := storagePtrs[off : off+k : off+k]
+			off += k
+			for j, storage := range s.storages {
+				slice[j] = storage.Clone()
+			}
+			dst.storages = slice
+		}
+		dst.blockLight = noLight
+		dst.skyLight = noLight
+		sub[i] = dst
 	}
 	clone := &Chunk{
 		r:                    chunk.r,

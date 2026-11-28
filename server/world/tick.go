@@ -2253,54 +2253,72 @@ func normalizeScheduledTickPriority(priority int32) int32 {
 // fromChunk returns the ticks owned by the chunk containing each scheduled
 // position, retaining insertion order for native saved-tick list order.
 func (queue *scheduledTickQueue) fromChunk(pos ChunkPos) []chunk.SavedScheduledTick {
-	ticks := make([]chunk.SavedScheduledTick, 0, 8)
-	kind := chunk.BlockTick
-	if queue.fluid {
-		kind = chunk.FluidTick
-	}
-	ordered := queue.saveTicks[:0]
+	return queue.appendFromChunk(nil, pos)
+}
+
+// appendFromChunk appends the ticks owned by the chunk containing each
+// scheduled position to dst, retaining insertion order for native saved-tick
+// list order.
+func (queue *scheduledTickQueue) appendFromChunk(dst []chunk.SavedScheduledTick, pos ChunkPos) []chunk.SavedScheduledTick {
 	var listed []scheduledTick
 	if list := queue.chunks[pos]; list != nil {
 		listed = list.ticks
 	}
-	for _, pending := range [2][]scheduledTick{listed, queue.pendingTicks} {
-		for _, t := range pending {
-			if pos == chunkPosFromBlockPos(t.pos) {
-				ordered = append(ordered, t)
-			}
+	if len(listed) == 0 && len(queue.pendingTicks) == 0 {
+		return dst
+	}
+	ordered := queue.saveTicks[:0]
+	for _, t := range listed {
+		if pos == chunkPosFromBlockPos(t.pos) {
+			ordered = append(ordered, t)
 		}
 	}
-	slices.SortStableFunc(ordered, func(a, b scheduledTick) int {
-		if a.deferred != b.deferred {
+	for _, t := range queue.pendingTicks {
+		if pos == chunkPosFromBlockPos(t.pos) {
+			ordered = append(ordered, t)
+		}
+	}
+	if len(ordered) == 0 {
+		return dst
+	}
+	if len(ordered) > 1 {
+		slices.SortStableFunc(ordered, func(a, b scheduledTick) int {
+			if a.deferred != b.deferred {
+				if a.deferred {
+					return -1
+				}
+				return 1
+			}
 			if a.deferred {
+				return 0
+			}
+			if a.order < b.order {
 				return -1
 			}
-			return 1
-		}
-		if a.deferred {
+			if a.order > b.order {
+				return 1
+			}
 			return 0
-		}
-		if a.order < b.order {
-			return -1
-		}
-		if a.order > b.order {
-			return 1
-		}
-		return 0
-	})
+		})
+	}
+	kind := chunk.BlockTick
+	if queue.fluid {
+		kind = chunk.FluidTick
+	}
+	dst = slices.Grow(dst, len(ordered))
 	for _, t := range ordered {
 		delay := t.t
 		if !t.deferred {
 			delay -= queue.currentTick
 		}
-		ticks = append(ticks, chunk.SavedScheduledTick{
+		dst = append(dst, chunk.SavedScheduledTick{
 			ScheduledTick: chunk.ScheduledTick{Pos: t.pos, Kind: kind, Type: t.btype, Priority: t.priority},
 			Delay:         int32(delay),
 		})
 	}
 	clear(ordered)
 	queue.saveTicks = ordered[:0]
-	return ticks
+	return dst
 }
 
 // removeChunk removes all scheduled ticks positioned within a ChunkPos.

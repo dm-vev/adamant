@@ -5,10 +5,14 @@ import "strconv"
 // CloneNativeEntityNBT deep-copies native entity NBT, including typed NBT
 // arrays and nested compounds, excluding the temporary decoder registry context.
 func CloneNativeEntityNBT(data map[string]any) map[string]any {
+	return cloneNativeEntityNBTWithExtra(data, 0)
+}
+
+func cloneNativeEntityNBTWithExtra(data map[string]any, extra int) map[string]any {
 	if data == nil {
 		return nil
 	}
-	out := make(map[string]any, len(data))
+	out := make(map[string]any, len(data)+extra)
 	for key, value := range data {
 		if key == blockRegistryNBTKey {
 			continue
@@ -55,11 +59,15 @@ func MergeNativeEntityNBT(retained, canonical map[string]any) map[string]any {
 		if previous, ok := out[key]; ok {
 			switch key {
 			case "Attributes", "Armor", "Mainhand", "Offhand", "ChestItems":
-				value = mergeNativeEntityNBTList(key, previous, value)
+				if merged, ok := mergeNativeEntityNBTList(key, previous, value); ok {
+					out[key] = merged
+					continue
+				}
 			}
-			if oldCompound, ok := out[key].(map[string]any); ok {
+			if oldCompound, ok := previous.(map[string]any); ok {
 				if newCompound, ok := value.(map[string]any); ok {
-					value = MergeNativeEntityNBT(oldCompound, newCompound)
+					out[key] = mergeIntoNativeEntityNBT(oldCompound, newCompound)
+					continue
 				}
 			}
 		}
@@ -86,11 +94,15 @@ func mergeIntoNativeEntityNBT(owned, canonical map[string]any) map[string]any {
 		}
 		switch key {
 		case "Attributes", "Armor", "Mainhand", "Offhand", "ChestItems":
-			value = mergeNativeEntityNBTList(key, previous, value)
+			if merged, ok := mergeNativeEntityNBTList(key, previous, value); ok {
+				owned[key] = merged
+				continue
+			}
 		}
 		if oldCompound, ok := previous.(map[string]any); ok {
 			if newCompound, ok := value.(map[string]any); ok {
-				value = MergeNativeEntityNBT(oldCompound, newCompound)
+				owned[key] = mergeIntoNativeEntityNBT(oldCompound, newCompound)
+				continue
 			}
 		}
 		owned[key] = cloneNativeEntityNBTValue(value, false)
@@ -98,11 +110,11 @@ func mergeIntoNativeEntityNBT(owned, canonical map[string]any) map[string]any {
 	return owned
 }
 
-func mergeNativeEntityNBTList(key string, retained, canonical any) any {
+func mergeNativeEntityNBTList(key string, retained, canonical any) (any, bool) {
 	oldList, okOld := retained.([]any)
 	newList, okNew := canonical.([]any)
 	if !okOld || !okNew {
-		return canonical
+		return canonical, false
 	}
 	out := make([]any, 0, max(len(oldList), len(newList)))
 	indexes := make(map[string]int, len(oldList))
@@ -141,14 +153,14 @@ func mergeNativeEntityNBTList(key string, retained, canonical any) any {
 		if id := identity(i, compound); id != "" {
 			if index, exists := indexes[id]; exists {
 				oldCompound, _ := out[index].(map[string]any)
-				out[index] = MergeNativeEntityNBT(oldCompound, compound)
+				out[index] = mergeIntoNativeEntityNBT(oldCompound, compound)
 				continue
 			}
 			indexes[id] = len(out)
 		}
 		out = append(out, cloneNativeEntityNBTValue(compound, false))
 	}
-	return out
+	return out, true
 }
 
 func nativeEntityNBTInt(value any) (int, bool) {

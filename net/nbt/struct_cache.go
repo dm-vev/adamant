@@ -263,17 +263,31 @@ func classifySliceType(t reflect.Type) (fastKind, int, reflect.Type, uintptr) {
 
 // Pre-boxed immutable scalar values avoid heap allocations when decoding common numbers into any.
 var (
-	boxedInt16     [256]any
+	boxedInt16     [301]any
 	boxedInt16Neg1 any = int16(-1)
 	boxedInt32     [256]any
 	boxedInt32Neg1 any = int32(-1)
 	boxedInt64     [64]any
 	boxedInt64Neg1 any = int64(-1)
 
-	boxedFloat32Zero any = float32(0)
-	boxedFloat32One  any = float32(1)
+	boxedFloat32Zero  any = float32(0)
+	boxedFloat32Half  any = float32(0.5)
+	boxedFloat32One   any = float32(1)
+	boxedFloat32Neg1  any = float32(-1)
+	boxedFloat32Two   any = float32(2)
+	boxedFloat32Ten   any = float32(10)
+	boxedFloat32_16   any = float32(16)
+	boxedFloat32_20   any = float32(20)
+	boxedFloat32_32   any = float32(32)
+	boxedFloat32_64   any = float32(64)
+	boxedFloat32_128  any = float32(128)
+	boxedFloat32_2048 any = float32(2048)
+	boxedFloat32Max   any = float32(math.MaxFloat32)
+
 	boxedFloat64Zero any = float64(0)
 	boxedFloat64One  any = float64(1)
+
+	emptyAnySlice any = []any{}
 )
 
 func init() {
@@ -322,8 +336,30 @@ func boxFloat32(v float32) any {
 	switch math.Float32bits(v) {
 	case 0:
 		return boxedFloat32Zero
+	case 0x3f000000:
+		return boxedFloat32Half
 	case 0x3f800000:
 		return boxedFloat32One
+	case 0xbf800000:
+		return boxedFloat32Neg1
+	case 0x40000000:
+		return boxedFloat32Two
+	case 0x41200000:
+		return boxedFloat32Ten
+	case 0x41800000:
+		return boxedFloat32_16
+	case 0x41a00000:
+		return boxedFloat32_20
+	case 0x42000000:
+		return boxedFloat32_32
+	case 0x42800000:
+		return boxedFloat32_64
+	case 0x43000000:
+		return boxedFloat32_128
+	case 0x45000000:
+		return boxedFloat32_2048
+	case 0x7f7fffff:
+		return boxedFloat32Max
 	default:
 		return v
 	}

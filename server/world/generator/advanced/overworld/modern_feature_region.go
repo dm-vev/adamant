@@ -638,20 +638,20 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 	inTarget := r.hasTarget && p.x>>4 == r.target[0] && p.z>>4 == r.target[1]
 	recording := r.recordingAt(p)
 	recordStruct := recording == nil && r.structureRecording != nil && p.x>>4 == r.writeOriginX && p.z>>4 == r.writeOriginZ
+	pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
 	if len(r.nativeProjections) != 0 {
-		pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
 		if _, projected := r.nativeProjections[pos]; projected {
 			delete(r.nativeProjections, pos)
 			r.removeBlockEntityPayloads(pos)
 		}
 	}
-	hasActors := len(r.blockActorRecords) != 0 || len(r.blockActorData) != 0 || len(r.result.BlockEntities) != 0 || (recording != nil && len(recording.actors) != 0)
+	hasActorAtPos := r.hasBlockActorAt(pos, recording)
 	previous := prev
-	if !hasPrev && (recording != nil || recordStruct || hasActors) {
+	if !hasPrev && (recording != nil || recordStruct || hasActorAtPos) {
 		previous = r.nativeState(p)
 	}
 	changedBlock := true
-	if hasActors {
+	if hasActorAtPos {
 		oldID, newID := previous.CanonicalID(r.registry), state.CanonicalID(r.registry)
 		oldName, _ := gamedata.BlockStateName(oldID)
 		newName, _ := gamedata.BlockStateName(newID)
@@ -660,7 +660,7 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 			changedBlock = previous.Block != state.Block
 		}
 		if changedBlock {
-			r.removeBlockEntityPayloads(cube.Pos{int(p.x), int(p.y), int(p.z)})
+			r.removeBlockEntityPayloads(pos)
 		}
 	}
 	r.overlay.set(p, state)
@@ -676,8 +676,7 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 	if (inTarget || recording != nil) && flags&16 == 0 {
 		r.markBlockPostProcessing(p, state)
 	}
-	if hasActors && !changedBlock {
-		pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
+	if hasActorAtPos && !changedBlock {
 		if _, exists := r.blockActorRecords[pos]; exists {
 			canonicalState, err := world.CanonicalState(r.registry, state)
 			if err != nil {
@@ -687,6 +686,30 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 		}
 	}
 	return true
+}
+
+func (r *featureRegion) hasBlockActorAt(pos cube.Pos, recording *originStep) bool {
+	if len(r.blockActorRecords) != 0 {
+		if _, ok := r.blockActorRecords[pos]; ok {
+			return true
+		}
+	}
+	if len(r.blockActorData) != 0 {
+		if _, ok := r.blockActorData[pos]; ok {
+			return true
+		}
+	}
+	if recording != nil && len(recording.actors) != 0 {
+		if _, ok := recording.actors[pos]; ok {
+			return true
+		}
+	}
+	for _, actor := range r.result.BlockEntities {
+		if actor.Pos == pos {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *featureRegion) removeBlockEntityPayloads(pos cube.Pos) {

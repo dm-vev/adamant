@@ -49,9 +49,10 @@ type EntityConfig interface {
 // entity that can be transformed into an Entity implementation in the context
 // of a transaction.
 type EntityHandle struct {
-	id     uuid.UUID
-	t      EntityType
-	typeID string
+	id      uuid.UUID
+	t       EntityType
+	typeID  string
+	typeBit uint64
 
 	cond         *sync.Cond
 	worldless    *atomic.Bool
@@ -159,6 +160,17 @@ type EntitySpawnGroup struct {
 	Data any
 }
 
+// entityTypeBit returns a 1-bit hash of an entity type ID for fast column-level
+// presence filtering in entitiesOfTypesWithin.
+func entityTypeBit(typeID string) uint64 {
+	var h uint32 = 2166136261
+	for i := range len(typeID) {
+		h ^= uint32(typeID[i])
+		h *= 16777619
+	}
+	return uint64(1) << (h & 63)
+}
+
 // New creates an EntityHandle using an EntityType and EntityConfig passed. The
 // EntityHandle may be added to a world by calling Tx.AddEntity().
 // The spawn conditions depend on the options set in opts.
@@ -177,6 +189,7 @@ func (opts EntitySpawnOpts) New(t EntityType, conf EntityConfig) *EntityHandle {
 		id:          opts.ID,
 		t:           t,
 		typeID:      typeID,
+		typeBit:     entityTypeBit(typeID),
 		cond:        sync.NewCond(&sync.Mutex{}),
 		worldless:   &atomic.Bool{},
 		closed:      make(chan struct{}),
@@ -257,6 +270,7 @@ func entityFromData(t EntityType, id int64, data map[string]any) *EntityHandle {
 	handle := &EntityHandle{
 		t:         t,
 		typeID:    typeID,
+		typeBit:   entityTypeBit(typeID),
 		cond:      sync.NewCond(&sync.Mutex{}),
 		worldless: &atomic.Bool{},
 		closed:    make(chan struct{}),
@@ -748,18 +762,22 @@ func entityNBTLoadable(m map[string]any) bool {
 // encodeNBT encodes the position, velocity, rotation, age, on-fire duration and
 // name tag of an entity.
 func (e *EntityHandle) encodeNBT() map[string]any {
-	data := MergeNativeEntityNBT(e.data.NativeNBT, map[string]any{
-		"Pos":    []float32{float32(e.data.Pos[0]), float32(e.data.Pos[1]), float32(e.data.Pos[2])},
-		"Motion": []float32{float32(e.data.Vel[0]), float32(e.data.Vel[1]), float32(e.data.Vel[2])},
-		// BDS saves the rotation as a list; Yaw and Pitch are kept for
-		// earlier Adamant versions.
-		"Rotation": []float32{float32(e.data.Rot[0]), float32(e.data.Rot[1])},
-		"Yaw":      float32(e.data.Rot[0]),
-		"Pitch":    float32(e.data.Rot[1]),
-		"Fire":     int16(e.data.FireDuration.Seconds() * 20),
-		"Age":      int16(min(e.data.Age/(time.Second/20), math.MaxInt16)),
-		"NameTag":  e.data.Name,
-	})
+	var data map[string]any
+	if len(e.data.NativeNBT) > 0 {
+		data = cloneNativeEntityNBTWithExtra(e.data.NativeNBT, 12)
+	} else {
+		data = make(map[string]any, 16)
+	}
+	data["Pos"] = []float32{float32(e.data.Pos[0]), float32(e.data.Pos[1]), float32(e.data.Pos[2])}
+	data["Motion"] = []float32{float32(e.data.Vel[0]), float32(e.data.Vel[1]), float32(e.data.Vel[2])}
+	// BDS saves the rotation as a list; Yaw and Pitch are kept for
+	// earlier Adamant versions.
+	data["Rotation"] = []float32{float32(e.data.Rot[0]), float32(e.data.Rot[1])}
+	data["Yaw"] = float32(e.data.Rot[0])
+	data["Pitch"] = float32(e.data.Rot[1])
+	data["Fire"] = int16(e.data.FireDuration.Seconds() * 20)
+	data["Age"] = int16(min(e.data.Age/(time.Second/20), math.MaxInt16))
+	data["NameTag"] = e.data.Name
 	if e.data.Name != "" {
 		// The name as BDS saves it.
 		data["CustomName"] = e.data.Name
@@ -773,9 +791,8 @@ func (e *EntityHandle) encodeNBT() map[string]any {
 		if !ok {
 			extraData, _ = data["adamant:java"].(map[string]any)
 		}
-		extraData = CloneNativeEntityNBT(extraData)
 		if extraData == nil {
-			extraData = make(map[string]any)
+			extraData = make(map[string]any, 4)
 		}
 		if e.data.SpawnReason != "" {
 			extraData["SpawnReason"] = e.data.SpawnReason

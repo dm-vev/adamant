@@ -16,26 +16,27 @@ var overworldClimateTree []byte
 const climateNodeSize = 28
 
 type climateNodeFlat struct {
-	min   [6]int16
-	max   [6]int16
-	first uint16
-	count uint8
-	biome uint8
+	min              [6]int16
+	max              [6]int16
+	first            uint16
+	count            uint8
+	biome            uint8
+	noEarlierOverlap bool
+	_                [3]byte
 }
 
 var (
 	climateNodes []climateNodeFlat
-	climateEdges []uint16
 	climateRoot  uint16
 )
 
 func init() {
 	nodeCount := int(binary.LittleEndian.Uint32(overworldClimateTree[:4]))
-	climateRoot = uint16(binary.LittleEndian.Uint32(overworldClimateTree[4:8]))
-	climateNodes = make([]climateNodeFlat, nodeCount)
+	rawRoot := uint16(binary.LittleEndian.Uint32(overworldClimateTree[4:8]))
+	rawNodes := make([]climateNodeFlat, nodeCount)
 	for i := range nodeCount {
 		raw := overworldClimateTree[8+i*climateNodeSize : 8+(i+1)*climateNodeSize]
-		n := &climateNodes[i]
+		n := &rawNodes[i]
 		for axis := range 6 {
 			n.min[axis] = int16(binary.LittleEndian.Uint16(raw[axis*4:]))
 			n.max[axis] = int16(binary.LittleEndian.Uint16(raw[axis*4+2:]))
@@ -46,9 +47,84 @@ func init() {
 	}
 	edgeBytes := overworldClimateTree[8+nodeCount*climateNodeSize:]
 	edgeCount := len(edgeBytes) / 2
-	climateEdges = make([]uint16, edgeCount)
+	rawEdges := make([]uint16, edgeCount)
 	for i := range edgeCount {
-		climateEdges[i] = binary.LittleEndian.Uint16(edgeBytes[i*2:])
+		rawEdges[i] = binary.LittleEndian.Uint16(edgeBytes[i*2:])
+	}
+	climateNodes = packClimateTree(rawNodes, rawEdges, rawRoot)
+	climateRoot = 0
+	markClimateNonOverlappingLeaves(climateNodes)
+}
+
+// packClimateTree repacks nodes so every internal node's children occupy a
+// contiguous slice in exact sibling order, eliminating edge-table indirection.
+func packClimateTree(rawNodes []climateNodeFlat, rawEdges []uint16, rawRoot uint16) []climateNodeFlat {
+	packed := make([]climateNodeFlat, 0, len(rawNodes))
+	packed = append(packed, rawNodes[rawRoot])
+	oldIDs := make([]uint16, 0, len(rawNodes))
+	oldIDs = append(oldIDs, rawRoot)
+	for i := 0; i < len(packed); i++ {
+		orig := rawNodes[oldIDs[i]]
+		if orig.count == 0 {
+			continue
+		}
+		packed[i].first = uint16(len(packed))
+		edges := rawEdges[orig.first : int(orig.first)+int(orig.count)]
+		for _, childOld := range edges {
+			packed = append(packed, rawNodes[childOld])
+			oldIDs = append(oldIDs, childOld)
+		}
+	}
+	return packed
+}
+
+// markClimateNonOverlappingLeaves marks every leaf whose 6D parameter box does
+// not intersect any earlier leaf in DFS order, allowing O(1) hint hits.
+func markClimateNonOverlappingLeaves(nodes []climateNodeFlat) {
+	dfsMin := make([]uint16, len(nodes))
+	var nextRank uint16
+	var assignDFS func(idx uint16)
+	assignDFS = func(idx uint16) {
+		n := &nodes[idx]
+		if n.count == 0 {
+			dfsMin[idx] = nextRank
+			nextRank++
+			return
+		}
+		dfsMin[idx] = nextRank
+		end := n.first + uint16(n.count)
+		for c := n.first; c < end; c++ {
+			assignDFS(c)
+		}
+	}
+	assignDFS(0)
+
+	var hasEarlierOverlap func(idx uint16, leaf *climateNodeFlat, rank uint16) bool
+	hasEarlierOverlap = func(idx uint16, leaf *climateNodeFlat, rank uint16) bool {
+		if dfsMin[idx] >= rank {
+			return false
+		}
+		n := &nodes[idx]
+		for a := range 6 {
+			if n.min[a] > leaf.max[a] || leaf.min[a] > n.max[a] {
+				return false
+			}
+		}
+		if n.count == 0 {
+			return true
+		}
+		end := n.first + uint16(n.count)
+		for c := n.first; c < end; c++ {
+			if hasEarlierOverlap(c, leaf, rank) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range nodes {
+		if nodes[i].count == 0 {
+			nodes[i].noEarlierOverlap = !hasEarlierOverlap(0, &nodes[i], dfsMin[i])
+		}
 	}
 }
 
@@ -83,18 +159,66 @@ func findOverworldBiomeIndex(climate [6]float32, hint *ClimateHint) uint8 {
 	return findOverworldBiomeIndexFlat(t0, t1, t2, t3, t4, t5, hint)
 }
 
+func climateContains(n *climateNodeFlat, t0, t1, t2, t3, t4, t5 int64) bool {
+	return t0 >= int64(n.min[0]) && t0 <= int64(n.max[0]) &&
+		t1 >= int64(n.min[1]) && t1 <= int64(n.max[1]) &&
+		t2 >= int64(n.min[2]) && t2 <= int64(n.max[2]) &&
+		t3 >= int64(n.min[3]) && t3 <= int64(n.max[3]) &&
+		t4 >= int64(n.min[4]) && t4 <= int64(n.max[4]) &&
+		t5 >= int64(n.min[5]) && t5 <= int64(n.max[5])
+}
+
 func findOverworldBiomeIndexFlat(t0, t1, t2, t3, t4, t5 int64, hint *ClimateHint) uint8 {
 	best, distance := uint16(0), int64(math.MaxInt64)
 	if hint != nil && hint.ok {
+		leaf := &climateNodes[hint.leaf]
+		if climateContains(leaf, t0, t1, t2, t3, t4, t5) {
+			if leaf.noEarlierOverlap {
+				return leaf.biome
+			}
+			best = searchClimateZeroFlat(t0, t1, t2, t3, t4, t5, hint.leaf)
+			hint.leaf = best
+			return climateNodes[best].biome
+		}
 		// Subtrees farther than the hinted leaf hold no leaf the search could
 		// return, so it still finds the first nearest leaf in tree order.
-		best, distance = hint.leaf, climateDistanceFlat(&climateNodes[hint.leaf], t0, t1, t2, t3, t4, t5, math.MaxInt64)+1
+		best, distance = hint.leaf, climateDistanceFlat(leaf, t0, t1, t2, t3, t4, t5, math.MaxInt64)+1
 	}
-	best, _ = searchClimateTreeFlat(climateRoot, t0, t1, t2, t3, t4, t5, best, distance)
+	best = searchClimateTreeFlat(t0, t1, t2, t3, t4, t5, best, distance)
 	if hint != nil {
 		hint.leaf, hint.ok = best, true
 	}
 	return climateNodes[best].biome
+}
+
+func searchClimateZeroFlat(t0, t1, t2, t3, t4, t5 int64, fallback uint16) uint16 {
+	nodes := climateNodes
+	root := &nodes[climateRoot]
+	if root.count == 0 {
+		return climateRoot
+	}
+	var stack [8]struct{ cur, end uint16 }
+	sp := 1
+	stack[0] = struct{ cur, end uint16 }{root.first, root.first + uint16(root.count)}
+	for sp > 0 {
+		frame := &stack[sp-1]
+		if frame.cur >= frame.end {
+			sp--
+			continue
+		}
+		idx := frame.cur
+		frame.cur++
+		n := &nodes[idx]
+		if !climateContains(n, t0, t1, t2, t3, t4, t5) {
+			continue
+		}
+		if n.count == 0 {
+			return idx
+		}
+		stack[sp] = struct{ cur, end uint16 }{n.first, n.first + uint16(n.count)}
+		sp++
+	}
+	return fallback
 }
 
 func climateDistanceFlat(n *climateNodeFlat, t0, t1, t2, t3, t4, t5, limit int64) int64 {
@@ -127,29 +251,39 @@ func climateDistanceFlat(n *climateNodeFlat, t0, t1, t2, t3, t4, t5, limit int64
 	return dist + d*d
 }
 
-func searchClimateTreeFlat(index uint16, t0, t1, t2, t3, t4, t5 int64, best uint16, distance int64) (uint16, int64) {
-	node := &climateNodes[index]
-	count := int(node.count)
-	if count == 0 {
-		return index, climateDistanceFlat(node, t0, t1, t2, t3, t4, t5, math.MaxInt64)
+func searchClimateTreeFlat(t0, t1, t2, t3, t4, t5 int64, best uint16, distance int64) uint16 {
+	nodes := climateNodes
+	root := &nodes[climateRoot]
+	if root.count == 0 {
+		return climateRoot
 	}
-	edges := climateEdges[node.first : int(node.first)+count]
-	for _, childIndex := range edges {
-		childNode := &climateNodes[childIndex]
-		childDistance := climateDistanceFlat(childNode, t0, t1, t2, t3, t4, t5, distance)
+	var stack [8]struct{ cur, end uint16 }
+	sp := 1
+	stack[0] = struct{ cur, end uint16 }{root.first, root.first + uint16(root.count)}
+	for sp > 0 {
+		frame := &stack[sp-1]
+		if frame.cur >= frame.end {
+			sp--
+			continue
+		}
+		idx := frame.cur
+		frame.cur++
+		n := &nodes[idx]
+		childDistance := climateDistanceFlat(n, t0, t1, t2, t3, t4, t5, distance)
 		if childDistance >= distance {
 			continue
 		}
-		if childNode.count == 0 {
-			best, distance = childIndex, childDistance
-		} else {
-			best, distance = searchClimateTreeFlat(childIndex, t0, t1, t2, t3, t4, t5, best, distance)
+		if n.count == 0 {
+			best, distance = idx, childDistance
+			if distance == 0 {
+				return best
+			}
+			continue
 		}
-		if distance == 0 {
-			break
-		}
+		stack[sp] = struct{ cur, end uint16 }{n.first, n.first + uint16(n.count)}
+		sp++
 	}
-	return best, distance
+	return best
 }
 
 // climateDepthRegion partitions integer depth*10000 by the endpoints of all

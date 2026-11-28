@@ -339,6 +339,9 @@ func (w *World) entitiesWithin(tx *Tx, box cube.BBox) iter.Seq[Entity] {
 			}
 		}()
 		minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
+		minV, maxV := box.Min(), box.Max()
+		minX, minY, minZ := minV[0], minV[1], minV[2]
+		maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
 		for x := minPos[0]; x <= maxPos[0]; x++ {
 			for z := minPos[1]; z <= maxPos[1]; z++ {
 				c, ok := tx.loadedColumn(ChunkPos{x, z})
@@ -350,7 +353,8 @@ func (w *World) entitiesWithin(tx *Tx, box cube.BBox) iter.Seq[Entity] {
 				c.entityIterators++
 				iterCol = c
 				for _, handle := range entities {
-					if !box.Vec3Within(handle.data.Pos) {
+					p := handle.data.Pos
+					if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
 						continue
 					}
 					// An entity removed while the column is walked has no
@@ -381,9 +385,15 @@ func (w *World) entitiesOfTypesWithin(tx *Tx, box cube.BBox, types []string) ite
 		single := len(types) == 1
 		var singleType string
 		var itemsOnly bool
+		var queryMask uint64
 		if single {
 			singleType = types[0]
 			itemsOnly = singleType == "minecraft:item"
+			queryMask = entityTypeBit(singleType)
+		} else {
+			for _, t := range types {
+				queryMask |= entityTypeBit(t)
+			}
 		}
 		var iterCol *Column
 		defer func() {
@@ -392,24 +402,28 @@ func (w *World) entitiesOfTypesWithin(tx *Tx, box cube.BBox, types []string) ite
 			}
 		}()
 		minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
+		minV, maxV := box.Min(), box.Max()
+		minX, minY, minZ := minV[0], minV[1], minV[2]
+		maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
 		for x := minPos[0]; x <= maxPos[0]; x++ {
 			for z := minPos[1]; z <= maxPos[1]; z++ {
 				c, ok := tx.loadedColumn(ChunkPos{x, z})
-				if !ok || len(c.Entities) == 0 || (itemsOnly && c.itemCount == 0) {
+				if !ok || len(c.Entities) == 0 || (itemsOnly && c.itemCount == 0) || c.typeMask()&queryMask == 0 {
 					continue
 				}
 				entities := c.Entities
 				c.entityIterators++
 				iterCol = c
 				for _, handle := range entities {
-					if !box.Vec3Within(handle.data.Pos) {
-						continue
-					}
 					if single {
 						if handle.typeID != singleType {
 							continue
 						}
-					} else if !slices.Contains(types, handle.typeID) {
+					} else if handle.typeBit&queryMask == 0 || !slices.Contains(types, handle.typeID) {
+						continue
+					}
+					p := handle.data.Pos
+					if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
 						continue
 					}
 					state := handle.state

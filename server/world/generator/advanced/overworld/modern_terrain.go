@@ -180,6 +180,7 @@ func (g *Overworld) fillBaseTerrain(work *modernTerrainScratch, c *chunk.Chunk, 
 		}
 	}
 	hasBeard := beardMinY <= beardMaxY
+	skipAirY := max(work.aquifer.SkipAbove(), int32(62))
 	r := c.Range()
 	for subIdx := 23; subIdx >= 0; subIdx-- {
 		subMinY := int32(modernMinY) + int32(subIdx)*16
@@ -187,6 +188,10 @@ func (g *Overworld) fillBaseTerrain(work *modernTerrainScratch, c *chunk.Chunk, 
 		subBeard := hasBeard && subMaxY >= beardMinY && subMinY <= beardMaxY
 		work.lattice.FillSubChunkDensities(subIdx, &work.densities)
 		blkBuf := &work.blocks[subIdx]
+		if subMinY > skipAirY && !subBeard {
+			g.fillSkySubChunk(work, subIdx, subMinY, blkBuf)
+			continue
+		}
 		var firstRID uint32
 		mixed, nonAir := false, false
 		for z := range int32(16) {
@@ -206,6 +211,10 @@ func (g *Overworld) fillBaseTerrain(work *modernTerrainScratch, c *chunk.Chunk, 
 					var schedule bool
 					if density > 0 {
 						rid = g.stoneRID
+					} else if y > skipAirY {
+						rid = g.airRID
+					} else if y < -54 {
+						rid = g.lavaRID
 					} else {
 						material, schedule = work.aquifer.Substance(worldX, y, worldZ, float64(density))
 						rid = materials[material]
@@ -235,6 +244,39 @@ func (g *Overworld) fillBaseTerrain(work *modernTerrainScratch, c *chunk.Chunk, 
 		work.subMixedBlock[subIdx] = mixed
 		work.subUniformBlock[subIdx] = firstRID
 	}
+}
+
+func (g *Overworld) fillSkySubChunk(work *modernTerrainScratch, subIdx int, subMinY int32, blkBuf *[4096]uint32) {
+	airRID, stoneRID := g.airRID, g.stoneRID
+	firstRID := airRID
+	if work.densities[15] > 0 {
+		firstRID = stoneRID
+	}
+	mixed, nonAir := false, false
+	for z := range int32(16) {
+		for x := range int32(16) {
+			colOff := int(x)<<8 | int(z)<<4
+			colH := work.heights[x+1][z+1]
+			for ly := int32(15); ly >= 0; ly-- {
+				rid := airRID
+				if work.densities[colOff|int(ly)] > 0 {
+					rid = stoneRID
+					nonAir = true
+					if colH == modernMinY {
+						colH = int16(subMinY + ly + 1)
+					}
+				}
+				blkBuf[colOff|int(ly)] = rid
+				if rid != firstRID {
+					mixed = true
+				}
+			}
+			work.heights[x+1][z+1] = colH
+		}
+	}
+	work.subNonAir[subIdx] = nonAir
+	work.subMixedBlock[subIdx] = mixed
+	work.subUniformBlock[subIdx] = firstRID
 }
 
 func computeSubUniformBiomes(work *modernTerrainScratch) {

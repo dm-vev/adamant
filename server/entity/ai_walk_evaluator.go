@@ -828,11 +828,34 @@ func (r *pathStateReader) chunkVersion(cx, cz int32) (uint64, bool) {
 	return r.chunkVersionSlow(cx, cz)
 }
 
+const (
+	ptcRawMask   uint64 = 0x3f
+	ptcRawUnset  uint64 = 0x3f
+	ptcNbrShift         = 6
+	ptcNbrMask   uint64 = 0x3f << ptcNbrShift
+	ptcNbrSafe   uint64 = 0x3f
+	ptcSwimShift        = 12
+	ptcSwimMask  uint64 = 0x7 << ptcSwimShift
+	ptcVerShift         = 15
+	ptcMaxVer    uint64 = 1 << 49
+
+	swimCellUnset      uint8 = 0
+	swimCellWaterClear uint8 = 1
+	swimCellWaterSolid uint8 = 2
+	swimCellDryAir     uint8 = 3
+	swimCellDryNonAir  uint8 = 4
+)
+
 func (r *pathStateReader) stateAtMiss(x, y, z int, key int64, ver uint64, idx int) PathType {
 	t, ready := computePathTypeFromState(r.pw, cube.Pos{x, y, z})
 	if ready {
 		// A column still generating changes without a new version.
-		r.cache.entries[idx] = pathTypeCacheEntry{key: key, verType: (ver << 8) | uint64(t)}
+		e := &r.cache.entries[idx]
+		if e.key == key && (e.verType>>ptcVerShift) == ver {
+			e.verType = (e.verType &^ ptcRawMask) | uint64(t)
+		} else {
+			*e = pathTypeCacheEntry{key: key, verType: (ver << ptcVerShift) | uint64(t)}
+		}
 	}
 	return t
 }
@@ -859,15 +882,17 @@ func (r *pathStateReader) stateAt(x, y, z int) PathType {
 	if !loaded {
 		return PathOpen
 	}
-	if !r.keySafeY || (uint64(x+(1<<25))|uint64(z+(1<<25))) >= (1<<26) || ver == 0 || ver >= (1<<56) {
+	if !r.keySafeY || (uint64(x+(1<<25))|uint64(z+(1<<25))) >= (1<<26) || ver == 0 || ver >= ptcMaxVer {
 		t, _ := computePathTypeFromState(r.pw, cube.Pos{x, y, z})
 		return t
 	}
 	key := pathNodeKey(x, y, z)
 	idx := pathTypeCacheSlot(key)
 	e := r.cache.entries[idx]
-	if e.key == key && (e.verType>>8) == ver {
-		return PathType(e.verType)
+	if e.key == key && (e.verType>>ptcVerShift) == ver {
+		if raw := e.verType & ptcRawMask; raw != ptcRawUnset {
+			return PathType(raw)
+		}
 	}
 	return r.stateAtMiss(x, y, z, key, ver, idx)
 }
@@ -899,7 +924,7 @@ func (r *pathStateReader) checkNeighbourBlocks(pos cube.Pos, t PathType) PathTyp
 			if !loaded {
 				return t
 			}
-			if ver != 0 && ver < (1<<56) {
+			if ver != 0 && ver < ptcMaxVer {
 				return r.checkNeighbourBlocksInterior(x, y, z, ver, t)
 			}
 		} else {
@@ -911,10 +936,23 @@ func (r *pathStateReader) checkNeighbourBlocks(pos cube.Pos, t PathType) PathTyp
 
 func (r *pathStateReader) checkNeighbourBlocksInterior(x, y, z int, ver uint64, t PathType) PathType {
 	entries := &r.cache.entries
-	for dx := -1; dx <= 1; dx++ {
+	centerKey := pathNodeKey(x, y, z)
+	centerIdx := pathTypeCacheSlot(centerKey)
+	if ce := entries[centerIdx]; ce.key == centerKey && (ce.verType>>ptcVerShift) == ver {
+		if nbr := (ce.verType & ptcNbrMask) >> ptcNbrShift; nbr != 0 {
+			if nbr == ptcNbrSafe {
+				return t
+			}
+			return PathType(nbr - 1)
+		}
+	}
+	danger := ptcNbrSafe
+	var result PathType = t
+	found := false
+	for dx := -1; dx <= 1 && !found; dx++ {
 		nx := x + dx
 		xKey := int64(nx&0x3ffffff) << 38
-		for dy := -1; dy <= 1; dy++ {
+		for dy := -1; dy <= 1 && !found; dy++ {
 			ny := y + dy
 			xyKey := xKey | int64(ny&0xfff)
 			for dz := -1; dz <= 1; dz++ {
@@ -926,65 +964,77 @@ func (r *pathStateReader) checkNeighbourBlocksInterior(x, y, z int, ver uint64, 
 				idx := pathTypeCacheSlot(key)
 				e := entries[idx]
 				var nt PathType
-				if e.key == key && (e.verType>>8) == ver {
-					nt = PathType(e.verType)
+				if e.key == key && (e.verType>>ptcVerShift) == ver && (e.verType&ptcRawMask) != ptcRawUnset {
+					nt = PathType(e.verType & ptcRawMask)
 				} else {
 					nt = r.stateAtMiss(nx, ny, nz, key, ver, idx)
 				}
 				switch nt {
 				case PathDamaging:
-					return PathDamagingInNeighbour
+					result, danger, found = PathDamagingInNeighbour, uint64(PathDamagingInNeighbour)+1, true
 				case PathFire, PathLava:
-					return PathFireInNeighbour
+					result, danger, found = PathFireInNeighbour, uint64(PathFireInNeighbour)+1, true
 				case PathWater:
-					return PathWaterBorder
+					result, danger, found = PathWaterBorder, uint64(PathWaterBorder)+1, true
 				case PathDamageCautious:
-					return PathDamageCautious
+					result, danger, found = PathDamageCautious, uint64(PathDamageCautious)+1, true
+				}
+				if found {
+					break
 				}
 			}
 		}
 	}
-	return t
+	ce := &entries[centerIdx]
+	if ce.key == centerKey && (ce.verType>>ptcVerShift) == ver {
+		ce.verType = (ce.verType &^ ptcNbrMask) | (danger << ptcNbrShift)
+	}
+	return result
 }
 
 func (r *pathStateReader) checkNeighbourBlocksBoundary(x, y, z int, t PathType) PathType {
 	entries := &r.cache.entries
-	czs := [3]int32{int32((z - 1) >> 4), int32(z >> 4), int32((z + 1) >> 4)}
+	cx0, cx1, cx2 := int32((x-1)>>4), int32(x>>4), int32((x+1)>>4)
+	cz0, cz1, cz2 := int32((z-1)>>4), int32(z>>4), int32((z+1)>>4)
+	cxs := [3]int32{cx0, cx1, cx2}
+	czs := [3]int32{cz0, cz1, cz2}
+	var vers [3][3]uint64
+	var loads [3][3]bool
+	for i := range 3 {
+		if i > 0 && cxs[i] == cxs[i-1] {
+			vers[i], loads[i] = vers[i-1], loads[i-1]
+			continue
+		}
+		for j := range 3 {
+			if j > 0 && czs[j] == czs[j-1] {
+				vers[i][j], loads[i][j] = vers[i][j-1], loads[i][j-1]
+				continue
+			}
+			vers[i][j], loads[i][j] = r.chunkVersion(cxs[i], czs[j])
+		}
+	}
 	for dx := -1; dx <= 1; dx++ {
 		nx := x + dx
-		cx := int32(nx >> 4)
-		var vers [3]uint64
-		var loads [3]bool
-		vers[0], loads[0] = r.chunkVersion(cx, czs[0])
-		if czs[1] == czs[0] {
-			vers[1], loads[1] = vers[0], loads[0]
-		} else {
-			vers[1], loads[1] = r.chunkVersion(cx, czs[1])
-		}
-		if czs[2] == czs[1] {
-			vers[2], loads[2] = vers[1], loads[1]
-		} else {
-			vers[2], loads[2] = r.chunkVersion(cx, czs[2])
-		}
+		vrow, lrow := vers[dx+1], loads[dx+1]
 		xKey := int64(nx&0x3ffffff) << 38
 		for dy := -1; dy <= 1; dy++ {
 			ny := y + dy
 			xyKey := xKey | int64(ny&0xfff)
 			for dz := -1; dz <= 1; dz++ {
-				if dx == 0 && dz == 0 || !loads[dz+1] {
+				if dx == 0 && dz == 0 || !lrow[dz+1] {
 					continue
 				}
 				nz := z + dz
-				ver := vers[dz+1]
+				ver := vrow[dz+1]
 				var nt PathType
-				if ver == 0 || ver >= (1<<56) {
+				if ver == 0 || ver >= ptcMaxVer {
 					nt, _ = computePathTypeFromState(r.pw, cube.Pos{nx, ny, nz})
 				} else {
 					key := xyKey | int64(nz&0x3ffffff)<<12
 					idx := pathTypeCacheSlot(key)
 					e := entries[idx]
-					if e.key == key && (e.verType>>8) == ver {
-						nt = PathType(e.verType)
+					if e.key == key && (e.verType>>ptcVerShift) == ver && (e.verType&ptcRawMask) != ptcRawUnset {
+						nt = PathType(e.verType & ptcRawMask)
 					} else {
 						nt = r.stateAtMiss(nx, ny, nz, key, ver, idx)
 					}

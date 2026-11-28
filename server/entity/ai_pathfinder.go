@@ -75,6 +75,7 @@ type pathNodeData struct {
 	g, h, f        float32
 	cameFrom       *pathNodeData
 	closed         bool
+	evaluated      bool
 	walkedDistance float32
 	costMalus      float32
 	typ            PathType
@@ -89,8 +90,14 @@ func (n *pathNodeData) cloneAndMove(x, y, z int) *pathNodeData {
 	return &c
 }
 
+var pathSmallDist = [4]float32{0, 1, float32(math.Sqrt2), 1.7320508075688772}
+
 func (n *pathNodeData) distanceTo(o *pathNodeData) float32 {
-	xd, yd, zd := float32(o.x-n.x), float32(o.y-n.y), float32(o.z-n.z)
+	dx, dy, dz := o.x-n.x, o.y-n.y, o.z-n.z
+	if d2 := dx*dx + dy*dy + dz*dz; uint(d2) < 4 {
+		return pathSmallDist[d2]
+	}
+	xd, yd, zd := float32(dx), float32(dy), float32(dz)
 	return float32(math.Sqrt(float64(xd*xd + yd*yd + zd*zd)))
 }
 
@@ -174,6 +181,21 @@ func (t *pathNodeTable) grow() {
 			idx = (idx + 1) & t.mask
 		}
 		t.entries[idx] = old[i]
+	}
+}
+
+func (t *pathNodeTable) get(key int64) *pathNodeData {
+	idx := pathNodeHash(key) & t.mask
+	gen := t.gen
+	for {
+		e := &t.entries[idx]
+		if e.gen != gen {
+			return nil
+		}
+		if e.key == key {
+			return e.node
+		}
+		idx = (idx + 1) & t.mask
 	}
 }
 

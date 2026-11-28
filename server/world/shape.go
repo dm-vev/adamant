@@ -239,7 +239,74 @@ func (c *shapeContext) canSupportCenter(pos cube.Pos, face cube.Face) bool {
 	return c.sturdy(state, face, supportCenter) && (face != cube.FaceDown || !c.tag(state, "unstable_bottom_center"))
 }
 
+var (
+	shapeDispatchOnce       sync.Once
+	shapeDispatchByState    []shapeHandler
+	survivalDispatchByState []survivalHandler
+)
+
+func initShapeDispatchTables() {
+	shapeDispatchOnce.Do(func() {
+		count := gamedata.BlockStateCount()
+		shapes := make([]shapeHandler, count+1)
+		survivals := make([]survivalHandler, count+1)
+		for id := uint32(1); id <= count; id++ {
+			if owner, err := gamedata.BlockUpdateShapeOwnerID(id); err == nil {
+				shapes[id] = resolveShapeHandler(owner[strings.LastIndexByte(owner, '.')+1:])
+			}
+			if owner, err := gamedata.BlockCanSurviveOwnerID(id); err == nil {
+				survivals[id] = resolveSurvivalHandler(owner[strings.LastIndexByte(owner, '.')+1:])
+			}
+		}
+		shapeDispatchByState = shapes
+		survivalDispatchByState = survivals
+	})
+}
+
+func resolveShapeHandler(owner string) shapeHandler {
+	if owner == "BlockBehaviour" {
+		return nil
+	}
+	if handler, exists := shapeHandlers[owner]; exists {
+		return handler
+	}
+	if owner == "LiquidBlock" || owner == "BubbleColumnBlock" {
+		return func(c *shapeContext, state uint32, face cube.Face, neighbor uint32) uint32 {
+			updated, _ := fluidShape(c, owner, state, face, neighbor)
+			return updated
+		}
+	}
+	return func(c *shapeContext, state uint32, face cube.Face, neighbor uint32) uint32 {
+		panic(fmt.Sprintf("unhandled Java updateShape owner %s for %s", owner, stateName(state)))
+	}
+}
+
+func resolveSurvivalHandler(owner string) survivalHandler {
+	if owner == "BlockBehaviour" {
+		return nil
+	}
+	if handler, exists := survivalHandlers[owner]; exists {
+		return handler
+	}
+	if owner == "LiquidBlock" || owner == "BubbleColumnBlock" {
+		return func(c *shapeContext, state uint32, pos cube.Pos) bool {
+			survives, _ := fluidSurvival(c, owner, state, pos)
+			return survives
+		}
+	}
+	return func(c *shapeContext, state uint32, pos cube.Pos) bool {
+		panic(fmt.Sprintf("unhandled Java canSurvive owner %s for %s", owner, stateName(state)))
+	}
+}
+
 func (c *shapeContext) canSurvive(state uint32, pos cube.Pos) bool {
+	initShapeDispatchTables()
+	if state != 0 && state < uint32(len(survivalDispatchByState)) {
+		if handler := survivalDispatchByState[state]; handler != nil {
+			return handler(c, state, pos)
+		}
+		return true
+	}
 	owner, err := gamedata.BlockCanSurviveOwnerID(state)
 	if err != nil {
 		panic(err)
@@ -392,12 +459,23 @@ func (c *shapeContext) set(pos cube.Pos, state uint32, flags int) {
 	c.tx.setCanonicalBlockState(pos, state, flags)
 }
 
-func (c *shapeContext) updateShape(state uint32, face cube.Face, neighbor uint32) uint32 {
+func shapeHandlerForState(state uint32) shapeHandler {
+	initShapeDispatchTables()
+	if state != 0 && state < uint32(len(shapeDispatchByState)) {
+		return shapeDispatchByState[state]
+	}
 	owner, err := gamedata.BlockUpdateShapeOwnerID(state)
 	if err != nil {
 		panic(err)
 	}
-	return c.ownerShape(owner[strings.LastIndexByte(owner, '.')+1:], state, face, neighbor)
+	return resolveShapeHandler(owner[strings.LastIndexByte(owner, '.')+1:])
+}
+
+func (c *shapeContext) updateShape(state uint32, face cube.Face, neighbor uint32) uint32 {
+	if handler := shapeHandlerForState(state); handler != nil {
+		return handler(c, state, face, neighbor)
+	}
+	return state
 }
 
 func (c *shapeContext) ownerShape(owner string, state uint32, face cube.Face, neighbor uint32) uint32 {
@@ -414,8 +492,19 @@ func (c *shapeContext) ownerShape(owner string, state uint32, face cube.Face, ne
 }
 
 func (c *shapeContext) updateFromNeighbourShapes(state uint32) uint32 {
+	handler := shapeHandlerForState(state)
+	if handler == nil {
+		return state
+	}
 	for _, face := range [...]cube.Face{cube.FaceWest, cube.FaceEast, cube.FaceNorth, cube.FaceSouth, cube.FaceDown, cube.FaceUp} {
-		state = c.updateShape(state, face, c.at(c.pos.Side(face)))
+		next := handler(c, state, face, c.at(c.pos.Side(face)))
+		if next != state {
+			state = next
+			handler = shapeHandlerForState(state)
+			if handler == nil {
+				return state
+			}
+		}
 	}
 	return state
 }

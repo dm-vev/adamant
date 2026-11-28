@@ -39,6 +39,10 @@ type OverworldAquifer struct {
 	random                           PositionalFactory
 	baseX, baseZ, minGridX, minGridZ int32
 	skipAbove                        int32
+	lastX, lastZ, lastAnchorY        int32
+	cachedIdx                        [12]int
+	cachedXZ                         [12]int32
+	cachedY                          [12]int32
 	centers                          [315]aquiferCenter
 	surface                          [27][19]int32
 	surfaceReady                     [27][19]bool
@@ -49,6 +53,7 @@ func (a *OverworldAquifer) Prepare(noise *OverworldNoise, baseX, baseZ int32) {
 	random := noise.Random.FromHashOf("minecraft:aquifer")
 	a.random = random.ForkPositional()
 	a.minGridX, a.minGridZ = (baseX-5)>>4, (baseZ-5)>>4
+	a.lastX = math.MinInt32
 	clear(a.centers[:])
 	clear(a.surfaceReady[:])
 	maximum := int32(math.MinInt32)
@@ -60,6 +65,11 @@ func (a *OverworldAquifer) Prepare(noise *OverworldNoise, baseX, baseZ int32) {
 	a.skipAbove = (floorDiv32(maximum+20, 12)+1)*12 + 10
 }
 
+// SkipAbove returns the maximum Y below which local aquifer checks are required.
+func (a *OverworldAquifer) SkipAbove() int32 {
+	return a.skipAbove
+}
+
 func globalAquiferStatus(y int32) aquiferStatus {
 	if y < -54 {
 		return aquiferStatus{-54, AquiferLava}
@@ -67,49 +77,75 @@ func globalAquiferStatus(y int32) aquiferStatus {
 	return aquiferStatus{63, AquiferWater}
 }
 
-// Substance returns the base material and Java's shouldScheduleFluidUpdate.
-func (a *OverworldAquifer) Substance(x, y, z int32, density float64) (AquiferMaterial, bool) {
-	if density > 0 {
-		return AquiferSolid, false
-	}
-	global := globalAquiferStatus(y)
-	if y > a.skipAbove {
-		return global.at(y), false
-	}
-	if global.at(y) == AquiferLava {
-		return AquiferLava, false
-	}
-	anchorX, anchorY, anchorZ := (x-5)>>4, floorDiv32(y+1, 12), (z-5)>>4
-	d0, d1, d2, d3 := int32(math.MaxInt32), int32(math.MaxInt32), int32(math.MaxInt32), int32(math.MaxInt32)
-	var c0, c1, c2, c3 int
-	for dx := range 2 {
+func (a *OverworldAquifer) prepareColumnAnchors(x, z, anchorY int32) {
+	anchorX, anchorZ := (x-5)>>4, (z-5)>>4
+	k := 0
+	for dx := range int32(2) {
+		gx := anchorX + dx
+		gxOff := int(gx - a.minGridX)
 		for dy := int32(-1); dy <= 1; dy++ {
-			for dz := range 2 {
-				gx, gy, gz := anchorX+int32(dx), anchorY+dy, anchorZ+int32(dz)
-				index := int(((gy+7)*3+(gz-a.minGridZ))*3 + (gx - a.minGridX))
+			gy := anchorY + dy
+			gyBase := int(gy+7) * 3
+			for dz := range int32(2) {
+				gz := anchorZ + dz
+				index := (gyBase+int(gz-a.minGridZ))*3 + gxOff
 				center := &a.centers[index]
 				if !center.locationReady {
 					random := a.random.At(gx, gy, gz)
 					center.x, center.y, center.z = gx*16+random.NextInt(10), gy*12+random.NextInt(9), gz*16+random.NextInt(10)
 					center.locationReady = true
 				}
-				xd, yd, zd := center.x-x, center.y-y, center.z-z
-				distance := xd*xd + yd*yd + zd*zd
-				if distance <= d3 {
-					switch {
-					case distance <= d0:
-						d3, d2, d1, d0 = d2, d1, d0, distance
-						c3, c2, c1, c0 = c2, c1, c0, index
-					case distance <= d1:
-						d3, d2, d1 = d2, d1, distance
-						c3, c2, c1 = c2, c1, index
-					case distance <= d2:
-						d3, d2 = d2, distance
-						c3, c2 = c2, index
-					default:
-						d3, c3 = distance, index
-					}
-				}
+				xd, zd := center.x-x, center.z-z
+				a.cachedIdx[k] = index
+				a.cachedXZ[k] = xd*xd + zd*zd
+				a.cachedY[k] = center.y
+				k++
+			}
+		}
+	}
+	a.lastX, a.lastZ, a.lastAnchorY = x, z, anchorY
+}
+
+// Substance returns the base material and Java's shouldScheduleFluidUpdate.
+func (a *OverworldAquifer) Substance(x, y, z int32, density float64) (AquiferMaterial, bool) {
+	if density > 0 {
+		return AquiferSolid, false
+	}
+	if y > a.skipAbove {
+		if y < -54 {
+			return AquiferLava, false
+		}
+		if y < 63 {
+			return AquiferWater, false
+		}
+		return AquiferAir, false
+	}
+	if y < -54 {
+		return AquiferLava, false
+	}
+	anchorY := (y+61)/12 - 5
+	if x != a.lastX || z != a.lastZ || anchorY != a.lastAnchorY {
+		a.prepareColumnAnchors(x, z, anchorY)
+	}
+	d0, d1, d2, d3 := int32(math.MaxInt32), int32(math.MaxInt32), int32(math.MaxInt32), int32(math.MaxInt32)
+	var c0, c1, c2, c3 int
+	for k := range 12 {
+		yd := a.cachedY[k] - y
+		distance := a.cachedXZ[k] + yd*yd
+		if distance <= d3 {
+			index := a.cachedIdx[k]
+			switch {
+			case distance <= d0:
+				d3, d2, d1, d0 = d2, d1, d0, distance
+				c3, c2, c1, c0 = c2, c1, c0, index
+			case distance <= d1:
+				d3, d2, d1 = d2, d1, distance
+				c3, c2, c1 = c2, c1, index
+			case distance <= d2:
+				d3, d2 = d2, distance
+				c3, c2 = c2, index
+			default:
+				d3, c3 = distance, index
 			}
 		}
 	}

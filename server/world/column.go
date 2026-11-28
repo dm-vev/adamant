@@ -111,9 +111,11 @@ type Column struct {
 	postProcessing [][]uint16
 
 	*chunk.Chunk
-	Entities      []*EntityHandle
-	entityIndices map[*EntityHandle]int
-	itemCount     int32
+	Entities            []*EntityHandle
+	entityIndices       map[*EntityHandle]int
+	itemCount           int32
+	entityTypeMask      uint64
+	entityTypeMaskDirty bool
 	// entityIterators counts the iterations over Entities in progress. While
 	// it is positive, changes copy the slice first, so iterations walk the
 	// list as it was when they began without copying it themselves.
@@ -220,6 +222,21 @@ func (c *Column) addEntity(handle *EntityHandle) {
 	if handle.typeID == "minecraft:item" {
 		c.itemCount++
 	}
+	if !c.entityTypeMaskDirty {
+		c.entityTypeMask |= handle.typeBit
+	}
+}
+
+func (c *Column) typeMask() uint64 {
+	if c.entityTypeMaskDirty {
+		var mask uint64
+		for _, h := range c.Entities {
+			mask |= h.typeBit
+		}
+		c.entityTypeMask = mask
+		c.entityTypeMaskDirty = false
+	}
+	return c.entityTypeMask
 }
 
 // detachIteratedEntities gives the column a copy of its entity list before
@@ -266,6 +283,10 @@ func (c *Column) removeEntity(handle *EntityHandle) bool {
 	}
 	if len(c.Entities) == 0 {
 		clear(c.entityIndices)
+		c.entityTypeMask = 0
+		c.entityTypeMaskDirty = false
+	} else {
+		c.entityTypeMaskDirty = true
 	}
 	if handle.typeID == "minecraft:item" {
 		c.itemCount--
@@ -285,6 +306,8 @@ func (c *Column) resetEntities() {
 		clear(c.entityIndices)
 	}
 	c.itemCount = 0
+	c.entityTypeMask = 0
+	c.entityTypeMaskDirty = false
 }
 
 func (c *Column) invalidateRandomTickSubChunks() {
