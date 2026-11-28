@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/df-mc/goleveldb/leveldb"
 	"github.com/df-mc/goleveldb/leveldb/opt"
@@ -130,10 +131,12 @@ type commitOp struct {
 type Commit struct {
 	db *DB
 
-	mu    sync.Mutex
-	ops   []commitOp
-	index map[string]int
-	size  int
+	mu       sync.Mutex
+	ops      []commitOp
+	index    map[string]int
+	keySlabs [][]byte
+	keySlab  []byte
+	size     int
 	// players holds the keys of the records of players saved into the
 	// commit by Players.Save, which a failed commit writes again at once.
 	players  map[string]bool
@@ -144,6 +147,8 @@ type Commit struct {
 	// ended is set with done, for writes to refuse a commit ended.
 	ended atomic.Bool
 }
+
+const commitKeySlabSize = 64 << 10
 
 // errCommitEnded is the error of a write into a commit committed or
 // discarded.
@@ -187,19 +192,36 @@ func (c *Commit) get(key []byte) ([]byte, error) {
 	return slices.Clone(op.value), nil
 }
 
-// put records a write of key and value. Callers hand ownership of both slices
-// to the commit; external entry points clone caller-owned buffers first.
+// put records a write of key and value. Commit copies key into its internal slab;
+// callers hand ownership of value to the commit (external entry points clone caller-owned buffers first).
 func (c *Commit) put(key, value []byte) {
 	c.mu.Lock()
 	c.add(commitOp{key: key, value: value})
 	c.mu.Unlock()
 }
 
-// delete records a deletion of key. Callers hand ownership of key to the commit.
+// delete records a deletion of key. Commit copies key into its internal slab.
 func (c *Commit) delete(key []byte) {
 	c.mu.Lock()
 	c.add(commitOp{key: key, del: true})
 	c.mu.Unlock()
+}
+
+// allocKey copies key into an immutable slab owned by c and returns both the
+// slice and a string view sharing those immutable bytes. The caller holds mu.
+func (c *Commit) allocKey(key []byte) ([]byte, string) {
+	if len(key) > commitKeySlabSize {
+		cp := slices.Clone(key)
+		return cp, unsafe.String(unsafe.SliceData(cp), len(cp))
+	}
+	if len(c.keySlab)+len(key) > cap(c.keySlab) {
+		c.keySlab = make([]byte, 0, commitKeySlabSize)
+		c.keySlabs = append(c.keySlabs, c.keySlab)
+	}
+	start := len(c.keySlab)
+	c.keySlab = append(c.keySlab, key...)
+	k := c.keySlab[start : start+len(key) : start+len(key)]
+	return k, unsafe.String(unsafe.SliceData(k), len(k))
 }
 
 // add records op, overwriting an earlier write of the same key in place so
@@ -208,11 +230,14 @@ func (c *Commit) add(op commitOp) {
 	if i, ok := c.index[string(op.key)]; ok {
 		old := c.ops[i]
 		c.size -= len(old.key) + len(old.value)
+		op.key = old.key
 		c.ops[i] = op
 		c.size += len(op.key) + len(op.value)
 		return
 	}
-	c.index[string(op.key)] = len(c.ops)
+	keySlice, keyStr := c.allocKey(op.key)
+	op.key = keySlice
+	c.index[keyStr] = len(c.ops)
 	c.ops = append(c.ops, op)
 	c.size += len(op.key) + len(op.value)
 }
@@ -436,19 +461,24 @@ func (c *Commit) Commit(id uint64) error {
 	c.put([]byte(keyCheckpoint), record)
 
 	c.mu.Lock()
-	ops := slices.Clone(c.ops)
+	playerOps := c.collectPlayerOpsLocked()
+	ops := c.ops
 	size := c.size
-	c.mu.Unlock()
 	if size <= commitBatchLimit {
 		if len(ops) > 1024 {
 			sortCommitOps(ops)
 		}
-		err = db.ldb.Write(batchOf(ops), &opt.WriteOptions{Sync: true})
+		err = db.ldb.Write(batchOf(ops, size), &opt.WriteOptions{Sync: true})
 	} else {
 		err = db.commitTransaction(ops)
 	}
+	c.ops = nil
+	c.index = nil
+	c.keySlabs = nil
+	c.keySlab = nil
+	c.mu.Unlock()
 	if err != nil {
-		db.restorePlayers(c)
+		db.restorePlayersOps(playerOps)
 		return fmt.Errorf("commit: %w", err)
 	}
 	db.lmu.Lock()
@@ -489,9 +519,10 @@ func (c *Commit) record(id uint64, ldat *leveldat.Data) ([]byte, error) {
 	return nbt.MarshalEncoding(r, nbt.LittleEndian)
 }
 
-// batchOf returns the batch of the writes passed, in order.
-func batchOf(ops []commitOp) *leveldb.Batch {
-	b := leveldb.MakeBatch(len(ops))
+// batchOf returns the batch of the writes passed, in order, pre-sized to avoid
+// repeated buffer growth inside leveldb.Batch.
+func batchOf(ops []commitOp, size int) *leveldb.Batch {
+	b := leveldb.MakeBatch(size + len(ops)*16)
 	for _, op := range ops {
 		if op.del {
 			b.Delete(op.key)
@@ -510,7 +541,7 @@ func (db *DB) commitTransaction(ops []commitOp) error {
 	if err != nil {
 		return err
 	}
-	var batch leveldb.Batch
+	batch := leveldb.MakeBatch(transactionChunk + 64<<10)
 	written, half := 0, len(ops)/2
 	for start := 0; start < len(ops); {
 		end, size := start, 0
@@ -525,7 +556,7 @@ func (db *DB) commitTransaction(ops []commitOp) error {
 			size += len(op.key) + len(op.value)
 			end++
 		}
-		if err := tr.Write(&batch, nil); err != nil {
+		if err := tr.Write(batch, nil); err != nil {
 			tr.Discard()
 			return err
 		}
@@ -537,19 +568,38 @@ func (db *DB) commitTransaction(ops []commitOp) error {
 	return tr.Commit()
 }
 
+// collectPlayerOpsLocked returns non-deleted player ops stored in c. The caller holds c.mu.
+func (c *Commit) collectPlayerOpsLocked() []commitOp {
+	if len(c.players) == 0 {
+		return nil
+	}
+	ops := make([]commitOp, 0, len(c.players))
+	for key := range c.players {
+		if i, ok := c.index[key]; ok {
+			if op := c.ops[i]; !op.del {
+				ops = append(ops, op)
+			}
+		}
+	}
+	return ops
+}
+
 // restorePlayers writes at once the records of players saved into c, which
 // failed to commit. The caller holds cmu.
 func (db *DB) restorePlayers(c *Commit) {
 	c.mu.Lock()
-	b := new(leveldb.Batch)
-	for key := range c.players {
-		if op := c.ops[c.index[key]]; !op.del {
-			b.Put(op.key, op.value)
-		}
-	}
+	ops := c.collectPlayerOpsLocked()
 	c.mu.Unlock()
-	if b.Len() == 0 {
+	db.restorePlayersOps(ops)
+}
+
+func (db *DB) restorePlayersOps(ops []commitOp) {
+	if len(ops) == 0 {
 		return
+	}
+	b := new(leveldb.Batch)
+	for _, op := range ops {
+		b.Put(op.key, op.value)
 	}
 	if err := db.writeDirect(b); err != nil {
 		db.conf.Log.Error("save players of a failed commit: " + err.Error())

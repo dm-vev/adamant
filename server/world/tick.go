@@ -584,6 +584,7 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	clear(w.pendingBlockTickChunks)
 	areaSet := &w.scratchBlockAreaSet
 	eligible := w.scratchEligibleColumns
+	var eligibleGrid []*Column
 	if w.conf.Synchronous {
 		for _, ref := range columns {
 			if w.blockTickingReady(ref.pos, ref.col) {
@@ -593,8 +594,13 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	} else {
 		areaSet.reset(areas)
 		areaSet.expand()
-		eligible, columns = w.prepareAsyncBlockTickEligible(areaSet)
-		defer clear(eligible)
+		if areaSet.usesGrid && len(areaSet.large) == 0 {
+			eligibleGrid = w.prepareAsyncBlockTickGrid(areaSet)
+			defer clear(eligibleGrid)
+		} else {
+			eligible, columns = w.prepareAsyncBlockTickEligible(areaSet)
+			defer clear(eligible)
+		}
 	}
 	w.blockTickingPass = true
 	defer func() { w.blockTickingPass = false }()
@@ -607,50 +613,11 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 			}
 			return
 		}
-		if w.scratchSeenChunks == nil {
-			w.scratchSeenChunks = make(map[ChunkPos]struct{}, len(eligible))
+		if eligibleGrid != nil {
+			w.visitAsyncColumnsGrid(tick, areas[:len(loaders)], areaSet, eligibleGrid, visit)
+			return
 		}
-		seen := w.scratchSeenChunks
-		clear(seen)
-		if w.scratchVisitedAreas == nil {
-			w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaders))
-		}
-		visitedAreas := w.scratchVisitedAreas
-		clear(visitedAreas)
-		anyLargeUnvisited := false
-		for index, area := range areas[:len(loaders)] {
-			key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
-			shuffled := randomizeChunkArea(tick, uint64(index))
-			if _, done := visitedAreas[key]; done {
-				// An identical rectangle was already traversed against the
-				// frozen eligible snapshot; only its shuffled RNG draws remain.
-				if shuffled {
-					w.randomIntN(255)
-					w.randomIntN(255)
-				}
-				continue
-			}
-			minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
-			if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
-				if _, done := seen[pos]; done {
-					return
-				}
-				col := eligible[pos]
-				if col == nil || !blockColumnWithinArea(pos, area) {
-					return
-				}
-				seen[pos] = struct{}{}
-				visit(columnRef{pos: pos, col: col})
-			}) {
-				visitedAreas[key] = struct{}{}
-			} else if area.radius >= 0 {
-				anyLargeUnvisited = true
-			}
-		}
-		// Explicit per-chunk force tickets and unusually large custom loader
-		// areas keep their existing coverage. Native standalone area grouping
-		// and persistence are separate from this player-area traversal.
-		w.visitAsyncBlockAreaFallback(anyLargeUnvisited, columns, eligible, seen, areaSet, visit)
+		w.visitAsyncColumnsMap(tick, areas[:len(loaders)], columns, eligible, areaSet, visit)
 	}
 
 	blockEntities := w.scratchBlockEntities[:0]
@@ -726,6 +693,136 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	w.scratchLoaderAreas = areas[:0]
 	w.scratchRandom = randomBlocks[:0]
 	w.scratchBlockEntities = blockEntities[:0]
+}
+
+func (w *World) prepareAsyncBlockTickGrid(areaSet *blockAreaSet) []*Column {
+	size := int(areaSet.width) * int(areaSet.height)
+	grid := w.scratchEligibleGrid
+	if cap(grid) < size {
+		grid = make([]*Column, size)
+		w.scratchEligibleGrid = grid
+	} else {
+		grid = grid[:size]
+		clear(grid)
+	}
+	areaSet.forEachGrid(func(idx int, pos ChunkPos) {
+		col := w.activeOrForcedColumn(pos)
+		if col == nil {
+			return
+		}
+		grid[idx] = col
+		if w.blockTickingReady(pos, col) {
+			w.pendingBlockTickChunks[pos] = struct{}{}
+		}
+	})
+	return grid
+}
+
+func (w *World) visitAsyncColumnsGrid(tick int64, loaderAreas []loaderActiveArea, areaSet *blockAreaSet, eligibleGrid []*Column, visit func(columnRef)) {
+	if w.scratchVisitedAreas == nil {
+		w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaderAreas))
+	}
+	visitedAreas := w.scratchVisitedAreas
+	clear(visitedAreas)
+	minX, minZ := areaSet.minX, areaSet.minZ
+	width, height := areaSet.width, areaSet.height
+	wInt := int(width)
+	for index, area := range loaderAreas {
+		key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
+		shuffled := randomizeChunkArea(tick, uint64(index))
+		if _, done := visitedAreas[key]; done {
+			if shuffled {
+				w.randomIntN(255)
+				w.randomIntN(255)
+			}
+			continue
+		}
+		minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
+		if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
+			if !blockColumnWithinArea(pos, area) {
+				return
+			}
+			dx, dz := pos[0]-minX, pos[1]-minZ
+			if uint32(dx) >= uint32(width) || uint32(dz) >= uint32(height) {
+				return
+			}
+			idx := int(dz)*wInt + int(dx)
+			col := eligibleGrid[idx]
+			if col == nil {
+				return
+			}
+			eligibleGrid[idx] = nil
+			visit(columnRef{pos: pos, col: col})
+		}) {
+			visitedAreas[key] = struct{}{}
+		}
+	}
+	if len(w.forcedChunks) == 0 {
+		return
+	}
+	forced := w.scratchForcedColumns[:0]
+	for pos := range w.forcedChunks {
+		dx, dz := pos[0]-minX, pos[1]-minZ
+		if uint32(dx) >= uint32(width) || uint32(dz) >= uint32(height) {
+			continue
+		}
+		idx := int(dz)*wInt + int(dx)
+		if col := eligibleGrid[idx]; col != nil {
+			eligibleGrid[idx] = nil
+			forced = append(forced, columnRef{pos: pos, col: col})
+		}
+	}
+	sortColumnRefs(forced)
+	for _, ref := range forced {
+		visit(ref)
+	}
+	clear(forced)
+	w.scratchForcedColumns = forced[:0]
+}
+
+func (w *World) visitAsyncColumnsMap(tick int64, loaderAreas []loaderActiveArea, columns []columnRef, eligible map[ChunkPos]*Column, areaSet *blockAreaSet, visit func(columnRef)) {
+	if w.scratchSeenChunks == nil {
+		w.scratchSeenChunks = make(map[ChunkPos]struct{}, len(eligible))
+	}
+	seen := w.scratchSeenChunks
+	clear(seen)
+	if w.scratchVisitedAreas == nil {
+		w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaderAreas))
+	}
+	visitedAreas := w.scratchVisitedAreas
+	clear(visitedAreas)
+	anyLargeUnvisited := false
+	for index, area := range loaderAreas {
+		key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
+		shuffled := randomizeChunkArea(tick, uint64(index))
+		if _, done := visitedAreas[key]; done {
+			if shuffled {
+				w.randomIntN(255)
+				w.randomIntN(255)
+			}
+			continue
+		}
+		minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
+		if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
+			if !blockColumnWithinArea(pos, area) {
+				return
+			}
+			if _, done := seen[pos]; done {
+				return
+			}
+			col := eligible[pos]
+			if col == nil {
+				return
+			}
+			seen[pos] = struct{}{}
+			visit(columnRef{pos: pos, col: col})
+		}) {
+			visitedAreas[key] = struct{}{}
+		} else if area.radius >= 0 {
+			anyLargeUnvisited = true
+		}
+	}
+	w.visitAsyncBlockAreaFallback(anyLargeUnvisited, columns, eligible, seen, areaSet, visit)
 }
 
 func (w *World) prepareAsyncBlockTickEligible(areaSet *blockAreaSet) (map[ChunkPos]*Column, []columnRef) {

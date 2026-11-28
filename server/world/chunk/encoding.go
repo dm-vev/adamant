@@ -16,16 +16,26 @@ import (
 	"github.com/dm-vev/adamant/server/internal/gamedata"
 )
 
-const diskDecodeCacheMask = 8191
+const (
+	diskDecodeCacheMask   = 8191
+	diskStateEncCacheMask = 4095
+)
 
 type diskDecodeEntry struct {
 	raw string
 	rid uint32
 }
 
+type diskStateEncEntry struct {
+	rid     uint32
+	stateID uint32
+	raw     []byte
+}
+
 type diskCodecCache struct {
 	blockCount int
 	enc        []atomic.Pointer[[]byte]
+	stateEnc   [diskStateEncCacheMask + 1]atomic.Pointer[diskStateEncEntry]
 	dec        [diskDecodeCacheMask + 1]atomic.Pointer[diskDecodeEntry]
 }
 
@@ -276,23 +286,26 @@ func (bpe BlockPaletteEncoding) decode(buf *bytes.Buffer) (uint32, error) {
 func (bpe blockPaletteMigrationEncoding) encode(buf *bytes.Buffer, v uint32) {
 	index := bpe.migration.index
 	entry, ok := bpe.migration.entries[index]
-	if !ok && bpe.stateIDs[index] == 0 {
+	stateID := bpe.stateIDs[index]
+	if !ok && stateID == 0 {
 		writeCachedBlockEntry(buf, bpe.Blocks, bpe.migration.cache, v)
 		bpe.migration.index++
 		return
 	}
-	if !ok {
-		entry = missingStateEntry{state: bpe.EncodeBlockState(v)}
+	if !ok && stateID != 0 {
+		writeCachedBlockEntryWithState(buf, bpe.Blocks, bpe.migration.cache, v, stateID)
+		bpe.migration.index++
+		return
 	}
-	if bpe.stateIDs[index] == 0 && writeFastBlockEntry(buf, entry.state) {
+	if stateID == 0 && writeFastBlockEntry(buf, entry.state) {
 		bpe.migration.index++
 		return
 	}
 	native := map[string]any{
 		"name": entry.state.Name, "states": entry.state.State, "version": entry.state.Version,
 	}
-	if id := bpe.stateIDs[index]; id != 0 {
-		if name, properties, found := gamedata.BlockStateFromID(id); found {
+	if stateID != 0 {
+		if name, properties, found := gamedata.BlockStateFromID(stateID); found {
 			native["adamant:state"] = map[string]any{"name": name, "properties": properties}
 		}
 	}
@@ -301,6 +314,31 @@ func (bpe blockPaletteMigrationEncoding) encode(buf *bytes.Buffer, v uint32) {
 	}
 	_ = bpe.migration.enc.Encode(native)
 	bpe.migration.index++
+}
+
+func writeCachedBlockEntryWithState(buf *bytes.Buffer, blocks BlockRegistry, cache *diskCodecCache, v, stateID uint32) {
+	slot := ((uint64(v) * 2654435761) ^ (uint64(stateID) * 2246822519)) & diskStateEncCacheMask
+	if cache != nil {
+		if cached := cache.stateEnc[slot].Load(); cached != nil && cached.rid == v && cached.stateID == stateID {
+			_, _ = buf.Write(cached.raw)
+			return
+		}
+	}
+	name, props, _ := blocks.RuntimeIDToState(v)
+	native := map[string]any{
+		"name": name, "states": props, "version": CurrentBlockVersion,
+	}
+	if sName, sProps, found := gamedata.BlockStateFromID(stateID); found {
+		native["adamant:state"] = map[string]any{"name": sName, "properties": sProps}
+	}
+	var tmp bytes.Buffer
+	tmp.Grow(128)
+	_ = nbt.NewEncoderWithEncoding(&tmp, nbt.LittleEndian).Encode(native)
+	raw := slices.Clone(tmp.Bytes())
+	if cache != nil {
+		cache.stateEnc[slot].Store(&diskStateEncEntry{rid: v, stateID: stateID, raw: raw})
+	}
+	_, _ = buf.Write(raw)
 }
 
 func (bpe blockPaletteMigrationEncoding) decode(buf *bytes.Buffer) (uint32, error) {

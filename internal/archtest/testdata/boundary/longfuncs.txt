@@ -91,6 +91,6 @@ server/world/generator/advanced/overworld/modern_surface.go modernSurface.Apply 
 server/world/portal/nether.go CreateNetherPortal 174
 server/world/raid.go Tx.tickRaids 103
 server/world/redstone_circuit.go redstoneEngine.tickCircuits 159
-server/world/tick.go ticker.tickBlocksRandomly 189
+server/world/tick.go ticker.tickBlocksRandomly 156
 server/world/tick.go ticker.tickEntityHandle 122
 server/world/tx_blocks.go Tx.buildStructure 113

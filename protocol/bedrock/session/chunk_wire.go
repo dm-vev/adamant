@@ -28,6 +28,16 @@ var chunkWireBufferPool = sync.Pool{
 	},
 }
 
+// emptyNetworkSubChunkPayloads holds the immutable 3-byte network payload for
+// empty sub-chunks at every possible Y index byte.
+var emptyNetworkSubChunkPayloads = func() [256][3]byte {
+	var out [256][3]byte
+	for i := range out {
+		out[i] = [3]byte{chunk.SubChunkVersion, 0, byte(i)}
+	}
+	return out
+}()
+
 // encodeSubChunk returns the sub-chunk at index ind of the chunk passed as
 // Bedrock clients that know blocks by the hashes passed read it: the
 // sub-chunk version, the count of its layers and its Y, then each layer as
@@ -36,10 +46,23 @@ var chunkWireBufferPool = sync.Pool{
 // Clients resolve a hash by its state, not by where the state sits in their
 // own palette.
 func encodeSubChunk(c *chunk.Chunk, ind int, hashes *blockHashes) []byte {
-	layers := c.Sub()[ind].Layers()
+	sub := c.Sub()[ind]
+	if len(sub.Layers()) == 0 {
+		y := uint8(ind + (c.Range()[0] >> 4))
+		return emptyNetworkSubChunkPayloads[y][:3:3]
+	}
+	out := make([]byte, encodedSubChunkLen(sub, hashes))
+	writeEncodedSubChunk(out, c, ind, hashes)
+	return out
+}
+
+func encodedSubChunkLen(sub *chunk.SubChunk, hashes *blockHashes) int {
+	layers := sub.Layers()
+	if len(layers) == 0 {
+		return 3
+	}
 	hashTable := hashes.hash
 	hashLen := uint32(len(hashTable))
-
 	total := 3
 	for _, storage := range layers {
 		words, b := storage.Indices()
@@ -57,11 +80,19 @@ func encodeSubChunk(c *chunk.Chunk, ind int, hashes *blockHashes) []byte {
 			total += varint32Len(int32(hash))
 		}
 	}
+	return total
+}
 
-	out := make([]byte, total)
+func writeEncodedSubChunk(out []byte, c *chunk.Chunk, ind int, hashes *blockHashes) int {
+	layers := c.Sub()[ind].Layers()
 	out[0] = chunk.SubChunkVersion
 	out[1] = byte(len(layers))
 	out[2] = uint8(ind + (c.Range()[0] >> 4))
+	if len(layers) == 0 {
+		return 3
+	}
+	hashTable := hashes.hash
+	hashLen := uint32(len(hashTable))
 	pos := 3
 	for _, storage := range layers {
 		words, b := storage.Indices()
@@ -84,7 +115,7 @@ func encodeSubChunk(c *chunk.Chunk, ind int, hashes *blockHashes) []byte {
 			pos += putVarint32(out[pos:], int32(hash))
 		}
 	}
-	return out
+	return pos
 }
 
 // encodeBiomes returns the biomes of the chunk passed as Bedrock clients read
@@ -101,16 +132,30 @@ func encodeBiomes(c *chunk.Chunk) []byte {
 // does, and a zero byte after them: the payload of a column whose sub-chunks
 // the client asks for.
 func encodeBiomesTerminated(c *chunk.Chunk) []byte {
-	storages := c.BiomeStorages()
 	var stackBuf [64]byte
+	if biomes, ok := encodeBiomesStack(stackBuf[:], c); ok {
+		out := make([]byte, len(biomes)+1)
+		copy(out, biomes)
+		return out
+	}
+	buf := chunkWireBufferPool.Get().(*[]byte)
+	b := appendBiomes((*buf)[:0], c)
+	b = append(b, 0)
+	return releaseChunkWireBuffer(buf, b)
+}
+
+// encodeBiomesStack encodes the biomes of c into dst without allocating.
+// It returns (encoded, true) when dst is large enough, or (nil, false) otherwise.
+func encodeBiomesStack(dst []byte, c *chunk.Chunk) ([]byte, bool) {
+	storages := c.BiomeStorages()
 	pos := 0
 	var previous *chunk.PalettedStorage
-	for idx, storage := range storages {
+	for _, storage := range storages {
 		if storage.Equal(previous) {
-			if pos >= len(stackBuf) {
-				return encodeBiomesTerminatedPooled(stackBuf[:pos], storages[idx:], previous)
+			if pos >= len(dst) {
+				return nil, false
 			}
-			stackBuf[pos] = 0x7f<<1 | 1
+			dst[pos] = 0x7f<<1 | 1
 			pos++
 			previous = storage
 			continue
@@ -119,35 +164,31 @@ func encodeBiomesTerminated(c *chunk.Chunk) []byte {
 		p := storage.Palette()
 		pLen := p.Len()
 		need := 1 + len(words)*4 + 5 + pLen*5
-		if len(stackBuf)-pos < need {
-			return encodeBiomesTerminatedPooled(stackBuf[:pos], storages[idx:], previous)
+		if len(dst)-pos < need {
+			return nil, false
 		}
-		stackBuf[pos] = byte(bpb<<1) | 1
+		dst[pos] = byte(bpb<<1) | 1
 		pos++
 		if wordBytes := len(words) * 4; wordBytes > 0 {
-			putUint32sLE(stackBuf[pos:pos+wordBytes], words)
+			putUint32sLE(dst[pos:pos+wordBytes], words)
 			pos += wordBytes
 		}
 		if bpb != 0 {
-			pos += putVarint32(stackBuf[pos:], int32(pLen))
+			pos += putVarint32(dst[pos:], int32(pLen))
 		}
 		for i := range pLen {
 			index, _ := world.BiomeIndex(p.Value(uint16(i)))
-			pos += putVarint32(stackBuf[pos:], int32(index))
+			pos += putVarint32(dst[pos:], int32(index))
 		}
 		previous = storage
 	}
-	out := make([]byte, pos+1)
-	copy(out, stackBuf[:pos])
-	return out
+	return dst[:pos], true
 }
 
-// encodeBiomesTerminatedPooled finishes biome encoding using a pooled scratch
-// buffer when the encoded biomes exceed the stack fast-path buffer.
-func encodeBiomesTerminatedPooled(prefix []byte, storages []*chunk.PalettedStorage, previous *chunk.PalettedStorage) []byte {
-	buf := chunkWireBufferPool.Get().(*[]byte)
-	b := (*buf)[:0]
-	b = append(b, prefix...)
+// appendBiomes appends the network-encoded biomes of c (without trailing zero byte) to b.
+func appendBiomes(b []byte, c *chunk.Chunk) []byte {
+	storages := c.BiomeStorages()
+	var previous *chunk.PalettedStorage
 	for _, storage := range storages {
 		if storage.Equal(previous) {
 			b = append(b, 0x7f<<1|1)
@@ -174,8 +215,7 @@ func encodeBiomesTerminatedPooled(prefix []byte, storages []*chunk.PalettedStora
 		}
 		previous = storage
 	}
-	b = append(b, 0)
-	return releaseChunkWireBuffer(buf, b)
+	return b
 }
 
 // putUint32sLE writes words in little-endian byte order into dst, which must
@@ -219,15 +259,21 @@ func appendVarint32(b []byte, v int32) []byte {
 	return append(b, byte(u))
 }
 
+// putChunkWireBuffer returns a pooled scratch buffer to chunkWireBufferPool
+// unless it grew past what is worth keeping.
+func putChunkWireBuffer(buf *[]byte, b []byte) {
+	if cap(b) <= maxPooledChunkEncodeCap {
+		*buf = b[:0]
+		chunkWireBufferPool.Put(buf)
+	}
+}
+
 // releaseChunkWireBuffer returns a copy of the bytes b encoded into the
 // buffer of the pool, at their length, and puts the buffer back into the pool
 // unless it grew past what is worth keeping.
 func releaseChunkWireBuffer(buf *[]byte, b []byte) []byte {
 	out := make([]byte, len(b))
 	copy(out, b)
-	if cap(b) <= maxPooledChunkEncodeCap {
-		*buf = b[:0]
-		chunkWireBufferPool.Put(buf)
-	}
+	putChunkWireBuffer(buf, b)
 	return out
 }

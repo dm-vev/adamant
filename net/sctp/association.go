@@ -91,6 +91,8 @@ const (
 	tsnWindow     = 1 << 20
 	// Bounded reuse limits for per-association scratch/fragment/message pools.
 	maxMsgFree     = 64
+	maxSendPool    = 64
+	maxSendPoolCap = 16 << 10
 	maxFragPool    = 64
 	maxFragPoolCap = 2048
 	maxReasmCap    = 64 << 10
@@ -128,6 +130,7 @@ type outMessage struct {
 	expires   time.Time
 	abandoned bool
 	queued    bool
+	pooled    bool
 	chunks    int
 }
 
@@ -218,6 +221,7 @@ type Association struct {
 	outstanding     []outChunk
 	outstandingHead int
 	msgFree         []*outMessage
+	sendPool        [][]byte
 	buffered        int
 	flight          int
 	cwnd            int
@@ -782,6 +786,49 @@ func (a *Association) SendOwned(stream uint16, ppid uint32, data []byte, opts Se
 	return a.queueMessage(stream, ppid, data, opts, now, true)
 }
 
+// SendPrefixed is Send for a message formed by prefix followed by data.
+// The association copies prefix and data directly into an internal pooled
+// buffer, avoiding a per-message allocation at the caller.
+func (a *Association) SendPrefixed(stream uint16, ppid uint32, prefix byte, data []byte, opts SendOptions, now time.Time) error {
+	if err := a.refuse(stream, 1+len(data)); err != nil {
+		return err
+	}
+	buf := a.allocSendBuf(1 + len(data))
+	buf[0] = prefix
+	copy(buf[1:], data)
+	return a.enqueueMessage(stream, ppid, buf, opts, now, true)
+}
+
+func (a *Association) allocSendBuf(n int) []byte {
+	if n <= maxSendPoolCap && len(a.sendPool) > 0 {
+		k := len(a.sendPool) - 1
+		if cap(a.sendPool[k]) >= n {
+			buf := a.sendPool[k]
+			a.sendPool[k] = nil
+			a.sendPool = a.sendPool[:k]
+			return buf[:n]
+		}
+		for i := k - 1; i >= 0 && k-i <= 4; i-- {
+			if cap(a.sendPool[i]) >= n {
+				buf := a.sendPool[i]
+				a.sendPool[i] = a.sendPool[k]
+				a.sendPool[k] = nil
+				a.sendPool = a.sendPool[:k]
+				return buf[:n]
+			}
+		}
+		a.sendPool[k] = nil
+		a.sendPool = a.sendPool[:k]
+	}
+	return make([]byte, n)
+}
+
+func (a *Association) freeSendBuf(data []byte) {
+	if cap(data) > 0 && cap(data) <= maxSendPoolCap && len(a.sendPool) < maxSendPool {
+		a.sendPool = append(a.sendPool, data[:0])
+	}
+}
+
 func (a *Association) allocMsg() *outMessage {
 	if n := len(a.msgFree); n > 0 {
 		m := a.msgFree[n-1]
@@ -795,6 +842,9 @@ func (a *Association) allocMsg() *outMessage {
 func (a *Association) maybeFreeMsg(m *outMessage) {
 	if m.queued || m.chunks != 0 {
 		return
+	}
+	if m.pooled {
+		a.freeSendBuf(m.data)
 	}
 	*m = outMessage{}
 	if len(a.msgFree) < maxMsgFree {
@@ -821,14 +871,22 @@ func (a *Association) queueMessage(stream uint16, ppid uint32, data []byte, opts
 	if err := a.refuse(stream, len(data)); err != nil {
 		return err
 	}
+	pooled := false
 	if !owned {
-		data = bytes.Clone(data)
+		buf := a.allocSendBuf(len(data))
+		copy(buf, data)
+		data = buf
+		pooled = true
 	}
+	return a.enqueueMessage(stream, ppid, data, opts, now, pooled)
+}
+
+func (a *Association) enqueueMessage(stream uint16, ppid uint32, data []byte, opts SendOptions, now time.Time, pooled bool) error {
 	// A peer without FORWARD TSN could not be told to skip a message given
 	// up (RFC 3758 section 3.3.3).
 	opts.Partial = opts.Partial && a.forwardTSN
 	m := a.allocMsg()
-	*m = outMessage{stream: stream, ppid: ppid, opts: opts, data: data, queued: true}
+	*m = outMessage{stream: stream, ppid: ppid, opts: opts, data: data, queued: true, pooled: pooled}
 	if opts.Partial && opts.Lifetime > 0 {
 		m.expires = now.Add(opts.Lifetime)
 	}
@@ -1953,6 +2011,7 @@ func (a *Association) close(err error) {
 	}
 	a.t1, a.t2, a.t3, a.sackAt, a.reset.timer = time.Time{}, time.Time{}, time.Time{}, time.Time{}, time.Time{}
 	a.msgFree = nil
+	a.sendPool = nil
 	a.fragPool = nil
 	a.reasmBuf = nil
 }

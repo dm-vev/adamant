@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"slices"
 	"strings"
 	"unsafe"
 
@@ -381,21 +382,72 @@ func (w *wireTables) fullChunkPayload(col *world.Column) []byte {
 		return payload
 	}
 
-	data := w.networkChunkData(col)
-	totalLen := 1 + len(data.Biomes)
-	for _, subChunk := range data.SubChunks {
-		totalLen += len(subChunk)
-	}
-	blockEntityPayload := chunkBlockEntityPayload(col, true)
-	totalLen += len(blockEntityPayload)
+	c := col.Chunk
+	subs := c.Sub()
+	hashes := w.blocksOf(col.BlockRegistry())
 
-	raw := make([]byte, 0, totalLen)
-	for _, subChunk := range data.SubChunks {
-		raw = append(raw, subChunk...)
+	biomes, biomesCached := col.CachedNetworkBiomePayload()
+	var biomeStack [64]byte
+	var biomePoolBuf *[]byte
+	if !biomesCached {
+		var ok bool
+		if biomes, ok = encodeBiomesStack(biomeStack[:], c); !ok {
+			biomePoolBuf = chunkWireBufferPool.Get().(*[]byte)
+			biomes = appendBiomes((*biomePoolBuf)[:0], c)
+		}
 	}
-	raw = append(raw, data.Biomes...)
-	raw = append(raw, 0)
-	raw = append(raw, blockEntityPayload...)
+
+	bePayload, beCached := col.CachedChunkBlockEntityPayload(true)
+	var bePoolBuf *[]byte
+	if !beCached && len(col.BlockEntities) > 0 {
+		bePoolBuf = chunkWireBufferPool.Get().(*[]byte)
+		bePayload = appendAllBlockEntities((*bePoolBuf)[:0], col.BlockEntities)
+	}
+
+	totalLen := len(biomes) + 1 + len(bePayload)
+	for i, sub := range subs {
+		if cached, ok := cache.CachedNetworkSubChunkPayload(int16(i)); ok {
+			totalLen += len(cached)
+		} else {
+			totalLen += encodedSubChunkLen(sub, hashes)
+		}
+	}
+
+	raw := make([]byte, totalLen)
+	pos := 0
+	for i := range subs {
+		if cached, ok := cache.CachedNetworkSubChunkPayload(int16(i)); ok {
+			pos += copy(raw[pos:], cached)
+		} else {
+			pos += writeEncodedSubChunk(raw[pos:], c, i, hashes)
+		}
+	}
+
+	biomeStart := pos
+	pos += copy(raw[pos:], biomes)
+	raw[pos] = 0
+	pos++
+	if !biomesCached {
+		col.CacheNetworkBiomePayload(raw[biomeStart : biomeStart+len(biomes) : biomeStart+len(biomes)])
+		col.CacheLimitedChunkPayload(raw[biomeStart : biomeStart+len(biomes)+1 : biomeStart+len(biomes)+1])
+	}
+	if biomePoolBuf != nil {
+		putChunkWireBuffer(biomePoolBuf, biomes)
+	}
+
+	beStart := pos
+	pos += copy(raw[pos:], bePayload)
+	if !beCached {
+		if len(bePayload) > 0 {
+			col.CacheChunkBlockEntityPayload(true, raw[beStart:pos:pos])
+		} else {
+			col.CacheChunkBlockEntityPayload(true, nil)
+		}
+	}
+	if bePoolBuf != nil {
+		putChunkWireBuffer(bePoolBuf, bePayload)
+	}
+
 	cache.CacheFullChunkPayload(raw)
 	return raw
 }
@@ -468,6 +520,7 @@ func encodeSubChunkBlockEntities(col *world.Column, ind int16) []byte {
 }
 
 func appendAllBlockEntities(b []byte, blockEntities map[cube.Pos]world.Block) []byte {
+	b = slices.Grow(b, len(blockEntities)*64)
 	for pos, block := range blockEntities {
 		nbtBlock, ok := clientBlockActor(block)
 		if !ok {
@@ -556,20 +609,25 @@ var (
 func appendKnownBlockEntityNBT(b []byte, pos cube.Pos, blk world.NBTer) ([]byte, bool) {
 	switch v := blk.(type) {
 	case block.Beacon:
-		b = append(b, beaconNBTParentHeader...)
-		b = appendVarint32(b, int32(v.Level()))
 		var primary, secondary int32
-		if id, ok := effect.ID(v.Primary); ok {
-			primary = int32(id)
+		if v.Primary != nil {
+			if id, ok := effect.ID(v.Primary); ok {
+				primary = int32(id)
+			}
 		}
-		if id, ok := effect.ID(v.Secondary); ok {
-			secondary = int32(id)
+		if v.Secondary != nil {
+			if id, ok := effect.ID(v.Secondary); ok {
+				secondary = int32(id)
+			}
 		}
-		b = append(b, 3, 7, 'p', 'r', 'i', 'm', 'a', 'r', 'y')
-		b = appendVarint32(b, primary)
-		b = append(b, 3, 9, 's', 'e', 'c', 'o', 'n', 'd', 'a', 'r', 'y')
-		b = appendVarint32(b, secondary)
-		return appendBlockActorTail(b, pos), true
+		var tmp [64]byte
+		n := copy(tmp[:], beaconNBTParentHeader)
+		n += putVarint32(tmp[n:], int32(v.Level()))
+		n += copy(tmp[n:], "\x03\x07primary")
+		n += putVarint32(tmp[n:], primary)
+		n += copy(tmp[n:], "\x03\x09secondary")
+		n += putVarint32(tmp[n:], secondary)
+		return appendBlockActorTail(append(b, tmp[:n]...), pos), true
 	case block.Bed:
 		b = append(b, bedNBTParentPrefix...)
 		b = append(b, v.Colour.Uint8())
@@ -591,14 +649,19 @@ func appendKnownBlockEntityNBT(b []byte, pos cube.Pos, blk world.NBTer) ([]byte,
 }
 
 func appendBlockActorTail(b []byte, pos cube.Pos) []byte {
-	b = append(b, blockEntityVersionZeroTag...)
-	b = append(b, 3, 1, 'x')
-	b = appendVarint32(b, int32(pos[0]))
-	b = append(b, 3, 1, 'y')
-	b = appendVarint32(b, int32(pos[1]))
-	b = append(b, 3, 1, 'z')
-	b = appendVarint32(b, int32(pos[2]))
-	return append(b, 0)
+	var tmp [48]byte
+	n := copy(tmp[:], blockEntityVersionZeroTag)
+	tmp[n], tmp[n+1], tmp[n+2] = 3, 1, 'x'
+	n += 3
+	n += putVarint32(tmp[n:], int32(pos[0]))
+	tmp[n], tmp[n+1], tmp[n+2] = 3, 1, 'y'
+	n += 3
+	n += putVarint32(tmp[n:], int32(pos[1]))
+	tmp[n], tmp[n+1], tmp[n+2] = 3, 1, 'z'
+	n += 3
+	n += putVarint32(tmp[n:], int32(pos[2]))
+	tmp[n] = 0
+	return append(b, tmp[:n+1]...)
 }
 
 // appendClientActorNetworkNBT encodes a block actor compound directly in

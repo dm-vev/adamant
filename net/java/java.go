@@ -40,7 +40,8 @@ var (
 
 var zlibWriterPool = sync.Pool{
 	New: func() any {
-		return zlib.NewWriter(io.Discard)
+		w, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
+		return w
 	},
 }
 

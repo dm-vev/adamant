@@ -811,10 +811,7 @@ func (c *Conn) Send(msg []byte) error {
 	now := c.now()
 	for i := range n {
 		part := msg[i*c.maxSegment : min(len(msg), (i+1)*c.maxSegment)]
-		segment := make([]byte, 1+len(part))
-		segment[0] = byte(n - 1 - i)
-		copy(segment[1:], part)
-		if err := c.assoc.SendOwned(c.reliable.stream, sctp.PPIDBinary, segment, sctp.SendOptions{}, now); err != nil {
+		if err := c.assoc.SendPrefixed(c.reliable.stream, sctp.PPIDBinary, byte(n-1-i), part, sctp.SendOptions{}, now); err != nil {
 			// A message sent in part cannot be taken back.
 			c.fail(err)
 			return err
@@ -840,9 +837,7 @@ func (c *Conn) SendUnreliable(msg []byte) error {
 	if len(msg) == 0 || len(msg) > c.maxSegment {
 		return nil
 	}
-	segment := make([]byte, 1+len(msg))
-	copy(segment[1:], msg)
-	err := c.assoc.SendOwned(c.unreliable.stream, sctp.PPIDBinary, segment, sctp.SendOptions{Unordered: true, Partial: true}, c.now())
+	err := c.assoc.SendPrefixed(c.unreliable.stream, sctp.PPIDBinary, 0, msg, sctp.SendOptions{Unordered: true, Partial: true}, c.now())
 	c.schedule()
 	return err
 }

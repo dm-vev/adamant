@@ -1,6 +1,9 @@
 package world
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // nextChunkVisitState is the nonzero eight-bit LFSR used by
 // TickingAreaView::tick's once-per-second rectangle traversal.
@@ -26,13 +29,44 @@ func nativeChunkCircleContains(dx, dz int64, radius int32) bool {
 	return float32(r*r) > float32(float32(x*x)+float32(z*z))
 }
 
+var nativeCircleHalfWidth [blockAreaSetIndexMaxRadius + 1][blockAreaSetIndexMaxRadius + 1]int32
+
+func init() {
+	for r := 0; r <= blockAreaSetIndexMaxRadius; r++ {
+		for dz := 0; dz <= blockAreaSetIndexMaxRadius; dz++ {
+			maxDX := int32(-1)
+			if dz <= r {
+				for dx := 0; dx <= r; dx++ {
+					if nativeChunkCircleContains(int64(dx), int64(dz), int32(r)) {
+						maxDX = int32(dx)
+					}
+				}
+			}
+			nativeCircleHalfWidth[r][dz] = maxDX
+		}
+	}
+}
+
 func blockColumnWithinArea(pos ChunkPos, area loaderActiveArea) bool {
 	dx, dz := int64(pos[0])-int64(area.pos[0]), int64(pos[1])-int64(area.pos[1])
 	r := int64(area.radius)
 	if dx < -r || dx > r || dz < -r || dz > r {
 		return false
 	}
-	return area.square || nativeChunkCircleContains(dx, dz, area.radius)
+	if area.square {
+		return true
+	}
+	if area.radius <= blockAreaSetIndexMaxRadius {
+		adx, adz := dx, dz
+		if adx < 0 {
+			adx = -adx
+		}
+		if adz < 0 {
+			adz = -adz
+		}
+		return adx <= int64(nativeCircleHalfWidth[area.radius][adz])
+	}
+	return nativeChunkCircleContains(dx, dz, area.radius)
 }
 
 func blockColumnWithinAreas(pos ChunkPos, areas []loaderActiveArea) bool {
@@ -45,9 +79,13 @@ func blockColumnWithinAreas(pos ChunkPos, areas []loaderActiveArea) bool {
 }
 
 // blockAreaSetIndexMaxRadius is the maximum loader area radius expanded into
-// blockAreaSet.chunks. Standard Bedrock simulation distances (4..12) stay well
-// below this bound; larger custom areas fall back to blockAreaSet.large.
+// blockAreaSet. Standard Bedrock simulation distances (4..12) stay well below
+// this bound; larger custom areas fall back to blockAreaSet.large.
 const blockAreaSetIndexMaxRadius = 16
+
+// blockAreaSetMaxGridCells bounds the dense bitset footprint (8 KiB) before
+// falling back to the sparse chunks map for widely scattered players.
+const blockAreaSetMaxGridCells = 65536
 
 // blockAreaKey identifies the geometry of a loaderActiveArea for deduplication.
 type blockAreaKey struct {
@@ -59,11 +97,16 @@ type blockAreaKey struct {
 // blockAreaSet caches chunk membership across a slice of loaderActiveAreas so
 // repeated containment queries are O(1) instead of O(len(areas)).
 type blockAreaSet struct {
-	chunks    map[ChunkPos]struct{}
-	seenAreas map[blockAreaKey]struct{}
-	unique    []loaderActiveArea
-	large     []loaderActiveArea
-	expanded  bool
+	chunks     map[ChunkPos]struct{}
+	gridBits   []uint64
+	minX, minZ int32
+	width      int32
+	height     int32
+	usesGrid   bool
+	seenAreas  map[blockAreaKey]struct{}
+	unique     []loaderActiveArea
+	large      []loaderActiveArea
+	expanded   bool
 }
 
 func areaCanOverflowInt32(area loaderActiveArea) bool {
@@ -75,6 +118,7 @@ func areaCanOverflowInt32(area loaderActiveArea) bool {
 // reset deduplicates areas into s.unique and clears any previously expanded set.
 func (s *blockAreaSet) reset(areas []loaderActiveArea) {
 	s.expanded = false
+	s.usesGrid = false
 	s.unique = s.unique[:0]
 	s.large = s.large[:0]
 	if len(areas) == 0 {
@@ -101,6 +145,86 @@ func (s *blockAreaSet) reset(areas []loaderActiveArea) {
 // expand precomputes the exact set of ChunkPos covered by s.unique (up to
 // blockAreaSetIndexMaxRadius), placing unusually large areas in s.large.
 func (s *blockAreaSet) expand() {
+	s.usesGrid = false
+	var minX, maxX, minZ, maxZ int32
+	hasSmall := false
+	for _, area := range s.unique {
+		if area.radius > blockAreaSetIndexMaxRadius || areaCanOverflowInt32(area) {
+			s.large = append(s.large, area)
+			continue
+		}
+		ax0, ax1 := area.pos[0]-area.radius, area.pos[0]+area.radius
+		az0, az1 := area.pos[1]-area.radius, area.pos[1]+area.radius
+		if !hasSmall {
+			minX, maxX, minZ, maxZ = ax0, ax1, az0, az1
+			hasSmall = true
+		} else {
+			minX = min(minX, ax0)
+			maxX = max(maxX, ax1)
+			minZ = min(minZ, az0)
+			maxZ = max(maxZ, az1)
+		}
+	}
+	if !hasSmall {
+		if s.chunks != nil {
+			clear(s.chunks)
+		}
+		s.expanded = true
+		return
+	}
+	w := int64(maxX) - int64(minX) + 1
+	h := int64(maxZ) - int64(minZ) + 1
+	if w > 0 && h > 0 && w*h <= blockAreaSetMaxGridCells {
+		s.expandGrid(minX, minZ, int32(w), int32(h))
+		s.expanded = true
+		return
+	}
+	s.expandMap()
+	s.expanded = true
+}
+
+func (s *blockAreaSet) expandGrid(minX, minZ, width, height int32) {
+	s.usesGrid = true
+	s.minX, s.minZ, s.width, s.height = minX, minZ, width, height
+	words := (int(width)*int(height) + 63) >> 6
+	if cap(s.gridBits) < words {
+		s.gridBits = make([]uint64, words)
+	} else {
+		s.gridBits = s.gridBits[:words]
+		clear(s.gridBits)
+	}
+	w := int(width)
+	for _, area := range s.unique {
+		if area.radius > blockAreaSetIndexMaxRadius || areaCanOverflowInt32(area) {
+			continue
+		}
+		r := area.radius
+		if r == 0 {
+			idx := int(area.pos[1]-minZ)*w + int(area.pos[0]-minX)
+			s.gridBits[idx>>6] |= uint64(1) << (uint(idx) & 63)
+			continue
+		}
+		cx := int(area.pos[0] - minX)
+		cz := int(area.pos[1] - minZ)
+		for dz := -r; dz <= r; dz++ {
+			half := r
+			if !area.square {
+				adz := dz
+				if adz < 0 {
+					adz = -adz
+				}
+				half = nativeCircleHalfWidth[r][adz]
+				if half < 0 {
+					continue
+				}
+			}
+			rowStart := (cz+int(dz))*w + cx - int(half)
+			setBitRange(s.gridBits, rowStart, int(half)*2+1)
+		}
+	}
+}
+
+func (s *blockAreaSet) expandMap() {
 	if s.chunks == nil {
 		s.chunks = make(map[ChunkPos]struct{})
 	} else {
@@ -112,19 +236,70 @@ func (s *blockAreaSet) expand() {
 			continue
 		}
 		if area.radius > blockAreaSetIndexMaxRadius || areaCanOverflowInt32(area) {
-			s.large = append(s.large, area)
 			continue
 		}
 		r := area.radius
-		for dx := -r; dx <= r; dx++ {
-			for dz := -r; dz <= r; dz++ {
-				if area.square || nativeChunkCircleContains(int64(dx), int64(dz), r) {
-					s.chunks[ChunkPos{area.pos[0] + dx, area.pos[1] + dz}] = struct{}{}
+		for dz := -r; dz <= r; dz++ {
+			half := r
+			if !area.square {
+				adz := dz
+				if adz < 0 {
+					adz = -adz
 				}
+				half = nativeCircleHalfWidth[r][adz]
+				if half < 0 {
+					continue
+				}
+			}
+			z := area.pos[1] + dz
+			for dx := -half; dx <= half; dx++ {
+				s.chunks[ChunkPos{area.pos[0] + dx, z}] = struct{}{}
 			}
 		}
 	}
-	s.expanded = true
+}
+
+func setBitRange(dst []uint64, start, count int) {
+	if count <= 0 {
+		return
+	}
+	end := start + count
+	wStart := start >> 6
+	wEnd := (end - 1) >> 6
+	startBit := uint(start & 63)
+	endBit := uint(end & 63)
+	if wStart == wEnd {
+		mask := ^uint64(0) << startBit
+		if endBit != 0 {
+			mask &= (uint64(1) << endBit) - 1
+		}
+		dst[wStart] |= mask
+		return
+	}
+	dst[wStart] |= ^uint64(0) << startBit
+	for w := wStart + 1; w < wEnd; w++ {
+		dst[w] = ^uint64(0)
+	}
+	if endBit == 0 {
+		dst[wEnd] = ^uint64(0)
+	} else {
+		dst[wEnd] |= (uint64(1) << endBit) - 1
+	}
+}
+
+// forEachGrid calls fn for every set bit in the dense grid with its linear index and ChunkPos.
+func (s *blockAreaSet) forEachGrid(fn func(idx int, pos ChunkPos)) {
+	w := int(s.width)
+	for wi, word := range s.gridBits {
+		for word != 0 {
+			bit := bits.TrailingZeros64(word)
+			word &= word - 1
+			idx := wi<<6 + bit
+			z := idx / w
+			x := idx - z*w
+			fn(idx, ChunkPos{s.minX + int32(x), s.minZ + int32(z)})
+		}
+	}
 }
 
 // contains reports whether pos lies within any area of s, with exact
@@ -132,6 +307,17 @@ func (s *blockAreaSet) expand() {
 func (s *blockAreaSet) contains(pos ChunkPos) bool {
 	if !s.expanded {
 		return blockColumnWithinAreas(pos, s.unique)
+	}
+	if s.usesGrid {
+		dx := pos[0] - s.minX
+		dz := pos[1] - s.minZ
+		if uint32(dx) < uint32(s.width) && uint32(dz) < uint32(s.height) {
+			idx := int(dz)*int(s.width) + int(dx)
+			if (s.gridBits[idx>>6]>>(uint(idx)&63))&1 != 0 {
+				return true
+			}
+		}
+		return len(s.large) != 0 && blockColumnWithinAreas(pos, s.large)
 	}
 	if _, ok := s.chunks[pos]; ok {
 		return true
