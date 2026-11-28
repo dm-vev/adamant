@@ -2,11 +2,24 @@ package chunk
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"sync"
+	"unsafe"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 )
+
+func readUint32sLE(data []byte, dst []uint32) {
+	if isLittleEndian {
+		copy(unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(dst))), len(dst)*4), data)
+		return
+	}
+	for i := range dst {
+		dst[i] = uint32(data[i*4]) | uint32(data[i*4+1])<<8 | uint32(data[i*4+2])<<16 | uint32(data[i*4+3])<<24
+	}
+}
 
 var decodeBufPool = sync.Pool{
 	New: func() any { return new(bytes.Buffer) },
@@ -141,6 +154,9 @@ func decodeBlockStorage(buf *bytes.Buffer, e Encoding, br BlockRegistry) (*Palet
 }
 
 func decodeBlockStorageWithCache(buf *bytes.Buffer, e Encoding, br BlockRegistry, cache *diskCodecCache) (*PalettedStorage, error) {
+	if _, ok := e.(diskEncoding); ok {
+		return decodeDiskBlockStorage(buf, br, cache)
+	}
 	migration := paletteStateMigration{decodeCanonical: e.network() == 0, cache: cache}
 	storage, err := decodePalettedStorage(buf, e, blockPaletteMigrationEncoding{
 		BlockPaletteEncoding: BlockPaletteEncoding{Blocks: br},
@@ -151,6 +167,99 @@ func decodeBlockStorageWithCache(buf *bytes.Buffer, e Encoding, br BlockRegistry
 	}
 	storage.missingStateEntries = migration.entries
 	storage.stateIDs = migration.stateIDs
+	return storage, nil
+}
+
+func decodeDiskBlockStorage(buf *bytes.Buffer, br BlockRegistry, cache *diskCodecCache) (*PalettedStorage, error) {
+	blockSize, err := buf.ReadByte()
+	if err != nil {
+		return nil, fmt.Errorf("error reading block size: %w", err)
+	}
+	blockSize >>= 1
+	if blockSize == 0x7f {
+		return nil, nil
+	}
+	size := paletteSize(blockSize)
+	if size > 32 {
+		return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: size too large", blockSize, blockPaletteMigrationEncoding{})
+	}
+	uint32Count := size.uint32s()
+	var uint32s []uint32
+	if uint32Count > 0 {
+		byteCount := uint32Count * 4
+		data := buf.Next(byteCount)
+		if len(data) != byteCount {
+			return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: not enough block data present: expected %v bytes, got %v", blockSize, blockPaletteMigrationEncoding{}, byteCount, len(data))
+		}
+		uint32s = make([]uint32, uint32Count)
+		readUint32sLE(data, uint32s)
+	}
+	paletteCount := uint32(1)
+	if size != 0 {
+		b := buf.Next(4)
+		if len(b) != 4 {
+			return nil, fmt.Errorf("error reading palette entry count: %w", io.ErrUnexpectedEOF)
+		}
+		paletteCount = binary.LittleEndian.Uint32(b)
+	}
+	if paletteCount == 0 {
+		return nil, fmt.Errorf("invalid palette entry count: found 0, but palette with %v bits per block must have at least 1 value", size)
+	}
+
+	var storage *PalettedStorage
+	var values []uint32
+	if size == 0 && paletteCount == 1 {
+		u := &uniformPalettedStorage{}
+		values = u.val[:1:1]
+		initPalette(&u.palette, 0, values)
+		u.storage.palette = &u.palette
+		storage = &u.storage
+	} else {
+		pair := &palettedStorageWithPalette{}
+		values = make([]uint32, paletteCount)
+		initPalette(&pair.palette, size, values)
+		pair.storage.palette = &pair.palette
+		pair.storage.initIndices(uint32s)
+		storage = &pair.storage
+	}
+
+	var (
+		migration    *paletteStateMigration
+		scratchProps map[string]any
+	)
+	for i := uint32(0); i < paletteCount; i++ {
+		if rid, scratch, ok := tryDecodeCachedBlockEntry(buf, br, cache, scratchProps); ok {
+			scratchProps = scratch
+			if migration != nil {
+				migration.index++
+			}
+			values[i] = rid
+			continue
+		}
+		if migration == nil {
+			migration = &paletteStateMigration{
+				index:           uint16(i),
+				decodeCanonical: true,
+				scratchProps:    scratchProps,
+				cache:           cache,
+			}
+		} else {
+			migration.scratchProps = scratchProps
+		}
+		rid, err := (blockPaletteMigrationEncoding{
+			BlockPaletteEncoding: BlockPaletteEncoding{Blocks: br},
+			migration:            migration,
+		}).decodeSlow(buf)
+		if err != nil {
+			return storage, err
+		}
+		scratchProps = migration.scratchProps
+		values[i] = rid
+	}
+	if migration != nil {
+		storage.missingStateEntries = migration.entries
+		storage.stateIDs = migration.stateIDs
+	}
 	return storage, nil
 }
 
@@ -212,10 +321,7 @@ func decodePalettedStorage(buf *bytes.Buffer, e Encoding, pe paletteEncoding) (*
 			return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: not enough block data present: expected %v bytes, got %v", blockSize, pe, byteCount, len(data))
 		}
 		uint32s = make([]uint32, uint32Count)
-		for i := 0; i < uint32Count; i++ {
-			// Explicitly don't use the binary package to greatly improve performance of reading the uint32s.
-			uint32s[i] = uint32(data[i*4]) | uint32(data[i*4+1])<<8 | uint32(data[i*4+2])<<16 | uint32(data[i*4+3])<<24
-		}
+		readUint32sLE(data, uint32s)
 	}
 
 	if _, ok := e.(diskEncoding); ok {

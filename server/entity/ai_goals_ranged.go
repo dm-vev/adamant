@@ -196,22 +196,28 @@ func newAvoidEntityTypesGoal(types entityTypes, maxDist, walkSpeed, sprintSpeed 
 func (g *avoidEntityGoal) CanUse(m *Mob) bool {
 	c := forCombat()
 	c.rangeLimit = g.MaxDist
-	c.selector = func(_ *Mob, target world.Entity) bool {
-		return !creativeOrSpectator(target) && (g.Predicate == nil || g.Predicate(target))
-	}
+	c.excludeCreative = true
+	c.pred = g.Predicate
 	box := m.BBox().GrowVec3(mgl64.Vec3{g.MaxDist, 3, g.MaxDist})
 	var avoid world.Entity
 	bestDist := -1.0
-	candidates := m.tx.EntitiesWithin(box)
 	if len(g.Types) > 0 {
-		candidates = m.tx.EntitiesOfTypesWithin(box, g.Types)
-	}
-	for e := range candidates {
-		if !g.IsType(e) || !c.test(m, e) {
-			continue
+		for e := range m.tx.EntitiesOfTypesWithin(box, g.Types) {
+			if !g.IsType(e) || !c.test(m, e) {
+				continue
+			}
+			if d := e.Position().Sub(m.data.Pos).LenSqr(); bestDist == -1 || d < bestDist {
+				avoid, bestDist = e, d
+			}
 		}
-		if d := e.Position().Sub(m.data.Pos).LenSqr(); bestDist == -1 || d < bestDist {
-			avoid, bestDist = e, d
+	} else {
+		for e := range m.tx.EntitiesWithin(box) {
+			if !g.IsType(e) || !c.test(m, e) {
+				continue
+			}
+			if d := e.Position().Sub(m.data.Pos).LenSqr(); bestDist == -1 || d < bestDist {
+				avoid, bestDist = e, d
+			}
 		}
 	}
 	if avoid == nil {

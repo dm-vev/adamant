@@ -1186,17 +1186,8 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 		active := w.scratchRegionRefs[:0]
 		for _, ref := range w.entityColumns {
 			if col := ref.col; col != nil && len(col.Entities) > 0 && col.Ready() && w.entitiesTick(col) {
-				if afterBlocks {
-					needed := false
-					for _, handle := range col.Entities {
-						if s := handle.state; (s != nil && (s.tickAfterBlocks || s.postBlockTicker != nil)) || (s == nil && entityTickAfterBlocks(handle.Type())) {
-							needed = true
-							break
-						}
-					}
-					if !needed {
-						continue
-					}
+				if afterBlocks && !col.needsAfterBlocksPhase() {
+					continue
 				}
 				active = append(active, ref)
 			}
@@ -1208,6 +1199,9 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 			if lazyMaintenance {
 				for _, ref := range slices.Clone(w.entityColumns) {
 					if col := ref.col; col != nil && len(col.Entities) > 0 && col.Ready() && !w.entitiesTick(col) {
+						if afterBlocks && !col.needsAfterBlocksPhase() {
+							continue
+						}
 						t.tickEntityColumn(tx, tick, ref.pos, col, false, afterBlocks)
 					}
 				}
@@ -1222,6 +1216,9 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 	for _, ref := range w.entityColumns {
 		col := ref.col
 		if col == nil || len(col.Entities) == 0 || !col.Ready() {
+			continue
+		}
+		if afterBlocks && !col.needsAfterBlocksPhase() {
 			continue
 		}
 		if w.entitiesTick(col) {
@@ -1455,6 +1452,16 @@ func (t ticker) entityPanicked(tx *Tx, tick int64, col *Column, index int, handl
 	return index
 }
 
+// chunkPosOrSame returns cur when pos still lies inside cur, avoiding
+// math.Floor on the common in-chunk path.
+func chunkPosOrSame(pos mgl64.Vec3, cur ChunkPos) ChunkPos {
+	minX, minZ := float64(cur[0]<<4), float64(cur[1]<<4)
+	if pos[0] >= minX && pos[0] < minX+16 && pos[2] >= minZ && pos[2] < minZ+16 {
+		return cur
+	}
+	return chunkPosFromVec3(pos)
+}
+
 func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref entityChunkRef, active bool) {
 	w := tx.World()
 	state := handle.state
@@ -1483,7 +1490,7 @@ func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref e
 		}
 	}
 
-	chunkPos := chunkPosFromVec3(handle.data.Pos)
+	chunkPos := chunkPosOrSame(handle.data.Pos, state.pos)
 	var entity Entity
 
 	if state.lastTick == 0 {

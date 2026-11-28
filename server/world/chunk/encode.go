@@ -2,9 +2,40 @@ package chunk
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"sync"
+	"unsafe"
 )
+
+var isLittleEndian = func() bool {
+	var v uint16 = 1
+	return *(*byte)(unsafe.Pointer(&v)) == 1
+}()
+
+func writeUint32sLE(buf *bytes.Buffer, indices []uint32) {
+	if len(indices) == 0 {
+		return
+	}
+	if isLittleEndian {
+		b := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(indices))), len(indices)*4)
+		_, _ = buf.Write(b)
+		return
+	}
+	buf.Grow(len(indices) * 4)
+	var chunkBuf [512]byte
+	for len(indices) != 0 {
+		n := min(len(indices), len(chunkBuf)/4)
+		for i, v := range indices[:n] {
+			chunkBuf[i*4] = byte(v)
+			chunkBuf[i*4+1] = byte(v >> 8)
+			chunkBuf[i*4+2] = byte(v >> 16)
+			chunkBuf[i*4+3] = byte(v >> 24)
+		}
+		_, _ = buf.Write(chunkBuf[:n*4])
+		indices = indices[n:]
+	}
+}
 
 const (
 	// SubChunkVersion is the current version of the written sub chunks, specifying the format they are
@@ -119,7 +150,12 @@ func encodeSubChunkTo(buf *bytes.Buffer, c *Chunk, s *SubChunk, y uint8, e Encod
 	_ = buf.WriteByte(SubChunkVersion)
 	_ = buf.WriteByte(byte(len(s.storages)))
 	_ = buf.WriteByte(y)
+	_, isDisk := e.(diskEncoding)
 	for _, storage := range s.storages {
+		if isDisk && len(storage.missingStateEntries) == 0 && len(storage.stateIDs) == 0 {
+			encodeDiskBlockStorage(buf, storage, c.br, cache)
+			continue
+		}
 		pe := paletteEncoding(BlockPaletteEncoding{Blocks: c.br})
 		if e.network() == 0 && (len(storage.missingStateEntries) != 0 || len(storage.stateIDs) != 0) {
 			pe = blockPaletteMigrationEncoding{
@@ -129,6 +165,20 @@ func encodeSubChunkTo(buf *bytes.Buffer, c *Chunk, s *SubChunk, y uint8, e Encod
 			}
 		}
 		encodePalettedStorage(buf, storage, nil, e, pe)
+	}
+}
+
+func encodeDiskBlockStorage(buf *bytes.Buffer, storage *PalettedStorage, br BlockRegistry, cache *diskCodecCache) {
+	_ = buf.WriteByte(byte(storage.bitsPerIndex << 1))
+	writeUint32sLE(buf, storage.indices)
+	p := storage.palette
+	if p.size != 0 {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(len(p.values)))
+		_, _ = buf.Write(b[:])
+	}
+	for _, v := range p.values {
+		writeCachedBlockEntry(buf, br, cache, v)
 	}
 }
 
@@ -157,22 +207,7 @@ func encodePalettedStorage(buf *bytes.Buffer, storage, previous *PalettedStorage
 		return
 	}
 	_ = buf.WriteByte(byte(storage.bitsPerIndex<<1) | e.network())
-	if len(storage.indices) != 0 {
-		buf.Grow(len(storage.indices) * 4)
-		var chunkBuf [512]byte
-		indices := storage.indices
-		for len(indices) != 0 {
-			n := min(len(indices), len(chunkBuf)/4)
-			for i, v := range indices[:n] {
-				chunkBuf[i*4] = byte(v)
-				chunkBuf[i*4+1] = byte(v >> 8)
-				chunkBuf[i*4+2] = byte(v >> 16)
-				chunkBuf[i*4+3] = byte(v >> 24)
-			}
-			_, _ = buf.Write(chunkBuf[:n*4])
-			indices = indices[n:]
-		}
-	}
+	writeUint32sLE(buf, storage.indices)
 
 	e.encodePalette(buf, storage.palette, pe)
 }

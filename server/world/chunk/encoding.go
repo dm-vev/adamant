@@ -347,6 +347,10 @@ func (bpe blockPaletteMigrationEncoding) decode(buf *bytes.Buffer) (uint32, erro
 		bpe.migration.index++
 		return rid, nil
 	}
+	return bpe.decodeSlow(buf)
+}
+
+func (bpe blockPaletteMigrationEncoding) decodeSlow(buf *bytes.Buffer) (uint32, error) {
 	index := bpe.migration.index
 	if bpe.migration.dec == nil {
 		bpe.migration.dec = nbt.NewDecoderWithEncoding(buf, nbt.LittleEndian)

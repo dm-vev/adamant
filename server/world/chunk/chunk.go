@@ -177,15 +177,72 @@ func cloneBiomes(src []*PalettedStorage) []*PalettedStorage {
 	return dst
 }
 
-// Clone returns an independent copy of the Chunk.
-func (chunk *Chunk) Clone() *Chunk {
-	n := len(chunk.sub)
+func cloneSubChunks(src []*SubChunk, withLight bool) []*SubChunk {
+	n := len(src)
 	sub := make([]*SubChunk, n)
 	subBacking := make([]SubChunk, n)
-	for i, s := range chunk.sub {
-		s.cloneInto(&subBacking[i])
-		sub[i] = &subBacking[i]
+	totalStorages, totalIndices, totalValues := 0, 0, 0
+	for _, s := range src {
+		totalStorages += len(s.storages)
+		for _, st := range s.storages {
+			totalIndices += len(st.indices)
+			totalValues += len(st.palette.values)
+		}
 	}
+	var (
+		storagePtrs []*PalettedStorage
+		pairSlab    []palettedStorageWithPalette
+		indicesSlab []uint32
+		valuesSlab  []uint32
+	)
+	if totalStorages > 0 {
+		storagePtrs = make([]*PalettedStorage, totalStorages)
+		pairSlab = make([]palettedStorageWithPalette, totalStorages)
+	}
+	if totalIndices > 0 {
+		indicesSlab = make([]uint32, totalIndices)
+	}
+	if totalValues > 0 {
+		valuesSlab = make([]uint32, totalValues)
+	}
+	stOff, idxOff, valOff := 0, 0, 0
+	for i, s := range src {
+		dst := &subBacking[i]
+		dst.air = s.air
+		if k := len(s.storages); k != 0 {
+			slice := storagePtrs[stOff : stOff+k : stOff+k]
+			for j, st := range s.storages {
+				var idxSlice []uint32
+				if ni := len(st.indices); ni != 0 {
+					idxSlice = indicesSlab[idxOff : idxOff+ni : idxOff+ni]
+					copy(idxSlice, st.indices)
+					idxOff += ni
+				}
+				var valSlice []uint32
+				if nv := len(st.palette.values); nv != 0 {
+					valSlice = valuesSlab[valOff : valOff+nv : valOff+nv]
+					copy(valSlice, st.palette.values)
+					valOff += nv
+				}
+				slice[j] = st.cloneInto(&pairSlab[stOff+j], idxSlice, valSlice)
+			}
+			stOff += k
+			dst.storages = slice
+		}
+		if withLight {
+			dst.blockLight = cloneLight(s.blockLight)
+			dst.skyLight = cloneLight(s.skyLight)
+		} else {
+			dst.blockLight = noLight
+			dst.skyLight = noLight
+		}
+		sub[i] = dst
+	}
+	return sub
+}
+
+// Clone returns an independent copy of the Chunk.
+func (chunk *Chunk) Clone() *Chunk {
 	recalc := chunk.recalculateHeightMap
 	var hm HeightMap
 	if !recalc && len(chunk.heightMap) != 0 {
@@ -199,7 +256,7 @@ func (chunk *Chunk) Clone() *Chunk {
 		air:                  chunk.air,
 		recalculateHeightMap: recalc,
 		heightMap:            hm,
-		sub:                  sub,
+		sub:                  cloneSubChunks(chunk.sub, true),
 		biomes:               cloneBiomes(chunk.biomes),
 	}
 	if len(chunk.missingBlockStates) != 0 {
@@ -216,39 +273,12 @@ func (chunk *Chunk) Clone() *Chunk {
 // encodings that store a chunk leave its light out, and copying the light
 // would double what the copy costs.
 func (chunk *Chunk) CloneBlocks() *Chunk {
-	n := len(chunk.sub)
-	sub := make([]*SubChunk, n)
-	subBacking := make([]SubChunk, n)
-	totalStorages := 0
-	for _, s := range chunk.sub {
-		totalStorages += len(s.storages)
-	}
-	var storagePtrs []*PalettedStorage
-	if totalStorages > 0 {
-		storagePtrs = make([]*PalettedStorage, totalStorages)
-	}
-	off := 0
-	for i, s := range chunk.sub {
-		dst := &subBacking[i]
-		dst.air = s.air
-		if k := len(s.storages); k != 0 {
-			slice := storagePtrs[off : off+k : off+k]
-			off += k
-			for j, storage := range s.storages {
-				slice[j] = storage.Clone()
-			}
-			dst.storages = slice
-		}
-		dst.blockLight = noLight
-		dst.skyLight = noLight
-		sub[i] = dst
-	}
 	clone := &Chunk{
 		r:                    chunk.r,
 		br:                   chunk.br,
 		air:                  chunk.air,
 		recalculateHeightMap: true,
-		sub:                  sub,
+		sub:                  cloneSubChunks(chunk.sub, false),
 		biomes:               cloneBiomes(chunk.biomes),
 	}
 	if len(chunk.missingBlockStates) != 0 {

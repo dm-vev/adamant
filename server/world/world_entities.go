@@ -50,46 +50,31 @@ type entityIndex struct {
 }
 
 type entityState struct {
-	pos               ChunkPos
-	ent               Entity
-	lastTick          int64
+	// Hot per-tick fields packed into the first 64-byte cache line.
 	lastProcessedTick int64
+	lastTick          int64
+	nextPassiveTick   int64
+	pos               ChunkPos
+	tickAfterBlocks   bool
+	isTicker          bool
+	tickerChecked     bool
+	quarantined       bool
+	firstTickPending  bool
+	binds             bool
+	isItem            bool
+	isPlayer          bool
+	bound             *Tx
+	ticker            TickerEntity
+
+	// Secondary fields accessed when binding, opening, or running pre/post phases.
+	ent               Entity
+	binder            interface{ BindTransaction(*Tx) }
+	touchedIn         uint64
+	postBlockTicker   interface{ TickAfterBlockUpdates(*Tx, int64) }
+	preBlockTicker    interface{ TickBeforeBlockUpdates(*Tx, int64) }
 	lastPostBlockTick int64
-	// firstTickPending distinguishes the spawn-time processed marker from an
-	// actual entity tick. A block may explicitly admit a new actor this tick.
-	firstTickPending bool
-	// touchedIn is the save epoch of the world, plus one, the entity last
-	// touched its column in (World.touchEntity).
-	touchedIn uint64
-	// nextPassiveTick is the next scheduled tick at which the entity should receive
-	// maintenance updates such as ageing and fire decay while it is outside of the
-	// active simulation range.
-	nextPassiveTick int64
-	// isItem caches whether the entity type is a dropped item (minecraft:item).
-	// This avoids calling EncodeEntity() for every entity on every tick.
-	isItem bool
-	// isPlayer caches whether the entity type is a player (minecraft:player).
-	isPlayer bool
-	// tickAfterBlocks caches EntityType.TickAfterBlocks().
-	tickAfterBlocks bool
-	// isTicker caches whether the entity implements TickerEntity so we can avoid
-	// repeating expensive type assertions in the hot tick path.
-	isTicker      bool
-	tickerChecked bool
-	ticker        TickerEntity
-	// faults counts the panics of the entity, which no longer ticks once
-	// quarantined.
-	faults      faultCount
-	quarantined bool
-	// binds records whether ent rebinds to each transaction it is used in,
-	// so that it may be handed out again instead of a fresh view.
-	binds            bool
-	binder           interface{ BindTransaction(*Tx) }
-	postBlockTicker  interface{ TickAfterBlockUpdates(*Tx, int64) }
-	preBlockTicker   interface{ TickBeforeBlockUpdates(*Tx, int64) }
-	lastPreBlockTick int64
-	// bound is the transaction binder was bound to last.
-	bound *Tx
+	lastPreBlockTick  int64
+	faults            faultCount
 }
 
 func entityTickAfterBlocks(t EntityType) bool {
@@ -332,44 +317,48 @@ func (w *World) removeEntityFromViewLayers(e Entity) {
 // the cube.BBox passed.
 func (w *World) entitiesWithin(tx *Tx, box cube.BBox) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
-		var iterCol *Column
-		defer func() {
-			if iterCol != nil {
-				iterCol.entityIterators--
+		w.forEachEntityWithin(tx, box, yield)
+	}
+}
+
+func (w *World) forEachEntityWithin(tx *Tx, box cube.BBox, yield func(Entity) bool) {
+	var iterCol *Column
+	defer func() {
+		if iterCol != nil {
+			iterCol.entityIterators--
+		}
+	}()
+	minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
+	minV, maxV := box.Min(), box.Max()
+	minX, minY, minZ := minV[0], minV[1], minV[2]
+	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
+	for x := minPos[0]; x <= maxPos[0]; x++ {
+		for z := minPos[1]; z <= maxPos[1]; z++ {
+			c, ok := tx.loadedColumn(ChunkPos{x, z})
+			if !ok || len(c.Entities) == 0 {
+				// The chunk wasn't loaded, so there are no entities here.
+				continue
 			}
-		}()
-		minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
-		minV, maxV := box.Min(), box.Max()
-		minX, minY, minZ := minV[0], minV[1], minV[2]
-		maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
-		for x := minPos[0]; x <= maxPos[0]; x++ {
-			for z := minPos[1]; z <= maxPos[1]; z++ {
-				c, ok := tx.loadedColumn(ChunkPos{x, z})
-				if !ok || len(c.Entities) == 0 {
-					// The chunk wasn't loaded, so there are no entities here.
+			entities := c.Entities
+			c.entityIterators++
+			iterCol = c
+			for _, handle := range entities {
+				p := handle.data.Pos
+				if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
 					continue
 				}
-				entities := c.Entities
-				c.entityIterators++
-				iterCol = c
-				for _, handle := range entities {
-					p := handle.data.Pos
-					if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
-						continue
-					}
-					// An entity removed while the column is walked has no
-					// state any more.
-					state := handle.state
-					if state == nil {
-						continue
-					}
-					if !yield(state.entity(tx, handle)) {
-						return
-					}
+				// An entity removed while the column is walked has no
+				// state any more.
+				state := handle.state
+				if state == nil {
+					continue
 				}
-				iterCol = nil
-				c.entityIterators--
+				if !yield(state.entity(tx, handle)) {
+					return
+				}
 			}
+			iterCol = nil
+			c.entityIterators--
 		}
 	}
 }
@@ -379,64 +368,68 @@ func (w *World) entitiesWithin(tx *Tx, box cube.BBox) iter.Seq[Entity] {
 // the others.
 func (w *World) entitiesOfTypesWithin(tx *Tx, box cube.BBox, types []string) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
-		if len(types) == 0 {
-			return
+		w.forEachEntityOfTypesWithin(tx, box, types, yield)
+	}
+}
+
+func (w *World) forEachEntityOfTypesWithin(tx *Tx, box cube.BBox, types []string, yield func(Entity) bool) {
+	if len(types) == 0 {
+		return
+	}
+	single := len(types) == 1
+	var singleType string
+	var itemsOnly bool
+	var queryMask uint64
+	if single {
+		singleType = types[0]
+		itemsOnly = singleType == "minecraft:item"
+		queryMask = entityTypeBit(singleType)
+	} else {
+		for _, t := range types {
+			queryMask |= entityTypeBit(t)
 		}
-		single := len(types) == 1
-		var singleType string
-		var itemsOnly bool
-		var queryMask uint64
-		if single {
-			singleType = types[0]
-			itemsOnly = singleType == "minecraft:item"
-			queryMask = entityTypeBit(singleType)
-		} else {
-			for _, t := range types {
-				queryMask |= entityTypeBit(t)
-			}
+	}
+	var iterCol *Column
+	defer func() {
+		if iterCol != nil {
+			iterCol.entityIterators--
 		}
-		var iterCol *Column
-		defer func() {
-			if iterCol != nil {
-				iterCol.entityIterators--
+	}()
+	minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
+	minV, maxV := box.Min(), box.Max()
+	minX, minY, minZ := minV[0], minV[1], minV[2]
+	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
+	for x := minPos[0]; x <= maxPos[0]; x++ {
+		for z := minPos[1]; z <= maxPos[1]; z++ {
+			c, ok := tx.loadedColumn(ChunkPos{x, z})
+			if !ok || len(c.Entities) == 0 || (itemsOnly && c.itemCount == 0) || c.typeMask()&queryMask == 0 {
+				continue
 			}
-		}()
-		minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
-		minV, maxV := box.Min(), box.Max()
-		minX, minY, minZ := minV[0], minV[1], minV[2]
-		maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
-		for x := minPos[0]; x <= maxPos[0]; x++ {
-			for z := minPos[1]; z <= maxPos[1]; z++ {
-				c, ok := tx.loadedColumn(ChunkPos{x, z})
-				if !ok || len(c.Entities) == 0 || (itemsOnly && c.itemCount == 0) || c.typeMask()&queryMask == 0 {
+			entities := c.Entities
+			c.entityIterators++
+			iterCol = c
+			for _, handle := range entities {
+				if single {
+					if handle.typeID != singleType {
+						continue
+					}
+				} else if handle.typeBit&queryMask == 0 || !slices.Contains(types, handle.typeID) {
 					continue
 				}
-				entities := c.Entities
-				c.entityIterators++
-				iterCol = c
-				for _, handle := range entities {
-					if single {
-						if handle.typeID != singleType {
-							continue
-						}
-					} else if handle.typeBit&queryMask == 0 || !slices.Contains(types, handle.typeID) {
-						continue
-					}
-					p := handle.data.Pos
-					if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
-						continue
-					}
-					state := handle.state
-					if state == nil {
-						continue
-					}
-					if !yield(state.entity(tx, handle)) {
-						return
-					}
+				p := handle.data.Pos
+				if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
+					continue
 				}
-				iterCol = nil
-				c.entityIterators--
+				state := handle.state
+				if state == nil {
+					continue
+				}
+				if !yield(state.entity(tx, handle)) {
+					return
+				}
 			}
+			iterCol = nil
+			c.entityIterators--
 		}
 	}
 }
@@ -445,26 +438,40 @@ func (w *World) entitiesOfTypesWithin(tx *Tx, box cube.BBox, types []string) ite
 // actively, in its order.
 func (w *World) tickingEntities(tx *Tx) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
-		refs := w.entityColumns
-		if r := tx.region; r != nil {
-			refs = r.refs
+		w.forEachTickingEntity(tx, yield)
+	}
+}
+
+func (w *World) forEachTickingEntity(tx *Tx, yield func(Entity) bool) {
+	refs := w.entityColumns
+	if r := tx.region; r != nil {
+		refs = r.refs
+	}
+	var iterCol *Column
+	defer func() {
+		if iterCol != nil {
+			iterCol.entityIterators--
 		}
-		for _, ref := range refs {
-			col := ref.col
-			if col == nil || len(col.Entities) == 0 || !col.Ready() || !w.entitiesTick(col) || !w.entityTickingReady(ref.pos) {
+	}()
+	for _, ref := range refs {
+		col := ref.col
+		if col == nil || len(col.Entities) == 0 || !col.Ready() || !w.entitiesTick(col) || !w.entityTickingReady(ref.pos) {
+			continue
+		}
+		entities := col.Entities
+		col.entityIterators++
+		iterCol = col
+		for _, handle := range entities {
+			state := handle.state
+			if state == nil {
 				continue
 			}
-			more := col.iterateEntities(func(handle *EntityHandle) bool {
-				state := handle.state
-				if state == nil {
-					return true
-				}
-				return yield(state.entity(tx, handle))
-			})
-			if !more {
+			if !yield(state.entity(tx, handle)) {
 				return
 			}
 		}
+		iterCol = nil
+		col.entityIterators--
 	}
 }
 

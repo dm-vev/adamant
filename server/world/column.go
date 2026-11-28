@@ -116,6 +116,8 @@ type Column struct {
 	itemCount           int32
 	entityTypeMask      uint64
 	entityTypeMaskDirty bool
+	hasPostBlock        bool
+	postBlockDirty      bool
 	// entityIterators counts the iterations over Entities in progress. While
 	// it is positive, changes copy the slice first, so iterations walk the
 	// list as it was when they began without copying it themselves.
@@ -225,6 +227,33 @@ func (c *Column) addEntity(handle *EntityHandle) {
 	if !c.entityTypeMaskDirty {
 		c.entityTypeMask |= handle.typeBit
 	}
+	c.postBlockDirty = true
+}
+
+// needsAfterBlocksPhase reports whether any entity in c requires ticking in
+// the post-block entity phase. The result is cached once all entities have
+// completed ticker resolution (or as soon as one is known to need the phase).
+func (c *Column) needsAfterBlocksPhase() bool {
+	if !c.postBlockDirty {
+		return c.hasPostBlock
+	}
+	allChecked := true
+	for _, handle := range c.Entities {
+		s := handle.state
+		if (s != nil && (s.tickAfterBlocks || s.postBlockTicker != nil)) || (s == nil && entityTickAfterBlocks(handle.Type())) {
+			c.hasPostBlock = true
+			c.postBlockDirty = false
+			return true
+		}
+		if s == nil || !s.tickerChecked {
+			allChecked = false
+		}
+	}
+	if allChecked {
+		c.hasPostBlock = false
+		c.postBlockDirty = false
+	}
+	return false
 }
 
 func (c *Column) typeMask() uint64 {
@@ -285,8 +314,11 @@ func (c *Column) removeEntity(handle *EntityHandle) bool {
 		clear(c.entityIndices)
 		c.entityTypeMask = 0
 		c.entityTypeMaskDirty = false
+		c.hasPostBlock = false
+		c.postBlockDirty = false
 	} else {
 		c.entityTypeMaskDirty = true
+		c.postBlockDirty = true
 	}
 	if handle.typeID == "minecraft:item" {
 		c.itemCount--
@@ -308,6 +340,8 @@ func (c *Column) resetEntities() {
 	c.itemCount = 0
 	c.entityTypeMask = 0
 	c.entityTypeMaskDirty = false
+	c.hasPostBlock = false
+	c.postBlockDirty = false
 }
 
 func (c *Column) invalidateRandomTickSubChunks() {

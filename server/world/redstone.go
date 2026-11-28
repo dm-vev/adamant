@@ -1438,7 +1438,14 @@ func classifyRedstoneBlock(b Block) (source, consumer, action, relayer bool) {
 // isRedstoneRelevant reports whether b should be included in redstone graph compilation.
 func isRedstoneRelevant(b Block) bool {
 	source, consumer, action, relayer := classifyRedstoneBlock(b)
-	return source || consumer || action || relayer
+	if source || consumer || action || relayer {
+		return true
+	}
+	if _, ok := b.(RedstoneStrongPowerSource); ok {
+		return true
+	}
+	_, producer := b.(RedstoneCircuitProducer)
+	return producer
 }
 
 // compareBlockPos orders positions deterministically by Y, Z, then X.

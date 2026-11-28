@@ -631,7 +631,8 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 	maxX, maxY, maxZ := int(math.Ceil(high[0])), int(math.Ceil(high[1])), int(math.Ceil(high[2]))
 
 	reg := p.tx.World().BlockRegistry()
-	var stackBlocks [64]cube.BBox
+	airRID := reg.AirRuntimeID()
+	var stackBlocks [16]cube.BBox
 	blocks := stackBlocks[:0]
 	for x := minX; x < maxX; x++ {
 		for z := minZ; z < maxZ; z++ {
@@ -639,7 +640,7 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 				pos := cube.Pos{x, y, z}
 				rid, loaded := p.tx.BlockRID(pos)
 				// BlockRID never waits; unready positions have no collision shape to apply yet.
-				if !loaded {
+				if !loaded || rid == airRID {
 					continue
 				}
 				flags := reg.BlockFlags(rid)
@@ -744,21 +745,31 @@ func (p *Player) checkOnGround(deltaPos mgl64.Vec3) bool {
 	// The descent is bound: a move of any length must not make the probe, a
 	// loop over blocks, run long.
 	posVec := p.Position()
-	box := Type.BBox(p).Translate(posVec).Extend(mgl64.Vec3{0, -0.05}).Extend(mgl64.Vec3{0, max(math.Min(deltaPos[1], 0), -maxGroundProbe)})
+	probeY := -0.05
+	if deltaPos[1] < 0 {
+		probeY += max(deltaPos[1], -maxGroundProbe)
+	}
+	box := Type.BBox(p).Translate(posVec).Extend(mgl64.Vec3{0, probeY})
+	boxMin, boxMax := box.Min(), box.Max()
+	reg := p.tx.World().BlockRegistry()
+
+	// Fast path: check the block directly below the player's centre before
+	// computing the full grown search bounds.
+	cx, cy, cz := int(math.Floor(posVec[0])), int(math.Floor(boxMin[1])), int(math.Floor(posVec[2]))
+	if rid, loaded := p.tx.BlockRID(cube.Pos{cx, cy, cz}); loaded && reg.BlockFlags(rid).FullCubeCollision() {
+		const eps = 1e-5
+		fcx, fcy, fcz := float64(cx), float64(cy), float64(cz)
+		if boxMax[0]-fcx > eps && fcx+1-boxMin[0] > eps &&
+			boxMax[1]-fcy > eps && fcy+1-boxMin[1] > eps &&
+			boxMax[2]-fcz > eps && fcz+1-boxMin[2] > eps {
+			return true
+		}
+	}
+
 	b := box.Grow(1)
 	epsilon := mgl64.Vec3{mgl64.Epsilon, mgl64.Epsilon, mgl64.Epsilon}
 	low, high := cube.PosFromVec3(b.Min().Add(epsilon)), cube.PosFromVec3(b.Max().Sub(epsilon))
-	reg := p.tx.World().BlockRegistry()
-
-	// Fast path: check the block directly below the player's centre first.
-	cx, cy, cz := int(math.Floor(posVec[0])), int(math.Floor(box.Min()[1])), int(math.Floor(posVec[2]))
-	if cx >= low[0] && cx <= high[0] && cy >= low[1] && cy < high[1] && cz >= low[2] && cz <= high[2] {
-		if rid, loaded := p.tx.BlockRID(cube.Pos{cx, cy, cz}); loaded && reg.BlockFlags(rid).FullCubeCollision() {
-			if cube.Box(float64(cx), float64(cy), float64(cz), float64(cx+1), float64(cy+1), float64(cz+1)).IntersectsWith(box) {
-				return true
-			}
-		}
-	}
+	airRID := reg.AirRuntimeID()
 
 	unavailable := false
 	for x := low[0]; x <= high[0]; x++ {
@@ -770,12 +781,19 @@ func (p *Player) checkOnGround(deltaPos mgl64.Vec3) bool {
 					unavailable = true
 					continue
 				}
+				if rid == airRID {
+					continue
+				}
 				flags := reg.BlockFlags(rid)
 				if flags.EmptyCollision() {
 					continue
 				}
 				if flags.FullCubeCollision() {
-					if cube.Box(float64(x), float64(y), float64(z), float64(x+1), float64(y+1), float64(z+1)).IntersectsWith(box) {
+					const eps = 1e-5
+					fx, fy, fz := float64(x), float64(y), float64(z)
+					if boxMax[0]-fx > eps && fx+1-boxMin[0] > eps &&
+						boxMax[1]-fy > eps && fy+1-boxMin[1] > eps &&
+						boxMax[2]-fz > eps && fz+1-boxMin[2] > eps {
 						return true
 					}
 					continue

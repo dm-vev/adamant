@@ -128,18 +128,25 @@ func (storage *PalettedStorage) Clone() *PalettedStorage {
 	if storage.bitsPerIndex == 0 && len(storage.palette.values) == 1 && len(storage.missingStateEntries) == 0 && len(storage.stateIDs) == 0 {
 		return emptyStorage(storage.palette.values[0])
 	}
-	pair := &palettedStorageWithPalette{
-		palette: Palette{
-			last:      storage.palette.last,
-			lastIndex: storage.palette.lastIndex,
-			size:      storage.palette.size,
-			values:    slices.Clone(storage.palette.values),
-		},
+	pair := &palettedStorageWithPalette{}
+	return storage.cloneInto(pair, slices.Clone(storage.indices), slices.Clone(storage.palette.values))
+}
+
+func (storage *PalettedStorage) cloneInto(pair *palettedStorageWithPalette, indices, values []uint32) *PalettedStorage {
+	pair.palette = Palette{
+		last:      storage.palette.last,
+		lastIndex: storage.palette.lastIndex,
+		size:      storage.palette.size,
+		values:    values,
 	}
 	pair.storage.palette = &pair.palette
-	pair.storage.initIndices(slices.Clone(storage.indices))
-	pair.storage.missingStateEntries = maps.Clone(storage.missingStateEntries)
-	pair.storage.stateIDs = maps.Clone(storage.stateIDs)
+	pair.storage.initIndices(indices)
+	if len(storage.missingStateEntries) != 0 {
+		pair.storage.missingStateEntries = maps.Clone(storage.missingStateEntries)
+	}
+	if len(storage.stateIDs) != 0 {
+		pair.storage.stateIDs = maps.Clone(storage.stateIDs)
+	}
 	return &pair.storage
 }
 

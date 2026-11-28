@@ -1,5 +1,7 @@
 package text
 
+import "strings"
+
 // legacyCode is what a § code does in Bedrock Edition: it resets, or it
 // applies code.
 type legacyCode struct {
@@ -38,6 +40,23 @@ func legacyAt(s string) (legacyCode, bool) {
 	return c, c.ok
 }
 
+// nextLegacyCode returns the index of the next valid § code at or after from,
+// or len(s) if none exists.
+func nextLegacyCode(s string, from int) int {
+	for from < len(s) {
+		off := strings.IndexByte(s[from:], 0xC2)
+		if off < 0 {
+			return len(s)
+		}
+		pos := from + off
+		if pos+2 < len(s) && s[pos+1] == 0xA7 && legacyCodes[s[pos+2]].ok {
+			return pos
+		}
+		from = pos + 1
+	}
+	return len(s)
+}
+
 // ParseLegacy reads s, a legacy string: text with § codes, which it reads
 // with their Bedrock Edition meanings, as the package doc describes. It
 // keeps every code in its place, even one that changes nothing, so that a
@@ -64,53 +83,113 @@ func ParseLegacy(s string) Text {
 	return Text{&node{legacy: s, lazy: true}}
 }
 
+func countLegacyNodes(s string) (totalNodes, rootChildren int) {
+	atRoot := true
+	fresh := false
+	for i := 0; i < len(s); {
+		j := nextLegacyCode(s, i)
+		if j > i {
+			fresh = false
+			i = j
+			continue
+		}
+		c := legacyCodes[s[i+2]]
+		first := i == 0
+		i += 3
+		switch {
+		case c.reset && first:
+		case c.reset:
+			totalNodes++
+			rootChildren++
+			atRoot = false
+			fresh = true
+		case fresh:
+			fresh = false
+		default:
+			totalNodes++
+			if atRoot {
+				rootChildren++
+				atRoot = false
+			}
+		}
+	}
+	return totalNodes, rootChildren
+}
+
 func (root *node) parseLegacy() {
 	s := root.legacy
+	firstCode := nextLegacyCode(s, 0)
+	if firstCode == len(s) {
+		root.kind, root.text = literalContent, s
+		return
+	}
+	totalNodes, rootChildren := countLegacyNodes(s)
+	var (
+		nodeSlab  []node
+		childSlab []Text
+		nodeOff   int
+		childOff  int
+	)
+	if totalNodes > 0 {
+		nodeSlab = make([]node, totalNodes)
+		childSlab = make([]Text, totalNodes)
+		if rootChildren > 0 {
+			root.children = childSlab[:0:rootChildren]
+			childOff = rootChildren
+		}
+	}
 	cur := root
 	// fresh is set while cur is a text with Reset that has taken no code
 	// and no content yet; pending while cur has a code no text followed.
 	fresh, pending := false, false
-	end := func() {
-		if pending {
-			cur.kind = literalContent
-		}
-	}
 	for i := 0; i < len(s); {
-		c, ok := legacyAt(s[i:])
-		if !ok {
-			j := i + 1
-			for j < len(s) {
-				if _, ok := legacyAt(s[j:]); ok {
-					break
-				}
-				j++
-			}
+		j := firstCode
+		if i > 0 {
+			j = nextLegacyCode(s, i)
+		}
+		if j > i {
 			cur.kind, cur.text = literalContent, s[i:j]
 			fresh, pending = false, false
 			i = j
 			continue
 		}
+		c := legacyCodes[s[i+2]]
 		first := i == 0
 		i += 3
 		switch {
 		case c.reset && first:
 			root.style.Reset = true
 		case c.reset:
-			end()
-			cur = &node{style: Style{Reset: true}}
-			root.children = append(root.children, Text{cur})
+			if pending {
+				cur.kind = literalContent
+			}
+			n := &nodeSlab[nodeOff]
+			nodeOff++
+			n.style.Reset = true
+			root.children = append(root.children, Text{n})
+			cur = n
 			fresh, pending = true, false
 		case fresh:
 			cur.style = cur.style.with(c.code)
 			fresh, pending = false, true
 		default:
-			n := &node{style: Style{}.with(c.code)}
-			cur.children = append(cur.children, Text{n})
+			n := &nodeSlab[nodeOff]
+			nodeOff++
+			n.style = Style{}.with(c.code)
+			if cur == root {
+				root.children = append(root.children, Text{n})
+			} else {
+				childSlab[childOff] = Text{n}
+				cur.children = childSlab[childOff : childOff+1 : childOff+1]
+				childOff++
+			}
 			cur = n
 			pending = true
 		}
 	}
-	end()
+	if pending {
+		cur.kind = literalContent
+	}
 }
 
 // with returns s with the colour or the decoration that c applies.

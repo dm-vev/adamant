@@ -41,11 +41,21 @@ type pushSpatial struct {
 	next    int32
 }
 
-// pushCellSpan is the head and tail index into pushScratch.spatial for one
-// chunk cell, preserving collection order without per-cell slice allocations.
+// pushCellSpan tracks one chunk cell's entities in collection order: either a
+// linked-list range [head..tail] in pushScratch.spatial (sparse/medium) or a
+// contiguous [start, end) range in pushScratch.cellBoxes when packed (dense).
 type pushCellSpan struct {
-	head int32
-	tail int32
+	head  int32
+	tail  int32
+	count int32
+}
+
+// pushCellBox is the compact AABB entry scanned linearly during dense broadphase.
+type pushCellBox struct {
+	minX, maxX float64
+	minZ, maxZ float64
+	minY, maxY float64
+	idx        int32
 }
 
 // pushMeta holds entity references and cached flags for one pushable entity.
@@ -68,6 +78,7 @@ type overlapSpan struct {
 // pushScratch holds reusable per-tick buffers for TickEntityCollisions.
 type pushScratch struct {
 	spatial      []pushSpatial
+	cellBoxes    []pushCellBox
 	meta         []pushMeta
 	cellSpans    []pushCellSpan
 	cellKeys     []uint64
@@ -83,6 +94,7 @@ type pushScratch struct {
 	actMaxCramming int
 	actFn          func()
 	mutGen         uint32
+	packed         bool
 }
 
 var pushScratchPool = sync.Pool{
@@ -184,6 +196,7 @@ func (s *pushScratch) release() {
 	clear(s.meta)
 	s.meta = s.meta[:0]
 	s.spatial = s.spatial[:0]
+	s.cellBoxes = s.cellBoxes[:0]
 	if len(s.cellSpans) > 0 {
 		clear(s.cellVals)
 	}
@@ -197,12 +210,14 @@ func (s *pushScratch) release() {
 	s.actTx = nil
 	s.actIdx = 0
 	s.actMaxCramming = 0
+	s.packed = false
 	if !oversized {
 		pushScratchPool.Put(s)
 	}
 }
 
 func (s *pushScratch) collect(tx *world.Tx) {
+	s.packed = false
 	var (
 		lastCell    world.ChunkPos
 		lastCellIdx int32 = -1
@@ -239,6 +254,7 @@ func (s *pushScratch) collect(tx *world.Tx) {
 			span := &s.cellSpans[cellIdx]
 			s.spatial[span.tail].next = index
 			span.tail = index
+			span.count++
 		} else {
 			key := pushCellKey(cell)
 			if cid, exists := s.lookupCell(key); exists {
@@ -246,10 +262,11 @@ func (s *pushScratch) collect(tx *world.Tx) {
 				span := &s.cellSpans[cellIdx]
 				s.spatial[span.tail].next = index
 				span.tail = index
+				span.count++
 			} else {
 				cellIdx = int32(len(s.cellSpans))
 				s.insertCell(key, cellIdx)
-				s.cellSpans = append(s.cellSpans, pushCellSpan{head: index, tail: index})
+				s.cellSpans = append(s.cellSpans, pushCellSpan{head: index, tail: index, count: 1})
 			}
 			lastCell, lastCellIdx = cell, cellIdx
 		}
@@ -268,6 +285,41 @@ func (s *pushScratch) collect(tx *world.Tx) {
 			flags: flags,
 		})
 	}
+	if len(s.spatial) >= 64 && len(s.spatial) >= len(s.cellSpans)*16 {
+		s.packCells()
+	}
+}
+
+func (s *pushScratch) packCells() {
+	n := len(s.spatial)
+	if cap(s.cellBoxes) < n {
+		s.cellBoxes = make([]pushCellBox, n)
+	} else {
+		s.cellBoxes = s.cellBoxes[:n]
+	}
+	spans := s.cellSpans
+	off := int32(0)
+	for i := range spans {
+		c := spans[i].count
+		spans[i].head = off
+		spans[i].tail = off
+		off += c
+	}
+	boxes := s.cellBoxes
+	for i := range s.spatial {
+		sp := &s.spatial[i]
+		span := &spans[sp.cellIdx]
+		k := span.tail
+		span.tail = k + 1
+		bMin, bMax := sp.box.Min(), sp.box.Max()
+		boxes[k] = pushCellBox{
+			minX: bMin[0], maxX: bMax[0],
+			minZ: bMin[2], maxZ: bMax[2],
+			minY: bMin[1], maxY: bMax[1],
+			idx: int32(i),
+		}
+	}
+	s.packed = true
 }
 
 func (s *pushScratch) run(tx *world.Tx, maxCramming int) {
@@ -365,15 +417,25 @@ func (s *pushScratch) runParallel(tx *world.Tx, maxCramming int) {
 }
 
 func (s *pushScratch) appendOverlaps(i int, dst []int32) []int32 {
+	if s.packed {
+		return s.appendOverlapsPacked(i, dst)
+	}
+	return s.appendOverlapsLinked(i, dst)
+}
+
+func (s *pushScratch) appendOverlapsLinked(i int, dst []int32) []int32 {
 	spatial := s.spatial
 	sp := &spatial[i]
-	box := sp.box
-	near := box.Grow(2)
-	nearMin, nearMax := near.Min(), near.Max()
-	boxMin, boxMax := box.Min(), box.Max()
-	low, high := pushCell(nearMin), pushCell(nearMax)
+	boxMin, boxMax := sp.box.Min(), sp.box.Max()
+	nearMinX, nearMinY, nearMinZ := boxMin[0]-2, boxMin[1]-2, boxMin[2]-2
+	nearMaxX, nearMaxY, nearMaxZ := boxMax[0]+2, boxMax[1]+2, boxMax[2]+2
+	low := world.ChunkPos{int32(math.Floor(nearMinX)) >> 2, int32(math.Floor(nearMinZ)) >> 2}
+	high := world.ChunkPos{int32(math.Floor(nearMaxX)) >> 2, int32(math.Floor(nearMaxZ)) >> 2}
 	i32 := int32(i)
 	const eps = 1e-5
+	limMaxX, limMinX := boxMax[0]-eps, boxMin[0]+eps
+	limMaxZ, limMinZ := boxMax[2]-eps, boxMin[2]+eps
+	limMaxY, limMinY := boxMax[1]-eps, boxMin[1]+eps
 
 	if low == high {
 		cid := sp.cellIdx
@@ -385,7 +447,7 @@ func (s *pushScratch) appendOverlaps(i int, dst []int32) []int32 {
 			}
 		}
 		span := s.cellSpans[cid]
-		if span.head == i32 && span.tail == i32 {
+		if span.count <= 1 && low == sp.cell {
 			return dst
 		}
 		for j := span.head; j >= 0; j = spatial[j].next {
@@ -393,14 +455,14 @@ func (s *pushScratch) appendOverlaps(i int, dst []int32) []int32 {
 				continue
 			}
 			other := &spatial[j]
-			opos := other.pos
-			if opos[0] > nearMin[0] && opos[0] < nearMax[0] &&
-				opos[2] > nearMin[2] && opos[2] < nearMax[2] &&
-				opos[1] > nearMin[1] && opos[1] < nearMax[1] {
-				oMin, oMax := other.box.Min(), other.box.Max()
-				if boxMax[0]-oMin[0] > eps && oMax[0]-boxMin[0] > eps &&
-					boxMax[2]-oMin[2] > eps && oMax[2]-boxMin[2] > eps &&
-					boxMax[1]-oMin[1] > eps && oMax[1]-boxMin[1] > eps {
+			oMin, oMax := other.box.Min(), other.box.Max()
+			if oMin[0] < limMaxX && oMax[0] > limMinX &&
+				oMin[2] < limMaxZ && oMax[2] > limMinZ &&
+				oMin[1] < limMaxY && oMax[1] > limMinY {
+				opos := other.pos
+				if opos[0] > nearMinX && opos[0] < nearMaxX &&
+					opos[2] > nearMinZ && opos[2] < nearMaxZ &&
+					opos[1] > nearMinY && opos[1] < nearMaxY {
 					dst = append(dst, j)
 				}
 			}
@@ -425,15 +487,92 @@ func (s *pushScratch) appendOverlaps(i int, dst []int32) []int32 {
 					continue
 				}
 				other := &spatial[j]
-				opos := other.pos
-				if opos[0] > nearMin[0] && opos[0] < nearMax[0] &&
-					opos[2] > nearMin[2] && opos[2] < nearMax[2] &&
-					opos[1] > nearMin[1] && opos[1] < nearMax[1] {
-					oMin, oMax := other.box.Min(), other.box.Max()
-					if boxMax[0]-oMin[0] > eps && oMax[0]-boxMin[0] > eps &&
-						boxMax[2]-oMin[2] > eps && oMax[2]-boxMin[2] > eps &&
-						boxMax[1]-oMin[1] > eps && oMax[1]-boxMin[1] > eps {
+				oMin, oMax := other.box.Min(), other.box.Max()
+				if oMin[0] < limMaxX && oMax[0] > limMinX &&
+					oMin[2] < limMaxZ && oMax[2] > limMinZ &&
+					oMin[1] < limMaxY && oMax[1] > limMinY {
+					opos := other.pos
+					if opos[0] > nearMinX && opos[0] < nearMaxX &&
+						opos[2] > nearMinZ && opos[2] < nearMaxZ &&
+						opos[1] > nearMinY && opos[1] < nearMaxY {
 						dst = append(dst, j)
+					}
+				}
+			}
+		}
+	}
+	return dst
+}
+
+func (s *pushScratch) appendOverlapsPacked(i int, dst []int32) []int32 {
+	spatial := s.spatial
+	sp := &spatial[i]
+	boxMin, boxMax := sp.box.Min(), sp.box.Max()
+	nearMinX, nearMinY, nearMinZ := boxMin[0]-2, boxMin[1]-2, boxMin[2]-2
+	nearMaxX, nearMaxY, nearMaxZ := boxMax[0]+2, boxMax[1]+2, boxMax[2]+2
+	low := world.ChunkPos{int32(math.Floor(nearMinX)) >> 2, int32(math.Floor(nearMinZ)) >> 2}
+	high := world.ChunkPos{int32(math.Floor(nearMaxX)) >> 2, int32(math.Floor(nearMaxZ)) >> 2}
+	i32 := int32(i)
+	const eps = 1e-5
+	limMaxX, limMinX := boxMax[0]-eps, boxMin[0]+eps
+	limMaxZ, limMinZ := boxMax[2]-eps, boxMin[2]+eps
+	limMaxY, limMinY := boxMax[1]-eps, boxMin[1]+eps
+	boxes := s.cellBoxes
+
+	if low == high {
+		cid := sp.cellIdx
+		if low != sp.cell {
+			var ok bool
+			cid, ok = s.lookupCell(pushCellKey(low))
+			if !ok {
+				return dst
+			}
+		}
+		span := s.cellSpans[cid]
+		if span.count <= 1 && low == sp.cell {
+			return dst
+		}
+		for k := span.head; k < span.tail; k++ {
+			it := &boxes[k]
+			if it.minX < limMaxX && it.maxX > limMinX &&
+				it.minZ < limMaxZ && it.maxZ > limMinZ &&
+				it.minY < limMaxY && it.maxY > limMinY &&
+				it.idx != i32 {
+				opos := spatial[it.idx].pos
+				if opos[0] > nearMinX && opos[0] < nearMaxX &&
+					opos[2] > nearMinZ && opos[2] < nearMaxZ &&
+					opos[1] > nearMinY && opos[1] < nearMaxY {
+					dst = append(dst, it.idx)
+				}
+			}
+		}
+		return dst
+	}
+
+	for x := low[0]; x <= high[0]; x++ {
+		for z := low[1]; z <= high[1]; z++ {
+			var cid int32
+			if x == sp.cell[0] && z == sp.cell[1] {
+				cid = sp.cellIdx
+			} else {
+				var ok bool
+				cid, ok = s.lookupCell(pushCellKey(world.ChunkPos{x, z}))
+				if !ok {
+					continue
+				}
+			}
+			span := s.cellSpans[cid]
+			for k := span.head; k < span.tail; k++ {
+				it := &boxes[k]
+				if it.minX < limMaxX && it.maxX > limMinX &&
+					it.minZ < limMaxZ && it.maxZ > limMinZ &&
+					it.minY < limMaxY && it.maxY > limMinY &&
+					it.idx != i32 {
+					opos := spatial[it.idx].pos
+					if opos[0] > nearMinX && opos[0] < nearMaxX &&
+						opos[2] > nearMinZ && opos[2] < nearMaxZ &&
+						opos[1] > nearMinY && opos[1] < nearMaxY {
+						dst = append(dst, it.idx)
 					}
 				}
 			}

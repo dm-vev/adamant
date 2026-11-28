@@ -3274,11 +3274,11 @@ server/block.comparatorCircuitState	server/world.RedstoneCircuitAnalogInput	valu
 server/block.comparatorCircuitState	server/world.RedstoneCircuitDirection	value
 server/block.comparatorCircuitState	server/world.RedstoneCircuitState	value
 server/block.comparatorCircuitState	server/world.redstoneCircuitPublicationRefresher	value
-server/block.containerCircuit	server/world.RedstoneCircuitActorOutput	value
-server/block.containerCircuit	server/world.RedstoneCircuitInputChange	value
-server/block.containerCircuit	server/world.RedstoneCircuitLateInput	value
-server/block.containerCircuit	server/world.RedstoneCircuitPostPublisher	value
-server/block.containerCircuit	server/world.RedstoneCircuitState	value
+server/block.containerCircuit	server/world.RedstoneCircuitActorOutput	*
+server/block.containerCircuit	server/world.RedstoneCircuitInputChange	*
+server/block.containerCircuit	server/world.RedstoneCircuitLateInput	*
+server/block.containerCircuit	server/world.RedstoneCircuitPostPublisher	*
+server/block.containerCircuit	server/world.RedstoneCircuitState	*
 server/block.copper	server/cmd/builtin.namedSource	value
 server/block.coral	server/cmd/builtin.namedSource	value
 server/block.crop	server/block.LightDiffuser	value
