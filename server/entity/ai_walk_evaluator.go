@@ -947,7 +947,7 @@ func (r *pathStateReader) checkNeighbourBlocksInterior(x, y, z int, ver uint64, 
 		}
 	}
 	danger := ptcNbrSafe
-	var result PathType = t
+	result := t
 	found := false
 	for dx := -1; dx <= 1 && !found; dx++ {
 		nx := x + dx

@@ -210,7 +210,7 @@ func (w *World) relightAreaInto(centre ChunkPos, dst []*chunk.Chunk) ([]*chunk.C
 		for x := int32(-1); x <= 1; x++ {
 			neighbour, ok := w.chunks[ChunkPos{centre[0] + x, centre[1] + z}]
 			if !ok || !neighbour.Ready() || !neighbour.lightReady.Load() {
-				area = append(dst[:0], col.Chunk)
+				area = append(area[:0], col.Chunk)
 				return area, centre, true
 			}
 			area = append(area, neighbour.Chunk)

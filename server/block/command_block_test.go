@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
@@ -156,20 +157,15 @@ func TestCommandBlockLateResult(t *testing.T) {
 	})
 	close(deferredCmdGate)
 
-	deadline := make(chan struct{})
-	go func() {
-		defer close(deadline)
-		for range 100 {
-			var got CommandBlock
-			<-w.Exec(func(tx *world.Tx) { got, _ = tx.Block(impulsePos).(CommandBlock) })
-			if got.SuccessCount == 3 && got.LastOutput == "late ok" {
-				return
-			}
-		}
-	}()
-	<-deadline
 	var got CommandBlock
-	<-w.Exec(func(tx *world.Tx) { got = tx.Block(impulsePos).(CommandBlock) })
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		<-w.Exec(func(tx *world.Tx) { got, _ = tx.Block(impulsePos).(CommandBlock) })
+		if got.SuccessCount == 3 && got.LastOutput == "late ok" {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if got.SuccessCount != 3 || got.LastOutput != "late ok" {
 		t.Fatalf("impulse deferred state = (%d, %q), want (3, %q)", got.SuccessCount, got.LastOutput, "late ok")
 	}
@@ -191,12 +187,14 @@ func TestCommandBlockLateResult(t *testing.T) {
 		t.Fatalf("in-flight repeating runs = %d, want 1", runs)
 	}
 	close(deferredCmdGate)
-	for range 100 {
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
 		var cur CommandBlock
 		<-w.Exec(func(tx *world.Tx) { cur, _ = tx.Block(repeatPos).(CommandBlock) })
 		if cur.SuccessCount == 2 {
 			break
 		}
+		time.Sleep(time.Millisecond)
 	}
 	// Once finished, a new tick starts another run.
 	deferredCmdGate = make(chan struct{})

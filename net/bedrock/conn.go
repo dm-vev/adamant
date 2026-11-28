@@ -356,13 +356,15 @@ func (c *Conn) flush() error {
 				savedOut = c.out
 				c.out = (*pooledOut)[:0]
 			}
-			if fl, ok := asFlate(c.alg); ok && c.cfg.Cache != nil && len(c.segments) >= 1 && allSegmentsBelow(c.segments, len(c.body), fl.fixedBelow()) {
+			fl, flOk := asFlate(c.alg)
+			switch {
+			case flOk && c.cfg.Cache != nil && len(c.segments) >= 1 && allSegmentsBelow(c.segments, len(c.body), fl.fixedBelow()):
 				err = c.flushSegmented(fl)
-			} else if isSnappy(c.alg) && c.cfg.Cache != nil && len(c.segments) >= 1 {
+			case isSnappy(c.alg) && c.cfg.Cache != nil && len(c.segments) >= 1:
 				c.flushSegmentedSnappy()
-			} else if c.cfg.Cache != nil {
+			case c.cfg.Cache != nil:
 				c.out, err = c.cfg.Cache.compress(c.out[:0], c.alg, c.body)
-			} else {
+			default:
 				c.out, err = c.alg.Compress(append(c.out[:0], byte(c.alg.Algorithm())), c.body)
 			}
 			if err != nil {

@@ -574,7 +574,8 @@ func (a *lightArea) RelightOptions(changed []cube.Pos, relightBlock, relightSky 
 	if relightSky {
 		var heights skyHeightCache
 		skyBuf := relightPosPool.Get().(*[]cube.Pos)
-		skyChanged := append((*skyBuf)[:0], changed...)
+		skyChanged := (*skyBuf)[:0]
+		skyChanged = append(skyChanged, changed...)
 		minY, maxY := a.r.Min(), a.r.Max()
 		for _, pos := range changed {
 			h, alreadyScanned := heights.get(a, pos[0], pos[2])
