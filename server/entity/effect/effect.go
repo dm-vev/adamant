@@ -121,7 +121,7 @@ func (e Effect) Type() Type {
 func (e Effect) TickDuration() Effect {
 	if _, ok := e.t.(LastingType); ok {
 		if !e.Infinite() {
-			e.d -= time.Second / 20
+			e.d = max(0, e.d-time.Second/20)
 		}
 		e.tick++
 	}

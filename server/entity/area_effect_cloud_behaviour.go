@@ -5,6 +5,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"math"
 	"time"
 )
 
@@ -202,7 +203,13 @@ func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *wo
 		a.targets[e.H()] = ent.Age() + a.conf.ReapplicationDelay
 		for _, eff := range effects {
 			if lasting, ok := eff.Type().(effect.LastingType); ok {
-				l.AddEffect(effect.New(lasting, eff.Level(), time.Duration(float64(eff.Duration())*a.conf.DurationScale)))
+				if eff.Infinite() {
+					l.AddEffect(effect.NewInfinite(lasting, eff.Level()))
+					continue
+				}
+				if dur, ok := scaleEffectDuration(eff.Duration(), a.conf.DurationScale); ok {
+					l.AddEffect(effect.New(lasting, eff.Level(), dur))
+				}
 				continue
 			}
 			l.AddEffect(effect.NewInstantWithPotency(eff.Type(), eff.Level(), 0.5))
@@ -222,4 +229,25 @@ func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *wo
 		}
 	}
 	return update
+}
+
+// scaleEffectDuration scales a lasting effect duration for an area effect cloud,
+// clamping overflow and skipping non-positive or NaN results so EffectManager.Add
+// never receives a negative duration.
+func scaleEffectDuration(d time.Duration, scale float64) (time.Duration, bool) {
+	if d <= 0 || scale <= 0 || math.IsNaN(scale) {
+		return 0, false
+	}
+	scaled := float64(d) * scale
+	if math.IsNaN(scaled) || scaled <= 0 {
+		return 0, false
+	}
+	if scaled >= float64(math.MaxInt64) {
+		return math.MaxInt64, true
+	}
+	dur := time.Duration(scaled)
+	if dur <= 0 {
+		return 0, false
+	}
+	return dur, true
 }
