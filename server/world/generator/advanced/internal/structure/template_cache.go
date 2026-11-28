@@ -9,7 +9,7 @@ const (
 	// defaultTemplateCacheMaxBytes bounds the heap retained by decoded Java
 	// structure templates shared across structure starts. Templates are
 	// immutable and re-decoded on demand after eviction.
-	defaultTemplateCacheMaxBytes int64 = 32 << 20
+	defaultTemplateCacheMaxBytes int64 = 16 << 20
 
 	templateStructBytes = 64
 	paletteHeaderBytes  = 24

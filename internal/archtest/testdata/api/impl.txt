@@ -11252,6 +11252,7 @@ server/world/generator/advanced/nether.netherBridgeStairs	server/world/generator
 server/world/generator/advanced/nether.netherBridgeStraight	server/world/generator/advanced/nether.bridgePiece	*
 server/world/generator/advanced/nether.netherBridgeThrone	server/world/generator/advanced/nether.bridgePiece	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world.BiomeAtProvider	*
+server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.BaseChunkSource	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.ModernFeatureSource	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.baseTopSource	*
 server/world/generator/advanced/overworld.Overworld	server/world.BiomeAtProvider	*

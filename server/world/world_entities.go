@@ -3,6 +3,7 @@ package world
 import (
 	"iter"
 	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -460,12 +461,23 @@ func (w *World) allEntities(tx *Tx) iter.Seq[Entity] {
 
 // entitiesOfType returns an iterator that yields the entities in the World
 // whose type match returns true for, or all of them if match is nil.
+var entityHandleSlicePool = sync.Pool{
+	New: func() any {
+		s := make([]*EntityHandle, 0, 64)
+		return &s
+	},
+}
+
 func (w *World) entitiesOfType(tx *Tx, match func(EntityType) bool) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
 		// The handles are listed first, so entities may join or leave the
 		// world while they are walked.
+		bufPtr := entityHandleSlicePool.Get().(*[]*EntityHandle)
+		handles := (*bufPtr)[:0]
 		tx.lockShared()
-		handles := make([]*EntityHandle, 0, len(w.entities))
+		if cap(handles) < len(w.entities) {
+			handles = make([]*EntityHandle, 0, len(w.entities))
+		}
 		for handle := range w.entities {
 			if match != nil && !match(handle.t) {
 				continue
@@ -475,6 +487,13 @@ func (w *World) entitiesOfType(tx *Tx, match func(EntityType) bool) iter.Seq[Ent
 			}
 		}
 		tx.unlockShared()
+		defer func() {
+			clear(handles)
+			if cap(handles) <= 16384 {
+				*bufPtr = handles[:0]
+				entityHandleSlicePool.Put(bufPtr)
+			}
+		}()
 		for _, handle := range handles {
 			state := handle.state
 			if state == nil || handle.w != w {

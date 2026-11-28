@@ -19,7 +19,7 @@ type ReleasingGenerator interface {
 // has its generator release its caches: a player who stands still, or whose
 // view is complete, does not need them; one who walks on generates chunks
 // every few seconds, and keeps them.
-const generatorIdleRelease = 30 * time.Second
+const generatorIdleRelease = 10 * time.Second
 
 // armCacheRelease has the generator release its caches once the generation
 // has been idle for generatorIdleRelease: it is called as each chunk is

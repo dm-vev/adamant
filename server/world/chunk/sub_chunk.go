@@ -243,14 +243,14 @@ func (sub *SubChunk) ensureBlockLightWritable(level uint8) bool {
 		if level == 0 {
 			return false
 		}
-		sub.blockLight = make([]uint8, 2048)
+		sub.blockLight = borrowLightSliceZero()
 		return true
 	}
 	if &sub.blockLight[0] == fullLightPtr {
 		if level == 15 {
 			return false
 		}
-		sub.blockLight = slices.Clone(fullLight)
+		sub.blockLight = borrowLightSliceFull()
 	}
 	return true
 }
@@ -284,14 +284,14 @@ func (sub *SubChunk) ensureSkyLightWritable(level uint8) bool {
 		if level == 0 {
 			return false
 		}
-		sub.skyLight = make([]uint8, 2048)
+		sub.skyLight = borrowLightSliceZero()
 		return true
 	}
 	if &sub.skyLight[0] == fullLightPtr {
 		if level == 15 {
 			return false
 		}
-		sub.skyLight = slices.Clone(fullLight)
+		sub.skyLight = borrowLightSliceFull()
 	}
 	return true
 }

@@ -109,7 +109,7 @@ func setSkyLightColumnRange(sub *SubChunk, x, z byte, y0, y1 int) {
 		return
 	}
 	if len(sub.skyLight) == 0 || &sub.skyLight[0] == noLightPtr {
-		sub.skyLight = make([]uint8, 2048)
+		sub.skyLight = borrowLightSliceZero()
 	} else if &sub.skyLight[0] == fullLightPtr {
 		return
 	}
@@ -369,9 +369,10 @@ func (a *lightArea) propagate(queue *levelQueue) {
 	if !ok {
 		return
 	}
-	cIdx := a.chunkIndex((int(n.x)-a.baseX)>>4, (int(n.z)-a.baseZ)>>4)
+	cIdx := ((int(n.x) - a.baseX) >> 4) + ((int(n.z)-a.baseZ)>>4)*a.w
 	c := a.c[cIdx]
-	sub := c.sub[c.SubIndex(int16(n.y))]
+	subIdx := (int(n.y) - a.r[0]) >> 4
+	sub := c.sub[subIdx]
 	lx, ly, lz := byte(n.x&0xf), byte(n.y&0xf), byte(n.z&0xf)
 	if n.sky {
 		if sub.SkyLight(lx, ly, lz) >= n.level {
@@ -384,8 +385,10 @@ func (a *lightArea) propagate(queue *levelQueue) {
 		}
 		sub.SetBlockLight(lx, ly, lz, n.level)
 	}
-	a.changed |= 1 << cIdx
-	a.spreadFromSub(queue, cube.Pos{int(n.x), int(n.y), int(n.z)}, sub, n.sky, n.level)
+	a.markTouched(cIdx, subIdx)
+	if n.level > 1 {
+		a.spreadFromSub(queue, cube.Pos{int(n.x), int(n.y), int(n.z)}, sub, cIdx, subIdx, n.sky, n.level)
+	}
 }
 
 // spreadFrom queues the neighbours of pos that the light of the level passed
@@ -394,50 +397,91 @@ func (a *lightArea) spreadFrom(queue *levelQueue, pos cube.Pos, lt light, level 
 	if level <= 1 {
 		return
 	}
-	a.spreadFromSub(queue, pos, a.sub(pos), lt == SkyLight, level)
+	cIdx := ((pos[0] - a.baseX) >> 4) + ((pos[2]-a.baseZ)>>4)*a.w
+	subIdx := (pos[1] - a.r[0]) >> 4
+	a.spreadFromSub(queue, pos, a.c[cIdx].sub[subIdx], cIdx, subIdx, lt == SkyLight, level)
 }
 
 var lightFaceOffsets = [6]cube.Pos{{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}}
 
-func (a *lightArea) spreadFromSub(queue *levelQueue, pos cube.Pos, centerSub *SubChunk, sky bool, level uint8) {
+func (a *lightArea) spreadFromSub(queue *levelQueue, pos cube.Pos, centerSub *SubChunk, cIdx0, subIdx0 int, sky bool, level uint8) {
 	if level <= 1 {
 		return
 	}
+	minY, maxY := a.r.Min(), a.r.Max()
+	ySpan := uint(maxY - minY)
+	baseX, baseZ := a.baseX, a.baseZ
+	areaSpan := uint(a.w << 4)
+	w := a.w
+	chunks := a.c
+
 	lx0, ly0, lz0 := pos[0]&0xf, pos[1]&0xf, pos[2]&0xf
 	var from LightProperties
-	fromRead := false
+	fromRead := len(centerSub.storages) == 0
+	centerAir := fromRead
+	if fromRead {
+		from = a.air
+	}
 	for face := cube.Face(0); face < 6; face++ {
 		d := lightFaceOffsets[face]
 		nx, ny, nz := pos[0]+d[0], pos[1]+d[1], pos[2]+d[2]
-		if ny < a.r.Min() || ny > a.r.Max() || nx < a.baseX || nz < a.baseZ || nx >= a.baseX+a.w*16 || nz >= a.baseZ+a.w*16 {
+		if uint(ny-minY) > ySpan || uint(nx-baseX) >= areaSpan || uint(nz-baseZ) >= areaSpan {
 			continue
 		}
 		nlx, nly, nlz := lx0+d[0], ly0+d[1], lz0+d[2]
+		toCIdx, toSubIdx := cIdx0, subIdx0
 		toSub := centerSub
 		if uint(nlx|nly|nlz) >= 16 {
-			toSub = a.sub(cube.Pos{nx, ny, nz})
+			toCIdx = ((nx - baseX) >> 4) + ((nz-baseZ)>>4)*w
+			toSubIdx = (ny - minY) >> 4
+			toSub = chunks[toCIdx].sub[toSubIdx]
+			nlx, nly, nlz = nx&0xf, ny&0xf, nz&0xf
 		}
+		bx, by, bz := byte(nlx), byte(nly), byte(nlz)
 		var current uint8
 		if sky {
-			current = toSub.SkyLight(byte(nx&0xf), byte(ny&0xf), byte(nz&0xf))
+			current = toSub.SkyLight(bx, by, bz)
 		} else {
-			current = toSub.BlockLight(byte(nx&0xf), byte(ny&0xf), byte(nz&0xf))
+			current = toSub.BlockLight(bx, by, bz)
 		}
 		if current >= level-1 {
 			continue
 		}
-		toProps := a.propsFromSub(toSub, byte(nx&0xf), byte(ny&0xf), byte(nz&0xf))
-		opacity := max(1, toProps.Dampening)
-		if level <= opacity || current >= level-opacity {
+		var newLevel uint8
+		if len(toSub.storages) == 0 {
+			newLevel = level - 1
+			if !centerAir {
+				if !fromRead {
+					from, fromRead = a.propsFromSub(centerSub, byte(lx0), byte(ly0), byte(lz0)), true
+				}
+				if from.Occlusion&(1<<face) != 0 {
+					continue
+				}
+			}
+		} else {
+			toProps := a.propsFromSub(toSub, bx, by, bz)
+			opacity := max(1, toProps.Dampening)
+			if level <= opacity || current >= level-opacity {
+				continue
+			}
+			if !fromRead {
+				from, fromRead = a.propsFromSub(centerSub, byte(lx0), byte(ly0), byte(lz0)), true
+			}
+			if facesOcclude(from, toProps, face) {
+				continue
+			}
+			newLevel = level - opacity
+		}
+		if newLevel == 1 {
+			if sky {
+				toSub.SetSkyLight(bx, by, bz, 1)
+			} else {
+				toSub.SetBlockLight(bx, by, bz, 1)
+			}
+			a.markTouched(toCIdx, toSubIdx)
 			continue
 		}
-		if !fromRead {
-			from, fromRead = a.propsFromSub(centerSub, byte(lx0), byte(ly0), byte(lz0)), true
-		}
-		if facesOcclude(from, toProps, face) {
-			continue
-		}
-		queue.push(lightNode{x: int32(nx), y: int32(ny), z: int32(nz), level: level - opacity, sky: sky})
+		queue.push(lightNode{x: int32(nx), y: int32(ny), z: int32(nz), level: newLevel, sky: sky})
 	}
 }
 

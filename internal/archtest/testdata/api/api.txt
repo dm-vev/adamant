@@ -12122,7 +12122,7 @@ server/entity	type	Mooshroom	struct{*server/entity.Ent}
 server/entity	type	Mount	struct{*server/entity.Ent}
 server/entity	type	MountState	struct{Saddled bool; Tamed bool; Chested bool; Sitting bool; Controlled bool; PowerJump bool; Dash bool; Rearing bool; Eating bool; Standing bool; ContainerSize int32; Strength int32; MaxStrength int32}
 server/entity	type	Movement	struct{v []server/world.Viewer; releaseTx *server/world.Tx; e server/world.Entity; pos github.com/go-gl/mathgl/mgl64.Vec3; vel github.com/go-gl/mathgl/mgl64.Vec3; dpos github.com/go-gl/mathgl/mgl64.Vec3; dvel github.com/go-gl/mathgl/mgl64.Vec3; rot server/block/cube.Rotation; onGround bool; rotChanged bool}
-server/entity	type	MovementComputer	struct{Gravity float64; Drag float64; DragBeforeGravity bool; DragAfterMovement bool; NoBlockCollisions bool; onGround bool; collidedHorizontally bool; collidedVertically bool; CollideEntities bool; blockSource server/world.BlockSource; nativeCollisions bool; nativeMobMovement bool; nativeItemMovement bool; nativeLastDelta github.com/go-gl/mathgl/mgl64.Vec3; depenetrationBits uint8; skipMovement bool; nativeBox server/block/cube.BBox32; nativeBoxPosition github.com/go-gl/mathgl/mgl64.Vec3; nativeBoxSet bool}
+server/entity	type	MovementComputer	struct{Gravity float64; Drag float64; DragBeforeGravity bool; DragAfterMovement bool; NoBlockCollisions bool; onGround bool; collidedHorizontally bool; collidedVertically bool; CollideEntities bool; blockSource server/world.BlockSource; nativeCollisions bool; nativeMobMovement bool; nativeItemMovement bool; nativeLastDelta github.com/go-gl/mathgl/mgl64.Vec3; depenetrationBits uint8; skipMovement bool; nativeBox server/block/cube.BBox32; nativeBoxPosition github.com/go-gl/mathgl/mgl64.Vec3; nativeBoxSet bool; lastMovement server/entity.Movement}
 server/entity	type	Ocelot	struct{*server/entity.Ent}
 server/entity	type	OfferFlowerAction	struct{server/entity.action}
 server/entity	type	Painting	struct{*server/entity.Ent}
@@ -15785,6 +15785,7 @@ server/world	method	MapTransaction.Lock	func(id int64) (server/world.MapData, er
 server/world	method	MapTransaction.RenderBiomePreview	func(id int64) (server/world.MapData, error)
 server/world	method	MapTransaction.Scale	func(id int64) (server/world.MapData, error)
 server/world	method	MapTransaction.Update	func(id int64, player server/block/cube.Pos) (server/world.MapData, error)
+server/world	method	MoveTracker.Absolute	func(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, headYaw float64, onGround bool) *server/world.EntityMove
 server/world	method	MoveTracker.Move	func(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, headYaw float64, vel github.com/go-gl/mathgl/mgl64.Vec3, onGround bool, moving bool, interval int) (move *server/world.EntityMove, teleport bool)
 server/world	method	MoveTracker.Shown	func(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, headYaw float64, onGround bool)
 server/world	method	NativeState.CanonicalID	func(registry server/world/chunk.BlockRegistry) uint32
@@ -16333,7 +16334,7 @@ server/world	type	MapTransaction	struct{tx *server/world.Tx}
 server/world	type	MetadataContributor	interface{ContributeMetadata(patch *server/world.ActorMetaPatch)}
 server/world	type	MissingStateReconstructor	interface{ReconstructMissingState(pos server/block/cube.Pos, missing []string, blocks server/world.BlockSource) server/world.Block; ReconstructionOrder() int}
 server/world	type	MoveParts	uint8
-server/world	type	MoveTracker	struct{shown bool; pos github.com/go-gl/mathgl/mgl64.Vec3; pitch uint8; yaw uint8; head uint8; onGround bool; vel github.com/go-gl/mathgl/mgl64.Vec3; since int; moving bool; full bool}
+server/world	type	MoveTracker	struct{shown bool; pos github.com/go-gl/mathgl/mgl64.Vec3; pitch uint8; yaw uint8; head uint8; onGround bool; vel github.com/go-gl/mathgl/mgl64.Vec3; since int; moving bool; full bool; lastMove server/world.EntityMove}
 server/world	type	NBTer	interface{DecodeNBT(data map[string]any) any; EncodeNBT() map[string]any}
 server/world	type	NativeState	struct{Block uint32; Liquid uint32; StateID uint32}
 server/world	type	NaturalSpawnCost	struct{Charge float64; EnergyBudget float64}
@@ -17531,6 +17532,7 @@ server/world/generator/advanced/overworld	method	Overworld.SetHooks	func(h serve
 server/world/generator/advanced/overworld	method	Overworld.SetLog	func(log *log/slog.Logger)
 server/world/generator/advanced/overworld	method	Overworld.SpawnStructures	func(pos server/world.ChunkPos) []server/world.StructureArea
 server/world/generator/advanced/overworld	method	Overworld.TuneGeneration	func(tuning server/world.GenerationTuning)
+server/world/generator/advanced/overworld	type	BaseChunkSource	interface{BaseChunk(pos server/world.ChunkPos) *server/world/chunk.Chunk}
 server/world/generator/advanced/overworld	type	Hooks	struct{OnBiome func(x int, y int, z int, defaultBiome uint8) uint8; OnBiomes func(pos server/world.ChunkPos, c *server/world/chunk.Chunk); OnTerrain func(pos server/world.ChunkPos, c *server/world/chunk.Chunk); OnDecorate func(pos server/world.ChunkPos, c *server/world/chunk.Chunk, rng *server/internal/vanilla.Random)}
 server/world/generator/advanced/overworld	type	ModernCarverAquifer	interface{CarveSubstance(x int32, y int32, z int32, density float32) (material server/world.Block, scheduleFluidTick bool); CarveTopMaterial(x int32, y int32, z int32, hasFluid bool) (material server/world.Block, ok bool)}
 server/world/generator/advanced/overworld	type	ModernFeatureSource	interface{BaseBlock(x int32, y int32, z int32) server/world.Block; BaseHeight(x int32, z int32, oceanFloor bool) int32; BaseState(x int32, y int32, z int32) server/world.NativeState; BiomeAt(x int32, y int32, z int32) string; FeatureBiomeNames() []string; FluidTickDelay(name string) int32; GenerationDepth() int32; HasSkyLight() bool; NoiseBiomeAt(quartX int32, quartY int32, quartZ int32) string; PlaceStructureStep(pos server/world.ChunkPos, step int, env server/world/generator/advanced/internal/structure.ProcessorEnvironment, emit func(server/world/generator/advanced/internal/structure.Placement)); SeaLevel() int32; UseLegacyRandomSource() bool}

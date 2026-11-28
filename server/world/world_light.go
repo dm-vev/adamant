@@ -6,12 +6,26 @@ import (
 	"github.com/dm-vev/adamant/server/world/chunk"
 )
 
+// pendingChunkLight holds pending light-affecting block positions in a chunk
+// and whether skylight may also have been affected.
+type pendingChunkLight struct {
+	positions []cube.Pos
+	sky       bool
+}
+
 // lightQueue is the light yet to be updated and spread, and the bound of the
 // fills of light of loaded columns.
 type lightQueue struct {
 	// pendingLight holds, per chunk, the positions whose blocks changed in
 	// how they affect light since the light was last brought up to date.
-	pendingLight map[ChunkPos][]cube.Pos
+	pendingLight map[ChunkPos]pendingChunkLight
+	// Single-chunk inline fast path for the common case where edits in a tick
+	// touch only one chunk (avoids map + slice allocations completely).
+	pendingSingleValid bool
+	pendingSinglePos   ChunkPos
+	pendingSingleSky   bool
+	pendingSingleBuf   [8]cube.Pos
+	pendingSingleN     int
 	// pendingSpreads holds, in the order they became possible, the chunks
 	// whose light is to be spread into the chunks around them, all of which
 	// were lit: flushLight spreads them together.

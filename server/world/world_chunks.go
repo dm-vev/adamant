@@ -386,7 +386,7 @@ func (w *World) abandonColumn(pos ChunkPos, c *Column) bool {
 	}
 	delete(w.chunks, pos)
 	delete(w.unsettled, pos)
-	delete(w.pendingLight, pos)
+	w.clearPendingLightChunk(pos)
 	w.chunkCache.invalidate(pos)
 	w.chunksVersion++
 	w.chunkCount.Add(-1)

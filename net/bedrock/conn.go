@@ -92,7 +92,19 @@ var errAlgorithm = errors.New("bedrock: batch names an unknown compression algor
 // keptBuffer bounds the capacity of the buffers a Conn keeps between
 // batches: the batch of a tick fits, the rare large ones are not kept for
 // the life of the connection.
-const keptBuffer = 64 << 10
+const (
+	keptBuffer        = 64 << 10
+	largeFlushOutInit = 160 << 10
+	maxPooledFlushOut = 512 << 10
+)
+
+// largeFlushOutPool recycles temporary output buffers for large compressed
+// batches whose worst-case output exceeds keptBuffer, avoiding per-flush heap
+// allocations in fixedDeflateBlock while keeping per-connection memory bounded.
+var largeFlushOutPool = sync.Pool{New: func() any {
+	b := make([]byte, 0, largeFlushOutInit)
+	return &b
+}}
 
 // noneByte is the first byte of a batch sent as it is.
 const noneByte = byte(AlgorithmNone & 0xff)
@@ -329,23 +341,40 @@ func (c *Conn) flush() error {
 	if len(c.body) == 0 {
 		return nil
 	}
+	var (
+		pooledOut *[]byte
+		savedOut  []byte
+	)
 	msg := c.body
 	if c.alg != nil {
 		var err error
 		if len(c.body) < c.cfg.Threshold || c.plain || c.alg.Algorithm() == AlgorithmNone {
 			c.out = append(append(c.out[:0], noneByte), c.body...)
-		} else if fl, ok := asFlate(c.alg); ok && c.cfg.Cache != nil && len(c.segments) >= 1 && allSegmentsBelow(c.segments, len(c.body), fl.fixedBelow()) {
-			if err = c.flushSegmented(fl); err != nil {
+		} else {
+			if needOut := len(c.body) + len(c.body)>>3 + 64; needOut > keptBuffer && cap(c.out) < needOut {
+				pooledOut = largeFlushOutPool.Get().(*[]byte)
+				savedOut = c.out
+				c.out = (*pooledOut)[:0]
+			}
+			if fl, ok := asFlate(c.alg); ok && c.cfg.Cache != nil && len(c.segments) >= 1 && allSegmentsBelow(c.segments, len(c.body), fl.fixedBelow()) {
+				err = c.flushSegmented(fl)
+			} else if isSnappy(c.alg) && c.cfg.Cache != nil && len(c.segments) >= 1 {
+				c.flushSegmentedSnappy()
+			} else if c.cfg.Cache != nil {
+				c.out, err = c.cfg.Cache.compress(c.out[:0], c.alg, c.body)
+			} else {
+				c.out, err = c.alg.Compress(append(c.out[:0], byte(c.alg.Algorithm())), c.body)
+			}
+			if err != nil {
+				if pooledOut != nil {
+					if cap(c.out) <= maxPooledFlushOut {
+						*pooledOut = c.out[:0]
+						largeFlushOutPool.Put(pooledOut)
+					}
+					c.out = savedOut
+				}
 				return err
 			}
-		} else if isSnappy(c.alg) && c.cfg.Cache != nil && len(c.segments) >= 1 {
-			c.flushSegmentedSnappy()
-		} else if c.cfg.Cache != nil {
-			if c.out, err = c.cfg.Cache.compress(c.out[:0], c.alg, c.body); err != nil {
-				return err
-			}
-		} else if c.out, err = c.alg.Compress(append(c.out[:0], byte(c.alg.Algorithm())), c.body); err != nil {
-			return err
 		}
 		msg = c.out
 	}
@@ -354,6 +383,13 @@ func (c *Conn) flush() error {
 	batchBytesSent.Add(uint64(len(msg)))
 	c.sent.flush(packetsSent, packetBytesSent)
 	err := c.transport.Send(msg)
+	if pooledOut != nil {
+		if cap(c.out) <= maxPooledFlushOut {
+			*pooledOut = c.out[:0]
+			largeFlushOutPool.Put(pooledOut)
+		}
+		c.out = savedOut
+	}
 	c.body, c.plain, c.segments = c.body[:0], true, c.segments[:0]
 	if cap(c.body) > keptBuffer {
 		c.body = nil

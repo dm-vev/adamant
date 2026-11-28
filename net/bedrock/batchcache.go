@@ -42,6 +42,61 @@ type batchCacheShard struct {
 	bytes   int32
 }
 
+// batchBufCaps are half-power-of-2 backing capacities for batchCacheEntry slices.
+// Recycling evicted and resized buffers eliminates heap churn when a shard
+// alternates between small tick batches and large SubChunk batches.
+var batchBufCaps = [...]int{
+	512, 1024, 1536, 2048, 3072, 4096, 6144, 8192,
+	12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072,
+}
+
+var batchBufPools [len(batchBufCaps)]sync.Pool
+
+func batchBufClassForLen(need int) (idx, size int) {
+	for i, c := range batchBufCaps {
+		if c >= need {
+			return i, c
+		}
+	}
+	return -1, need
+}
+
+func batchBufClassExact(c int) int {
+	for i, size := range batchBufCaps {
+		if size == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func getBatchBuf(need int) ([]byte, *[]byte) {
+	cls, size := batchBufClassForLen(need)
+	if cls < 0 {
+		return make([]byte, need), nil
+	}
+	if bp, _ := batchBufPools[cls].Get().(*[]byte); bp != nil {
+		b := (*bp)[:need]
+		return b, bp
+	}
+	b := make([]byte, need, size)
+	bp := new([]byte)
+	*bp = b
+	return b, bp
+}
+
+func putBatchBuf(bp *[]byte) {
+	if bp == nil {
+		return
+	}
+	cls := batchBufClassExact(cap(*bp))
+	if cls < 0 {
+		return
+	}
+	*bp = (*bp)[:0]
+	batchBufPools[cls].Put(bp)
+}
+
 // batchCacheEntry holds a cached body and its compressed message packed into
 // a single backing slice.
 type batchCacheEntry struct {
@@ -49,6 +104,7 @@ type batchCacheEntry struct {
 	bodyLen uint32
 	alg     uint16
 	data    []byte // data[:bodyLen] is body, data[bodyLen:] is msg
+	poolBuf *[]byte
 }
 
 // algFlateSegment and algSnappySegment are the BatchCache algorithm keys for
@@ -168,7 +224,8 @@ func (s *batchCacheShard) store(sum uint64, a uint16, body, msg []byte) {
 
 	need := len(body) + len(msg)
 	if cap(e.data) < need || (cap(e.data) > batchCacheShrinkAbove && cap(e.data) > need*2) {
-		e.data = make([]byte, need)
+		putBatchBuf(e.poolBuf)
+		e.data, e.poolBuf = getBatchBuf(need)
 	} else {
 		e.data = e.data[:need]
 	}
@@ -185,6 +242,7 @@ func (s *batchCacheShard) store(sum uint64, a uint16, body, msg []byte) {
 		ev := &s.entries[(idx+1+step)%batchCacheWays]
 		if ev.data != nil {
 			s.bytes -= int32(cap(ev.data))
+			putBatchBuf(ev.poolBuf)
 			*ev = batchCacheEntry{}
 		}
 	}

@@ -52,7 +52,7 @@ func (g *Overworld) SetLog(log *slog.Logger) { g.modernFeatures.SetLog(log) }
 // which reads the terrain up to three chunks from the chunk it decorates:
 // generation spreading out from a player reads some 1400 chunks at a view
 // distance of 32 chunks. A preview evicted too early is built again.
-const previewCacheSize = 2048
+const previewCacheSize = 512
 
 // New returns a Java 26.3 Overworld generator using the provided seed.
 func New(seed int64) *Overworld {
@@ -102,7 +102,7 @@ func (g *Overworld) GenerateChunk(pos world.ChunkPos, c *chunk.Chunk, context wo
 // TuneGeneration sizes the caches of the generator for the workers of the
 // World and sets whether a chunk computes its neighbourhood in parallel.
 func (g *Overworld) TuneGeneration(tuning world.GenerationTuning) {
-	g.previewCache = newPreviewCache(max(previewCacheSize, 128*tuning.Workers))
+	g.previewCache = newPreviewCache(max(previewCacheSize, 64*tuning.Workers))
 	g.modernFeatures.Tune(tuning.Workers, tuning.Parallel)
 }
 

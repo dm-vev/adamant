@@ -364,7 +364,7 @@ func (w *World) closeChunk(tx *Tx, pos ChunkPos, c *Column) {
 	w.chunksVersion++
 	if _, ok := w.chunks[pos]; ok {
 		delete(w.chunks, pos)
-		delete(w.pendingLight, pos)
+		w.clearPendingLightChunk(pos)
 		w.chunkCount.Add(-1)
 		w.stats.ChunksUnloaded.Inc()
 		w.columnLeft(pos)

@@ -175,6 +175,7 @@ type featureRegion struct {
 	// base is the source of the region when it is the generated terrain,
 	// whose immutable chunks baseGrid and baseChunks keep once read.
 	base            *modernTerrainSource
+	baseChunksSrc   BaseChunkSource
 	baseGridOriginX int32
 	baseGridOriginZ int32
 	baseGridValid   bool
@@ -203,6 +204,13 @@ type featureRegion struct {
 	blockActorData          map[cube.Pos]map[string]any
 	nativeProjections       map[cube.Pos]struct{}
 	treeDecorationPositions *treePositionSet
+}
+
+// BaseChunkSource is optionally implemented by a FeatureSource to expose
+// immutable base-terrain chunks so featureRegion caches 5x5 chunk pointers
+// locally instead of querying BaseState per block.
+type BaseChunkSource interface {
+	BaseChunk(pos world.ChunkPos) *chunk.Chunk
 }
 
 var featureRegionPool = sync.Pool{New: func() any {
@@ -240,8 +248,11 @@ func newFeatureRegion(f *ModernFeatures, c *chunk.Chunk, target world.ChunkPos, 
 		panic("overworld: invalid feature region")
 	}
 	var base *modernTerrainSource
+	var baseChunksSrc BaseChunkSource
 	if source, ok := f.source.(modernTerrainSource); ok && source.generator != nil {
 		base = &source
+	} else if src, ok := f.source.(BaseChunkSource); ok {
+		baseChunksSrc = src
 	}
 	reg := c.BlockRegistry()
 	cr := c.Range()
@@ -261,6 +272,7 @@ func newFeatureRegion(f *ModernFeatures, c *chunk.Chunk, target world.ChunkPos, 
 	r.structureRecording = nil
 	r.result = result
 	r.base = base
+	r.baseChunksSrc = baseChunksSrc
 	r.baseGridOriginX, r.baseGridOriginZ = target[0]-2, target[1]-2
 	r.baseGridValid = true
 	r.lastBasePos, r.lastBase = world.ChunkPos{}, nil
@@ -308,6 +320,7 @@ func (r *featureRegion) release() {
 	r.structureRecording = nil
 	r.result = nil
 	r.base = nil
+	r.baseChunksSrc = nil
 	r.lastBase = nil
 	r.lastHeights = nil
 	r.currentOreName = ""
@@ -463,7 +476,7 @@ func (r *featureRegion) nativeState(p featurePos) world.NativeState {
 
 // baseState returns the state of the base terrain at p.
 func (r *featureRegion) baseState(p featurePos) world.NativeState {
-	if r.base == nil {
+	if r.base == nil && r.baseChunksSrc == nil {
 		return r.f.source.BaseState(p.x, p.y, p.z)
 	}
 	pos := world.ChunkPos{p.x >> 4, p.z >> 4}
@@ -471,11 +484,21 @@ func (r *featureRegion) baseState(p featurePos) world.NativeState {
 	if c == nil || r.lastBasePos != pos {
 		c = r.baseChunkSlow(pos)
 	}
-	if p.y < r.lastBaseMinY || p.y > r.lastBaseMaxY {
+	if c == nil || p.y < r.lastBaseMinY || p.y > r.lastBaseMaxY {
 		return r.f.source.BaseState(p.x, p.y, p.z)
 	}
 	b, l, id := c.Native(uint8(p.x&15), int16(p.y), uint8(p.z&15))
 	return world.NativeState{Block: b, Liquid: l, StateID: id}
+}
+
+func (r *featureRegion) fetchBaseChunk(pos world.ChunkPos) *chunk.Chunk {
+	if r.base != nil {
+		return r.base.baseChunk(pos)
+	}
+	if r.baseChunksSrc != nil {
+		return r.baseChunksSrc.BaseChunk(pos)
+	}
+	return nil
 }
 
 // baseChunk returns the base chunk at pos, looking it up in the source once
@@ -495,7 +518,10 @@ func (r *featureRegion) baseChunkSlow(pos world.ChunkPos) *chunk.Chunk {
 			idx := gx*5 + gz
 			c = r.baseGrid[idx]
 			if c == nil {
-				c = r.base.BaseChunk(pos)
+				c = r.fetchBaseChunk(pos)
+				if c == nil {
+					return nil
+				}
 				r.baseGrid[idx] = c
 			}
 			cr := c.Range()
@@ -506,7 +532,10 @@ func (r *featureRegion) baseChunkSlow(pos world.ChunkPos) *chunk.Chunk {
 	var ok bool
 	c, ok = r.baseChunks[pos]
 	if !ok {
-		c = r.base.BaseChunk(pos)
+		c = r.fetchBaseChunk(pos)
+		if c == nil {
+			return nil
+		}
 		if r.baseChunks == nil {
 			r.baseChunks = make(map[world.ChunkPos]*chunk.Chunk)
 		}

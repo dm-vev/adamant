@@ -2,6 +2,7 @@ package structure
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
@@ -109,6 +110,54 @@ func (t *Template) PlaceBlocks(palette int, origin [3]int32, rotation Rotation, 
 	return t.place(palette, origin, rotation, mirror, clip, seed, false, processors...)
 }
 
+type placeScratch struct {
+	blocks  []Block
+	indices []int
+}
+
+const maxPooledPlaceBlocksCap = 16384
+
+var placeScratchPool = sync.Pool{New: func() any { return &placeScratch{} }}
+
+func releasePlaceScratch(scratch *placeScratch, work []Block, originalIndices []int) {
+	clear(work)
+	if cap(work) <= maxPooledPlaceBlocksCap {
+		scratch.blocks = work[:0]
+	} else {
+		scratch.blocks = nil
+	}
+	if cap(originalIndices) <= maxPooledPlaceBlocksCap {
+		scratch.indices = originalIndices[:0]
+	} else {
+		scratch.indices = nil
+	}
+	placeScratchPool.Put(scratch)
+}
+
+func finalizePlacedBlocks(work []Block, clip Bounds, mirror Mirror, rotation Rotation) ([]Block, error) {
+	noTransform := mirror == NoMirror && rotation == None
+	placed := work[:0]
+	for _, block := range work {
+		if !inside(block.Pos, clip) {
+			continue
+		}
+		if !noTransform {
+			block.State = world.TransformState(block.State, mirror, rotation)
+		}
+		nativeBlock, adapted, err := NativeBlockForState(block.State)
+		if err != nil {
+			return nil, fmt.Errorf("structure state at %v: %w", block.Pos, err)
+		}
+		if adapted {
+			block.NativeBlock = nativeBlock
+		} else if stateDerivedActor(block.NativeBlock) {
+			block.NativeBlock = nil
+		}
+		placed = append(placed, block)
+	}
+	return placed, nil
+}
+
 func (t *Template) place(palette int, origin [3]int32, rotation Rotation, mirror Mirror, clip Bounds, seed int64, includeEntities bool, processors ...Processor) (Placement, error) {
 	if len(t.Palettes) == 0 {
 		return Placement{}, nil
@@ -121,16 +170,22 @@ func (t *Template) place(palette int, origin [3]int32, rotation Rotation, mirror
 		processEntirePiece = processEntirePiece || processor.EvaluatesEntirePieceState
 		hasFinalizer = hasFinalizer || processor.finalize != nil
 	}
-	initCap := 0
-	if processEntirePiece {
-		initCap = len(t.Palettes[palette])
-	}
-	out := Placement{Blocks: make([]Block, 0, initCap)}
+	scratch := placeScratchPool.Get().(*placeScratch)
+	work := scratch.blocks[:0]
 	var originalIndices []int
 	if hasFinalizer {
-		originalIndices = make([]int, 0, len(t.Palettes[palette]))
+		originalIndices = scratch.indices[:0]
 	}
-	for blockIndex, source := range t.Palettes[palette] {
+	defer func() { releasePlaceScratch(scratch, work, originalIndices) }()
+
+	srcBlocks := t.Palettes[palette]
+	if processEntirePiece && cap(work) < len(srcBlocks) {
+		work = make([]Block, 0, len(srcBlocks))
+	}
+	if hasFinalizer && cap(originalIndices) < len(srcBlocks) {
+		originalIndices = make([]int, 0, len(srcBlocks))
+	}
+	for blockIndex, source := range srcBlocks {
 		pos := TransformPosition(source.Pos, mirror, rotation)
 		for axis := range 3 {
 			pos[axis] += origin[axis]
@@ -160,7 +215,7 @@ func (t *Template) place(palette int, origin [3]int32, rotation Rotation, mirror
 			}
 		}
 		if keep {
-			out.Blocks = append(out.Blocks, block)
+			work = append(work, block)
 			if hasFinalizer {
 				originalIndices = append(originalIndices, blockIndex)
 			}
@@ -170,30 +225,21 @@ func (t *Template) place(palette int, origin [3]int32, rotation Rotation, mirror
 		if processor.finalize != nil {
 			var err error
 			ctx := ProcessContext{Origin: origin, Seed: seed, Rotation: rotation, Mirror: mirror}
-			out.Blocks, err = processor.finalize(ctx, t.Palettes[palette], originalIndices, out.Blocks)
+			work, err = processor.finalize(ctx, srcBlocks, originalIndices, work)
 			if err != nil {
 				return Placement{}, fmt.Errorf("structure finalizer at %v: %w", origin, err)
 			}
 		}
 	}
-	placed := out.Blocks[:0]
-	for _, block := range out.Blocks {
-		if !inside(block.Pos, clip) {
-			continue
-		}
-		block.State = world.TransformState(block.State, mirror, rotation)
-		nativeBlock, adapted, err := NativeBlockForState(block.State)
-		if err != nil {
-			return Placement{}, fmt.Errorf("structure state at %v: %w", block.Pos, err)
-		}
-		if adapted {
-			block.NativeBlock = nativeBlock
-		} else if stateDerivedActor(block.NativeBlock) {
-			block.NativeBlock = nil
-		}
-		placed = append(placed, block)
+	placed, err := finalizePlacedBlocks(work, clip, mirror, rotation)
+	if err != nil {
+		return Placement{}, err
 	}
-	out.Blocks = placed
+	var out Placement
+	if len(placed) > 0 {
+		out.Blocks = make([]Block, len(placed))
+		copy(out.Blocks, placed)
+	}
 	if includeEntities {
 		out.Entities = t.PlaceEntities(origin, rotation, mirror, clip, seed)
 	}
@@ -203,7 +249,10 @@ func (t *Template) place(palette int, origin [3]int32, rotation Rotation, mirror
 // PlaceEntities transforms only entity records and clips them to a world-space box.
 // It is useful for structure pieces whose block records are handled by another generator.
 func (t *Template) PlaceEntities(origin [3]int32, rotation Rotation, mirror Mirror, clip Bounds, seed int64) []Entity {
-	out := make([]Entity, 0, len(t.Entities))
+	if len(t.Entities) == 0 {
+		return nil
+	}
+	var out []Entity
 	for _, source := range t.Entities {
 		bp := TransformPosition(source.BlockPos, mirror, rotation)
 		for axis := range 3 {

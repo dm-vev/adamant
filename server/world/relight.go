@@ -23,17 +23,55 @@ func (w *World) cellLightAt(c *Column, pos cube.Pos) chunk.LightProperties {
 	}
 }
 
+// clearPendingLightChunk drops any queued light updates for pos.
+func (w *World) clearPendingLightChunk(pos ChunkPos) {
+	if w.pendingSingleValid && w.pendingSinglePos == pos {
+		w.pendingSingleValid = false
+		w.pendingSingleN = 0
+	}
+	delete(w.pendingLight, pos)
+}
+
 // relightIfChanged queues the light around pos to be updated if the blocks
 // there now affect light differently than before.
 func (w *World) relightIfChanged(c *Column, pos cube.Pos, before chunk.LightProperties) {
-	if w.cellLightAt(c, pos) == before {
+	after := w.cellLightAt(c, pos)
+	if after == before {
 		return
 	}
-	if w.pendingLight == nil {
-		w.pendingLight = make(map[ChunkPos][]cube.Pos)
-	}
+	skyChanged := hasSkyLight(w.conf.Dim) && (after.Dampening != before.Dampening ||
+		after.Occlusion != before.Occlusion ||
+		after.Partial != before.Partial ||
+		(after.Partial != 0 && after.State != before.State))
 	centre := chunkPosFromBlockPos(pos)
-	w.pendingLight[centre] = append(w.pendingLight[centre], pos)
+	if len(w.pendingLight) == 0 {
+		if !w.pendingSingleValid {
+			w.pendingSingleValid = true
+			w.pendingSinglePos = centre
+			w.pendingSingleSky = skyChanged
+			w.pendingSingleBuf[0] = pos
+			w.pendingSingleN = 1
+			return
+		}
+		if w.pendingSinglePos == centre && w.pendingSingleN < len(w.pendingSingleBuf) {
+			w.pendingSingleBuf[w.pendingSingleN] = pos
+			w.pendingSingleN++
+			w.pendingSingleSky = w.pendingSingleSky || skyChanged
+			return
+		}
+		if w.pendingLight == nil {
+			w.pendingLight = make(map[ChunkPos]pendingChunkLight, 4)
+		}
+		promoted := make([]cube.Pos, w.pendingSingleN, max(w.pendingSingleN+1, 8))
+		copy(promoted, w.pendingSingleBuf[:w.pendingSingleN])
+		w.pendingLight[w.pendingSinglePos] = pendingChunkLight{positions: promoted, sky: w.pendingSingleSky}
+		w.pendingSingleValid = false
+		w.pendingSingleN = 0
+	}
+	entry := w.pendingLight[centre]
+	entry.positions = append(entry.positions, pos)
+	entry.sky = entry.sky || skyChanged
+	w.pendingLight[centre] = entry
 }
 
 // flushLight brings the light up to date with the blocks changed since it
@@ -46,12 +84,35 @@ func (w *World) flushLight() {
 		return
 	}
 	w.flushSpreads()
+	if w.pendingSingleValid {
+		centre := w.pendingSinglePos
+		sky := w.pendingSingleSky
+		var posBuf [8]cube.Pos
+		n := w.pendingSingleN
+		copy(posBuf[:n], w.pendingSingleBuf[:n])
+		w.pendingSingleValid = false
+		w.pendingSingleN = 0
+		var areaBuf [9]*chunk.Chunk
+		if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
+			chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(posBuf[:n], true, sky)
+		}
+		return
+	}
 	if len(w.pendingLight) == 0 {
 		return
 	}
 	pending := w.pendingLight
 	w.pendingLight = nil
-	if len(pending) > 1 && w.relightTogether(pending) {
+	if len(pending) == 1 {
+		for centre, entry := range pending {
+			var areaBuf [9]*chunk.Chunk
+			if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
+				chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(entry.positions, true, entry.sky)
+			}
+		}
+		return
+	}
+	if w.relightTogether(pending) {
 		return
 	}
 	// The changes of each chunk are relit in an area of it and the chunks
@@ -59,8 +120,8 @@ func (w *World) flushLight() {
 	// chunk, so each such class is relit on all cores while the owner
 	// waits, as flushSpreads spreads.
 	var classes [9][]pendingRelight
-	for centre, changed := range pending {
-		if relight, ok := w.relightArea(centre, changed); ok {
+	for centre, entry := range pending {
+		if relight, ok := w.relightArea(centre, entry.positions, entry.sky); ok {
 			class := (centre[0]%3+3)%3*3 + (centre[1]%3+3)%3
 			classes[class] = append(classes[class], relight)
 		}
@@ -68,7 +129,7 @@ func (w *World) flushLight() {
 	for _, relights := range classes {
 		parallel.For(len(relights), 1, func(i int) {
 			r := relights[i]
-			chunk.LightArea(r.chunks, int(r.base[0]), int(r.base[1])).Relight(r.changed)
+			chunk.LightArea(r.chunks, int(r.base[0]), int(r.base[1])).RelightOptions(r.changed, true, r.sky)
 		})
 	}
 }
@@ -79,6 +140,7 @@ type pendingRelight struct {
 	chunks  []*chunk.Chunk
 	base    ChunkPos
 	changed []cube.Pos
+	sky     bool
 }
 
 // flushLightAt brings the light up to date for reading it in the column c,
@@ -101,11 +163,15 @@ const maxRelightArea = 8
 // change of one chunk is not spread back and removed again by that of its
 // neighbour. It reports false, relighting nothing, if the changes span too
 // many chunks or the area is not all lit.
-func (w *World) relightTogether(pending map[ChunkPos][]cube.Pos) bool {
+func (w *World) relightTogether(pending map[ChunkPos]pendingChunkLight) bool {
 	minX, minZ, maxX, maxZ := int32(math.MaxInt32), int32(math.MaxInt32), int32(math.MinInt32), int32(math.MinInt32)
-	for pos := range pending {
+	totalPos := 0
+	anySky := false
+	for pos, entry := range pending {
 		minX, minZ = min(minX, pos[0]), min(minZ, pos[1])
 		maxX, maxZ = max(maxX, pos[0]), max(maxZ, pos[1])
+		totalPos += len(entry.positions)
+		anySky = anySky || entry.sky
 	}
 	size := max(maxX-minX, maxZ-minZ) + 1
 	if size > maxRelightArea {
@@ -124,12 +190,33 @@ func (w *World) relightTogether(pending map[ChunkPos][]cube.Pos) bool {
 			area = append(area, col.Chunk)
 		}
 	}
-	var changed []cube.Pos
-	for _, positions := range pending {
-		changed = append(changed, positions...)
+	changed := make([]cube.Pos, 0, totalPos)
+	for _, entry := range pending {
+		changed = append(changed, entry.positions...)
 	}
-	chunk.LightArea(area, int(baseX), int(baseZ)).Relight(changed)
+	chunk.LightArea(area, int(baseX), int(baseZ)).RelightOptions(changed, true, anySky)
 	return true
+}
+
+// relightAreaInto populates dst (which should have capacity >= 9) with the
+// chunks of the area around centre, returning the populated slice and base pos.
+func (w *World) relightAreaInto(centre ChunkPos, dst []*chunk.Chunk) ([]*chunk.Chunk, ChunkPos, bool) {
+	col, ok := w.chunks[centre]
+	if !ok || !col.lightReady.Load() {
+		return nil, ChunkPos{}, false
+	}
+	area := dst[:0]
+	for z := int32(-1); z <= 1; z++ {
+		for x := int32(-1); x <= 1; x++ {
+			neighbour, ok := w.chunks[ChunkPos{centre[0] + x, centre[1] + z}]
+			if !ok || !neighbour.Ready() || !neighbour.lightReady.Load() {
+				area = append(dst[:0], col.Chunk)
+				return area, centre, true
+			}
+			area = append(area, neighbour.Chunk)
+		}
+	}
+	return area, ChunkPos{centre[0] - 1, centre[1] - 1}, true
 }
 
 // relightArea returns the area to relight the changes at positions in the
@@ -137,22 +224,12 @@ func (w *World) relightTogether(pending map[ChunkPos][]cube.Pos) bool {
 // or false if the light of the chunk is yet to be filled from its blocks.
 // Light crosses into neighbouring chunks if they are lit; otherwise it is
 // spread to them once they are, by spreadLight.
-func (w *World) relightArea(centre ChunkPos, changed []cube.Pos) (pendingRelight, bool) {
-	col, ok := w.chunks[centre]
-	if !ok || !col.lightReady.Load() {
+func (w *World) relightArea(centre ChunkPos, changed []cube.Pos, sky bool) (pendingRelight, bool) {
+	chunks, base, ok := w.relightAreaInto(centre, make([]*chunk.Chunk, 0, 9))
+	if !ok {
 		return pendingRelight{}, false
 	}
-	area := make([]*chunk.Chunk, 0, 9)
-	for z := int32(-1); z <= 1; z++ {
-		for x := int32(-1); x <= 1; x++ {
-			neighbour, ok := w.chunks[ChunkPos{centre[0] + x, centre[1] + z}]
-			if !ok || !neighbour.Ready() || !neighbour.lightReady.Load() {
-				return pendingRelight{chunks: []*chunk.Chunk{col.Chunk}, base: centre, changed: changed}, true
-			}
-			area = append(area, neighbour.Chunk)
-		}
-	}
-	return pendingRelight{chunks: area, base: ChunkPos{centre[0] - 1, centre[1] - 1}, changed: changed}, true
+	return pendingRelight{chunks: chunks, base: base, changed: changed, sky: sky}, true
 }
 
 // relightChunks recomputes the light of the chunks passed after many of
@@ -174,7 +251,7 @@ func (w *World) relightChunks(changed []ChunkPos) {
 	fills := make([]fill, 0, len(refill))
 	for pos := range refill {
 		// Filling the chunk takes in every change pending in it.
-		delete(w.pendingLight, pos)
+		w.clearPendingLightChunk(pos)
 		col, ok := w.chunks[pos]
 		if !ok || !col.lightReady.Load() {
 			continue

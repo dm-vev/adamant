@@ -300,17 +300,13 @@ func (p *Player) showMove() {
 	if !visible && !byServer {
 		return
 	}
-	shown := move
-	if shown != nil {
-		*shown = world.EntityMove{Pos: pos, Rot: rot, OnGround: onGround, Absolute: true}
-	} else {
-		shown = &world.EntityMove{Pos: pos, Rot: rot, OnGround: onGround, Absolute: true}
-	}
+	shown := p.data.Moves.Absolute(pos, rot, 0, onGround)
 	viewers, ok := borrowViewers(p.tx, pos)
 	if !ok {
 		if byServer && p.c != nil {
 			p.c.ViewEntityMove(p, shown)
 		}
+		shown.Shared = nil
 		return
 	}
 	seenSelf := false
@@ -330,6 +326,7 @@ func (p *Player) showMove() {
 	if byServer && p.c != nil && !seenSelf {
 		p.c.ViewEntityMove(p, shown)
 	}
+	shown.Shared = nil
 	releaseBorrowedViewers(p.tx, viewers, true)
 }
 

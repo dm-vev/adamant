@@ -357,7 +357,7 @@ func (f *ModernFeatures) DecorateInOneRegion(pos world.ChunkPos, c *chunk.Chunk,
 // called before any chunk is decorated.
 func (f *ModernFeatures) Tune(workers int, parallel bool) {
 	f.parallel = parallel
-	f.origins.capacity = max(originRecordCacheSize, 96*workers)
+	f.origins.capacity = max(originRecordCacheSize, 64*workers)
 }
 
 // generationSteps returns the number of decoration steps of an origin.

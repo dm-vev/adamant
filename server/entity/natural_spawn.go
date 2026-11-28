@@ -54,6 +54,21 @@ type pointCharge struct {
 
 var singlePlayerNear = [1]int{0}
 
+// spawnGridCell pairs a grid cell coordinate with its slice of player indices
+// for contiguous iteration without Go map iterator overhead.
+type spawnGridCell struct {
+	cell    [2]int32
+	indices []int
+}
+
+// spawnTypeInfo caches immutable natural-spawn metadata for an EntityType.
+type spawnTypeInfo struct {
+	id       string
+	category naturalSpawnCategory
+	counts   bool
+	hasCost  bool
+}
+
 // spawnState ports NaturalSpawner.SpawnState with its LocalMobCapCalculator.
 type spawnState struct {
 	tx            *world.Tx
@@ -70,7 +85,9 @@ type spawnState struct {
 	fortressEnemy []world.NaturalSpawnEntry
 	// grid holds the indices of the players in cells of playerCell blocks,
 	// so that the players near a position are found among few.
-	grid map[[2]int32][]int
+	grid      map[[2]int32][]int
+	gridCells []spawnGridCell
+	gridFree  [][]int
 	// playerPos caches each player's position in players order.
 	playerPos []mgl64.Vec3
 
@@ -78,15 +95,18 @@ type spawnState struct {
 	pooled         bool
 	trackersBuf    []world.Entity
 	centresBuf     []world.ChunkPos
+	stripsBuf      []chunkRun
 	runsBuf        []chunkRun
 	trackerRunsBuf []chunkRun
 	chunkX, chunkZ []int32
 	posX, posZ     []float64
-	byX, column    []int
+	byX, byZ       []int
+	column         []int
 	ends, nearBuf  []int
 	spawnOut       []spawnChunk
 	nearFlat       []int
 	nearSpans      map[world.ChunkPos][2]int32
+	typeCache      map[world.EntityType]spawnTypeInfo
 }
 
 var spawnStatePool = sync.Pool{
@@ -96,6 +116,7 @@ var spawnStatePool = sync.Pool{
 			near:      make(map[world.ChunkPos][]int, 32),
 			nearSpans: make(map[world.ChunkPos][2]int32, 64),
 			grid:      make(map[[2]int32][]int, 16),
+			typeCache: make(map[world.EntityType]spawnTypeInfo, 64),
 		}
 	},
 }
@@ -119,6 +140,7 @@ func releaseSpawnState(s *spawnState) {
 	s.playerPos = s.playerPos[:0]
 	s.playerCounts = s.playerCounts[:0]
 	s.centresBuf = s.centresBuf[:0]
+	s.stripsBuf = s.stripsBuf[:0]
 	s.runsBuf = s.runsBuf[:0]
 	s.trackerRunsBuf = s.trackerRunsBuf[:0]
 	s.nearBuf = s.nearBuf[:0]
@@ -135,7 +157,16 @@ func releaseSpawnState(s *spawnState) {
 		clear(s.nearSpans)
 	}
 	if len(s.grid) > 0 {
+		for _, bucket := range s.grid {
+			if len(s.gridFree) < 64 && cap(bucket) <= 256 {
+				s.gridFree = append(s.gridFree, bucket[:0])
+			}
+		}
 		clear(s.grid)
+	}
+	if len(s.gridCells) > 0 {
+		clear(s.gridCells)
+		s.gridCells = s.gridCells[:0]
 	}
 	spawnStatePool.Put(s)
 }
@@ -144,6 +175,10 @@ func releaseSpawnState(s *spawnState) {
 // within which players count for spawning, so that every player that near
 // a position is in its cell or one beside it.
 const playerCell = 128
+
+// playerLinearScanMax is the player count up to which scanning playerPos
+// linearly in L1 cache is faster than grid hashing and map lookups.
+const playerLinearScanMax = 24
 
 // playerCellOf returns the cell of the grid holding x and z.
 func playerCellOf(x, z float64) [2]int32 {
@@ -180,7 +215,7 @@ func spawnNaturally(tx *world.Tx, players []world.Entity, r *vanilla.Random) {
 		}
 		trackers = state.trackersBuf
 	}
-	state.centresBuf, state.trackerRunsBuf = chunkRunsInto(trackers, 8, state.centresBuf[:0], state.trackerRunsBuf[:0])
+	state.centresBuf, state.stripsBuf, state.trackerRunsBuf = chunkRunsInto(trackers, 8, state.centresBuf[:0], state.stripsBuf[:0], state.trackerRunsBuf[:0])
 	trackerRuns := state.trackerRunsBuf
 	chunkCount := 0
 	for _, run := range trackerRuns {
@@ -206,7 +241,7 @@ func spawnNaturally(tx *world.Tx, players []world.Entity, r *vanilla.Random) {
 	// every chunk the trackers' do that may spawn mobs.
 	runs := trackerRuns
 	if len(trackers) != len(players) {
-		state.centresBuf, state.runsBuf = chunkRunsInto(players, 8, state.centresBuf[:0], state.runsBuf[:0])
+		state.centresBuf, state.stripsBuf, state.runsBuf = chunkRunsInto(players, 8, state.centresBuf[:0], state.stripsBuf[:0], state.runsBuf[:0])
 		runs = state.runsBuf
 	}
 	chunks := state.spawningChunks(runs)
@@ -240,11 +275,11 @@ func chunkOf(e world.Entity) world.ChunkPos {
 // chunkRunsAround returns the chunks within r chunks of the chunks of the
 // entities passed, as runs that do not overlap, in order of X and then Z.
 func chunkRunsAround(entities []world.Entity, r int32) []chunkRun {
-	_, runs := chunkRunsInto(entities, r, nil, nil)
+	_, _, runs := chunkRunsInto(entities, r, nil, nil, nil)
 	return runs
 }
 
-func chunkRunsInto(entities []world.Entity, r int32, centres []world.ChunkPos, runs []chunkRun) ([]world.ChunkPos, []chunkRun) {
+func chunkRunsInto(entities []world.Entity, r int32, centres []world.ChunkPos, strips, runs []chunkRun) ([]world.ChunkPos, []chunkRun, []chunkRun) {
 	if cap(centres) < len(entities) {
 		centres = make([]world.ChunkPos, 0, len(entities))
 	} else {
@@ -255,15 +290,27 @@ func chunkRunsInto(entities []world.Entity, r int32, centres []world.ChunkPos, r
 	}
 	slices.SortFunc(centres, compareChunks)
 	centres = slices.Compact(centres)
-	need := len(centres) * int(2*r+1)
+	// Centres are sorted by (x, z): merge overlapping [z-r, z+r] intervals per
+	// unique x before expanding across [x-r, x+r], shrinking the run count to
+	// sort by ~5x in crowded towns while keeping identical merged output.
+	strips = strips[:0]
+	for _, c := range centres {
+		z0, z1 := c[1]-r, c[1]+r
+		if n := len(strips); n > 0 && strips[n-1].x == c[0] && z0 <= strips[n-1].z1+1 {
+			strips[n-1].z1 = max(strips[n-1].z1, z1)
+			continue
+		}
+		strips = append(strips, chunkRun{x: c[0], z0: z0, z1: z1})
+	}
+	need := len(strips) * int(2*r+1)
 	if cap(runs) < need {
 		runs = make([]chunkRun, 0, need)
 	} else {
 		runs = runs[:0]
 	}
-	for _, c := range centres {
-		for x := c[0] - r; x <= c[0]+r; x++ {
-			runs = append(runs, chunkRun{x: x, z0: c[1] - r, z1: c[1] + r})
+	for _, st := range strips {
+		for x := st.x - r; x <= st.x+r; x++ {
+			runs = append(runs, chunkRun{x: x, z0: st.z0, z1: st.z1})
 		}
 	}
 	slices.SortFunc(runs, func(a, b chunkRun) int {
@@ -277,7 +324,7 @@ func chunkRunsInto(entities []world.Entity, r int32, centres []world.ChunkPos, r
 		}
 		merged = append(merged, run)
 	}
-	return centres, merged
+	return centres, strips, merged
 }
 
 // compareChunks orders chunks by X and then Z.
@@ -316,6 +363,30 @@ func (s *spawnState) spawningChunksSingle(runs []chunkRun) []spawnChunk {
 	return chunks
 }
 
+func (s *spawnState) preparePlayerSweep() {
+	n := len(s.players)
+	if cap(s.chunkX) < n {
+		s.chunkX, s.chunkZ = make([]int32, n), make([]int32, n)
+		s.posX, s.posZ = make([]float64, n), make([]float64, n)
+		s.byX, s.byZ = make([]int, n), make([]int, n)
+	} else {
+		s.chunkX, s.chunkZ = s.chunkX[:n], s.chunkZ[:n]
+		s.posX, s.posZ = s.posX[:n], s.posZ[:n]
+		s.byX, s.byZ = s.byX[:n], s.byZ[:n]
+	}
+	chunkX, chunkZ, posX, posZ, byX, byZ := s.chunkX, s.chunkZ, s.posX, s.posZ, s.byX, s.byZ
+	ppos := s.ensurePlayerPos()
+	for i := range n {
+		pos := ppos[i]
+		chunkX[i] = int32(math.Floor(pos[0])) >> 4
+		chunkZ[i] = int32(math.Floor(pos[2])) >> 4
+		posX[i], posZ[i] = pos[0], pos[2]
+		byX[i], byZ[i] = i, i
+	}
+	slices.SortStableFunc(byX, func(a, b int) int { return cmp.Compare(chunkX[a], chunkX[b]) })
+	slices.SortStableFunc(byZ, func(a, b int) int { return cmp.Compare(chunkZ[a], chunkZ[b]) })
+}
+
 // spawningChunks ports ChunkMap.collectSpawningChunks with the check of
 // ServerLevel.canSpawnEntitiesInChunk: the entity-ticking chunks of the runs
 // passed with players near, in the order of the runs. The players near each
@@ -329,24 +400,12 @@ func (s *spawnState) spawningChunks(runs []chunkRun) []spawnChunk {
 	if n == 1 {
 		return s.spawningChunksSingle(runs)
 	}
-	if cap(s.chunkX) < n {
-		s.chunkX, s.chunkZ = make([]int32, n), make([]int32, n)
-		s.posX, s.posZ = make([]float64, n), make([]float64, n)
-		s.byX = make([]int, n)
-	} else {
-		s.chunkX, s.chunkZ = s.chunkX[:n], s.chunkZ[:n]
-		s.posX, s.posZ = s.posX[:n], s.posZ[:n]
-		s.byX = s.byX[:n]
-	}
-	chunkX, chunkZ, posX, posZ, byX := s.chunkX, s.chunkZ, s.posX, s.posZ, s.byX
-	for i, p := range s.players {
-		c, pos := chunkOf(p), p.Position()
-		chunkX[i], chunkZ[i], posX[i], posZ[i], byX[i] = c[0], c[1], pos[0], pos[2], i
-	}
-	slices.SortStableFunc(byX, func(a, b int) int { return cmp.Compare(chunkX[a], chunkX[b]) })
+	s.preparePlayerSweep()
+	chunkX, chunkZ, posX, posZ, byX, byZ := s.chunkX, s.chunkZ, s.posX, s.posZ, s.byX, s.byZ
 	chunks, ends, near, column := s.spawnOut[:0], s.ends[:0], s.nearBuf[:0], s.column[:0]
 	var columnX int32
-	var start, end int
+	start, end := 0, 0
+	prevStart, prevEnd := -1, -1
 	for k, run := range runs {
 		if k == 0 || run.x != columnX {
 			columnX = run.x
@@ -356,10 +415,28 @@ func (s *spawnState) spawningChunks(runs []chunkRun) []spawnChunk {
 			for start < end && chunkX[byX[start]] < columnX-8 {
 				start++
 			}
-			column = append(column[:0], byX[start:end]...)
-			slices.SortStableFunc(column, func(a, b int) int { return cmp.Compare(chunkZ[a], chunkZ[b]) })
+			if start != prevStart || end != prevEnd {
+				prevStart, prevEnd = start, end
+				column = column[:0]
+				switch end - start {
+				case 0:
+				case 1:
+					column = append(column, byX[start])
+				default:
+					loX, hiX := columnX-8, columnX+8
+					for _, idx := range byZ {
+						if cx := chunkX[idx]; cx >= loX && cx <= hiX {
+							column = append(column, idx)
+						}
+					}
+				}
+			}
+		}
+		if len(column) == 0 {
+			continue
 		}
 		lo, hi := 0, 0
+		x := float64(run.x)*16 + 8
 		for z := run.z0; z <= run.z1; z++ {
 			for hi < len(column) && chunkZ[column[hi]] <= z+8 {
 				hi++
@@ -367,8 +444,19 @@ func (s *spawnState) spawningChunks(runs []chunkRun) []spawnChunk {
 			for lo < hi && chunkZ[column[lo]] < z-8 {
 				lo++
 			}
+			if lo == hi {
+				continue
+			}
+			pos := world.ChunkPos{run.x, z}
+			checkedTicking := false
+			if hi-lo > 4 {
+				if !s.tx.EntityTicking(pos) {
+					continue
+				}
+				checkedTicking = true
+			}
 			first := len(near)
-			x, zz := float64(run.x)*16+8, float64(z)*16+8
+			zz := float64(z)*16 + 8
 			for _, i := range column[lo:hi] {
 				if dx, dz := x-posX[i], zz-posZ[i]; dx*dx+dz*dz < playerCell*playerCell {
 					near = append(near, i)
@@ -377,7 +465,7 @@ func (s *spawnState) spawningChunks(runs []chunkRun) []spawnChunk {
 			if len(near) == first {
 				continue
 			}
-			if pos := (world.ChunkPos{run.x, z}); s.tx.EntityTicking(pos) {
+			if checkedTicking || s.tx.EntityTicking(pos) {
 				chunks = append(chunks, spawnChunk{pos: pos})
 				ends = append(ends, len(near))
 				continue
@@ -391,6 +479,26 @@ func (s *spawnState) spawningChunks(runs []chunkRun) []spawnChunk {
 	}
 	s.spawnOut, s.ends, s.nearBuf, s.column = chunks, ends, near, column
 	return chunks
+}
+
+func (s *spawnState) typeInfo(t world.EntityType) spawnTypeInfo {
+	if s.typeCache != nil {
+		if info, ok := s.typeCache[t]; ok {
+			return info
+		}
+	}
+	id := world.CanonicalEntityTypeID(t.EncodeEntity())
+	category, counts := mobCategories[id]
+	info := spawnTypeInfo{
+		id:       id,
+		category: category,
+		counts:   counts,
+		hasCost:  counts && world.HasSpawnCost(id),
+	}
+	if s.typeCache != nil {
+		s.typeCache[t] = info
+	}
+	return info
 }
 
 // initSpawnState ports NaturalSpawner.createState: the mobs that may despawn
@@ -409,33 +517,70 @@ func initSpawnState(s *spawnState, tx *world.Tx, players []world.Entity, chunkCo
 		s.playerCounts = s.playerCounts[:n]
 		clear(s.playerCounts)
 	}
+	useGrid := n > playerLinearScanMax
 	for i, p := range players {
 		pos := p.Position()
 		s.playerPos[i] = pos
-		if n > 1 {
+		if useGrid {
 			c := playerCellOf(pos[0], pos[2])
-			s.grid[c] = append(s.grid[c], i)
+			bucket := s.grid[c]
+			if bucket == nil && len(s.gridFree) > 0 {
+				last := len(s.gridFree) - 1
+				bucket = s.gridFree[last]
+				s.gridFree[last] = nil
+				s.gridFree = s.gridFree[:last]
+			}
+			s.grid[c] = append(bucket, i)
 		}
 	}
-	for e := range tx.EntitiesOfType(countsTowardsCaps) {
-		id := world.CanonicalEntityID(e)
-		category, ok := mobCategories[id]
-		if !ok {
-			continue
+	if useGrid {
+		if cap(s.gridCells) < len(s.grid) {
+			s.gridCells = make([]spawnGridCell, 0, len(s.grid))
+		} else {
+			s.gridCells = s.gridCells[:0]
 		}
+		for cell, indices := range s.grid {
+			s.gridCells = append(s.gridCells, spawnGridCell{cell: cell, indices: indices})
+		}
+	}
+	matchFn := countsTowardsCaps
+	if s.typeCache != nil {
+		matchFn = func(t world.EntityType) bool {
+			return s.typeInfo(t).counts
+		}
+	}
+	for e := range tx.EntitiesOfType(matchFn) {
 		m, isMob := mobOf(e)
 		if isMob && (m.AI.persistent || mobRequiresCustomPersistence(m)) {
 			continue
+		}
+		var id string
+		var category naturalSpawnCategory
+		var hasCost bool
+		if typed, ok := e.(interface{ CanonicalEntityID() string }); ok {
+			id = typed.CanonicalEntityID()
+			var valid bool
+			category, valid = mobCategories[id]
+			if !valid {
+				continue
+			}
+			hasCost = world.HasSpawnCost(id)
+		} else {
+			info := s.typeInfo(e.H().Type())
+			if !info.counts {
+				continue
+			}
+			id, category, hasCost = info.id, info.category, info.hasCost
 		}
 		pos := cube.PosFromVec3(e.Position())
 		chunk := world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}
 		if !tx.ChunkLoaded(chunk) {
 			continue
 		}
-		if !world.HasSpawnCost(id) {
-			// No biome gives the mob a spawn cost.
-		} else if cost, ok := biomeSpawnsOf(tx.Biome(pos)).costs[id]; ok {
-			s.charges = append(s.charges, pointCharge{pos: pos, charge: cost.Charge})
+		if hasCost {
+			if cost, ok := biomeSpawnsOf(tx.Biome(pos)).costs[id]; ok {
+				s.charges = append(s.charges, pointCharge{pos: pos, charge: cost.Charge})
+			}
 		}
 		if isMob {
 			s.addLocal(chunk, category)
@@ -470,14 +615,23 @@ func (s *spawnState) playersNear(pos world.ChunkPos) []int {
 		ppos := s.ensurePlayerPos()
 		start := len(s.nearFlat)
 		x, z := float64(pos[0])*16+8, float64(pos[1])*16+8
-		for dx := int32(-1); dx <= 1; dx++ {
+		if len(ppos) <= playerLinearScanMax || len(s.grid) == 0 {
+			for i, p := range ppos {
+				px, pz := x-p[0], z-p[2]
+				if px*px+pz*pz < playerCell*playerCell {
+					s.nearFlat = append(s.nearFlat, i)
+				}
+			}
+		} else {
 			c := playerCellOf(x, z)
-			for dz := int32(-1); dz <= 1; dz++ {
-				for _, i := range s.grid[[2]int32{c[0] + dx, c[1] + dz}] {
-					p := ppos[i]
-					px, pz := x-p[0], z-p[2]
-					if px*px+pz*pz < playerCell*playerCell {
-						s.nearFlat = append(s.nearFlat, i)
+			for dx := int32(-1); dx <= 1; dx++ {
+				for dz := int32(-1); dz <= 1; dz++ {
+					for _, i := range s.grid[[2]int32{c[0] + dx, c[1] + dz}] {
+						p := ppos[i]
+						px, pz := x-p[0], z-p[2]
+						if px*px+pz*pz < playerCell*playerCell {
+							s.nearFlat = append(s.nearFlat, i)
+						}
 					}
 				}
 			}
@@ -492,13 +646,22 @@ func (s *spawnState) playersNear(pos world.ChunkPos) []int {
 	ppos := s.ensurePlayerPos()
 	var near []int
 	x, z := float64(pos[0])*16+8, float64(pos[1])*16+8
-	s.playersAround(x, z, func(i int) {
-		p := ppos[i]
-		dx, dz := x-p[0], z-p[2]
-		if dx*dx+dz*dz < playerCell*playerCell {
-			near = append(near, i)
+	if len(ppos) <= playerLinearScanMax || len(s.grid) == 0 {
+		for i, p := range ppos {
+			dx, dz := x-p[0], z-p[2]
+			if dx*dx+dz*dz < playerCell*playerCell {
+				near = append(near, i)
+			}
 		}
-	})
+	} else {
+		s.playersAround(x, z, func(i int) {
+			p := ppos[i]
+			dx, dz := x-p[0], z-p[2]
+			if dx*dx+dz*dz < playerCell*playerCell {
+				near = append(near, i)
+			}
+		})
+	}
 	s.near[pos] = near
 	return near
 }
@@ -724,33 +887,39 @@ func (s *spawnState) nearestPlayerDistSqr(pos mgl64.Vec3) (float64, bool) {
 	}
 	ppos := s.ensurePlayerPos()
 	best, found := 0., false
-	if len(s.grid) == 0 {
+	px, py, pz := pos[0], pos[1], pos[2]
+	if len(ppos) <= playerLinearScanMax || len(s.grid) == 0 {
 		for _, p := range ppos {
-			if d := p.Sub(pos).LenSqr(); !found || d < best {
+			dx, dy, dz := p[0]-px, p[1]-py, p[2]-pz
+			if d := dx*dx + dy*dy + dz*dz; !found || d < best {
 				best, found = d, true
 			}
 		}
 		return best, found
 	}
-	c := playerCellOf(pos[0], pos[2])
+	c := playerCellOf(px, pz)
 	scanCell := func(cell [2]int32) {
-		if found && cellMinDistSqr(cell, pos[0], pos[2]) >= best {
+		if found && cellMinDistSqr(cell, px, pz) >= best {
 			return
 		}
 		for _, i := range s.grid[cell] {
-			if d := ppos[i].Sub(pos).LenSqr(); !found || d < best {
+			p := ppos[i]
+			dx, dy, dz := p[0]-px, p[1]-py, p[2]-pz
+			if d := dx*dx + dy*dy + dz*dz; !found || d < best {
 				best, found = d, true
 			}
 		}
 	}
 	// Ring 0: the cell containing pos.
 	for _, i := range s.grid[c] {
-		if d := ppos[i].Sub(pos).LenSqr(); !found || d < best {
+		p := ppos[i]
+		dx, dy, dz := p[0]-px, p[1]-py, p[2]-pz
+		if d := dx*dx + dy*dy + dz*dz; !found || d < best {
 			best, found = d, true
 		}
 	}
 	if found {
-		if edge := ringMinEdge(c, 0, pos[0], pos[2]); edge > 0 && best < edge*edge {
+		if edge := ringMinEdge(c, 0, px, pz); edge > 0 && best < edge*edge {
 			return best, true
 		}
 	}
@@ -768,22 +937,37 @@ func (s *spawnState) nearestPlayerDistSqr(pos mgl64.Vec3) (float64, bool) {
 		}
 		scanned = ring
 		if found {
-			if edge := ringMinEdge(c, ring, pos[0], pos[2]); edge > 0 && best < edge*edge {
+			if edge := ringMinEdge(c, ring, px, pz); edge > 0 && best < edge*edge {
 				return best, true
 			}
 		}
 	}
+	// Lazily build contiguous gridCells slice if a caller populated s.grid
+	// directly without initSpawnState.
+	if len(s.gridCells) != len(s.grid) {
+		if cap(s.gridCells) < len(s.grid) {
+			s.gridCells = make([]spawnGridCell, 0, len(s.grid))
+		} else {
+			s.gridCells = s.gridCells[:0]
+		}
+		for cell, indices := range s.grid {
+			s.gridCells = append(s.gridCells, spawnGridCell{cell: cell, indices: indices})
+		}
+	}
 	// Fallback: inspect remaining populated cells outside the scanned rings,
 	// pruning any cell whose minimum horizontal distance already meets best.
-	for cell, indices := range s.grid {
+	for _, gc := range s.gridCells {
+		cell := gc.cell
 		if cell[0] >= c[0]-scanned && cell[0] <= c[0]+scanned && cell[1] >= c[1]-scanned && cell[1] <= c[1]+scanned {
 			continue
 		}
-		if found && cellMinDistSqr(cell, pos[0], pos[2]) >= best {
+		if found && cellMinDistSqr(cell, px, pz) >= best {
 			continue
 		}
-		for _, i := range indices {
-			if d := ppos[i].Sub(pos).LenSqr(); !found || d < best {
+		for _, i := range gc.indices {
+			p := ppos[i]
+			dx, dy, dz := p[0]-px, p[1]-py, p[2]-pz
+			if d := dx*dx + dy*dy + dz*dz; !found || d < best {
 				best, found = d, true
 			}
 		}

@@ -601,9 +601,12 @@ func (s modernTerrainSource) BaseState(x, y, z int32) world.NativeState {
 	return world.NativeStateAt(entry.c, uint8(x&15), int16(y), uint8(z&15))
 }
 
-// BaseChunk returns the chunk holding the base states of the chunk at pos
+// baseChunk returns the chunk holding the base states of the chunk at pos
 // within the build height.
-func (s modernTerrainSource) BaseChunk(pos world.ChunkPos) *chunk.Chunk {
+func (s modernTerrainSource) baseChunk(pos world.ChunkPos) *chunk.Chunk {
+	if s.generator == nil {
+		return nil
+	}
 	return s.generator.terrainColumn(pos, s.raw).c
 }
 

@@ -22,11 +22,12 @@ import (
 // an evicted record is computed again. Generators tuned for more workers
 // raise the bound with the wider front they generate.
 const (
-	originRecordCacheSize = 1536
+	originRecordCacheSize = 768
 	// originRecordCacheMaxBytes bounds the estimated heap retained by
-	// originRecordCache (64 MiB) so dense biomes or structures cannot push
-	// generator heap into hundreds of megabytes during exploration.
-	originRecordCacheMaxBytes int64 = 64 << 20
+	// originRecordCache (32 MiB) so dense biomes or structures cannot push
+	// generator heap into hundreds of megabytes during exploration while still
+	// holding the active 3x3 origin neighbourhood of large structures.
+	originRecordCacheMaxBytes int64 = 32 << 20
 
 	originRecordBaseBytes = 64
 	originStepBytes       = 184
@@ -37,14 +38,14 @@ const (
 	recordedEntityBytes   = 96
 
 	stepWritesInitCap      = 256
-	maxFreeStepWrites      = 64
+	maxFreeStepWrites      = 16
 	maxPooledStepWritesCap = 32768
-	maxFreeWriteSlabBytes  = 32 << 20
+	maxFreeWriteSlabBytes  = 8 << 20
 	maxFreeWriteSlabWrites = maxFreeWriteSlabBytes / recordedWriteBytes
 )
 
 var writeSlabCaps = [...]int{
-	512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072,
+	512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072,
 }
 
 // freeStepWrites keeps scratch recording slices for reuse across originStep

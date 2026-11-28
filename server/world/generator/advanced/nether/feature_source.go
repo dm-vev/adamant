@@ -17,7 +17,7 @@ import (
 // by Java structure processors and placed-feature modifiers.
 type netherFeatureSource struct {
 	generator *Nether
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	chunks    map[world.ChunkPos]*chunk.Chunk
 	order     []world.ChunkPos
 	terrain   *netherTerrainCache
@@ -91,12 +91,12 @@ func (s *netherFeatureSource) BaseState(x, y, z int32) world.NativeState {
 		air := world.BlockRuntimeID(block.Air{})
 		return world.NativeState{Block: air, Liquid: air}
 	}
-	c := s.baseChunk(world.ChunkPos{x >> 4, z >> 4})
+	c := s.BaseChunk(world.ChunkPos{x >> 4, z >> 4})
 	return world.NativeStateAt(c, uint8(x&15), int16(y), uint8(z&15))
 }
 
 func (s *netherFeatureSource) BaseTop(x, z int32) int32 {
-	c := s.baseChunk(world.ChunkPos{x >> 4, z >> 4})
+	c := s.BaseChunk(world.ChunkPos{x >> 4, z >> 4})
 	return min(overworldFeatures.NativeColumnTop(c, uint8(x&15), uint8(z&15)), 127)
 }
 
@@ -126,10 +126,12 @@ func (s *netherFeatureSource) remember(pos world.ChunkPos, c *chunk.Chunk) {
 	}
 }
 
-func (s *netherFeatureSource) baseChunk(pos world.ChunkPos) *chunk.Chunk {
-	s.mu.Lock()
+// BaseChunk returns the immutable base-terrain chunk at pos, allowing
+// overworld.ModernFeatures to cache neighbouring chunks locally per region.
+func (s *netherFeatureSource) BaseChunk(pos world.ChunkPos) *chunk.Chunk {
+	s.mu.RLock()
 	cached := s.chunks[pos]
-	s.mu.Unlock()
+	s.mu.RUnlock()
 	if cached != nil {
 		return cached
 	}
