@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/protocol/java/internal/versions"
@@ -394,8 +395,12 @@ func TestListenerProtocolMismatchAllowerAndMaxPlayers(t *testing.T) {
 	j3.Reject(text.Literal("timed out"))
 }
 
-func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion string) (hasFullRegistryNBT bool, packVersionSeen string) {
+func driveConfigurationWithPack(t *testing.T, c *java.Conn, wire *codec.Codec, knownPackVersion string) (hasFullRegistryNBT bool, packVersionSeen string) {
 	t.Helper()
+	idPayload, _ := wire.WireID(codec.StateConfig, v777.ConfigS2CCustomPayload)
+	idKnownPacks, _ := wire.WireID(codec.StateConfig, v777.ConfigS2CSelectKnownPacks)
+	idRegData, _ := wire.WireID(codec.StateConfig, v777.ConfigS2CRegistryData)
+	idUpdateTags, _ := wire.WireID(codec.StateConfig, v777.ConfigS2CUpdateTags)
 	gotInfo := false
 	for {
 		id, body, err := c.ReadPacket()
@@ -404,8 +409,8 @@ func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion str
 		}
 		r := java.NewReader(body)
 		switch id {
-		case v777.ConfigS2CCustomPayload:
-		case v777.ConfigS2CSelectKnownPacks:
+		case idPayload:
+		case idKnownPacks:
 			var pk v777.ConfigSelectKnownPacksS2CPacket
 			pk.Decode(r)
 			if len(pk.Packs) > 0 {
@@ -413,7 +418,7 @@ func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion str
 			}
 			if !gotInfo {
 				gotInfo = true
-				_ = v777.WritePacket(c, &v777.ConfigClientInformationPacket{
+				_ = wire.WritePacket(c, codec.StateConfig, &v777.ConfigClientInformationPacket{
 					Language:     "en_US",
 					ViewDistance: 8,
 					MainHand:     v777.ArmRight,
@@ -423,8 +428,8 @@ func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion str
 			if knownPackVersion != "" {
 				packs = []v777.KnownPack{{Namespace: "minecraft", ID: "core", Version: knownPackVersion}}
 			}
-			_ = v777.WritePacket(c, &v777.ConfigSelectKnownPacksC2SPacket{Packs: packs})
-		case v777.ConfigS2CRegistryData:
+			_ = wire.WritePacket(c, codec.StateConfig, &v777.ConfigSelectKnownPacksC2SPacket{Packs: packs})
+		case idRegData:
 			var pk v777.ConfigRegistryDataPacket
 			pk.Decode(r)
 			for _, e := range pk.Entries {
@@ -433,7 +438,7 @@ func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion str
 					break
 				}
 			}
-		case v777.ConfigS2CUpdateTags:
+		case idUpdateTags:
 			return hasFullRegistryNBT, packVersionSeen
 		}
 	}
@@ -477,7 +482,7 @@ func TestListenerMultiVersionKnownPacksAndAllowedFiltering(t *testing.T) {
 		t.Fatalf("cExact id = %#x", id)
 	}
 	_ = v777.WritePacket(cExact, &v777.LoginAcknowledgedPacket{})
-	hasNBT, packVer := driveConfigurationWithPack(t, cExact, "26.1.2")
+	hasNBT, packVer := driveConfigurationWithPack(t, cExact, codec.V775, "26.1.2")
 	if packVer != "26.1.2" || hasNBT {
 		t.Fatalf("775 exact pack: packVer=%q hasNBT=%v, want 26.1.2 / false", packVer, hasNBT)
 	}
@@ -494,7 +499,7 @@ func TestListenerMultiVersionKnownPacksAndAllowedFiltering(t *testing.T) {
 	cOld := sendHandshakeAndLoginStart(t, l.Addr().String(), 775, "Old775", [16]byte{})
 	_, _, _ = cOld.ReadPacket()
 	_ = v777.WritePacket(cOld, &v777.LoginAcknowledgedPacket{})
-	hasNBT, packVer = driveConfigurationWithPack(t, cOld, "26.1")
+	hasNBT, packVer = driveConfigurationWithPack(t, cOld, codec.V775, "26.1")
 	if packVer != "26.1.2" || !hasNBT {
 		t.Fatalf("775 older pack 26.1: packVer=%q hasNBT=%v, want 26.1.2 / true", packVer, hasNBT)
 	}
@@ -508,7 +513,7 @@ func TestListenerMultiVersionKnownPacksAndAllowedFiltering(t *testing.T) {
 	c776 := sendHandshakeAndLoginStart(t, l.Addr().String(), 776, "Client776", [16]byte{})
 	_, _, _ = c776.ReadPacket()
 	_ = v777.WritePacket(c776, &v777.LoginAcknowledgedPacket{})
-	_, packVer = driveConfigurationWithPack(t, c776, "26.2")
+	_, packVer = driveConfigurationWithPack(t, c776, codec.V776, "26.2")
 	if packVer != "26.2" {
 		t.Fatalf("776 packVer = %q, want 26.2", packVer)
 	}
