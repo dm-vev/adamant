@@ -1,0 +1,487 @@
+package session
+
+import (
+	"log/slog"
+	"net/http"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/server"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
+	"github.com/dm-vev/adamant/server/logging"
+	"github.com/dm-vev/adamant/server/menu"
+	"github.com/dm-vev/adamant/server/player/skin"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
+	"github.com/google/uuid"
+	"golang.org/x/text/language"
+)
+
+// Controllable is a client-controlled entity inside a server world.
+type Controllable = client.Controllable
+
+// selfEntityID is the Java entity ID used for the session's own player.
+const selfEntityID int32 = 1
+
+const (
+	maxInboxPackets  = 2048
+	maxQueuedPackets = 16 * 1024
+	defaultRadius    = 10
+)
+
+// javaSlotKey namespaces Java 26.3 full-chunk wire payloads on *world.Column.Cache.
+var javaSlotKey = world.NewSlotKey("java:v777")
+
+// Compile-time checks verifying Session fulfills the server client contracts.
+var (
+	_ client.Joining    = (*Session)(nil)
+	_ world.Controller  = (*Session)(nil)
+	_ world.BatchViewer = (*Session)(nil)
+	_ world.FailingViewer = (*Session)(nil)
+)
+
+// ListenConfig configures the Java Edition TCP listener.
+type ListenConfig struct {
+	Log                  *slog.Logger
+	AuthEnabled          bool
+	CompressionThreshold int
+	MaxPlayers           int
+	MaxChunkRadius       int
+	Allower              server.Allower
+	StatusProvider       func() java.Status
+	Blocks               world.BlockRegistry
+	SessionServerURL     string
+	SessionHTTPClient    *http.Client
+}
+
+// Config configures a single Java Edition Session.
+type Config struct {
+	Log            *slog.Logger
+	MaxChunkRadius int
+	BlockRegistry  world.BlockRegistry
+	Roster         *client.Roster
+	Permissions    func(id uuid.UUID) client.Permissions
+	RequestRole    func(from, target uuid.UUID, r client.RoleRequest)
+}
+
+// Options carries authenticated login and client settings into New.
+type Options struct {
+	Identity     client.Identity
+	Profile      client.Profile
+	Properties   []v777.ProfileProperty
+	Skin         skin.Skin
+	Locale       language.Tag
+	ViewDistance int32
+	MainHand     int32
+	SkinParts    uint8
+}
+
+type receivedPacket struct {
+	id   int32
+	body []byte
+	at   time.Time
+}
+
+// Session bridges a Java 26.3 TCP connection to the neutral server/world and
+// server/client contracts.
+type Session struct {
+	conf       Config
+	conn       *java.Conn
+	identity   client.Identity
+	profile    client.Profile
+	properties []v777.ProfileProperty
+	skin       skin.Skin
+	locale     language.Tag
+
+	viewDistance atomic.Int32
+	mainHand     atomic.Int32
+	skinParts    atomic.Uint32
+
+	teardownStarted atomic.Bool
+	connOnce        sync.Once
+	closing         atomic.Bool
+
+	ent             *world.EntityHandle
+	control         atomic.Pointer[Controllable]
+	viewLayer       *world.ViewLayer
+	viewLayerActive atomic.Bool
+
+	packetsMu      sync.Mutex
+	pendingPackets []v777.Packet
+	holdPackets    int
+	heldPackets    []v777.Packet
+	flushCh        chan struct{}
+	connWriteMu    sync.Mutex
+
+	inboxMu      sync.Mutex
+	inbox        []receivedPacket
+	inboxSpare   []receivedPacket
+	inboxClosed  bool
+	lastActivity atomic.Int64
+
+	// World, chunk, and keepalive state owned by world/chunk modules.
+	chunkLoader           *world.Loader
+	chunkRadius           atomic.Int32
+	maxChunkRadius        int32
+	lastChunkPos          world.ChunkPos
+	dim                   world.Dimension
+	loadedChunks          map[world.ChunkPos]struct{}
+	chunksPerTick         atomic.Int32
+	chunkBatchPending     atomic.Bool
+	blockUpdatesMu        sync.Mutex
+	blockUpdates          map[cube.Pos]int32
+	blockAckSeq           atomic.Int32
+	keepAliveMu           sync.Mutex
+	keepAliveID           int64
+	keepAliveSent         time.Time
+	keepAlivePending      bool
+	latency               atomic.Int64
+	changingDimension     atomic.Bool
+	worldAge              atomic.Int64
+	dayTime               atomic.Int64
+	knownWeatherRain      bool
+	knownWeatherThunder   bool
+	blockStatesCachedOnce sync.Once
+
+	// Entity, inventory, menu, HUD, and input state owned by gameplay modules.
+	entityMu         sync.RWMutex
+	entityRuntimeIDs map[*world.EntityHandle]int32
+	entities         map[int32]*world.EntityHandle
+	entityUUIDs      map[*world.EntityHandle]uuid.UUID
+	nextEntityID     atomic.Int32
+	hiddenEntities   map[uuid.UUID]struct{}
+	hidesEntities    atomic.Bool
+
+	inv, offHand, enderChest, ui *inventory.Inventory
+	armour                       *inventory.Armour
+	heldSlot                     atomic.Pointer[uint32]
+
+	menu            atomic.Pointer[menu.Menu]
+	menuMu          sync.Mutex
+	menuContainerID int32
+	menuStateID     atomic.Int32
+	menuTypeID      int32
+	cursorItem      item.Stack
+
+	teleportMu       sync.Mutex
+	teleportID       int32
+	teleportPos      mgl64.Vec3
+	awaitingTeleport bool
+
+	moving          atomic.Bool
+	handlingInput   atomic.Bool
+	handlingArrived time.Time
+	commandsDirty   atomic.Bool
+
+	bossBarMu       sync.Mutex
+	bossBars        map[string]uuid.UUID
+	scoreboardMu    sync.Mutex
+	scoreboardName  string
+	scoreboardLines []string
+
+	titleFadeIn  int32
+	titleStay    int32
+	titleFadeOut int32
+
+	breakingPos  cube.Pos
+	breakingFace cube.Face
+	breaking     bool
+
+	lastPos  mgl64.Vec3
+	lastRot  cube.Rotation
+	onGround bool
+
+	spawnPos cube.Pos
+	spawnDim world.Dimension
+}
+
+// New constructs a Session for conn once Configuration completes.
+func New(conn *java.Conn, conf Config, opts Options) *Session {
+	if conf.Log == nil {
+		conf.Log = slog.Default()
+	}
+	if conf.Roster == nil {
+		conf.Roster = new(client.Roster)
+	}
+	if opts.Locale == language.Und {
+		opts.Locale = language.English
+	}
+	maxR := int32(conf.MaxChunkRadius)
+	if maxR <= 0 {
+		maxR = defaultRadius
+	}
+	r := opts.ViewDistance
+	if r <= 0 || r > maxR {
+		r = maxR
+	}
+	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", opts.Identity.Name, "uuid", opts.Identity.UUID)
+	s := &Session{
+		conf:             conf,
+		conn:             conn,
+		identity:         opts.Identity,
+		profile:          opts.Profile,
+		properties:       slices.Clone(opts.Properties),
+		skin:             opts.Skin,
+		locale:           opts.Locale,
+		flushCh:          make(chan struct{}, 1),
+		maxChunkRadius:   maxR,
+		loadedChunks:     make(map[world.ChunkPos]struct{}),
+		blockUpdates:     make(map[cube.Pos]int32),
+		entityRuntimeIDs: make(map[*world.EntityHandle]int32),
+		entities:         make(map[int32]*world.EntityHandle),
+		entityUUIDs:      make(map[*world.EntityHandle]uuid.UUID),
+		hiddenEntities:   make(map[uuid.UUID]struct{}),
+		bossBars:         make(map[string]uuid.UUID),
+	}
+	s.chunkRadius.Store(r)
+	s.viewDistance.Store(opts.ViewDistance)
+	s.mainHand.Store(opts.MainHand)
+	s.skinParts.Store(uint32(opts.SkinParts))
+	s.chunksPerTick.Store(10)
+	s.nextEntityID.Store(selfEntityID)
+	s.lastActivity.Store(time.Now().UnixNano())
+	s.titleFadeIn, s.titleStay, s.titleFadeOut = 10, 70, 20
+	s.viewLayer = world.NewViewLayer(s)
+	go s.flushLoop()
+	return s
+}
+
+func (s *Session) controlled() Controllable {
+	if c := s.control.Load(); c != nil {
+		return *c
+	}
+	return nil
+}
+
+func (s *Session) roster() *client.Roster {
+	if s.conf.Roster == nil {
+		s.conf.Roster = new(client.Roster)
+	}
+	return s.conf.Roster
+}
+
+func (s *Session) entityID(h *world.EntityHandle) (int32, bool) {
+	s.entityMu.RLock()
+	id, ok := s.entityRuntimeIDs[h]
+	s.entityMu.RUnlock()
+	return id, ok
+}
+
+// writePacket queues pk for asynchronous writing on the session flush goroutine.
+func (s *Session) writePacket(pk v777.Packet) {
+	if s == nil || pk == nil || s.closing.Load() {
+		return
+	}
+	s.packetsMu.Lock()
+	if s.closing.Load() {
+		s.packetsMu.Unlock()
+		return
+	}
+	if len(s.pendingPackets)+len(s.heldPackets) >= maxQueuedPackets {
+		s.packetsMu.Unlock()
+		go s.CloseConnection()
+		return
+	}
+	if s.holdPackets > 0 {
+		s.heldPackets = append(s.heldPackets, pk)
+		s.packetsMu.Unlock()
+		return
+	}
+	s.pendingPackets = append(s.pendingPackets, pk)
+	s.packetsMu.Unlock()
+	s.signalFlush()
+}
+
+func (s *Session) signalFlush() {
+	select {
+	case s.flushCh <- struct{}{}:
+	default:
+	}
+}
+
+// BeginBatch holds packets queued during a world tick until EndBatch.
+func (s *Session) BeginBatch() {
+	if s == nil {
+		return
+	}
+	s.packetsMu.Lock()
+	s.holdPackets++
+	s.packetsMu.Unlock()
+}
+
+// EndBatch flushes packets accumulated since BeginBatch to the socket writer.
+func (s *Session) EndBatch() {
+	if s == nil {
+		return
+	}
+	s.flushBlockUpdates()
+	s.packetsMu.Lock()
+	if s.holdPackets--; s.holdPackets > 0 || len(s.heldPackets) == 0 {
+		s.packetsMu.Unlock()
+		return
+	}
+	if s.closing.Load() {
+		clear(s.heldPackets)
+		s.heldPackets = nil
+		s.packetsMu.Unlock()
+		return
+	}
+	s.pendingPackets = append(s.pendingPackets, s.heldPackets...)
+	clear(s.heldPackets)
+	s.heldPackets = s.heldPackets[:0]
+	s.packetsMu.Unlock()
+	s.signalFlush()
+}
+
+func (s *Session) clearPacketQueue() {
+	s.packetsMu.Lock()
+	clear(s.pendingPackets)
+	clear(s.heldPackets)
+	s.pendingPackets = nil
+	s.heldPackets = nil
+	s.packetsMu.Unlock()
+	s.signalFlush()
+}
+
+func (s *Session) flushLoop() {
+	var batch []v777.Packet
+	for range s.flushCh {
+		for {
+			s.packetsMu.Lock()
+			if len(s.pendingPackets) == 0 {
+				closed := s.closing.Load()
+				s.packetsMu.Unlock()
+				if closed {
+					return
+				}
+				break
+			}
+			batch, s.pendingPackets = s.pendingPackets, batch[:0]
+			s.packetsMu.Unlock()
+
+			s.writeBatch(batch)
+			clear(batch)
+		}
+	}
+}
+
+func (s *Session) writeBatch(batch []v777.Packet) {
+	if s.conn == nil {
+		return
+	}
+	s.connWriteMu.Lock()
+	defer s.connWriteMu.Unlock()
+	for _, pk := range batch {
+		if s.closing.Load() {
+			return
+		}
+		if err := v777.WritePacket(s.conn, pk); err != nil {
+			s.conf.Log.Debug("write packet failed", "err", err)
+			go s.CloseConnection()
+			return
+		}
+	}
+}
+
+func (s *Session) receivePacket(id int32, body []byte) {
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	if s.inboxClosed {
+		return
+	}
+	if len(s.inbox) >= maxInboxPackets {
+		s.inboxClosed = true
+		go s.CloseConnection()
+		return
+	}
+	now := time.Now()
+	s.lastActivity.Store(now.UnixNano())
+	s.inbox = append(s.inbox, receivedPacket{id: id, body: body, at: now})
+}
+
+func (s *Session) connClosed(err error) {
+	s.inboxMu.Lock()
+	s.inboxClosed = true
+	s.inboxMu.Unlock()
+}
+
+func (s *Session) readPackets() {
+	for {
+		id, body, err := s.conn.ReadPacket()
+		if err != nil {
+			s.connClosed(err)
+			return
+		}
+		s.receivePacket(id, body)
+	}
+}
+
+func (s *Session) takeInbox() ([]receivedPacket, bool) {
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	packets, closed := s.inbox, s.inboxClosed
+	s.inbox = s.inboxSpare[:0]
+	s.inboxSpare = nil
+	return packets, closed
+}
+
+// Control drains queued client packets on the entity's world goroutine and
+// drives world and gameplay tick updates.
+func (s *Session) Control(tx *world.Tx, e world.Entity) {
+	if s.teardownStarted.Load() {
+		return
+	}
+	c, ok := e.(Controllable)
+	if !ok {
+		return
+	}
+	packets, closed := s.takeInbox()
+	failed, left := s.drainInbox(packets, tx, c)
+	clear(packets)
+	s.inboxSpare = packets[:0]
+	if left {
+		return
+	}
+	if closed || failed {
+		s.closePlayerOnDisconnect(c)
+		return
+	}
+	if err := s.tickWorld(tx, c); err != nil {
+		s.closePlayerOnDisconnect(c)
+		return
+	}
+	if err := s.tickGameplay(tx, c); err != nil {
+		s.closePlayerOnDisconnect(c)
+	}
+}
+
+func (s *Session) drainInbox(packets []receivedPacket, tx *world.Tx, c Controllable) (failed, left bool) {
+	for _, pkt := range packets {
+		s.handlingInput.Store(true)
+		s.handlingArrived = pkt.at
+		err := s.handleRawPacket(pkt.id, pkt.body, tx, c)
+		s.handlingInput.Store(false)
+		if err != nil {
+			s.conf.Log.Debug("handle packet failed", "id", pkt.id, "err", err)
+			return true, false
+		}
+		if s.teardownStarted.Load() {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func (s *Session) closePlayerOnDisconnect(c Controllable) {
+	s.CloseConnection()
+	if c != nil {
+		_ = c.Close()
+	}
+}
