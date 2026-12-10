@@ -43,3 +43,16 @@ A client that cannot join is refused with a `PlayStatus`: `LoginFailedClient` (o
 `version.Minecraft` (`server/version`), the release the server calls itself in `/about`, the start log, the admin API, queries, crash reports, backups and level.dat, is the version of `versions.NewestPrimary()`, and `leveldat.NetworkVersion` is its number. A build that moves `NewestPrimary()` fails `TestBuildVersionIsNewestPrimary` (`protocol/bedrock`) until both are bumped, with the SHA-256 pin of the default level.dat (`server/world/mcdb/leveldat`), whose fields are those a fresh world of BDS of that release writes (`scripts/bds-run.sh`). `/about`, the start log and the admin API show what the listeners report instead: the primary and the clients that may join (`Server.GameVersions`).
 
 A build that adds a protocol adds it to `versions.All()` and, once its content is served, to `versions.Configurable()` (`protocol/bedrock/internal/versions`). If the session is compiled against it, `versions.Model()` and `versions.NewestPrimary()` move to it; until the session speaks it as its primary, `"latest"` stays on the newest protocol the session does speak. The goldens of `protocol/bedrock/session/testdata/golden` are recorded for a primary and a client protocol each: the top directory is primary 2193 and clients of 2193, and `primary2225/` holds primary 2225 with clients of 2193 and 2225, the setup of the default config.
+
+# Java Edition
+
+Adamant also speaks Minecraft: Java Edition **26.3** (protocol **777**, world version `5023`) via `protocol/java`, `protocol/java/session`, and `net/java/proto/v777`, sharing worlds, gameplay, commands, inventories, and the player roster (`server/client.Roster`) with Bedrock Edition.
+
+The `[Java]` table in `config.toml` configures the TCP listener:
+
+- `Address`: TCP bind address (e.g. `":25565"`). Empty leaves the Java listener off.
+- `AuthEnabled`: enables RSA-1024 / AES-128-CFB8 encryption and Mojang session-server (`hasJoined`) verification, keying online accounts as `java:<uuid>` (`true` by default).
+- `CompressionThreshold`: minimum packet payload size before zlib compression (`256` by default; `-1` disables compression).
+- `StatusOnly`: keeps the listener in Bedrock status-and-redirect mode (`false` by default).
+- `Message`: custom disconnect message shown when `StatusOnly` is `true`.
+

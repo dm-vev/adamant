@@ -344,10 +344,158 @@ protocol/java	func	DefaultConfig	func() protocol/java.UserConfig
 protocol/java	method	Config.Listener	func(conf server.Config, host server.Host) (server.Listener, error)
 protocol/java	method	UserConfig.Check	func(p *server/config.Problems)
 protocol/java	method	UserConfig.Config	func() protocol/java.Config
-protocol/java	type	Config	struct{Address string; Message string}
-protocol/java	type	UserConfig	struct{Java struct{Address string; Message string}}
+protocol/java	type	Config	struct{Address string; AuthEnabled bool; CompressionThreshold int; StatusOnly bool; Message string}
+protocol/java	type	UserConfig	struct{Java struct{Address string; AuthEnabled bool; CompressionThreshold int; StatusOnly bool; Message string}}
+protocol/java/session	alias	Controllable	= protocol/java/session.Controllable
+protocol/java/session	func	GameTypeFromMode	func(gm server/world.GameMode) int32
+protocol/java/session	func	Listen	func(addr string, conf protocol/java/session.ListenConfig) (*protocol/java/session.Listener, error)
+protocol/java/session	func	New	func(conn *github.com/dm-vev/adamant/net/java.Conn, conf protocol/java/session.Config, opts protocol/java/session.Options) *protocol/java/session.Session
+protocol/java/session	method	Listener.Accept	func() (server/client.Join, error)
+protocol/java/session	method	Listener.Addr	func() net.Addr
+protocol/java/session	method	Listener.Close	func() error
+protocol/java/session	method	Listener.GameVersions	func() (string, []string)
+protocol/java/session	method	Session.AddDebugShape	func(sh server/player/debug.Shape)
+protocol/java/session	method	Session.Addr	func() net.Addr
+protocol/java/session	method	Session.BeginBatch	func()
+protocol/java/session	method	Session.Bind	func(h *server/world.EntityHandle, sk server/player/skin.Skin)
+protocol/java/session	method	Session.ChunkRadius	func() int32
+protocol/java/session	method	Session.ClearInputLocks	func()
+protocol/java/session	method	Session.ClientMoving	func() bool
+protocol/java/session	method	Session.Close	func(tx *server/world.Tx)
+protocol/java/session	method	Session.CloseConnection	func()
+protocol/java/session	method	Session.CloseDialogue	func()
+protocol/java/session	method	Session.CloseForm	func()
+protocol/java/session	method	Session.CloseMenu	func(_ *server/menu.Menu, clientRequested bool)
+protocol/java/session	method	Session.Control	func(tx *server/world.Tx, e server/world.Entity)
+protocol/java/session	method	Session.CorrectMove	func(c protocol/java/session.Controllable, pos github.com/go-gl/mathgl/mgl64.Vec3, _ github.com/go-gl/mathgl/mgl64.Vec3, _ uint64)
+protocol/java/session	method	Session.Disconnect	func(reason server/text.Text)
+protocol/java/session	method	Session.EnableCoordinates	func(bool)
+protocol/java/session	method	Session.EnableInstantRespawn	func(enable bool)
+protocol/java/session	method	Session.EndBatch	func()
+protocol/java/session	method	Session.HandlingInput	func() bool
+protocol/java/session	method	Session.HideEntity	func(e server/world.Entity)
+protocol/java/session	method	Session.HideHudElement	func(e server/player/hud.Element)
+protocol/java/session	method	Session.HudElementHidden	func(e server/player/hud.Element) bool
+protocol/java/session	method	Session.InputLocked	func(l server/player/input.Lock) bool
+protocol/java/session	method	Session.LastActivity	func() time.Time
+protocol/java/session	method	Session.Latency	func() time.Duration
+protocol/java/session	method	Session.ListPlayer	func(p server/client.Listed)
+protocol/java/session	method	Session.LockInput	func(l server/player/input.Lock)
+protocol/java/session	method	Session.NetStats	func() server/client.NetStats
+protocol/java/session	method	Session.OpenMenu	func(m *server/menu.Menu, tx *server/world.Tx)
+protocol/java/session	method	Session.OpenSign	func(pos server/block/cube.Pos, frontSide bool)
+protocol/java/session	method	Session.PlaySound	func(t server/world.Sound, pos github.com/go-gl/mathgl/mgl64.Vec3)
+protocol/java/session	method	Session.Profile	func() server/client.Profile
+protocol/java/session	method	Session.RemoveAllDebugShapes	func()
+protocol/java/session	method	Session.RemoveBossBar	func()
+protocol/java/session	method	Session.RemoveBossBarID	func(id string)
+protocol/java/session	method	Session.RemoveDebugShape	func(sh server/player/debug.Shape)
+protocol/java/session	method	Session.RemoveScoreboard	func()
+protocol/java/session	method	Session.RemoveViewLayer	func(e server/world.Entity)
+protocol/java/session	method	Session.ResyncInventory	func()
+protocol/java/session	method	Session.SendAbilities	func(c protocol/java/session.Controllable)
+protocol/java/session	method	Session.SendActionBarMessage	func(t server/text.Text)
+protocol/java/session	method	Session.SendBossBarID	func(id string, title server/text.Text, colour server/player/bossbar.Colour, health float64)
+protocol/java/session	method	Session.SendChargeItemComplete	func()
+protocol/java/session	method	Session.SendCommandOutput	func(o server/client.CommandOutput)
+protocol/java/session	method	Session.SendDebugShapes	func(server/world.Dimension)
+protocol/java/session	method	Session.SendDialogue	func(server/player/dialogue.Dialogue, server/world.Entity)
+protocol/java/session	method	Session.SendEffect	func(e server/entity/effect.Effect)
+protocol/java/session	method	Session.SendEffectModification	func(e server/entity/effect.Effect)
+protocol/java/session	method	Session.SendEffectRemoval	func(t server/entity/effect.Type)
+protocol/java/session	method	Session.SendExperience	func(level int, progress float64)
+protocol/java/session	method	Session.SendFood	func(food int, saturation float64, _ float64)
+protocol/java/session	method	Session.SendForm	func(server/player/form.Form)
+protocol/java/session	method	Session.SendGameMode	func(c protocol/java/session.Controllable)
+protocol/java/session	method	Session.SendHealth	func(health float64, maxHP float64, _ float64)
+protocol/java/session	method	Session.SendHeldSlot	func(slot int, _ protocol/java/session.Controllable, force bool)
+protocol/java/session	method	Session.SendHudUpdates	func()
+protocol/java/session	method	Session.SendInputLocks	func()
+protocol/java/session	method	Session.SendJukeboxPopup	func(t server/text.Text)
+protocol/java/session	method	Session.SendMessage	func(t server/text.Text)
+protocol/java/session	method	Session.SendPermissions	func(c protocol/java/session.Controllable)
+protocol/java/session	method	Session.SendPlayerSpawn	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
+protocol/java/session	method	Session.SendPopup	func(t server/text.Text)
+protocol/java/session	method	Session.SendRespawn	func(pos github.com/go-gl/mathgl/mgl64.Vec3, c protocol/java/session.Controllable)
+protocol/java/session	method	Session.SendScoreboard	func(sb *server/player/scoreboard.Scoreboard)
+protocol/java/session	method	Session.SendSpeed	func(speed float64)
+protocol/java/session	method	Session.SendSubtitle	func(t server/text.Text)
+protocol/java/session	method	Session.SendTip	func(t server/text.Text)
+protocol/java/session	method	Session.SendTitle	func(t server/text.Text)
+protocol/java/session	method	Session.SendToast	func(title server/text.Text, message server/text.Text)
+protocol/java/session	method	Session.SetPlayerSpawn	func(pos server/block/cube.Pos, dim server/world.Dimension)
+protocol/java/session	method	Session.SetTitleDurations	func(fadeIn time.Duration, remain time.Duration, fadeOut time.Duration)
+protocol/java/session	method	Session.ShowHudElement	func(e server/player/hud.Element)
+protocol/java/session	method	Session.ShowSkin	func(sk server/player/skin.Skin)
+protocol/java/session	method	Session.Spawn	func(c protocol/java/session.Controllable, tx *server/world.Tx)
+protocol/java/session	method	Session.StartShowingEntity	func(e server/world.Entity)
+protocol/java/session	method	Session.StopShowingEntity	func(e server/world.Entity)
+protocol/java/session	method	Session.StopSound	func(name string, all bool)
+protocol/java/session	method	Session.Transfer	func(ip net.IP, port int)
+protocol/java/session	method	Session.UnlistPlayer	func(p server/client.Listed)
+protocol/java/session	method	Session.UnlockInput	func(l server/player/input.Lock)
+protocol/java/session	method	Session.ViewAlwaysShowNameTag	func(e server/world.Entity, alwaysShow bool)
+protocol/java/session	method	Session.ViewBlockAction	func(pos server/block/cube.Pos, a server/world.BlockAction)
+protocol/java/session	method	Session.ViewBlockUpdate	func(pos server/block/cube.Pos, b server/world.Block, layer int)
+protocol/java/session	method	Session.ViewBlockUpdates	func(u *server/world.BlockUpdates)
+protocol/java/session	method	Session.ViewBrewingUpdate	func(prevBrew time.Duration, brew time.Duration, prevFuel int32, fuel int32, _ int32, _ int32)
+protocol/java/session	method	Session.ViewChunk	func(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)
+protocol/java/session	method	Session.ViewCrafterSlotState	func(slot int, disabled bool)
+protocol/java/session	method	Session.ViewCrafterTriggered	func(triggered bool)
+protocol/java/session	method	Session.ViewElderGuardianCurse	func(github.com/go-gl/mathgl/mgl64.Vec3)
+protocol/java/session	method	Session.ViewEmote	func(server/world.Entity, github.com/google/uuid.UUID)
+protocol/java/session	method	Session.ViewEnchantmentOptions	func(options [3]server/menu.EnchantmentOption)
+protocol/java/session	method	Session.ViewEntity	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewEntityAction	func(e server/world.Entity, a server/world.EntityAction)
+protocol/java/session	method	Session.ViewEntityAnimation	func(server/world.Entity, server/world.EntityAnimation)
+protocol/java/session	method	Session.ViewEntityArmour	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewEntityDisplacement	func(e server/world.Entity, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool)
+protocol/java/session	method	Session.ViewEntityGameMode	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewEntityItems	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewEntityMove	func(e server/world.Entity, m *server/world.EntityMove)
+protocol/java/session	method	Session.ViewEntityMovement	func(e server/world.Entity, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool)
+protocol/java/session	method	Session.ViewEntityState	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewEntityTeleport	func(e server/world.Entity, pos github.com/go-gl/mathgl/mgl64.Vec3)
+protocol/java/session	method	Session.ViewEntityVelocity	func(e server/world.Entity, vel github.com/go-gl/mathgl/mgl64.Vec3)
+protocol/java/session	method	Session.ViewEntityWake	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewFailed	func()
+protocol/java/session	method	Session.ViewFurnaceUpdate	func(prevCook time.Duration, cook time.Duration, prevFuel time.Duration, fuel time.Duration, prevMaxFuel time.Duration, maxFuel time.Duration)
+protocol/java/session	method	Session.ViewInventories	func(_ *server/world.Tx, c protocol/java/session.Controllable, inv server/menu.Inventories, heldSlot *uint32) server/client.InventoryViews
+protocol/java/session	method	Session.ViewItemCooldown	func(it server/world.Item, duration time.Duration)
+protocol/java/session	method	Session.ViewLayer	func() *server/world.ViewLayer
+protocol/java/session	method	Session.ViewLayerEntityChanged	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewMapData	func(data server/world.MapData) error
+protocol/java/session	method	Session.ViewNameTag	func(e server/world.Entity, nameTag server/text.Text)
+protocol/java/session	method	Session.ViewNamedParticle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, name string, _ server/world.Dimension)
+protocol/java/session	method	Session.ViewParticle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, p server/world.Particle)
+protocol/java/session	method	Session.ViewPublicAlwaysShowNameTag	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewPublicNameTag	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewPublicScoreTag	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewRecipesUnlocked	func([]string)
+protocol/java/session	method	Session.ViewScoreTag	func(e server/world.Entity, scoreTag server/text.Text)
+protocol/java/session	method	Session.ViewSkin	func(server/world.Entity)
+protocol/java/session	method	Session.ViewSleepingPlayers	func(sleeping int, total int)
+protocol/java/session	method	Session.ViewSlotChange	func(slot int, newItem server/item.Stack)
+protocol/java/session	method	Session.ViewSound	func(pos github.com/go-gl/mathgl/mgl64.Vec3, t server/world.Sound)
+protocol/java/session	method	Session.ViewSpectatedEntity	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewTime	func(t int)
+protocol/java/session	method	Session.ViewTimeCycle	func(doDayLightCycle bool)
+protocol/java/session	method	Session.ViewTrades	func(_ *server/menu.Menu, merchant server/entity.Merchant, offers []server/entity.MerchantOffer)
+protocol/java/session	method	Session.ViewVisibility	func(e server/world.Entity, level server/world.VisibilityLevel)
+protocol/java/session	method	Session.ViewWeather	func(raining bool, thunder bool)
+protocol/java/session	method	Session.ViewWorldSpawn	func(pos server/block/cube.Pos)
+protocol/java/session	method	Session.ViewerEntity	func() *server/world.EntityHandle
+protocol/java/session	method	Session.VisibleDebugShapes	func() []server/player/debug.Shape
+protocol/java/session	type	Config	struct{Log *log/slog.Logger; MaxChunkRadius int; BlockRegistry server/world.BlockRegistry; Roster *server/client.Roster; Permissions func(id github.com/google/uuid.UUID) server/client.Permissions; RequestRole func(from github.com/google/uuid.UUID, target github.com/google/uuid.UUID, r server/client.RoleRequest)}
+protocol/java/session	type	Controllable	interface{Absorption() float64; Effects() []server/entity/effect.Effect; EnderChestInventory() *server/item/inventory.Inventory; Exhaust(points float64); ExperienceLevel() int; ExperienceProgress() float64; Food() int; GameMode() server/world.GameMode; Health() float64; Inventory() *server/item/inventory.Inventory; Leave(tx *server/world.Tx); Locale() golang.org/x/text/language.Tag; MaxHealth() float64; Name() string; SetGameMode(mode server/world.GameMode); SetSkin(server/player/skin.Skin); Skin() server/player/skin.Skin; UUID() github.com/google/uuid.UUID; UpdateDiagnostics(server/client.Diagnostics); XUID() string; server/world.Entity; server/item.User; server/player/dialogue.Submitter; server/player/form.Submitter; server/cmd.Source; server/player/chat.Subscriber; server/player/hud.Renderer; server/player/debug.Renderer; server/player/input.Restricter; server/client.Mover; server/client.Breaker; server/client.ItemUser; server/client.Editor; server/client.MenuUser; server/client.Speaker; server/client.Respawner}
+protocol/java/session	type	ListenConfig	struct{Log *log/slog.Logger; AuthEnabled bool; CompressionThreshold int; MaxPlayers int; MaxChunkRadius int; Allower server.Allower; StatusProvider func() github.com/dm-vev/adamant/net/java.Status; Blocks server/world.BlockRegistry; SessionServerURL string; SessionHTTPClient *net/http.Client}
+protocol/java/session	type	Listener	struct{jl *github.com/dm-vev/adamant/net/java.Listener; conf protocol/java/session.ListenConfig; key *github.com/dm-vev/adamant/net/java.ServerKey; sessions *github.com/dm-vev/adamant/net/java.SessionClient; ctx context.Context; cancel context.CancelFunc; ready chan server/client.Join; done chan struct{}; once sync.Once; wg sync.WaitGroup; slotsMu sync.Mutex; activeSlots int}
+protocol/java/session	type	Options	struct{Identity server/client.Identity; Profile server/client.Profile; Properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; Skin server/player/skin.Skin; Locale golang.org/x/text/language.Tag; ViewDistance int32; MainHand int32; SkinParts uint8}
+protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxClosed bool; lastActivity sync/atomic.Int64; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; lastChunkPos server/world.ChunkPos; dim server/world.Dimension; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; changingDimension sync/atomic.Bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; knownWeatherRain bool; knownWeatherThunder bool; blockStatesCachedOnce sync.Once; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn int32; titleStay int32; titleFadeOut int32; breakingPos server/block/cube.Pos; breakingFace server/block/cube.Face; breaking bool; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension}
 protocol/java/text	func	AppendJSON	func(dst []byte, t server/text.Text) []byte
 protocol/java/text	func	JSON	func(t server/text.Text) string
+protocol/java/text	func	MarshalNBT	func(t server/text.Text) ([]byte, error)
+protocol/java/text	func	NBT	func(t server/text.Text) any
 server	const	ActorAPI	server.ActorKind = "api"
 server	const	ActorCommandBlock	server.ActorKind = "command_block"
 server	const	ActorConsole	server.ActorKind = "console"
@@ -12303,17 +12451,19 @@ server/identity	const	Auto	server/identity.Mode = 0
 server/identity	const	Name	server/identity.Mode = 2
 server/identity	const	XUID	server/identity.Mode = 1
 server/identity	func	Normalize	func(name string) string
+server/identity	func	OfJavaUUID	func(id github.com/google/uuid.UUID) (server/identity.Key, error)
 server/identity	func	OfName	func(name string) (server/identity.Key, error)
 server/identity	func	OfXUID	func(xuid string) (server/identity.Key, error)
 server/identity	func	OfflineUUID	func(name string) github.com/google/uuid.UUID
 server/identity	func	Parse	func(s string) (server/identity.Key, error)
 server/identity	func	ParseMode	func(s string) (server/identity.Mode, error)
 server/identity	method	Key.IsZero	func() bool
+server/identity	method	Key.JavaUUID	func() (github.com/google/uuid.UUID, bool)
 server/identity	method	Key.Name	func() (string, bool)
 server/identity	method	Key.String	func() string
 server/identity	method	Key.XUID	func() (string, bool)
 server/identity	method	Mode.String	func() string
-server/identity	type	Key	struct{xuid string; name string}
+server/identity	type	Key	struct{xuid string; java github.com/google/uuid.UUID; name string}
 server/identity	type	Mode	uint8
 server/identity	var	ErrEmptyName	error
 server/identity	var	ErrReservedKey	error
