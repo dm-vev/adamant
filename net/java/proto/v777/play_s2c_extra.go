@@ -540,10 +540,16 @@ func (f FilterMask) EncodeWith(w *java.Writer, byteBitSet bool) {
 
 func (f FilterMask) encode(w *java.Writer) { f.EncodeWith(w, true) }
 
-func decodeFilterMask(r *java.Reader) FilterMask {
+func decodeFilterMaskWith(r *java.Reader, byteBitSet bool) FilterMask {
 	t := r.VarInt()
 	if t == 2 {
-		return FilterMask{Type: t, Mask: r.ByteBitSet()}
+		var mask []int64
+		if byteBitSet {
+			mask = r.ByteBitSet()
+		} else {
+			mask = r.BitSet()
+		}
+		return FilterMask{Type: t, Mask: mask}
 	}
 	return FilterMask{Type: t}
 }
@@ -612,7 +618,11 @@ func (p *PlayS2CPlayerChatPacket) EncodeWith(w *java.Writer, byteBitSet bool) {
 	p.FilterMask.EncodeWith(w, byteBitSet)
 	p.ChatType.encode(w)
 }
-func (p *PlayS2CPlayerChatPacket) Decode(r *java.Reader) {
+func (p *PlayS2CPlayerChatPacket) Decode(r *java.Reader) { p.DecodeWith(r, true) }
+
+// DecodeWith reads p using ByteBitSet for FilterMask when byteBitSet is true (26.3+),
+// or FriendlyByteBuf.readBitSet when false (26.1–26.2).
+func (p *PlayS2CPlayerChatPacket) DecodeWith(r *java.Reader, byteBitSet bool) {
 	p.GlobalIndex = r.VarInt()
 	p.Sender = r.UUID()
 	p.Index = r.VarInt()
@@ -622,7 +632,7 @@ func (p *PlayS2CPlayerChatPacket) Decode(r *java.Reader) {
 	p.BodySalt = r.Int64()
 	p.LastSeen = java.ReadSlice(r, 20, decodeMessageSignaturePacked)
 	p.UnsignedContent = java.ReadOptional(r, (*java.Reader).NetworkNBT)
-	p.FilterMask = decodeFilterMask(r)
+	p.FilterMask = decodeFilterMaskWith(r, byteBitSet)
 	p.ChatType = decodeChatTypeBound(r)
 }
 
@@ -1571,11 +1581,15 @@ func (p *PlayS2CLowDiskSpaceWarningPacket) Encode(*java.Writer) {}
 func (p *PlayS2CLowDiskSpaceWarningPacket) Decode(*java.Reader) {}
 
 // PlayS2CPostEffectsPacket is Play S2C 0x53.
-type PlayS2CPostEffectsPacket struct{}
+type PlayS2CPostEffectsPacket struct{ Effects []string }
 
-func (p *PlayS2CPostEffectsPacket) ID() int32           { return PlayS2CPostEffects }
-func (p *PlayS2CPostEffectsPacket) Encode(*java.Writer) {}
-func (p *PlayS2CPostEffectsPacket) Decode(*java.Reader) {}
+func (p *PlayS2CPostEffectsPacket) ID() int32 { return PlayS2CPostEffects }
+func (p *PlayS2CPostEffectsPacket) Encode(w *java.Writer) {
+	java.WriteSlice(w, p.Effects, (*java.Writer).String)
+}
+func (p *PlayS2CPostEffectsPacket) Decode(r *java.Reader) {
+	p.Effects = java.ReadSlice(r, 256, (*java.Reader).String)
+}
 
 // PlayS2CCustomReportDetailsPacket is Play S2C 0x8B.
 type PlayS2CCustomReportDetailsPacket struct{ Details []ReportDetail }
@@ -1608,8 +1622,35 @@ func (p *PlayS2CClearDialogPacket) Encode(*java.Writer) {}
 func (p *PlayS2CClearDialogPacket) Decode(*java.Reader) {}
 
 // PlayS2CShowDialogPacket is Play S2C 0x8F.
-type PlayS2CShowDialogPacket struct{ Dialog any }
+// DialogID encodes a registry Holder<Dialog> reference (written as id+1); when
+// unset, Dialog is encoded as inline network NBT preceded by VarInt(0).
+type PlayS2CShowDialogPacket struct {
+	DialogID java.Optional[int32]
+	Dialog   any
+}
 
-func (p *PlayS2CShowDialogPacket) ID() int32             { return PlayS2CShowDialog }
-func (p *PlayS2CShowDialogPacket) Encode(w *java.Writer) { _ = w.NetworkNBT(p.Dialog) }
-func (p *PlayS2CShowDialogPacket) Decode(r *java.Reader) { p.Dialog = r.NetworkNBT() }
+func (p *PlayS2CShowDialogPacket) ID() int32 { return PlayS2CShowDialog }
+func (p *PlayS2CShowDialogPacket) Encode(w *java.Writer) {
+	if p.DialogID.Set {
+		w.VarInt(p.DialogID.Val + 1)
+		return
+	}
+	w.VarInt(0)
+	_ = w.NetworkNBT(p.Dialog)
+}
+func (p *PlayS2CShowDialogPacket) Decode(r *java.Reader) {
+	ref := r.VarInt()
+	if r.Err() != nil {
+		return
+	}
+	switch {
+	case ref == 0:
+		p.DialogID = java.None[int32]()
+		p.Dialog = r.NetworkNBT()
+	case ref > 0:
+		p.DialogID = java.Some(ref - 1)
+		p.Dialog = nil
+	default:
+		r.Failf("v777: invalid dialog holder id %d", ref)
+	}
+}

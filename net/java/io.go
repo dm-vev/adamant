@@ -203,7 +203,13 @@ func (w *Writer) ByteBitSet(v []int64) {
 		w.ByteArray(nil)
 		return
 	}
-	raw := make([]byte, 0, len(v)*8)
+	var stack [64]byte
+	var raw []byte
+	if len(v) <= len(stack)/8 {
+		raw = stack[:0]
+	} else {
+		raw = make([]byte, 0, len(v)*8)
+	}
 	for _, word := range v {
 		raw = binary.LittleEndian.AppendUint64(raw, uint64(word))
 	}
@@ -431,7 +437,8 @@ func (r *Reader) VarLong() int64 {
 	return 0
 }
 
-// String reads a string: a VarInt length in bytes, then UTF-8.
+// String reads a string: a VarInt length in bytes, then UTF-8 bounded by
+// 32767 UTF-16 code units.
 func (r *Reader) String() string {
 	n := r.VarInt()
 	if n < 0 || n > maxString || int(n) > len(r.b) {
@@ -440,7 +447,7 @@ func (r *Reader) String() string {
 	}
 	s := string(r.b[:n])
 	r.b = r.b[n:]
-	if !utf8.ValidString(s) {
+	if !utf8.ValidString(s) || utf16Len(s) > 32767 {
 		r.fail()
 		return ""
 	}

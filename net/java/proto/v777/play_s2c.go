@@ -122,11 +122,16 @@ type PlayS2CChangeDifficultyPacket struct {
 
 func (p *PlayS2CChangeDifficultyPacket) ID() int32 { return PlayS2CChangeDifficulty }
 func (p *PlayS2CChangeDifficultyPacket) Encode(w *java.Writer) {
-	w.Byte(p.Difficulty)
+	w.VarInt(int32(p.Difficulty))
 	w.Bool(p.Locked)
 }
 func (p *PlayS2CChangeDifficultyPacket) Decode(r *java.Reader) {
-	p.Difficulty = r.Byte()
+	d := r.VarInt()
+	if d < 0 || d > 3 {
+		r.Failf("v777: invalid difficulty %d", d)
+		return
+	}
+	p.Difficulty = uint8(d)
 	p.Locked = r.Bool()
 }
 
@@ -645,7 +650,7 @@ func (p *PlayS2CUpdateAttributesPacket) Encode(w *java.Writer) {
 		java.WriteSlice(w, a.Modifiers, func(w *java.Writer, m AttributeModifier) {
 			w.String(m.ID)
 			w.Float64(m.Amount)
-			w.Byte(m.Operation)
+			w.VarInt(int32(m.Operation))
 		})
 	})
 }
@@ -656,7 +661,14 @@ func (p *PlayS2CUpdateAttributesPacket) Decode(r *java.Reader) {
 			AttributeID: r.VarInt(),
 			Base:        r.Float64(),
 			Modifiers: java.ReadSlice(r, 256, func(r *java.Reader) AttributeModifier {
-				return AttributeModifier{ID: r.String(), Amount: r.Float64(), Operation: r.Byte()}
+				id := r.String()
+				amt := r.Float64()
+				op := r.VarInt()
+				if op < 0 || op > 2 {
+					r.Failf("v777: invalid attribute modifier operation %d", op)
+					return AttributeModifier{}
+				}
+				return AttributeModifier{ID: id, Amount: amt, Operation: uint8(op)}
 			}),
 		}
 	})

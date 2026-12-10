@@ -107,3 +107,35 @@ func TestListenerZeroProtocolEchoesClient(t *testing.T) {
 		t.Fatalf("wildcard status protocol = %d, want 774", got)
 	}
 }
+
+func TestListenerCloseDrainsQueuedLogins(t *testing.T) {
+	l, err := Listen("127.0.0.1:0", func() Status { return Status{Name: "Adamant", Protocol: 777} })
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	nc, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer nc.Close()
+	c := NewConn(nc)
+	hs := AppendVarInt(AppendString(nil, "localhost"), 777)
+	hs = append(AppendVarInt(AppendString(nil, "localhost"), 0)[:0], AppendVarInt(nil, 777)...)
+	hs = AppendString(hs, "localhost")
+	hs = append(hs, 0x63, 0xDD)
+	hs = AppendVarInt(hs, stateLogin)
+	_ = c.WritePacket(0x00, hs)
+	_ = c.WritePacket(0x00, append(AppendString(nil, "QueuedUser"), make([]byte, 16)...))
+
+	// Give handle() a moment to push login into buffered channel before Close().
+	deadline := time.Now().Add(time.Second)
+	for len(l.logins) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	_ = l.Close()
+
+	_ = nc.SetReadDeadline(time.Now().Add(time.Second))
+	if _, _, err := c.ReadPacket(); err == nil {
+		t.Fatal("expected queued login connection to be closed when Listener closes")
+	}
+}

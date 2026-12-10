@@ -2,6 +2,7 @@ package java
 
 import (
 	"bytes"
+	"compress/zlib"
 	"crypto/aes"
 	"encoding/hex"
 	"encoding/json"
@@ -270,4 +271,102 @@ func TestCompressionEdgeCases(t *testing.T) {
 	if err := <-errCh; err != nil {
 		t.Fatalf("WritePacket: %v", err)
 	}
+}
+
+func TestEnableEncryptionPreservesBufferedBytes(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	ca, cb := NewConn(a), NewConn(b)
+	secret := []byte("0123456789abcdef")
+
+	enc, err := aes.NewCipher(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream := newCFB8(enc, secret, false)
+
+	var plainFrame Writer
+	plainBody := AppendVarInt(nil, 0x05)
+	plainBody = AppendString(plainBody, "pipelined")
+	plainFrame.ByteArray(plainBody)
+
+	cipherBytes := bytes.Clone(plainFrame.B)
+	stream.XORKeyStream(cipherBytes, cipherBytes)
+
+	go func() {
+		var w Writer
+		body := AppendVarInt(nil, 0x01)
+		body = AppendString(body, "hello")
+		w.ByteArray(body)
+		// Coalesce an unencrypted handshake packet + encrypted post-key packet in one Write.
+		combined := append(append([]byte(nil), w.B...), cipherBytes...)
+		_, _ = ca.conn.Write(combined)
+	}()
+
+	id1, f1, err := cb.ReadPacket()
+	if err != nil || id1 != 0x01 || NewReader(f1).String() != "hello" {
+		t.Fatalf("first read = (0x%02X, %v), want handshake hello", id1, err)
+	}
+	if err := cb.EnableEncryption(secret); err != nil {
+		t.Fatalf("EnableEncryption: %v", err)
+	}
+	id2, f2, err := cb.ReadPacket()
+	r2 := NewReader(f2)
+	if err != nil || id2 != 0x05 || r2.String() != "pipelined" || r2.Err() != nil || r2.Len() != 0 {
+		t.Fatalf("pipelined encrypted read = (0x%02X, rem=%d, err=%v)", id2, r2.Len(), err)
+	}
+}
+
+func TestDecompressFrameRejectsBadChecksumAndTrailing(t *testing.T) {
+	payload := AppendVarInt(AppendString(nil, strings.Repeat("Z", 128)), 0x20)
+	var tmp bytes.Buffer
+	w := zlibWriterPool.Get().(*zlib.Writer)
+	w.Reset(&tmp)
+	_, _ = w.Write(payload)
+	_ = w.Close()
+	zlibWriterPool.Put(w)
+	frame := tmp.Bytes()
+
+	// Flip last byte (Adler-32 trailer).
+	badSum := bytes.Clone(frame)
+	badSum[len(badSum)-1] ^= 0xFF
+	if _, err := decompressFrame(badSum, len(payload)); err == nil {
+		t.Fatal("expected Adler-32 checksum failure")
+	}
+	// Truncated trailer.
+	if _, err := decompressFrame(frame[:len(frame)-2], len(payload)); err == nil {
+		t.Fatal("expected truncated zlib failure")
+	}
+	// Trailing garbage after valid zlib stream.
+	withTrail := append(bytes.Clone(frame), 0x00)
+	if _, err := decompressFrame(withTrail, len(payload)); err == nil {
+		t.Fatal("expected trailing zlib bytes failure")
+	}
+}
+
+func TestFramingLimitsAndReaderStringUTF16(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	ca, cb := NewConn(a), NewConn(b)
+	if err := ca.WritePacket(1, make([]byte, MaxPacket+1)); err == nil {
+		t.Fatal("expected WritePacket error above MaxPacket uncompressed")
+	}
+	go func() {
+		// 4-byte frame length VarInt (invalid in Mojang Varint21FrameDecoder).
+		_, _ = b.Write([]byte{0x80, 0x80, 0x80, 0x01, 0x00})
+	}()
+	if _, _, err := ca.ReadPacket(); err == nil {
+		t.Fatal("expected error reading 4-byte frame length VarInt")
+	}
+
+	// 32768 ASCII bytes exceeds 32767 UTF-16 code units even though <= 32767*3 bytes.
+	var w Writer
+	w.String(strings.Repeat("a", 32768))
+	r := NewReader(w.B)
+	if s := r.String(); s != "" || r.Err() == nil {
+		t.Fatalf("expected error for 32768-char string, got len=%d err=%v", len(s), r.Err())
+	}
+	_ = cb
 }

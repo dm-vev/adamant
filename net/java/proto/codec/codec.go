@@ -4,6 +4,7 @@ package codec
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -23,15 +24,41 @@ const (
 
 // Codec encodes canonical v777 packets onto one Java protocol's wire format
 // and decodes incoming packets from that wire format into v777 equivalents.
+//
+// Registry-backed numeric IDs inside DataComponent, ParticleOptions,
+// HashedStack, and Commands packets remain in the target protocol's registry ID
+// space (resolved per connection via javadata.Table); legacy codecs use those
+// target-protocol IDs to dispatch wire payload formats and translate packet
+// IDs/fields.
 type Codec struct {
 	// Number is the protocol version exchanged during Handshake (775, 776, 777).
 	Number int32
 	// Version is the primary release string for this protocol ("26.1.2", "26.2", "26.3").
 	Version string
 
-	encode func(state State, pk v777.Packet) (wireID int32, body []byte, send bool, err error)
+	encode func(w *java.Writer, state State, pk v777.Packet) (wireID int32, send bool, err error)
 	decode func(state State, wireID int32, body []byte) (v777.Packet, error)
 	wireID func(state State, v777ID int32) (int32, bool)
+}
+
+const maxPooledWriterCap = 256 << 10
+
+var writerPool = sync.Pool{
+	New: func() any { return java.NewWriter() },
+}
+
+func getWriter() *java.Writer {
+	w := writerPool.Get().(*java.Writer)
+	w.Reset()
+	return w
+}
+
+func putWriter(w *java.Writer) {
+	if cap(w.B) > maxPooledWriterCap {
+		return
+	}
+	w.Reset()
+	writerPool.Put(w)
 }
 
 var (
@@ -76,24 +103,37 @@ func (c *Codec) EncodePacket(state State, pk v777.Packet) (wireID int32, body []
 	if pk == nil {
 		return 0, nil, false, nil
 	}
-	if c != nil && c.encode != nil {
-		return c.encode(state, pk)
-	}
 	var w java.Writer
-	pk.Encode(&w)
-	if err := w.Err(); err != nil {
-		return 0, nil, false, fmt.Errorf("encode %T: %w", pk, err)
+	id, send, err := c.encodeInto(&w, state, pk)
+	if err != nil || !send {
+		return 0, nil, false, err
 	}
-	return pk.ID(), w.B, true, nil
+	return id, w.B, true, nil
+}
+
+func (c *Codec) encodeInto(w *java.Writer, state State, pk v777.Packet) (wireID int32, send bool, err error) {
+	if c != nil && c.encode != nil {
+		return c.encode(w, state, pk)
+	}
+	pk.Encode(w)
+	if err := w.Err(); err != nil {
+		return 0, false, fmt.Errorf("encode %T: %w", pk, err)
+	}
+	return pk.ID(), true, nil
 }
 
 // WritePacket encodes pk in state for this protocol and writes it to conn.
 func (c *Codec) WritePacket(conn *java.Conn, state State, pk v777.Packet) error {
-	id, body, send, err := c.EncodePacket(state, pk)
+	if pk == nil {
+		return nil
+	}
+	w := getWriter()
+	defer putWriter(w)
+	id, send, err := c.encodeInto(w, state, pk)
 	if err != nil || !send {
 		return err
 	}
-	return conn.WritePacket(id, body)
+	return conn.WritePacket(id, w.B)
 }
 
 // DecodePacket decodes an incoming packet from state into a canonical v777

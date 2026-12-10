@@ -228,11 +228,13 @@ func (c *SessionClient) HasJoined(ctx context.Context, username, serverHash, cli
 	}, nil
 }
 
+var defaultSessionHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 func (c *SessionClient) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return http.DefaultClient
+	return defaultSessionHTTPClient
 }
 
 func (c *SessionClient) buildHasJoinedURL(username, serverHash, clientIP string) (string, error) {

@@ -389,6 +389,10 @@ func (p *ConfigCustomPayloadC2SPacket) Encode(w *java.Writer) {
 }
 func (p *ConfigCustomPayloadC2SPacket) Decode(r *java.Reader) {
 	p.Channel = r.String()
+	if r.Len() > 32767 {
+		r.Failf("v777: custom payload length %d exceeds 32767", r.Len())
+		return
+	}
 	p.Data = r.Bytes()
 }
 
@@ -457,7 +461,11 @@ func (p *ConfigCustomClickActionPacket) Decode(r *java.Reader) {
 func encodeCustomClickAction(w *java.Writer, actionID string, payload java.Optional[any]) {
 	w.String(actionID)
 	var sub java.Writer
-	java.WriteOptional(&sub, payload, func(w *java.Writer, v any) { _ = w.NetworkNBT(v) })
+	if payload.Set {
+		_ = sub.NetworkNBT(payload.Val)
+	} else {
+		_ = sub.NetworkNBT(nil)
+	}
 	w.ByteArray(sub.B)
 }
 
@@ -468,12 +476,19 @@ func decodeCustomClickAction(r *java.Reader) (string, java.Optional[any]) {
 		return "", java.Optional[any]{}
 	}
 	sr := java.NewReader(raw)
-	payload := java.ReadOptional(sr, (*java.Reader).NetworkNBT)
-	if sr.Err() != nil {
-		r.Fail(sr.Err())
+	val := sr.NetworkNBT()
+	if err := sr.Err(); err != nil {
+		r.Fail(err)
 		return "", java.Optional[any]{}
 	}
-	return id, payload
+	if sr.Len() != 0 {
+		r.Failf("v777: %d trailing bytes in custom click action payload", sr.Len())
+		return "", java.Optional[any]{}
+	}
+	if val == nil {
+		return id, java.None[any]()
+	}
+	return id, java.Some(val)
 }
 
 // ConfigAcceptCodeOfConductPacket is Config C2S 0x09.

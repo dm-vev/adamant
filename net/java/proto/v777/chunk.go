@@ -183,7 +183,7 @@ func DecodeChunkSections(data []byte, sectionCount int) ([]LevelChunkSection, er
 // PackHeightmapValues packs 256 column heightmap values into 64-bit big-endian words
 // (bitsPerEntry = ceil(log2(worldHeight+1))).
 func PackHeightmapValues(heights []int32, worldHeight int) []int64 {
-	bpe := max(bits.Len(uint(worldHeight+1)), 1)
+	bpe := max(bits.Len(uint(max(worldHeight, 1))), 1)
 	words := PackPalettedIndices(heights, bpe)
 	out := make([]int64, len(words))
 	for i, w := range words {

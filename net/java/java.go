@@ -18,12 +18,15 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Limits of a connection.
 const (
-	// MaxPacket bounds a packet, as the game bounds it: 2 MiB.
-	MaxPacket = 2 << 20
+	// MaxPacket bounds a framed packet payload (21-bit VarInt limit: 2,097,151 bytes).
+	MaxPacket = (1 << 21) - 1
+	// maxUncompressedPacket bounds the decompressed payload length (8 MiB).
+	maxUncompressedPacket = 8 << 20
 	// maxString bounds a string of a packet, in UTF-16 units as the game
 	// counts them, times three bytes.
 	maxString = 32767 * 3
@@ -38,7 +41,8 @@ var (
 
 var zlibWriterPool = sync.Pool{
 	New: func() any {
-		return zlib.NewWriter(io.Discard)
+		w, _ := zlib.NewWriterLevel(io.Discard, 3)
+		return w
 	},
 }
 
@@ -98,13 +102,20 @@ func (c *Conn) EnableEncryption(secret []byte) error {
 	c.encrypt = newCFB8(block, secret, false)
 	c.writeMu.Unlock()
 	c.decrypt = newCFB8(block, secret, true)
-	c.r = bufio.NewReaderSize(cipher.StreamReader{S: c.decrypt, R: c.conn}, 16<<10)
+	var src io.Reader = c.conn
+	if buffered := c.r.Buffered(); buffered > 0 {
+		peeked, _ := c.r.Peek(buffered)
+		rem := make([]byte, buffered)
+		copy(rem, peeked)
+		src = io.MultiReader(bytes.NewReader(rem), c.conn)
+	}
+	c.r = bufio.NewReaderSize(cipher.StreamReader{S: c.decrypt, R: src}, 16<<10)
 	return nil
 }
 
 // ReadPacket reads the next packet: its ID and its fields.
 func (c *Conn) ReadPacket() (int32, []byte, error) {
-	size, err := readVarInt(c.r)
+	size, _, err := readVarIntLimited(c.r, 3)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -118,7 +129,7 @@ func (c *Conn) ReadPacket() (int32, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if dataLength < 0 || dataLength > MaxPacket {
+		if dataLength < 0 || dataLength > maxUncompressedPacket {
 			return 0, nil, errFrame
 		}
 		restLen := int(size) - dlLen
@@ -179,6 +190,7 @@ func decompressFrame(rest []byte, dataLength int) ([]byte, error) {
 		err = pr.z.(zlib.Resetter).Reset(&pr.src, nil)
 	}
 	if err != nil {
+		pr.src.Reset(nil)
 		return nil, err
 	}
 	frame, err := readAll(pr.z, dataLength)
@@ -187,14 +199,14 @@ func decompressFrame(rest []byte, dataLength int) ([]byte, error) {
 		zlibReaderPool.Put(pr)
 		return nil, err
 	}
-	if n, _ := pr.z.Read(pr.extra[:]); n != 0 {
-		pr.src.Reset(nil)
-		zlibReaderPool.Put(pr)
-		return nil, errFrame
-	}
-	_ = pr.z.Close()
+	n, rerr := pr.z.Read(pr.extra[:])
+	cerr := pr.z.Close()
+	trailing := pr.src.Len()
 	pr.src.Reset(nil)
 	zlibReaderPool.Put(pr)
+	if n != 0 || !errors.Is(rerr, io.EOF) || cerr != nil || trailing != 0 {
+		return nil, errFrame
+	}
 	return frame, nil
 }
 
@@ -226,15 +238,24 @@ func (c *Conn) WritePacket(id int32, fields []byte) error {
 
 	idBytes := appendVarInt(c.idBuf[:0], id)
 	bodyLen := len(idBytes) + len(fields)
+	if bodyLen > maxUncompressedPacket {
+		return errFrame
+	}
 
 	threshold := int(c.threshold.Load())
 	buf := c.writeBuf[:0]
 	switch {
 	case threshold < 0:
+		if bodyLen > MaxPacket {
+			return errFrame
+		}
 		buf = appendVarInt(buf, int32(bodyLen))
 		buf = append(buf, idBytes...)
 		buf = append(buf, fields...)
 	case bodyLen < threshold:
+		if 1+bodyLen > MaxPacket {
+			return errFrame
+		}
 		buf = appendVarInt(buf, int32(1+bodyLen))
 		buf = append(buf, 0)
 		buf = append(buf, idBytes...)
@@ -250,7 +271,14 @@ func (c *Conn) WritePacket(id int32, fields []byte) error {
 		zlibWriterPool.Put(w)
 		compressed := c.compressBuf.Bytes()
 		dlBytes := appendVarInt(c.dlBuf[:0], int32(bodyLen))
-		buf = appendVarInt(buf, int32(len(dlBytes)+len(compressed)))
+		frameLen := len(dlBytes) + len(compressed)
+		if frameLen > MaxPacket {
+			if c.compressBuf.Cap() > maxPooledBuf {
+				c.compressBuf = bytes.Buffer{}
+			}
+			return errFrame
+		}
+		buf = appendVarInt(buf, int32(frameLen))
 		buf = append(buf, dlBytes...)
 		buf = append(buf, compressed...)
 		if c.compressBuf.Cap() > maxPooledBuf {
@@ -268,6 +296,15 @@ func (c *Conn) WritePacket(id int32, fields []byte) error {
 	}
 	return err
 }
+
+// SetDeadline sets the read and write deadlines associated with the connection.
+func (c *Conn) SetDeadline(t time.Time) error { return c.conn.SetDeadline(t) }
+
+// SetReadDeadline sets the read deadline associated with the connection.
+func (c *Conn) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
+
+// SetWriteDeadline sets the write deadline associated with the connection.
+func (c *Conn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDeadline(t) }
 
 // Close closes the connection.
 func (c *Conn) Close() error { return c.conn.Close() }

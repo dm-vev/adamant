@@ -49,8 +49,15 @@ func (p *PlayC2SBlockEntityTagQueryPacket) Decode(r *java.Reader) {
 type PlayC2SChangeDifficultyPacket struct{ Difficulty uint8 }
 
 func (p *PlayC2SChangeDifficultyPacket) ID() int32             { return PlayC2SChangeDifficulty }
-func (p *PlayC2SChangeDifficultyPacket) Encode(w *java.Writer) { w.Byte(p.Difficulty) }
-func (p *PlayC2SChangeDifficultyPacket) Decode(r *java.Reader) { p.Difficulty = r.Byte() }
+func (p *PlayC2SChangeDifficultyPacket) Encode(w *java.Writer) { w.VarInt(int32(p.Difficulty)) }
+func (p *PlayC2SChangeDifficultyPacket) Decode(r *java.Reader) {
+	d := r.VarInt()
+	if d < 0 || d > 3 {
+		r.Failf("v777: invalid difficulty %d", d)
+		return
+	}
+	p.Difficulty = uint8(d)
+}
 
 // PlayC2SChangeGameModePacket is Play C2S 0x05.
 type PlayC2SChangeGameModePacket struct{ Mode int32 }
@@ -340,6 +347,10 @@ func (p *PlayC2SCustomPayloadPacket) Encode(w *java.Writer) {
 }
 func (p *PlayC2SCustomPayloadPacket) Decode(r *java.Reader) {
 	p.Channel = r.String()
+	if r.Len() > 32767 {
+		r.Failf("v777: custom payload length %d exceeds 32767", r.Len())
+		return
+	}
 	p.Data = r.Bytes()
 }
 

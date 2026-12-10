@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -142,18 +143,13 @@ func TestEncodeCustomPacketWrapperAndOmissions(t *testing.T) {
 	}
 
 	adv := &customPacketWrapper{id: v777.PlayS2CUpdateAdvancements, data: []byte{9, 8}}
-	for _, tc := range []struct {
-		c      *Codec
-		wantID int32
-	}{
-		{V775, 0x82},
-		{V776, 0x82},
-		{V777, 0x85},
-	} {
-		id, body, send, err := tc.c.EncodePacket(StatePlay, adv)
-		if err != nil || !send || id != tc.wantID || !bytes.Equal(body, adv.data) {
-			t.Fatalf("v%d adv wrapper = (0x%02X, %x, %v, %v)", tc.c.Number, id, body, send, err)
+	for _, tc := range []*Codec{V775, V776} {
+		if _, _, _, err := tc.EncodePacket(StatePlay, adv); err == nil {
+			t.Fatalf("v%d should reject untranslated PlayS2CUpdateAdvancements", tc.Number)
 		}
+	}
+	if id, body, send, err := V777.EncodePacket(StatePlay, adv); err != nil || !send || id != v777.PlayS2CUpdateAdvancements || !bytes.Equal(body, adv.data) {
+		t.Fatalf("v777 adv wrapper = (0x%02X, %x, %v, %v)", id, body, send, err)
 	}
 
 	omitted := []struct {
@@ -284,17 +280,35 @@ func TestPlayS2CLoginAndRespawnDelta(t *testing.T) {
 		t.Fatalf("v776 login = (0x%02X, %x), want (0x31, %x), err=%v", id776, b776, want776, err)
 	}
 
-	// Respawn with Some(PreviousGameType) on 775/776 vs 777.
+	// Respawn with Some(PreviousGameType) on 775/776 vs 777: decode ALL fields.
 	spawn.PreviousGameType = java.Some(v777.GameTypeAdventure)
 	respawn := &v777.PlayS2CRespawnPacket{CommonPlayerSpawnInfo: spawn, DataToKeep: 3}
-	idR775, bR775, _, err := V775.EncodePacket(StatePlay, respawn)
-	if err != nil || idR775 != 0x52 {
-		t.Fatalf("v775 respawn id = 0x%02X, err=%v", idR775, err)
+	for _, c := range []*Codec{V775, V776} {
+		idR, bR, _, err := c.EncodePacket(StatePlay, respawn)
+		if err != nil || idR != 0x52 {
+			t.Fatalf("v%d respawn id = 0x%02X, err=%v", c.Number, idR, err)
+		}
+		r := java.NewReader(bR)
+		dimID, dimName, seed := r.VarInt(), r.String(), r.Int64()
+		gt, pgt := r.Int8(), r.Int8()
+		isDbg, isFlat := r.Bool(), r.Bool()
+		death := java.ReadOptional(r, v777.DecodeGlobalPos)
+		portalCD, sea, dtk := r.VarInt(), r.VarInt(), r.Byte()
+		if r.Err() != nil || r.Len() != 0 || dimID != 0 || dimName != "minecraft:overworld" || seed != 12345 ||
+			gt != int8(v777.GameTypeCreative) || pgt != int8(v777.GameTypeAdventure) ||
+			isDbg || !isFlat || !death.Set || portalCD != 10 || sea != 63 || dtk != 3 {
+			t.Fatalf("v%d respawn decode mismatch: err=%v rem=%d (%d %q %d %d %d %v %v)", c.Number, r.Err(), r.Len(), dimID, dimName, gt, pgt, sea, death.Set, dtk)
+		}
 	}
-	r := java.NewReader(bR775)
-	_, _, _ = r.VarInt(), r.String(), r.Int64()
-	if gt, pgt := r.Int8(), r.Int8(); gt != int8(v777.GameTypeCreative) || pgt != int8(v777.GameTypeAdventure) {
-		t.Fatalf("v775 respawn gametypes = (%d, %d)", gt, pgt)
+	idR777, bR777, _, err := V777.EncodePacket(StatePlay, respawn)
+	if err != nil || idR777 != v777.PlayS2CRespawn {
+		t.Fatalf("v777 respawn id = 0x%02X, err=%v", idR777, err)
+	}
+	var gotRespawn777 v777.PlayS2CRespawnPacket
+	rr777 := java.NewReader(bR777)
+	gotRespawn777.Decode(rr777)
+	if rr777.Err() != nil || rr777.Len() != 0 || !reflect.DeepEqual(&gotRespawn777, respawn) {
+		t.Fatalf("v777 respawn round-trip mismatch: err=%v rem=%d", rr777.Err(), rr777.Len())
 	}
 
 	// Ensure v777 round-trips login cleanly via canonical decoder/encoder.
@@ -550,14 +564,23 @@ func TestPlayS2CExplodeAndParticlesDelta(t *testing.T) {
 
 func TestPlayS2COpenSignAndTeamDelta(t *testing.T) {
 	sign := &v777.PlayS2COpenSignEditorPacket{Pos: java.Position{X: 1, Y: 64, Z: -2}, IsFrontText: true}
-	for _, c := range []*Codec{V775, V776} {
-		id, b, _, err := c.EncodePacket(StatePlay, sign)
-		if err != nil || id != 0x3C || len(b) != 9 || b[8] != 1 {
-			t.Fatalf("v%d open sign = (0x%02X, %x, err=%v)", c.Number, id, b, err)
+	for _, front := range []bool{true, false} {
+		sign.IsFrontText = front
+		wantByte := byte(0)
+		wantSlot := byte(v777.SignSlotBack)
+		if front {
+			wantByte = 1
+			wantSlot = byte(v777.SignSlotFront)
 		}
-	}
-	if id, b, _, err := V777.EncodePacket(StatePlay, sign); err != nil || id != 0x3D || len(b) != 9 || b[8] != byte(v777.SignSlotFront) {
-		t.Fatalf("v777 open sign mismatch: (0x%02X, %x, %v)", id, b, err)
+		for _, c := range []*Codec{V775, V776} {
+			id, b, _, err := c.EncodePacket(StatePlay, sign)
+			if err != nil || id != 0x3C || len(b) != 9 || b[8] != wantByte {
+				t.Fatalf("v%d open sign(%v) = (0x%02X, %x, err=%v)", c.Number, front, id, b, err)
+			}
+		}
+		if id, b, _, err := V777.EncodePacket(StatePlay, sign); err != nil || id != 0x3D || len(b) != 9 || b[8] != wantSlot {
+			t.Fatalf("v777 open sign(%v) mismatch: (0x%02X, %x, %v)", front, id, b, err)
+		}
 	}
 
 	team := &v777.PlayS2CSetPlayerTeamPacket{
@@ -587,6 +610,19 @@ func TestPlayS2COpenSignAndTeamDelta(t *testing.T) {
 	if dn, opt, vis, col, clr, pfx, sfx := r.NetworkNBT(), r.Byte(), r.VarInt(), r.VarInt(), r.VarInt(), r.NetworkNBT(), r.NetworkNBT(); dn != "Blue" || opt != 3 || vis != 1 || col != 2 || clr != 21 || pfx != "[B] " || sfx != "!" {
 		t.Fatalf("v775 team params = (%v, %d, %d, %d, %d, %v, %v)", dn, opt, vis, col, clr, pfx, sfx)
 	}
+	players := java.ReadSlice(r, 16, (*java.Reader).String)
+	if r.Err() != nil || r.Len() != 0 || !slices.Equal(players, []string{"Alex"}) {
+		t.Fatalf("v775 team trailing players = %v err=%v rem=%d", players, r.Err(), r.Len())
+	}
+	// Formatting code 16..20 should clamp to 21 in v775 just like v777 resets invalid color.
+	team.Parameters.Val.Color = 18
+	_, b775Clamp, _, _ := V775.EncodePacket(StatePlay, team)
+	rClamp := java.NewReader(b775Clamp)
+	_, _, _, _, _, _, clrClamp := rClamp.String(), rClamp.Int8(), rClamp.NetworkNBT(), rClamp.Byte(), rClamp.VarInt(), rClamp.VarInt(), rClamp.VarInt()
+	if clrClamp != 21 {
+		t.Fatalf("v775 team color 18 clamped to %d, want 21", clrClamp)
+	}
+	team.Parameters.Val.Color = -1
 
 	// 776 matches 777 layout on shifted wire ID 0x6D.
 	id776, b776, _, err := V776.EncodePacket(StatePlay, team)
@@ -597,45 +633,149 @@ func TestPlayS2COpenSignAndTeamDelta(t *testing.T) {
 }
 
 func TestDataComponentsAndEntityDataDelta(t *testing.T) {
-	// Component 51 (PotionContents) + Component 45 (unknown/raw on 775/776) across carrier packets.
-	item := v777.ItemStack{
+	// Exercise shifted components (42 StoredEnchantments, 44 DyedColor, 46 MapID, 51 PotionContents).
+	item775 := v777.ItemStack{
 		ItemID: 42,
-		Count:  1,
+		Count:  2,
 		Patch: v777.DataComponentPatch{
 			Added: []v777.DataComponent{
+				{TypeID: 42, Value: []v777.EnchantmentEntry{{ID: 9, Level: 4}}},
+				{TypeID: 44, Value: int32(0x112233)},
+				{TypeID: 46, Value: int32(77)},
 				{TypeID: 51, Value: v777.PotionContents{Potion: java.Some[int32](3)}},
-				{TypeID: 45, Raw: []byte{0xDE, 0xAD, 0xBE, 0xEF}},
 			},
 		},
 	}
-	carriers := []struct {
-		pk     v777.Packet
-		wantID int32
-	}{
-		{&v777.PlayS2CContainerSetContentPacket{ContainerID: 1, StateID: 2, Items: []v777.ItemStack{item}, CarriedItem: item}, 0x12},
-		{&v777.PlayS2CContainerSetSlotPacket{ContainerID: 1, StateID: 2, Slot: 5, Item: item}, 0x14},
-		{&v777.PlayS2CSetCursorItemPacket{Contents: item}, 0x60},
-		{&v777.PlayS2CSetEquipmentPacket{EntityID: 7, Slots: []v777.EquipmentEntry{{Slot: 0, Item: item}}}, 0x66},
-		{&v777.PlayS2CSetPlayerInventoryPacket{Slot: 3, Contents: item}, 0x6C},
-		{&v777.PlayS2CMerchantOffersPacket{
+	item777 := v777.ItemStack{
+		ItemID: 42,
+		Count:  2,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{
+				{TypeID: v777.ComponentStoredEnchantments, Value: []v777.EnchantmentEntry{{ID: 9, Level: 4}}},
+				{TypeID: v777.ComponentDyedColor, Value: int32(0x112233)},
+				{TypeID: v777.ComponentMapID, Value: int32(77)},
+				{TypeID: v777.ComponentPotionContents, Value: v777.PotionContents{Potion: java.Some[int32](3)}},
+			},
+		},
+	}
+
+	assertItem775 := func(t *testing.T, r *java.Reader, want v777.ItemStack) {
+		t.Helper()
+		got := v777.DecodeItemStackWith(r, false, mapComponent775776)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("item mismatch:\n got: %+v\nwant: %+v", got, want)
+		}
+	}
+
+	// Verify V775/V776 full payload round-trip for all 7 item/entity carriers, and V777 canonical decode.
+	for _, c := range []*Codec{V775, V776, V777} {
+		it := item775
+		if c.Number == 777 {
+			it = item777
+		}
+		partID := int32(14)
+		if c.Number != 775 {
+			partID = 21
+		}
+		decodeItem := func(r *java.Reader) v777.ItemStack {
+			if c.Number == 777 {
+				return v777.DecodeItemStackWith(r, false, nil)
+			}
+			return v777.DecodeItemStackWith(r, false, mapComponent775776)
+		}
+
+		// 1. ContainerSetContent
+		_, b, _, err := c.EncodePacket(StatePlay, &v777.PlayS2CContainerSetContentPacket{ContainerID: 1, StateID: 2, Items: []v777.ItemStack{it}, CarriedItem: it})
+		if err != nil {
+			t.Fatalf("v%d content: %v", c.Number, err)
+		}
+		r := java.NewReader(b)
+		if cid, sid := r.VarInt(), r.VarInt(); cid != 1 || sid != 2 {
+			t.Fatalf("v%d content header (%d,%d)", c.Number, cid, sid)
+		}
+		if list := java.ReadSlice(r, 256, decodeItem); len(list) != 1 || !reflect.DeepEqual(list[0], it) {
+			t.Fatalf("v%d content items mismatch: %+v", c.Number, list)
+		}
+		if carried := decodeItem(r); !reflect.DeepEqual(carried, it) || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d content carried/end err=%v rem=%d", c.Number, r.Err(), r.Len())
+		}
+
+		// 2. ContainerSetSlot
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CContainerSetSlotPacket{ContainerID: 1, StateID: 2, Slot: 5, Item: it})
+		r = java.NewReader(b)
+		if cid, sid, sl, got := r.VarInt(), r.VarInt(), r.Int16(), decodeItem(r); err != nil || cid != 1 || sid != 2 || sl != 5 || !reflect.DeepEqual(got, it) || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d slot err=%v/%v rem=%d", c.Number, err, r.Err(), r.Len())
+		}
+
+		// 3. SetCursorItem
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CSetCursorItemPacket{Contents: it})
+		r = java.NewReader(b)
+		if got := decodeItem(r); err != nil || !reflect.DeepEqual(got, it) || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d cursor err=%v/%v rem=%d", c.Number, err, r.Err(), r.Len())
+		}
+
+		// 4. SetEquipment (multi-slot MSB continuation bit)
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CSetEquipmentPacket{EntityID: 7, Slots: []v777.EquipmentEntry{{Slot: 0, Item: it}, {Slot: 5, Item: it}}})
+		r = java.NewReader(b)
+		eid := r.VarInt()
+		s0, i0 := r.Byte(), decodeItem(r)
+		s1, i1 := r.Byte(), decodeItem(r)
+		if err != nil || eid != 7 || s0 != 0x80 || s1 != 0x05 || !reflect.DeepEqual(i0, it) || !reflect.DeepEqual(i1, it) || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d equip err=%v/%v rem=%d s=(%x,%x)", c.Number, err, r.Err(), r.Len(), s0, s1)
+		}
+
+		// 5. SetPlayerInventory
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CSetPlayerInventoryPacket{Slot: 3, Contents: it})
+		r = java.NewReader(b)
+		if sl, got := r.VarInt(), decodeItem(r); err != nil || sl != 3 || !reflect.DeepEqual(got, it) || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d player inv err=%v/%v rem=%d", c.Number, err, r.Err(), r.Len())
+		}
+
+		// 6. MerchantOffers
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CMerchantOffersPacket{
 			ContainerID: 4,
-			Offers: []v777.MerchantOffer{{
-				CostA:  v777.ItemCost{ItemID: 1, Count: 1},
-				Result: item,
-			}},
-		}, 0x34},
-		{&v777.PlayS2CSetEntityDataPacket{
+			Offers:      []v777.MerchantOffer{{CostA: v777.ItemCost{ItemID: 1, Count: 1}, Result: it}},
+		})
+		r = java.NewReader(b)
+		if cid := r.VarInt(); err != nil || cid != 4 {
+			t.Fatalf("v%d merchant cid=%d err=%v", c.Number, cid, err)
+		}
+		if c.Number != 777 {
+			cnt := r.VarInt()
+			costID, costCount, compLen := r.VarInt(), r.VarInt(), r.VarInt()
+			res := decodeItem(r)
+			_ = r.Bool()
+			_, _, _, _, _, _, _ = r.Bool(), r.Int32(), r.Int32(), r.Int32(), r.Int32(), r.Float32(), r.Int32()
+			_, _, _, _ = r.VarInt(), r.VarInt(), r.Bool(), r.Bool()
+			if cnt != 1 || costID != 1 || costCount != 1 || compLen != 0 || !reflect.DeepEqual(res, it) || r.Err() != nil || r.Len() != 0 {
+				t.Fatalf("v%d merchant err=%v rem=%d", c.Number, r.Err(), r.Len())
+			}
+		}
+
+		// 7. SetEntityData (SerItemStack + SerParticle)
+		_, b, _, err = c.EncodePacket(StatePlay, &v777.PlayS2CSetEntityDataPacket{
 			EntityID: 9,
 			Items: []v777.EntityDataEntry{
-				{Index: 0, Serializer: v777.SerItemStack, Value: item},
-				{Index: 1, Serializer: v777.SerParticle, Value: v777.ParticleOptions{TypeID: 14, Color: 0x010203, Scale: 1.0}},
+				{Index: 0, Serializer: v777.SerItemStack, Value: it},
+				{Index: 1, Serializer: v777.SerParticle, Value: v777.ParticleOptions{TypeID: partID, Color: 0x010203, Scale: 1.0}},
 			},
-		}, 0x63},
-	}
-	for _, tc := range carriers {
-		id, b, send, err := V775.EncodePacket(StatePlay, tc.pk)
-		if err != nil || !send || id != tc.wantID || len(b) == 0 {
-			t.Fatalf("v775 %T = (0x%02X, len=%d, send=%v, err=%v)", tc.pk, id, len(b), send, err)
+		})
+		if err != nil {
+			t.Fatalf("v%d entity data encode: %v", c.Number, err)
+		}
+		if c.Number != 777 {
+			re := java.NewReader(b)
+			if eid := re.VarInt(); eid != 9 {
+				t.Fatalf("v%d entity id=%d", c.Number, eid)
+			}
+			_, _ = re.Byte(), re.VarInt()
+			assertItem775(t, re, it)
+			_, _ = re.Byte(), re.VarInt()
+			p := v777.DecodeParticleOptionsWith(re, particleMapper(c.Number), mapComponent775776)
+			end := re.Byte()
+			if re.Err() != nil || re.Len() != 0 || p.TypeID != partID || p.Color != 0x010203 || end != 0xFF {
+				t.Fatalf("v%d entity data decode err=%v rem=%d p=%+v end=%x", c.Number, re.Err(), re.Len(), p, end)
+			}
 		}
 	}
 
@@ -1019,12 +1159,18 @@ func TestLegacyLightDataAndFilterMaskBitSet(t *testing.T) {
 		t.Fatalf("v777 chat roundtrip err=%v rem=%d mask=%+v", cr777.Err(), cr777.Len(), gotChat.FilterMask)
 	}
 	for _, c := range []*Codec{V775, V776} {
-		_, bLeg, send, err := c.EncodePacket(StatePlay, chatPk)
-		if err != nil || !send {
-			t.Fatalf("v%d encode chat: send=%v err=%v", c.Number, send, err)
+		id, bLeg, send, err := c.EncodePacket(StatePlay, chatPk)
+		if err != nil || !send || id != 0x41 {
+			t.Fatalf("v%d encode chat: id=0x%02X send=%v err=%v", c.Number, id, send, err)
 		}
 		if diff := len(bLeg) - len(b777); diff != 7 {
 			t.Fatalf("v%d chat FilterMask BitSet delta = %d bytes, want 7 (long[1] vs byte[1])", c.Number, diff)
+		}
+		lr := java.NewReader(bLeg)
+		var decodedLegacy v777.PlayS2CPlayerChatPacket
+		decodedLegacy.DecodeWith(lr, false)
+		if lr.Err() != nil || lr.Len() != 0 || !reflect.DeepEqual(decodedLegacy.FilterMask, chatPk.FilterMask) {
+			t.Fatalf("v%d chat legacy decode err=%v rem=%d mask=%+v", c.Number, lr.Err(), lr.Len(), decodedLegacy.FilterMask)
 		}
 	}
 }

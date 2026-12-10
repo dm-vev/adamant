@@ -96,28 +96,59 @@ func (l *Listener) Addr() net.Addr { return l.ln.Addr() }
 func (l *Listener) Accept() (*Login, error) {
 	select {
 	case login := <-l.logins:
+		_ = login.Conn.SetDeadline(time.Time{})
 		return login, nil
 	case <-l.done:
 		return nil, net.ErrClosed
 	}
 }
 
-// Close stops the listener.
+// Close stops the listener and closes any unaccepted queued logins.
 func (l *Listener) Close() error {
 	l.once.Do(func() {
 		close(l.done)
 		_ = l.ln.Close()
+		for {
+			select {
+			case lg := <-l.logins:
+				_ = lg.Conn.Close()
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }
 
 func (l *Listener) serve() {
+	var delay time.Duration
 	for {
 		c, err := l.ln.Accept()
 		if err != nil {
-			_ = l.Close()
-			return
+			select {
+			case <-l.done:
+				return
+			default:
+			}
+			if errors.Is(err, net.ErrClosed) {
+				_ = l.Close()
+				return
+			}
+			if delay == 0 {
+				delay = 5 * time.Millisecond
+			} else {
+				delay = min(delay*2, 100*time.Millisecond)
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-l.done:
+				timer.Stop()
+				return
+			}
+			continue
 		}
+		delay = 0
 		select {
 		case l.handshakes <- struct{}{}:
 			go func() {
@@ -144,7 +175,7 @@ func (l *Listener) handle(nc net.Conn) {
 	}
 	r := NewReader(fields)
 	protocol := r.VarInt()
-	host := r.String()
+	host := r.StringMax(255)
 	port := r.Uint16()
 	next := r.VarInt()
 	if r.Err() != nil || r.Len() != 0 {
@@ -162,13 +193,12 @@ func (l *Listener) handle(nc net.Conn) {
 			return
 		}
 		r := NewReader(fields)
-		name := r.String()
+		name := r.StringMax(16)
 		uuid := r.UUID()
 		if r.Err() != nil || r.Len() != 0 || name == "" || len(name) > 16 {
 			_ = c.Close()
 			return
 		}
-		_ = nc.SetDeadline(time.Time{})
 		login := &Login{
 			Name:     name,
 			UUID:     uuid,

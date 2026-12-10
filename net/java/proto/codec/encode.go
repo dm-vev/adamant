@@ -8,52 +8,53 @@ import (
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 )
 
-func encode777(state State, pk v777.Packet) (int32, []byte, bool, error) {
+func encode777(w *java.Writer, state State, pk v777.Packet) (int32, bool, error) {
 	wireID, valid := wireID777(state, pk.ID())
 	if !valid {
-		return 0, nil, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d in v777", pk, pk.ID(), state)
+		return 0, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d in v777", pk, pk.ID(), state)
 	}
-	var w java.Writer
-	pk.Encode(&w)
+	pk.Encode(w)
 	if err := w.Err(); err != nil {
-		return 0, nil, false, fmt.Errorf("codec: encode v777 %T: %w", pk, err)
+		return 0, false, fmt.Errorf("codec: encode v777 %T: %w", pk, err)
 	}
-	return wireID, w.B, true, nil
+	return wireID, true, nil
 }
 
-func encode775(state State, pk v777.Packet) (int32, []byte, bool, error) {
-	return encodeLegacy(775, state, pk)
+func encode775(w *java.Writer, state State, pk v777.Packet) (int32, bool, error) {
+	return encodeLegacy(w, 775, state, pk)
 }
 
-func encode776(state State, pk v777.Packet) (int32, []byte, bool, error) {
-	return encodeLegacy(776, state, pk)
+func encode776(w *java.Writer, state State, pk v777.Packet) (int32, bool, error) {
+	return encodeLegacy(w, 776, state, pk)
 }
 
-func encodeLegacy(proto int32, state State, pk v777.Packet) (int32, []byte, bool, error) {
+func encodeLegacy(w *java.Writer, proto int32, state State, pk v777.Packet) (int32, bool, error) {
 	if _, valid := wireID777(state, pk.ID()); !valid {
-		return 0, nil, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d", pk, pk.ID(), state)
+		return 0, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d", pk, pk.ID(), state)
 	}
 	wireID, send := wireID775776(state, pk.ID())
 	if !send {
-		return 0, nil, false, nil
+		return 0, false, nil
 	}
-	var w java.Writer
 	var err error
 	switch state {
 	case StateLogin:
-		encodeLegacyLogin(proto, &w, pk)
+		encodeLegacyLogin(proto, w, pk)
 	case StateConfig:
-		pk.Encode(&w)
+		pk.Encode(w)
 	case StatePlay:
-		err = encodeLegacyPlay(proto, &w, pk)
+		if pk.ID() == v777.PlayS2CUpdateAdvancements {
+			return 0, false, fmt.Errorf("codec: v%d PlayS2CUpdateAdvancements requires 26.3 PositionedAdvancement translation", proto)
+		}
+		err = encodeLegacyPlay(proto, w, pk)
 	}
 	if err == nil {
 		err = w.Err()
 	}
 	if err != nil {
-		return 0, nil, false, fmt.Errorf("codec: encode v%d %T: %w", proto, pk, err)
+		return 0, false, fmt.Errorf("codec: encode v%d %T: %w", proto, pk, err)
 	}
-	return wireID, w.B, true, nil
+	return wireID, true, nil
 }
 
 func encodeLegacyLogin(proto int32, w *java.Writer, pk v777.Packet) {
@@ -281,7 +282,7 @@ func encodeLegacyTeam775(w *java.Writer, p *v777.PlayS2CSetPlayerTeamPacket) {
 		w.VarInt(t.NameTagVisibility)
 		w.VarInt(t.CollisionRule)
 		color := t.Color
-		if color < 0 || color > 21 {
+		if color < 0 || color > 15 {
 			color = 21
 		}
 		w.VarInt(color)

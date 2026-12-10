@@ -142,6 +142,27 @@ func mapIDOrSelf(id int32, fn func(int32) int32) int32 {
 	return id
 }
 
+func asComponentSlice[T any](w *java.Writer, v any, name string) []T {
+	if v == nil {
+		return nil
+	}
+	s, ok := v.([]T)
+	if !ok {
+		w.Fail(fmt.Errorf("v777: expected %s slice, got %T", name, v))
+		return nil
+	}
+	return s
+}
+
+func asTyped[T any](w *java.Writer, v any, name string) (T, bool) {
+	val, ok := v.(T)
+	if !ok {
+		w.Fail(fmt.Errorf("v777: expected %s (%T), got %T", name, val, v))
+		return val, false
+	}
+	return val, true
+}
+
 func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp func(int32) int32) {
 	if raw != nil && val == nil {
 		w.Bytes(raw)
@@ -155,19 +176,21 @@ func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp
 	case ComponentCustomName, ComponentItemName:
 		_ = w.NetworkNBT(val)
 	case ComponentLore:
-		lore, _ := val.([]any)
+		lore := asComponentSlice[any](w, val, "lore")
 		java.WriteSlice(w, lore, func(w *java.Writer, line any) { _ = w.NetworkNBT(line) })
 	case ComponentEnchantments, ComponentStoredEnchantments:
-		list, _ := val.([]EnchantmentEntry)
+		list := asComponentSlice[EnchantmentEntry](w, val, "enchantments")
 		encodeEnchantments(w, list)
 	case ComponentTooltipDisplay:
-		td, _ := val.(TooltipDisplay)
-		td.encode(w)
+		if td, ok := asTyped[TooltipDisplay](w, val, "TooltipDisplay"); ok {
+			td.encode(w)
+		}
 	case ComponentDyedColor:
 		w.Int32(asInt32(w, val))
 	case ComponentPotionContents:
-		pc, _ := val.(PotionContents)
-		pc.encode(w)
+		if pc, ok := asTyped[PotionContents](w, val, "PotionContents"); ok {
+			pc.encode(w)
+		}
 	default:
 		if raw != nil {
 			w.Bytes(raw)
@@ -707,8 +730,9 @@ type EntityDataEntry struct {
 func encodeEntityDataScalar(w *java.Writer, s int32, v any) bool {
 	switch s {
 	case SerByte:
-		b, _ := v.(byte)
-		w.Byte(b)
+		if b, ok := asTyped[byte](w, v, "SerByte"); ok {
+			w.Byte(b)
+		}
 	case SerInt, SerDirection, SerBlockState, SerOptionalUnsignedInt,
 		SerPose, SerCatVariant, SerCatSoundVariant, SerCowVariant,
 		SerCowSoundVariant, SerWolfVariant, SerWolfSoundVariant, SerFrogVariant,
@@ -716,30 +740,36 @@ func encodeEntityDataScalar(w *java.Writer, s int32, v any) bool {
 		SerZombieNautilusVariant, SerSnifferState, SerArmadilloState,
 		SerCopperGolemState, SerWeatheringCopperState, SerHumanoidArm, SerDyeColor:
 		if s == SerOptionalUnsignedInt {
-			opt, _ := v.(java.Optional[int32])
-			WriteOptionalVarInt(w, opt)
+			if opt, ok := asTyped[java.Optional[int32]](w, v, "SerOptionalUnsignedInt"); ok {
+				WriteOptionalVarInt(w, opt)
+			}
 		} else {
 			w.VarInt(asInt32(w, v))
 		}
 	case SerOptionalBlockState:
-		opt, _ := v.(java.Optional[int32])
-		if opt.Set {
-			w.VarInt(opt.Val)
-		} else {
-			w.VarInt(0)
+		if opt, ok := asTyped[java.Optional[int32]](w, v, "SerOptionalBlockState"); ok {
+			if opt.Set {
+				w.VarInt(opt.Val)
+			} else {
+				w.VarInt(0)
+			}
 		}
 	case SerLong:
-		n, _ := v.(int64)
-		w.VarLong(n)
+		if n, ok := asTyped[int64](w, v, "SerLong"); ok {
+			w.VarLong(n)
+		}
 	case SerFloat:
-		f, _ := v.(float32)
-		w.Float32(f)
+		if f, ok := asTyped[float32](w, v, "SerFloat"); ok {
+			w.Float32(f)
+		}
 	case SerString:
-		str, _ := v.(string)
-		w.String(str)
+		if str, ok := asTyped[string](w, v, "SerString"); ok {
+			w.String(str)
+		}
 	case SerBoolean:
-		b, _ := v.(bool)
-		w.Bool(b)
+		if b, ok := asTyped[bool](w, v, "SerBoolean"); ok {
+			w.Bool(b)
+		}
 	default:
 		return false
 	}
@@ -757,53 +787,65 @@ func EncodeEntityDataEntryWith(w *java.Writer, e EntityDataEntry, mapParticle, m
 	case SerComponent:
 		_ = w.NetworkNBT(e.Value)
 	case SerOptionalComponent:
-		opt, _ := e.Value.(java.Optional[any])
-		java.WriteOptional(w, opt, func(w *java.Writer, nbt any) { _ = w.NetworkNBT(nbt) })
+		if opt, ok := asTyped[java.Optional[any]](w, e.Value, "SerOptionalComponent"); ok {
+			java.WriteOptional(w, opt, func(w *java.Writer, nbt any) { _ = w.NetworkNBT(nbt) })
+		}
 	case SerItemStack:
-		st, _ := e.Value.(ItemStack)
-		EncodeItemStackWith(w, st, false, mapComp)
+		if st, ok := asTyped[ItemStack](w, e.Value, "SerItemStack"); ok {
+			EncodeItemStackWith(w, st, false, mapComp)
+		}
 	case SerRotations, SerVector3:
-		vec, _ := e.Value.(Vec3f)
-		w.Float32(vec.X)
-		w.Float32(vec.Y)
-		w.Float32(vec.Z)
+		if vec, ok := asTyped[Vec3f](w, e.Value, "Vec3f"); ok {
+			w.Float32(vec.X)
+			w.Float32(vec.Y)
+			w.Float32(vec.Z)
+		}
 	case SerBlockPos:
-		pos, _ := e.Value.(java.Position)
-		w.Position(pos)
+		if pos, ok := asTyped[java.Position](w, e.Value, "SerBlockPos"); ok {
+			w.Position(pos)
+		}
 	case SerOptionalBlockPos:
-		opt, _ := e.Value.(java.Optional[java.Position])
-		java.WriteOptional(w, opt, (*java.Writer).Position)
+		if opt, ok := asTyped[java.Optional[java.Position]](w, e.Value, "SerOptionalBlockPos"); ok {
+			java.WriteOptional(w, opt, (*java.Writer).Position)
+		}
 	case SerOptionalLivingEntityRef:
-		opt, _ := e.Value.(java.Optional[[16]byte])
-		java.WriteOptional(w, opt, (*java.Writer).UUID)
+		if opt, ok := asTyped[java.Optional[[16]byte]](w, e.Value, "SerOptionalLivingEntityRef"); ok {
+			java.WriteOptional(w, opt, (*java.Writer).UUID)
+		}
 	case SerParticle:
-		p, _ := e.Value.(ParticleOptions)
-		EncodeParticleOptionsWith(w, p, mapParticle, mapComp)
+		if p, ok := asTyped[ParticleOptions](w, e.Value, "SerParticle"); ok {
+			EncodeParticleOptionsWith(w, p, mapParticle, mapComp)
+		}
 	case SerParticles:
-		list, _ := e.Value.([]ParticleOptions)
+		list := asComponentSlice[ParticleOptions](w, e.Value, "SerParticles")
 		java.WriteSlice(w, list, func(w *java.Writer, p ParticleOptions) {
 			EncodeParticleOptionsWith(w, p, mapParticle, mapComp)
 		})
 	case SerVillagerData:
-		vd, _ := e.Value.(EntityVillagerData)
-		w.VarInt(vd.TypeID)
-		w.VarInt(vd.ProfessionID)
-		w.VarInt(vd.Level)
+		if vd, ok := asTyped[EntityVillagerData](w, e.Value, "SerVillagerData"); ok {
+			w.VarInt(vd.TypeID)
+			w.VarInt(vd.ProfessionID)
+			w.VarInt(vd.Level)
+		}
 	case SerOptionalGlobalPos:
-		opt, _ := e.Value.(java.Optional[GlobalPos])
-		java.WriteOptional(w, opt, func(w *java.Writer, g GlobalPos) { g.encode(w) })
+		if opt, ok := asTyped[java.Optional[GlobalPos]](w, e.Value, "SerOptionalGlobalPos"); ok {
+			java.WriteOptional(w, opt, func(w *java.Writer, g GlobalPos) { g.encode(w) })
+		}
 	case SerPaintingVariant:
-		pv, _ := e.Value.(PaintingVariantHolder)
-		pv.encode(w)
+		if pv, ok := asTyped[PaintingVariantHolder](w, e.Value, "SerPaintingVariant"); ok {
+			pv.encode(w)
+		}
 	case SerQuaternion:
-		q, _ := e.Value.(Quaternion)
-		w.Float32(q.X)
-		w.Float32(q.Y)
-		w.Float32(q.Z)
-		w.Float32(q.W)
+		if q, ok := asTyped[Quaternion](w, e.Value, "SerQuaternion"); ok {
+			w.Float32(q.X)
+			w.Float32(q.Y)
+			w.Float32(q.Z)
+			w.Float32(q.W)
+		}
 	case SerResolvableProfile:
-		rp, _ := e.Value.(ResolvableProfile)
-		rp.encode(w)
+		if rp, ok := asTyped[ResolvableProfile](w, e.Value, "SerResolvableProfile"); ok {
+			rp.encode(w)
+		}
 	default:
 		w.Fail(fmt.Errorf("v777: unknown entity data serializer %d", e.Serializer))
 	}

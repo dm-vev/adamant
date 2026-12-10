@@ -613,11 +613,12 @@ func TestPlayS2CAllFamilies(t *testing.T) {
 		&PlayS2CTickingStatePacket{TickRate: 20.0, IsFrozen: false},
 		&PlayS2CTickingStepPacket{TickSteps: 5},
 		&PlayS2CLowDiskSpaceWarningPacket{},
-		&PlayS2CPostEffectsPacket{},
+		&PlayS2CPostEffectsPacket{Effects: []string{"minecraft:blur"}},
 		&PlayS2CCustomReportDetailsPacket{Details: []ReportDetail{{Title: "Tick", Description: "20"}}},
 		&PlayS2CServerLinksPacket{Links: []ServerLink{{KnownType: 1, URL: "https://example.com/rules"}}},
 		&PlayS2CClearDialogPacket{},
 		&PlayS2CShowDialogPacket{Dialog: map[string]any{"title": "Dialog"}},
+		&PlayS2CShowDialogPacket{DialogID: java.Some[int32](5)},
 	}
 	for _, p := range packets {
 		assertPacketRT(t, p)
@@ -785,5 +786,31 @@ func TestWireConnIntegration(t *testing.T) {
 	w.VarInt(3150)
 	if !bytes.Equal(body, w.B) {
 		t.Fatalf("SetExperience wire bytes = %x, want %x", body, w.B)
+	}
+}
+
+func TestCustomClickActionWireNoBoolPrefix(t *testing.T) {
+	empty := &PlayC2SCustomClickActionPacket{ActionID: "adamant:none", Payload: java.None[any]()}
+	var w java.Writer
+	empty.Encode(&w)
+	// Exact wire: String("adamant:none"), ByteArray([0x00 TAG_End]) with NO leading boolean.
+	want := java.AppendString(nil, "adamant:none")
+	want = append(want, 0x01, 0x00)
+	if !bytes.Equal(w.B, want) {
+		t.Fatalf("CustomClickAction empty bytes = %x, want %x", w.B, want)
+	}
+	assertPacketRT(t, empty)
+
+	// Reject oversized custom payload (> 32767 bytes).
+	r := java.NewReader(append(java.AppendString(nil, "mc:brand"), make([]byte, 32768)...))
+	var cp PlayC2SCustomPayloadPacket
+	cp.Decode(r)
+	if r.Err() == nil {
+		t.Fatal("expected error on oversized PlayC2SCustomPayload")
+	}
+
+	// PackHeightmapValues bit width for worldHeight=255 should be 8 bits (256 * 8 / 64 = 32 longs).
+	if got := PackHeightmapValues(make([]int32, 256), 255); len(got) != 32 {
+		t.Fatalf("heightmap 255 word count = %d, want 32 (8 bpe)", len(got))
 	}
 }
