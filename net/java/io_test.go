@@ -39,6 +39,9 @@ func TestWriterReaderScalarsAndArrays(t *testing.T) {
 	w.ByteArray([]byte{1, 2, 3, 4})
 	w.ByteArray(nil)
 	w.BitSet(bitSet)
+	w.ByteBitSet([]int64{0x0000000003fffffe})
+	w.ByteBitSet(nil)
+	w.ByteBitSet([]int64{0})
 	w.FixedBitSet(10, []byte{0xff, 0x03})
 	w.FixedBitSet(10, []byte{0x05})      // zero-padded to 2 bytes
 	w.FixedBitSet(8, []byte{0xaa, 0xbb}) // truncated to 1 byte
@@ -99,6 +102,15 @@ func TestWriterReaderScalarsAndArrays(t *testing.T) {
 	}
 	if v := r.BitSet(); !reflect.DeepEqual(v, bitSet) {
 		t.Fatalf("BitSet = %v, want %v", v, bitSet)
+	}
+	if v := r.ByteBitSet(); !reflect.DeepEqual(v, []int64{0x0000000003fffffe}) {
+		t.Fatalf("ByteBitSet = %x, want [0x03fffffe]", v)
+	}
+	if v := r.ByteBitSet(); v != nil {
+		t.Fatalf("empty ByteBitSet = %v, want nil", v)
+	}
+	if v := r.ByteBitSet(); v != nil {
+		t.Fatalf("zero ByteBitSet = %v, want nil", v)
 	}
 	if v := r.FixedBitSet(10); !bytes.Equal(v, []byte{0xff, 0x03}) {
 		t.Fatalf("FixedBitSet(10) = %x", v)
@@ -345,6 +357,11 @@ func TestReaderValidationAndStickyErrors(t *testing.T) {
 	rBitSet := NewReader(hostileBitSet)
 	if bs := rBitSet.BitSet(); bs != nil || rBitSet.Err() == nil {
 		t.Fatalf("hostile BitSet should fail: %v %v", bs, rBitSet.Err())
+	}
+
+	rByteBitSet := NewReader(hostileBitSet)
+	if bs := rByteBitSet.ByteBitSet(); bs != nil || rByteBitSet.Err() == nil {
+		t.Fatalf("hostile ByteBitSet should fail: %v %v", bs, rByteBitSet.Err())
 	}
 
 	hostileByteArray := AppendVarInt(nil, math.MaxInt32)

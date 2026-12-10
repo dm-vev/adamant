@@ -325,7 +325,7 @@ func TestChunksAndPalettedContainers(t *testing.T) {
 			LightData: LightData{
 				SkyYMask:      []int64{0x3},
 				BlockYMask:    []int64{0x1},
-				EmptySkyMask:  []int64{0x0},
+				EmptySkyMask:  nil,
 				EmptyBlockMsk: []int64{0x2},
 				SkyUpdates:    [][]byte{sky, sky},
 				BlockUpdates:  [][]byte{bytes.Repeat([]byte{0xEE}, lightSectionBytes)},

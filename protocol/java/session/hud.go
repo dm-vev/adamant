@@ -428,6 +428,9 @@ func (s *Session) SendPermissions(c Controllable) {
 func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 	dim := s.spawnDim
 	if dim == nil {
+		dim = s.dim
+	}
+	if dim == nil {
 		dim = world.Overworld
 	}
 	dimName, dimTypeID := javaDimensionInfo(dim)
@@ -441,7 +444,7 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 			Dimension:        dimName,
 			GameType:         gm,
 			PreviousGameType: java.None[int32](),
-			SeaLevel:         63,
+			SeaLevel:         dimensionSeaLevel(dim),
 		},
 		DataToKeep: 0x01,
 	})

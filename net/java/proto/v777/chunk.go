@@ -294,20 +294,20 @@ func decodeLightUpdates(r *java.Reader) [][]byte {
 }
 
 func (l LightData) encode(w *java.Writer) {
-	w.BitSet(l.SkyYMask)
-	w.BitSet(l.BlockYMask)
-	w.BitSet(l.EmptySkyMask)
-	w.BitSet(l.EmptyBlockMsk)
+	w.ByteBitSet(l.SkyYMask)
+	w.ByteBitSet(l.BlockYMask)
+	w.ByteBitSet(l.EmptySkyMask)
+	w.ByteBitSet(l.EmptyBlockMsk)
 	encodeLightUpdates(w, l.SkyUpdates)
 	encodeLightUpdates(w, l.BlockUpdates)
 }
 
 func decodeLightData(r *java.Reader) LightData {
 	return LightData{
-		SkyYMask:      r.BitSet(),
-		BlockYMask:    r.BitSet(),
-		EmptySkyMask:  r.BitSet(),
-		EmptyBlockMsk: r.BitSet(),
+		SkyYMask:      r.ByteBitSet(),
+		BlockYMask:    r.ByteBitSet(),
+		EmptySkyMask:  r.ByteBitSet(),
+		EmptyBlockMsk: r.ByteBitSet(),
 		SkyUpdates:    decodeLightUpdates(r),
 		BlockUpdates:  decodeLightUpdates(r),
 	}

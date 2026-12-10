@@ -524,14 +524,14 @@ type FilterMask struct {
 func (f FilterMask) encode(w *java.Writer) {
 	w.VarInt(f.Type)
 	if f.Type == 2 {
-		w.BitSet(f.Mask)
+		w.ByteBitSet(f.Mask)
 	}
 }
 
 func decodeFilterMask(r *java.Reader) FilterMask {
 	t := r.VarInt()
 	if t == 2 {
-		return FilterMask{Type: t, Mask: r.BitSet()}
+		return FilterMask{Type: t, Mask: r.ByteBitSet()}
 	}
 	return FilterMask{Type: t}
 }

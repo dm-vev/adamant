@@ -196,6 +196,23 @@ func (w *Writer) BitSet(v []int64) {
 	}
 }
 
+// ByteBitSet writes a BitSet encoded with Mojang ByteBufCodecs.BIT_SET:
+// a VarInt byte length followed by trimmed little-endian bytes (BitSet.toByteArray).
+func (w *Writer) ByteBitSet(v []int64) {
+	if len(v) == 0 {
+		w.ByteArray(nil)
+		return
+	}
+	raw := make([]byte, 0, len(v)*8)
+	for _, word := range v {
+		raw = binary.LittleEndian.AppendUint64(raw, uint64(word))
+	}
+	for len(raw) > 0 && raw[len(raw)-1] == 0 {
+		raw = raw[:len(raw)-1]
+	}
+	w.ByteArray(raw)
+}
+
 // FixedBitSet writes ceil(bits/8) raw bytes, zero-padding or truncating v.
 func (w *Writer) FixedBitSet(bits int, v []byte) {
 	if bits <= 0 {
@@ -521,6 +538,31 @@ func (r *Reader) BitSet() []int64 {
 	out := make([]int64, n)
 	for i := range out {
 		out[i] = r.Int64()
+	}
+	return out
+}
+
+// ByteBitSet reads a BitSet encoded with Mojang ByteBufCodecs.BIT_SET
+// (VarInt byte length + little-endian bytes, as BitSet.valueOf).
+func (r *Reader) ByteBitSet() []int64 {
+	raw := r.ByteArray()
+	if r.err != nil {
+		return nil
+	}
+	for len(raw) > 0 && raw[len(raw)-1] == 0 {
+		raw = raw[:len(raw)-1]
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]int64, (len(raw)+7)/8)
+	for i := range out {
+		var word uint64
+		base := i * 8
+		for b := 0; b < 8 && base+b < len(raw); b++ {
+			word |= uint64(raw[base+b]) << (b * 8)
+		}
+		out[i] = int64(word)
 	}
 	return out
 }
