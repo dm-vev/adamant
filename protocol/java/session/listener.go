@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/client"
@@ -49,14 +51,22 @@ type Listener struct {
 	activeSlots int
 }
 
-// Listen starts a Java 26.3 TCP listener at addr and pre-warms conf.Blocks if set.
+// Listen starts a Java Edition TCP listener at addr and pre-warms conf.Blocks if set.
 func Listen(addr string, conf ListenConfig) (*Listener, error) {
 	if conf.Log == nil {
 		conf.Log = slog.Default()
 	}
 	conf.Log = logging.Sub(conf.Log, logging.Network)
+	if len(conf.Allowed) == 0 {
+		conf.Allowed = versions.Configurable()
+	}
+	if conf.Primary == nil {
+		conf.Primary = versions.NewestPrimary()
+	}
 	if conf.Blocks != nil {
-		warmBlockMap(conf.Blocks)
+		for _, p := range conf.Allowed {
+			warmBlockMapForProtocol(p.Data, conf.Blocks)
+		}
 	}
 	var key *java.ServerKey
 	if conf.AuthEnabled {
@@ -127,7 +137,35 @@ func (l *Listener) Addr() net.Addr {
 
 // GameVersions returns the primary and joinable Java Edition game versions.
 func (l *Listener) GameVersions() (string, []string) {
-	return javadata.MinecraftVersion, []string{javadata.MinecraftVersion}
+	primary := versions.NewestPrimary()
+	if l.conf.Primary != nil {
+		primary = l.conf.Primary
+	}
+	allowed := l.conf.Allowed
+	if len(allowed) == 0 {
+		allowed = versions.Configurable()
+	}
+	joinable := make([]string, len(allowed))
+	for i, p := range allowed {
+		joinable[i] = p.Range()
+	}
+	return primary.Version, joinable
+}
+
+func (l *Listener) matchProtocol(num int32) *versions.Protocol {
+	for _, p := range l.conf.Allowed {
+		if p != nil && p.Number == num {
+			return p
+		}
+	}
+	return nil
+}
+
+func writeWirePacket(wire *codec.Codec, conn *java.Conn, state codec.State, pk v777.Packet) error {
+	if wire == nil {
+		wire = codec.V777
+	}
+	return wire.WritePacket(conn, state, pk)
 }
 
 func (l *Listener) acceptLoop() {
@@ -158,24 +196,25 @@ func (l *Listener) handleLogin(login *java.Login) {
 		}
 	}()
 
-	if login.Protocol != v777.ProtocolVersion {
-		disconnectLogin(conn, "Outdated client! Please use Minecraft: Java Edition 26.3.")
+	proto := l.matchProtocol(login.Protocol)
+	if proto == nil {
+		disconnectLogin(conn, l.conf.Primary.Wire, "Outdated client! Please use Minecraft: Java Edition "+versions.RangeString(l.conf.Allowed)+".")
 		return
 	}
-	id, wireProfile, ok := l.authenticateLogin(login)
+	id, wireProfile, ok := l.authenticateLogin(login, proto)
 	if !ok {
 		return
 	}
-	if !l.admitPlayer(conn, id) {
+	if !l.admitPlayer(conn, proto, id) {
 		return
 	}
 	slotReleased := false
 	releaseSlot := l.slotReleaser(&slotReleased)
-	if !l.finishLoginPhase(conn, wireProfile) {
+	if !l.finishLoginPhase(conn, proto, wireProfile) {
 		releaseSlot()
 		return
 	}
-	info, ok := l.runConfigurationExchange(conn)
+	info, ok := l.runConfigurationExchange(conn, proto)
 	if !ok {
 		releaseSlot()
 		return
@@ -186,6 +225,7 @@ func (l *Listener) handleLogin(login *java.Login) {
 	j := &javaJoin{
 		l:           l,
 		conn:        conn,
+		proto:       proto,
 		id:          id,
 		profile:     client.Profile{SelfSignedID: id.UUID.String()},
 		wireProfile: wireProfile,
@@ -200,10 +240,10 @@ func (l *Listener) handleLogin(login *java.Login) {
 	}
 }
 
-func (l *Listener) authenticateLogin(login *java.Login) (client.Identity, v777.GameProfile, bool) {
+func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
 	if !l.conf.AuthEnabled {
 		if _, err := identity.OfName(login.Name); err != nil {
-			disconnectLogin(login.Conn, "Invalid username.")
+			disconnectLogin(login.Conn, proto.Wire, "Invalid username.")
 			return client.Identity{}, v777.GameProfile{}, false
 		}
 		offUID := java.OfflineUUID(login.Name)
@@ -213,7 +253,7 @@ func (l *Listener) authenticateLogin(login *java.Login) (client.Identity, v777.G
 
 	verifyToken, err := java.GenerateVerifyToken()
 	if err != nil {
-		disconnectLogin(login.Conn, "Internal authentication error.")
+		disconnectLogin(login.Conn, proto.Wire, "Internal authentication error.")
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	hello := &v777.LoginHelloS2CPacket{
@@ -221,16 +261,16 @@ func (l *Listener) authenticateLogin(login *java.Login) (client.Identity, v777.G
 		Challenge:          verifyToken,
 		ShouldAuthenticate: true,
 	}
-	if err := v777.WritePacket(login.Conn, hello); err != nil {
+	if err := writeWirePacket(proto.Wire, login.Conn, codec.StateLogin, hello); err != nil {
 		return client.Identity{}, v777.GameProfile{}, false
 	}
-	keyPk, ok := readExpectedLoginKey(login.Conn)
+	keyPk, ok := readExpectedLoginKey(login.Conn, proto.Wire)
 	if !ok {
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	secret, err := l.key.VerifyEncryptionResponse(keyPk.KeyBytes, keyPk.EncryptedChallenge, verifyToken)
 	if err != nil {
-		disconnectLogin(login.Conn, "Failed to verify encryption.")
+		disconnectLogin(login.Conn, proto.Wire, "Failed to verify encryption.")
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	if err := login.Conn.EnableEncryption(secret); err != nil {
@@ -241,22 +281,34 @@ func (l *Listener) authenticateLogin(login *java.Login) (client.Identity, v777.G
 	gp, err := l.sessions.HasJoined(l.ctx, login.Name, serverHash, "")
 	if err != nil {
 		l.conf.Log.Debug("Java session verification failed", "name", login.Name, "err", err)
-		disconnectLogin(login.Conn, "Failed to verify username!")
+		disconnectLogin(login.Conn, proto.Wire, "Failed to verify username!")
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	uid := uuid.UUID(gp.UUID)
 	if _, err := identity.OfJavaUUID(uid); err != nil {
-		disconnectLogin(login.Conn, "Invalid Mojang account UUID.")
+		disconnectLogin(login.Conn, proto.Wire, "Invalid Mojang account UUID.")
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	return client.Identity{Name: gp.Name, UUID: uid, Authenticated: true}, toWireProfile(gp), true
 }
 
-func readExpectedLoginKey(conn *java.Conn) (v777.LoginKeyPacket, bool) {
+func readExpectedLoginKey(conn *java.Conn, wire *codec.Codec) (v777.LoginKeyPacket, bool) {
 	for {
 		id, body, err := conn.ReadPacket()
 		if err != nil {
 			return v777.LoginKeyPacket{}, false
+		}
+		if wire != nil {
+			pk, derr := wire.DecodePacket(codec.StateLogin, id, body)
+			if derr != nil {
+				return v777.LoginKeyPacket{}, false
+			}
+			if keyPk, ok := pk.(*v777.LoginKeyPacket); ok {
+				return *keyPk, true
+			}
+			if pk != nil {
+				continue
+			}
 		}
 		if id == v777.LoginC2SCookieResp {
 			continue
@@ -286,9 +338,9 @@ func toWireProfile(gp *java.GameProfile) v777.GameProfile {
 	return v777.GameProfile{ID: gp.UUID, Name: gp.Name, Properties: props}
 }
 
-func (l *Listener) admitPlayer(conn *java.Conn, id client.Identity) bool {
+func (l *Listener) admitPlayer(conn *java.Conn, proto *versions.Protocol, id client.Identity) bool {
 	if err := server.ValidateName(id); err != nil {
-		disconnectLogin(conn, "Invalid username: "+err.Error())
+		disconnectLogin(conn, proto.Wire, "Invalid username: "+err.Error())
 		return false
 	}
 	prof := client.Profile{SelfSignedID: id.UUID.String()}
@@ -297,12 +349,12 @@ func (l *Listener) admitPlayer(conn *java.Conn, id client.Identity) bool {
 			if msg == "" {
 				msg = "You are not allowed to join this server."
 			}
-			disconnectLogin(conn, msg)
+			disconnectLogin(conn, proto.Wire, msg)
 			return false
 		}
 	}
 	if !l.acquireSlot(id) {
-		disconnectLogin(conn, "The server is full.")
+		disconnectLogin(conn, proto.Wire, "The server is full.")
 		return false
 	}
 	return true
@@ -332,9 +384,9 @@ func (l *Listener) slotReleaser(released *bool) func() {
 	}
 }
 
-func (l *Listener) finishLoginPhase(conn *java.Conn, wp v777.GameProfile) bool {
+func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, wp v777.GameProfile) bool {
 	if l.conf.CompressionThreshold >= 0 {
-		if err := v777.WritePacket(conn, &v777.LoginCompressionPacket{
+		if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, &v777.LoginCompressionPacket{
 			Threshold: int32(l.conf.CompressionThreshold),
 		}); err != nil {
 			return false
@@ -343,13 +395,29 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, wp v777.GameProfile) bool {
 	}
 	var sid [16]byte
 	_, _ = rand.Read(sid[:])
-	if err := v777.WritePacket(conn, &v777.LoginFinishedPacket{Profile: wp, SessionID: sid}); err != nil {
+	if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, &v777.LoginFinishedPacket{Profile: wp, SessionID: sid}); err != nil {
 		return false
 	}
 	for {
 		id, body, err := conn.ReadPacket()
 		if err != nil {
 			return false
+		}
+		if proto.Wire != nil {
+			pk, derr := proto.Wire.DecodePacket(codec.StateLogin, id, body)
+			if derr != nil {
+				return false
+			}
+			if pk != nil {
+				switch pk.ID() {
+				case v777.LoginC2SAcknowledged:
+					return true
+				case v777.LoginC2SCookieResp:
+					continue
+				default:
+					return false
+				}
+			}
 		}
 		if id == v777.LoginC2SCookieResp {
 			continue
@@ -358,19 +426,19 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, wp v777.GameProfile) bool {
 	}
 }
 
-func (l *Listener) runConfigurationExchange(conn *java.Conn) (v777.ConfigClientInformationPacket, bool) {
+func (l *Listener) runConfigurationExchange(conn *java.Conn, proto *versions.Protocol) (v777.ConfigClientInformationPacket, bool) {
 	brand := &v777.ConfigCustomPayloadS2CPacket{
 		Channel: "minecraft:brand",
 		Data:    java.AppendString(nil, "Adamant"),
 	}
-	if err := v777.WritePacket(conn, brand); err != nil {
+	if err := writeWirePacket(proto.Wire, conn, codec.StateConfig, brand); err != nil {
 		return v777.ConfigClientInformationPacket{}, false
 	}
-	core := javadata.CoreKnownPack()
+	core := proto.Data.CoreKnownPack()
 	kp := &v777.ConfigSelectKnownPacksS2CPacket{
 		Packs: []v777.KnownPack{{Namespace: core.Namespace, ID: core.ID, Version: core.Version}},
 	}
-	if err := v777.WritePacket(conn, kp); err != nil {
+	if err := writeWirePacket(proto.Wire, conn, codec.StateConfig, kp); err != nil {
 		return v777.ConfigClientInformationPacket{}, false
 	}
 
@@ -381,7 +449,7 @@ func (l *Listener) runConfigurationExchange(conn *java.Conn) (v777.ConfigClientI
 		if err != nil {
 			return info, false
 		}
-		handled, packs, ok := handleConfigPacket(conn, id, body, &info)
+		handled, packs, ok := handleConfigPacket(proto.Wire, id, body, &info)
 		if !ok {
 			return info, false
 		}
@@ -391,7 +459,7 @@ func (l *Listener) runConfigurationExchange(conn *java.Conn) (v777.ConfigClientI
 		}
 	}
 
-	if err := sendRegistriesAndTags(conn, clientPacks); err != nil {
+	if err := sendRegistriesAndTags(conn, proto, clientPacks); err != nil {
 		return info, false
 	}
 	return info, true
@@ -405,7 +473,23 @@ func defaultClientInfo() v777.ConfigClientInformationPacket {
 	}
 }
 
-func handleConfigPacket(conn *java.Conn, id int32, body []byte, info *v777.ConfigClientInformationPacket) (gotKnownPacks bool, packs []javadata.KnownPack, ok bool) {
+func handleConfigPacket(wire *codec.Codec, id int32, body []byte, info *v777.ConfigClientInformationPacket) (gotKnownPacks bool, packs []javadata.KnownPack, ok bool) {
+	if wire != nil {
+		pk, derr := wire.DecodePacket(codec.StateConfig, id, body)
+		if derr != nil {
+			return false, nil, false
+		}
+		switch p := pk.(type) {
+		case *v777.ConfigClientInformationPacket:
+			*info = *p
+			return false, nil, true
+		case *v777.ConfigSelectKnownPacksC2SPacket:
+			return true, convertKnownPacks(p.Packs), true
+		}
+		if pk != nil {
+			return false, nil, true
+		}
+	}
 	r := java.NewReader(body)
 	switch id {
 	case v777.ConfigC2SClientInformation:
@@ -422,11 +506,7 @@ func handleConfigPacket(conn *java.Conn, id int32, body []byte, info *v777.Confi
 		if r.Err() != nil {
 			return false, nil, false
 		}
-		packs = make([]javadata.KnownPack, len(pk.Packs))
-		for i, p := range pk.Packs {
-			packs[i] = javadata.KnownPack{Namespace: p.Namespace, ID: p.ID, Version: p.Version}
-		}
-		return true, packs, true
+		return true, convertKnownPacks(pk.Packs), true
 	case v777.ConfigC2SKeepAlive, v777.ConfigC2SPong:
 		return false, nil, true
 	default:
@@ -434,8 +514,16 @@ func handleConfigPacket(conn *java.Conn, id int32, body []byte, info *v777.Confi
 	}
 }
 
-func sendRegistriesAndTags(conn *java.Conn, knownPacks []javadata.KnownPack) error {
-	for _, reg := range javadata.SynchronizedRegistries(knownPacks) {
+func convertKnownPacks(wirePacks []v777.KnownPack) []javadata.KnownPack {
+	packs := make([]javadata.KnownPack, len(wirePacks))
+	for i, p := range wirePacks {
+		packs[i] = javadata.KnownPack{Namespace: p.Namespace, ID: p.ID, Version: p.Version}
+	}
+	return packs
+}
+
+func sendRegistriesAndTags(conn *java.Conn, proto *versions.Protocol, knownPacks []javadata.KnownPack) error {
+	for _, reg := range proto.Data.SynchronizedRegistries(knownPacks) {
 		entries := make([]v777.PackedRegistryEntry, len(reg.Entries))
 		for i, e := range reg.Entries {
 			var data java.Optional[any]
@@ -444,7 +532,7 @@ func sendRegistriesAndTags(conn *java.Conn, knownPacks []javadata.KnownPack) err
 			}
 			entries[i] = v777.PackedRegistryEntry{ID: e.Name, Data: data}
 		}
-		if err := v777.WritePacket(conn, &v777.ConfigRegistryDataPacket{
+		if err := writeWirePacket(proto.Wire, conn, codec.StateConfig, &v777.ConfigRegistryDataPacket{
 			Registry: reg.Name,
 			Entries:  entries,
 		}); err != nil {
@@ -452,7 +540,7 @@ func sendRegistriesAndTags(conn *java.Conn, knownPacks []javadata.KnownPack) err
 		}
 	}
 
-	vanillaTags := javadata.VanillaTags()
+	vanillaTags := proto.Data.VanillaTags()
 	wireTags := make([]v777.RegistryTags, len(vanillaTags))
 	for i, tr := range vanillaTags {
 		entries := make([]v777.TagEntry, len(tr.Tags))
@@ -461,18 +549,19 @@ func sendRegistriesAndTags(conn *java.Conn, knownPacks []javadata.KnownPack) err
 		}
 		wireTags[i] = v777.RegistryTags{Registry: tr.Registry, Tags: entries}
 	}
-	return v777.WritePacket(conn, &v777.ConfigUpdateTagsPacket{Registries: wireTags})
+	return writeWirePacket(proto.Wire, conn, codec.StateConfig, &v777.ConfigUpdateTagsPacket{Registries: wireTags})
 }
 
-func disconnectLogin(conn *java.Conn, msg string) {
+func disconnectLogin(conn *java.Conn, wire *codec.Codec, msg string) {
 	b, _ := json.Marshal(map[string]string{"text": msg})
-	_ = v777.WritePacket(conn, &v777.LoginDisconnectPacket{ReasonJSON: string(b)})
+	_ = writeWirePacket(wire, conn, codec.StateLogin, &v777.LoginDisconnectPacket{ReasonJSON: string(b)})
 	_ = conn.Close()
 }
 
 type javaJoin struct {
 	l           *Listener
 	conn        *java.Conn
+	proto       *versions.Protocol
 	id          client.Identity
 	profile     client.Profile
 	wireProfile v777.GameProfile
@@ -496,7 +585,11 @@ func (j *javaJoin) Login() client.Login {
 
 func (j *javaJoin) Reject(reason text.Text) {
 	j.finishOnce.Do(func() {
-		_ = v777.WritePacket(j.conn, &v777.ConfigDisconnectPacket{Reason: javatext.NBT(reason)})
+		var wire *codec.Codec
+		if j.proto != nil {
+			wire = j.proto.Wire
+		}
+		_ = writeWirePacket(wire, j.conn, codec.StateConfig, &v777.ConfigDisconnectPacket{Reason: javatext.NBT(reason)})
 		_ = j.conn.Close()
 		j.releaseFn()
 	})
@@ -529,6 +622,7 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 		ViewDistance: int32(j.clientInfo.ViewDistance),
 		MainHand:     j.clientInfo.MainHand,
 		SkinParts:    j.clientInfo.ModelCustomisation,
+		Protocol:     j.proto,
 	}
 	var reg world.BlockRegistry
 	if g.World != nil {
@@ -541,6 +635,7 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 		Roster:         g.Roster,
 		Permissions:    g.PermissionsOf,
 		RequestRole:    g.RequestRole,
+		Protocol:       j.proto,
 	}, opts)
 
 	var transferredSlot bool
@@ -560,7 +655,11 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 }
 
 func (j *javaJoin) finishConfiguration() error {
-	if err := v777.WritePacket(j.conn, &v777.ConfigFinishPacket{}); err != nil {
+	var wire *codec.Codec
+	if j.proto != nil {
+		wire = j.proto.Wire
+	}
+	if err := writeWirePacket(wire, j.conn, codec.StateConfig, &v777.ConfigFinishPacket{}); err != nil {
 		return err
 	}
 	for {
@@ -568,10 +667,23 @@ func (j *javaJoin) finishConfiguration() error {
 		if err != nil {
 			return err
 		}
+		if wire != nil {
+			pk, derr := wire.DecodePacket(codec.StateConfig, id, body)
+			if derr != nil {
+				return derr
+			}
+			if pk != nil {
+				if pk.ID() == v777.ConfigC2SFinishConfiguration {
+					return nil
+				}
+				_, _, _ = handleConfigPacket(wire, id, body, &j.clientInfo)
+				continue
+			}
+		}
 		if id == v777.ConfigC2SFinishConfiguration {
 			return nil
 		}
-		_, _, ok := handleConfigPacket(j.conn, id, body, &j.clientInfo)
+		_, _, ok := handleConfigPacket(wire, id, body, &j.clientInfo)
 		if !ok {
 			return fmt.Errorf("java: invalid config packet %#x during finish", id)
 		}
@@ -605,7 +717,7 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 			ReducedDebugInfo:      w.GameRuleBool("reduced_debug_info"),
 			ShowDeathScreen:       !w.GameRuleBool("do_immediate_respawn"),
 			DoLimitedCrafting:     w.GameRuleBool("do_limited_crafting"),
-			CommonPlayerSpawnInfo: buildCommonSpawnInfo(w, gm),
+			CommonPlayerSpawnInfo: buildCommonSpawnInfo(s.table(), w, gm),
 			OnlineMode:            j.l.conf.AuthEnabled,
 			EnforcesSecureChat:    false,
 		},
@@ -626,7 +738,7 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 		&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()},
 	}
 	for _, pk := range packets {
-		if err := v777.WritePacket(j.conn, pk); err != nil {
+		if err := writeWirePacket(s.codec(), j.conn, codec.StatePlay, pk); err != nil {
 			return err
 		}
 	}

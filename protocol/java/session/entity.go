@@ -157,7 +157,7 @@ func (s *Session) ViewEntity(e world.Entity) {
 	s.writePacket(&v777.PlayS2CAddEntityPacket{
 		EntityID: id,
 		UUID:     e.H().UUID(),
-		TypeID:   javaEntityTypeID(e),
+		TypeID:   javaEntityTypeID(s.table(), e),
 		Pos:      v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]},
 		Movement: v777.Vec3{X: vel[0], Y: vel[1], Z: vel[2]},
 		XRot:     float32(rot.Pitch()),
@@ -373,9 +373,12 @@ func (s *Session) sendSelfTeleport(pos mgl64.Vec3, yaw, pitch float32, syncLast 
 	tid := s.teleportID + 1
 	s.teleportID = tid
 	s.teleportPos = pos
+	s.teleportRot = cube.Rotation{float64(yaw), float64(pitch)}
+	s.hasTeleportRot = true
 	s.awaitingTeleport = true
 	if syncLast {
 		s.lastPos = pos
+		s.lastRot = s.teleportRot
 	}
 	s.teleportMu.Unlock()
 
@@ -398,11 +401,12 @@ func (s *Session) ViewEntityItems(e world.Entity) {
 	if !ok {
 		return
 	}
+	data := s.table()
 	s.writePacket(&v777.PlayS2CSetEquipmentPacket{
 		EntityID: s.viewEntityID(e),
 		Slots: []v777.EquipmentEntry{
-			{Slot: v777.EquipmentMainHand, Item: encodeItemStack(mainHand)},
-			{Slot: v777.EquipmentOffHand, Item: encodeItemStack(offHand)},
+			{Slot: v777.EquipmentMainHand, Item: encodeItemStack(data, mainHand)},
+			{Slot: v777.EquipmentOffHand, Item: encodeItemStack(data, offHand)},
 		},
 	})
 }
@@ -419,14 +423,15 @@ func (s *Session) ViewEntityArmour(e world.Entity) {
 	if s.viewLayer != nil && s.viewLayerActive.Load() && s.viewLayer.Visibility(e) == world.EnforceInvisible() {
 		helm, chest, legs, boots, body = item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}
 	}
+	data := s.table()
 	slots := []v777.EquipmentEntry{
-		{Slot: v777.EquipmentHead, Item: encodeItemStack(helm)},
-		{Slot: v777.EquipmentChest, Item: encodeItemStack(chest)},
-		{Slot: v777.EquipmentLegs, Item: encodeItemStack(legs)},
-		{Slot: v777.EquipmentFeet, Item: encodeItemStack(boots)},
+		{Slot: v777.EquipmentHead, Item: encodeItemStack(data, helm)},
+		{Slot: v777.EquipmentChest, Item: encodeItemStack(data, chest)},
+		{Slot: v777.EquipmentLegs, Item: encodeItemStack(data, legs)},
+		{Slot: v777.EquipmentFeet, Item: encodeItemStack(data, boots)},
 	}
 	if !body.Empty() {
-		slots = append(slots, v777.EquipmentEntry{Slot: v777.EquipmentBody, Item: encodeItemStack(body)})
+		slots = append(slots, v777.EquipmentEntry{Slot: v777.EquipmentBody, Item: encodeItemStack(data, body)})
 	}
 	s.writePacket(&v777.PlayS2CSetEquipmentPacket{
 		EntityID: s.viewEntityID(e),

@@ -18,6 +18,7 @@ import (
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
@@ -104,7 +105,7 @@ func TestListenerOfflineLoginConfigAndStartPlay(t *testing.T) {
 	}
 	defer l.Close()
 
-	if p, jv := l.GameVersions(); p != "26.3" || !slices.Equal(jv, []string{"26.3"}) {
+	if p, jv := l.GameVersions(); p != "26.3" || !slices.Equal(jv, []string{"26.1–26.1.2", "26.2", "26.3"}) {
 		t.Fatalf("GameVersions = (%q, %v)", p, jv)
 	}
 
@@ -335,7 +336,7 @@ func TestListenerProtocolMismatchAllowerAndMaxPlayers(t *testing.T) {
 	}
 	defer l.Close()
 
-	// Protocol mismatch sends LoginDisconnectPacket naming 26.3.
+	// Protocol mismatch sends LoginDisconnectPacket naming supported Java versions.
 	bad := sendHandshakeAndLoginStart(t, l.Addr().String(), 767, "OldClient", [16]byte{})
 	id, body, err := bad.ReadPacket()
 	if err != nil || id != v777.LoginS2CDisconnect {
@@ -343,7 +344,7 @@ func TestListenerProtocolMismatchAllowerAndMaxPlayers(t *testing.T) {
 	}
 	var disc v777.LoginDisconnectPacket
 	disc.Decode(java.NewReader(body))
-	if !strings.Contains(disc.ReasonJSON, "Minecraft: Java Edition 26.3") {
+	if !strings.Contains(disc.ReasonJSON, "Minecraft: Java Edition 26.1–26.3") {
 		t.Fatalf("mismatch reason = %q", disc.ReasonJSON)
 	}
 
@@ -391,4 +392,132 @@ func TestListenerProtocolMismatchAllowerAndMaxPlayers(t *testing.T) {
 		t.Fatal("expected Start to fail when ctx already cancelled")
 	}
 	j3.Reject(text.Literal("timed out"))
+}
+
+func driveConfigurationWithPack(t *testing.T, c *java.Conn, knownPackVersion string) (hasFullRegistryNBT bool, packVersionSeen string) {
+	t.Helper()
+	gotInfo := false
+	for {
+		id, body, err := c.ReadPacket()
+		if err != nil {
+			t.Fatalf("read config packet: %v", err)
+		}
+		r := java.NewReader(body)
+		switch id {
+		case v777.ConfigS2CCustomPayload:
+		case v777.ConfigS2CSelectKnownPacks:
+			var pk v777.ConfigSelectKnownPacksS2CPacket
+			pk.Decode(r)
+			if len(pk.Packs) > 0 {
+				packVersionSeen = pk.Packs[0].Version
+			}
+			if !gotInfo {
+				gotInfo = true
+				_ = v777.WritePacket(c, &v777.ConfigClientInformationPacket{
+					Language:     "en_US",
+					ViewDistance: 8,
+					MainHand:     v777.ArmRight,
+				})
+			}
+			var packs []v777.KnownPack
+			if knownPackVersion != "" {
+				packs = []v777.KnownPack{{Namespace: "minecraft", ID: "core", Version: knownPackVersion}}
+			}
+			_ = v777.WritePacket(c, &v777.ConfigSelectKnownPacksC2SPacket{Packs: packs})
+		case v777.ConfigS2CRegistryData:
+			var pk v777.ConfigRegistryDataPacket
+			pk.Decode(r)
+			for _, e := range pk.Entries {
+				if e.Data.Set {
+					hasFullRegistryNBT = true
+					break
+				}
+			}
+		case v777.ConfigS2CUpdateTags:
+			return hasFullRegistryNBT, packVersionSeen
+		}
+	}
+}
+
+func TestListenerMultiVersionKnownPacksAndAllowedFiltering(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	p776, _ := versions.ByNumber(776)
+	l, err := Listen("127.0.0.1:0", ListenConfig{
+		Log:                  slog.New(slog.DiscardHandler),
+		AuthEnabled:          false,
+		CompressionThreshold: -1,
+		Allowed:              []*versions.Protocol{p775, p776},
+		Primary:              p776,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	if p, jv := l.GameVersions(); p != "26.2" || !slices.Equal(jv, []string{"26.1–26.1.2", "26.2"}) {
+		t.Fatalf("GameVersions = (%q, %v)", p, jv)
+	}
+
+	// 777 is rejected because only 775 & 776 are allowed.
+	bad := sendHandshakeAndLoginStart(t, l.Addr().String(), 777, "TooNew", [16]byte{})
+	id, body, err := bad.ReadPacket()
+	if err != nil || id != v777.LoginS2CDisconnect {
+		t.Fatalf("expected LoginDisconnect for disallowed 777, got (%#x, %v)", id, err)
+	}
+	var disc v777.LoginDisconnectPacket
+	disc.Decode(java.NewReader(body))
+	if !strings.Contains(disc.ReasonJSON, "26.1–26.2") {
+		t.Fatalf("mismatch reason = %q, want 26.1–26.2", disc.ReasonJSON)
+	}
+
+	// 775 client reporting exact core pack 26.1.2 skips full registry NBT entries.
+	cExact := sendHandshakeAndLoginStart(t, l.Addr().String(), 775, "Exact775", [16]byte{})
+	id, _, _ = cExact.ReadPacket()
+	if id != v777.LoginS2CFinished {
+		t.Fatalf("cExact id = %#x", id)
+	}
+	_ = v777.WritePacket(cExact, &v777.LoginAcknowledgedPacket{})
+	hasNBT, packVer := driveConfigurationWithPack(t, cExact, "26.1.2")
+	if packVer != "26.1.2" || hasNBT {
+		t.Fatalf("775 exact pack: packVer=%q hasNBT=%v, want 26.1.2 / false", packVer, hasNBT)
+	}
+	j1, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j1.(*javaJoin).proto.Number != 775 {
+		t.Fatalf("join1 proto = %d, want 775", j1.(*javaJoin).proto.Number)
+	}
+	j1.Reject(text.Literal("ok"))
+
+	// 775 client reporting older pack 26.1 receives full NBT registries.
+	cOld := sendHandshakeAndLoginStart(t, l.Addr().String(), 775, "Old775", [16]byte{})
+	_, _, _ = cOld.ReadPacket()
+	_ = v777.WritePacket(cOld, &v777.LoginAcknowledgedPacket{})
+	hasNBT, packVer = driveConfigurationWithPack(t, cOld, "26.1")
+	if packVer != "26.1.2" || !hasNBT {
+		t.Fatalf("775 older pack 26.1: packVer=%q hasNBT=%v, want 26.1.2 / true", packVer, hasNBT)
+	}
+	j2, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j2.Reject(text.Literal("ok"))
+
+	// 776 client joins with 26.2 table & codec.
+	c776 := sendHandshakeAndLoginStart(t, l.Addr().String(), 776, "Client776", [16]byte{})
+	_, _, _ = c776.ReadPacket()
+	_ = v777.WritePacket(c776, &v777.LoginAcknowledgedPacket{})
+	_, packVer = driveConfigurationWithPack(t, c776, "26.2")
+	if packVer != "26.2" {
+		t.Fatalf("776 packVer = %q, want 26.2", packVer)
+	}
+	j3, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j3.(*javaJoin).proto.Number != 776 {
+		t.Fatalf("join3 proto = %d, want 776", j3.(*javaJoin).proto.Number)
+	}
+	j3.Reject(text.Literal("ok"))
 }

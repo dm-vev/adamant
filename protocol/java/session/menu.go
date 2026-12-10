@@ -6,7 +6,6 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
-	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -25,9 +24,10 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 	s.CloseMenu(nil, false)
 
 	menuTypeName, slotCount, title := resolveJavaMenuSpec(m, tx)
-	menuTypeID, ok := javadata.MenuTypeID(menuTypeName)
+	data := s.table()
+	menuTypeID, _, _, ok := data.ResolveMenuType(menuTypeName)
 	if !ok {
-		menuTypeID, _ = javadata.MenuTypeID("minecraft:generic_9x3")
+		menuTypeID, _, _, _ = data.ResolveMenuType("minecraft:generic_9x3")
 	}
 
 	s.menuMu.Lock()
@@ -112,27 +112,28 @@ func (s *Session) sendMenuContent(m *menu.Menu) {
 	if cid <= 0 || m == nil {
 		return
 	}
+	data := s.table()
 	n := menuSlotCountOf(m)
 	total := n + 36
 	items := make([]v777.ItemStack, total)
 	for slot := range n {
 		if sl, ok := s.openMenuSlotToGameSlot(m, slot); ok {
-			items[slot] = encodeItemStack(slotItemOrEmpty(sl.Inv, sl.Index))
+			items[slot] = encodeItemStack(data, slotItemOrEmpty(sl.Inv, sl.Index))
 		}
 	}
 	if s.inv != nil {
 		for i := range 27 {
-			items[n+i] = encodeItemStack(slotItemOrEmpty(s.inv, 9+i))
+			items[n+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, 9+i))
 		}
 		for i := range 9 {
-			items[n+27+i] = encodeItemStack(slotItemOrEmpty(s.inv, i))
+			items[n+27+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, i))
 		}
 	}
 	s.writePacket(&v777.PlayS2CContainerSetContentPacket{
 		ContainerID: cid,
 		StateID:     s.menuStateID.Add(1),
 		Items:       items,
-		CarriedItem: encodeItemStack(s.currentCursor()),
+		CarriedItem: encodeItemStack(data, s.currentCursor()),
 	})
 }
 
@@ -197,12 +198,13 @@ func (s *Session) ViewEnchantmentOptions(options [3]menu.EnchantmentOption) {
 			seed = int16(owner.EnchantmentSeed())
 		}
 	}
+	data := s.table()
 	s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: seed})
 	for i, opt := range options {
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: int16(i), Value: int16(opt.Cost)})
 		enchID, enchLvl := int16(-1), int16(-1)
 		if len(opt.Enchantments) > 0 {
-			if id, ok := javadata.EnchantmentID(item.CanonicalEnchantmentID(opt.Enchantments[0].Type())); ok {
+			if id, ok := data.EnchantmentID(item.CanonicalEnchantmentID(opt.Enchantments[0].Type())); ok {
 				enchID = int16(id)
 				enchLvl = int16(opt.Enchantments[0].Level())
 			}
@@ -220,12 +222,13 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 	if cid <= 0 {
 		return
 	}
+	data := s.table()
 	wireOffers := make([]v777.MerchantOffer, 0, len(offers))
 	for _, o := range offers {
-		costA := encodeItemStack(o.CostA())
+		costA := encodeItemStack(data, o.CostA())
 		var costB java.Optional[v777.ItemCost]
 		if !o.SecondaryInput.Empty() {
-			stB := encodeItemStack(o.SecondaryInput)
+			stB := encodeItemStack(data, o.SecondaryInput)
 			costB = java.Some(v777.ItemCost{
 				ItemID:     stB.ItemID,
 				Count:      stB.Count,
@@ -234,7 +237,7 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 		}
 		wireOffers = append(wireOffers, v777.MerchantOffer{
 			CostA:            v777.ItemCost{ItemID: costA.ItemID, Count: costA.Count, Components: costA.Patch.Added},
-			Result:           encodeItemStack(o.Output),
+			Result:           encodeItemStack(data, o.Output),
 			CostB:            costB,
 			OutOfStock:       o.MaxUses > 0 && o.Uses >= o.MaxUses,
 			Uses:             int32(o.Uses),

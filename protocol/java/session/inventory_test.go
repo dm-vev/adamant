@@ -7,6 +7,8 @@ import (
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/enchantment"
@@ -180,5 +182,73 @@ func TestHandleRawPacketPlayDispatchAndContainerClick(t *testing.T) {
 	}), nil, c)
 	if st0, _ := s.inv.Item(0); st0.Count() != 2 {
 		t.Fatalf("expected 2 emeralds swapped into inv[0], got %+v", st0)
+	}
+}
+
+func TestContainerClickPreserves26_3FallbackItemOn775(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	s, pkts := newCapturingSession(t)
+	s.proto = p775
+	s.data = p775.Data
+	s.wireCodec = p775.Wire
+	s.inv = inventory.New(36, nil)
+	s.offHand = inventory.New(1, nil)
+	s.ui = inventory.New(54, nil)
+	s.armour = inventory.NewArmour(nil)
+
+	poplar := item.NewStack(block.Planks{Wood: block.PoplarWood()}, 12)
+	_ = s.inv.SetItem(0, poplar)
+	c := &stubControllable{
+		s:       s,
+		handle:  newFakeHandle("minecraft:player", mgl64.Vec3{}),
+		inv:     s.inv,
+		offHand: s.offHand,
+		armour:  s.armour,
+		ui:      s.ui,
+	}
+
+	if err := s.handleContainerClick(&v777.PlayC2SContainerClickPacket{
+		ContainerID: 0, SlotNum: 36, ButtonNum: 0, ContainerIn: v777.ContainerInputPickup,
+	}, nil, c); err != nil {
+		t.Fatalf("handleContainerClick pickup err: %v", err)
+	}
+	cur, _ := s.ui.Item(menu.UICursor)
+	if !cur.Comparable(poplar) || cur.CustomName() != "" || cur.Count() != 12 {
+		t.Fatalf("server cursor corrupted after 775 click: got %+v, want unmodified %+v", cur, poplar)
+	}
+	got := pkts.drain()
+	var sawContent bool
+	wantPlanksID, _ := p775.Data.ItemID("minecraft:oak_planks")
+	for _, pk := range got {
+		if sc, ok := pk.(*v777.PlayS2CContainerSetContentPacket); ok {
+			sawContent = true
+			if sc.CarriedItem.ItemID != wantPlanksID || sc.CarriedItem.Count != 12 {
+				t.Fatalf("775 resync carried = %+v, want oak_planks(%d)x12", sc.CarriedItem, wantPlanksID)
+			}
+		}
+	}
+	if !sawContent {
+		t.Fatal("expected PlayS2CContainerSetContent after ContainerClick")
+	}
+}
+
+func TestAcceptTeleportationFallbackPosRotFor775(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	s, _ := newCapturingSession(t)
+	s.proto = p775
+	s.data = p775.Data
+	s.wireCodec = p775.Wire
+	c := &stubControllable{s: s, handle: newFakeHandle("minecraft:player", mgl64.Vec3{})}
+
+	wantPos := mgl64.Vec3{100.5, 72, -50.25}
+	s.sendSelfTeleport(wantPos, 135, -30, true)
+
+	// Older 775/776 client AcceptTeleportation carries only IDField (zero PosRot).
+	if err := s.handleAcceptTeleportation(&v777.PlayC2SAcceptTeleportationPacket{IDField: 1}, nil, c); err != nil {
+		t.Fatalf("handleAcceptTeleportation err: %v", err)
+	}
+	if len(c.moves) != 1 || c.moves[0].Position != wantPos ||
+		c.moves[0].Rotation != (cube.Rotation{135, -30}) || !c.moves[0].Acknowledged {
+		t.Fatalf("775 teleport ack move = %+v, want pos=%v rot={135 -30}", c.moves, wantPos)
 	}
 }

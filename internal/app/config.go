@@ -350,7 +350,10 @@ func (f fileConfig) compose(log *slog.Logger) (server.Config, bedrockadapter.Con
 	if err != nil {
 		return server.Config{}, bc, javaadapter.Config{}, err
 	}
-	jc := f.Java.Config()
+	jc, err := f.Java.Config()
+	if err != nil {
+		return server.Config{}, bc, jc, err
+	}
 	key, err := identityKey(f.Server.Server.IdentityKey, !bc.AuthDisabled, jc.Address != "" && jc.AuthEnabled, jc.Address != "", serverLog)
 	if err != nil {
 		return server.Config{}, bc, jc, err

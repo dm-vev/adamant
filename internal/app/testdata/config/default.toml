@@ -227,6 +227,8 @@
   AuthEnabled = true
   CompressionThreshold = 256
   Message = ""
+  PrimaryProtocol = "latest"
+  Protocols = ["all"]
   StatusOnly = false
 
 [Log]

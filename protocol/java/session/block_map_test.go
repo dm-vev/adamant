@@ -104,3 +104,67 @@ func TestBiomeMap(t *testing.T) {
 		t.Fatalf("unknown biome mapped to %d, want plains (%d)", got, wantPlains)
 	}
 }
+
+func TestBlockMapMultiProtocolFallbacksAndProperties(t *testing.T) {
+	t775, ok := javadata.ForProtocol(775)
+	if !ok {
+		t.Fatal("missing protocol 775 table")
+	}
+	t776, ok := javadata.ForProtocol(776)
+	if !ok {
+		t.Fatal("missing protocol 776 table")
+	}
+	t777, ok := javadata.ForProtocol(777)
+	if !ok {
+		t.Fatal("missing protocol 777 table")
+	}
+
+	bm775 := blockMapForProtocol(t775, world.DefaultBlockRegistry)
+	bm776 := blockMapForProtocol(t776, world.DefaultBlockRegistry)
+	bm777 := blockMapForProtocol(t777, world.DefaultBlockRegistry)
+	if bm775 == bm777 || bm776 == bm777 || bm775 == bm776 {
+		t.Fatalf("expected distinct cached blockMap per protocol: %p %p %p", bm775, bm776, bm777)
+	}
+
+	// Poplar stairs should map to oak_stairs with facing/half/shape/waterlogged preserved on 775 & 776.
+	props := map[string]any{"facing": "north", "half": "top", "shape": "outer_left"}
+	for _, tbl := range []*javadata.Table{t775, t776} {
+		sid := lookupJavaState(tbl, "minecraft:poplar_stairs", props, true)
+		name, outProps, ok := tbl.BlockStateByID(sid)
+		if !ok || name != "minecraft:oak_stairs" ||
+			outProps["facing"] != "north" || outProps["half"] != "top" ||
+			outProps["shape"] != "outer_left" || outProps["waterlogged"] != "true" {
+			t.Fatalf("proto %d poplar_stairs -> (%q, %v, %v)", tbl.Protocol(), name, outProps, ok)
+		}
+	}
+	sid777 := lookupJavaState(t777, "minecraft:poplar_stairs", props, true)
+	if name, _, ok := t777.BlockStateByID(sid777); !ok || name != "minecraft:poplar_stairs" {
+		t.Fatalf("proto 777 poplar_stairs -> (%q, %v)", name, ok)
+	}
+
+	// Straw bed preserves facing and part onto yellow_bed on 775 & 776.
+	bedID := bm775.mapBlock(block.StrawBed{Facing: cube.East, Head: true})
+	if name, bedProps, ok := t775.BlockStateByID(bedID); !ok || name != "minecraft:yellow_bed" ||
+		bedProps["facing"] != "east" || bedProps["part"] != "head" {
+		t.Fatalf("775 straw_bed -> (%q, %v, %v)", name, bedProps, ok)
+	}
+
+	// Shelf mushroom applies waterlogged=false default_props cleanly when dry and true when waterlogged.
+	dryShelf := lookupJavaState(t775, "minecraft:shelf_mushroom", map[string]any{"facing": "west"}, false)
+	if name, p, ok := t775.BlockStateByID(dryShelf); !ok || name != "minecraft:dead_brain_coral_wall_fan" ||
+		p["facing"] != "west" || p["waterlogged"] != "false" {
+		t.Fatalf("775 dry shelf_mushroom -> (%q, %v, %v)", name, p, ok)
+	}
+	wetShelf := lookupJavaState(t775, "minecraft:shelf_mushroom", map[string]any{"facing": "west"}, true)
+	if name, p, ok := t775.BlockStateByID(wetShelf); !ok || name != "minecraft:dead_brain_coral_wall_fan" ||
+		p["facing"] != "west" || p["waterlogged"] != "true" {
+		t.Fatalf("775 wet shelf_mushroom -> (%q, %v, %v)", name, p, ok)
+	}
+
+	// Verify BiomeID caching per protocol works cleanly.
+	plains, _ := world.BiomeByName("plains")
+	wantPlains775, _ := t775.BiomeID("minecraft:plains")
+	if got := metaFor(t775).mapBiomeID(uint32(plains.EncodeBiome())); got != wantPlains775 {
+		t.Fatalf("775 plains = %d, want %d", got, wantPlains775)
+	}
+}

@@ -121,7 +121,7 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 		s.menuMu.Lock()
 		s.cursorItem = after
 		s.menuMu.Unlock()
-		s.writePacket(&v777.PlayS2CSetCursorItemPacket{Contents: encodeItemStack(after)})
+		s.writePacket(&v777.PlayS2CSetCursorItemPacket{Contents: encodeItemStack(s.table(), after)})
 		return
 	}
 	if m := s.menu.Load(); m != nil {
@@ -130,7 +130,7 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 				ContainerID: cid,
 				StateID:     s.menuStateID.Add(1),
 				Slot:        mSlot,
-				Item:        encodeItemStack(after),
+				Item:        encodeItemStack(s.table(), after),
 			})
 			return
 		}
@@ -164,7 +164,7 @@ func (s *Session) sendPlayerSlot(slot int16, st item.Stack) {
 		ContainerID: 0,
 		StateID:     s.menuStateID.Add(1),
 		Slot:        slot,
-		Item:        encodeItemStack(st),
+		Item:        encodeItemStack(s.table(), st),
 	})
 }
 
@@ -179,7 +179,7 @@ func (s *Session) sendOpenMenuSlot(slot int16, st item.Stack) {
 		ContainerID: cid,
 		StateID:     s.menuStateID.Add(1),
 		Slot:        slot,
-		Item:        encodeItemStack(st),
+		Item:        encodeItemStack(s.table(), st),
 	})
 }
 
@@ -204,36 +204,37 @@ func (s *Session) SendHeldSlot(slot int, _ Controllable, force bool) {
 
 // ResyncInventory resends the full player container (and any open menu container) plus cursor.
 func (s *Session) ResyncInventory() {
+	data := s.table()
 	items := make([]v777.ItemStack, 46)
 	if s.ui != nil {
-		items[0] = encodeItemStack(slotItemOrEmpty(s.ui, menu.UIResult))
+		items[0] = encodeItemStack(data, slotItemOrEmpty(s.ui, menu.UIResult))
 		for i := range 4 {
-			items[1+i] = encodeItemStack(slotItemOrEmpty(s.ui, menu.UICraftingSmall+i))
+			items[1+i] = encodeItemStack(data, slotItemOrEmpty(s.ui, menu.UICraftingSmall+i))
 		}
 	}
 	if s.armour != nil {
 		if aInv := s.armour.Inventory(); aInv != nil {
 			for i := range 4 {
-				items[5+i] = encodeItemStack(slotItemOrEmpty(aInv, i))
+				items[5+i] = encodeItemStack(data, slotItemOrEmpty(aInv, i))
 			}
 		}
 	}
 	if s.inv != nil {
 		for i := range 27 {
-			items[9+i] = encodeItemStack(slotItemOrEmpty(s.inv, 9+i))
+			items[9+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, 9+i))
 		}
 		for i := range 9 {
-			items[36+i] = encodeItemStack(slotItemOrEmpty(s.inv, i))
+			items[36+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, i))
 		}
 	}
 	if s.offHand != nil {
-		items[45] = encodeItemStack(slotItemOrEmpty(s.offHand, 0))
+		items[45] = encodeItemStack(data, slotItemOrEmpty(s.offHand, 0))
 	}
 	s.writePacket(&v777.PlayS2CContainerSetContentPacket{
 		ContainerID: 0,
 		StateID:     s.menuStateID.Add(1),
 		Items:       items,
-		CarriedItem: encodeItemStack(s.currentCursor()),
+		CarriedItem: encodeItemStack(data, s.currentCursor()),
 	})
 	if m := s.menu.Load(); m != nil {
 		s.sendMenuContent(m)

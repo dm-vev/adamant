@@ -15,66 +15,57 @@ import (
 )
 
 var (
-	compIDTrim          = componentIDOr("minecraft:trim", 58)
 	bedrockToJavaAlias  = buildBedrockToJavaAliases()
 	canonicalEnchByName = buildEnchantmentMap()
 	trimMaterialsByName = buildTrimMaterialMap()
 	trimPatternsByName  = buildTrimPatternMap()
 )
 
-func componentIDOr(name string, fallback int32) int32 {
-	if id, ok := javadata.DataComponentTypeID(name); ok {
-		return id
-	}
-	return fallback
-}
-
 func buildBedrockToJavaAliases() map[string]string {
 	// These entries correspond 1:1 with Bedrock-named items whose Java registry ID differs.
-	m := map[string]string{
-		"minecraft:brick_block":             "minecraft:bricks",
-		"minecraft:stone_stairs":            "minecraft:cobblestone_stairs",
-		"minecraft:web":                     "minecraft:cobweb",
-		"minecraft:deadbush":                "minecraft:dead_bush",
-		"minecraft:grass_path":              "minecraft:dirt_path",
-		"minecraft:end_bricks":              "minecraft:end_stone_bricks",
-		"minecraft:end_brick_stairs":        "minecraft:end_stone_brick_stairs",
-		"minecraft:azalea_leaves_flowered":  "minecraft:flowering_azalea_leaves",
-		"minecraft:frog_spawn":              "minecraft:frogspawn",
-		"minecraft:glow_frame":              "minecraft:glow_item_frame",
-		"minecraft:frame":                   "minecraft:item_frame",
-		"minecraft:lit_pumpkin":             "minecraft:jack_o_lantern",
-		"adamant:knowledge_book":            "minecraft:knowledge_book",
+	return map[string]string{
+		"minecraft:brick_block":              "minecraft:bricks",
+		"minecraft:stone_stairs":             "minecraft:cobblestone_stairs",
+		"minecraft:web":                      "minecraft:cobweb",
+		"minecraft:deadbush":                 "minecraft:dead_bush",
+		"minecraft:grass_path":               "minecraft:dirt_path",
+		"minecraft:end_bricks":               "minecraft:end_stone_bricks",
+		"minecraft:end_brick_stairs":         "minecraft:end_stone_brick_stairs",
+		"minecraft:azalea_leaves_flowered":   "minecraft:flowering_azalea_leaves",
+		"minecraft:frog_spawn":               "minecraft:frogspawn",
+		"minecraft:glow_frame":               "minecraft:glow_item_frame",
+		"minecraft:frame":                    "minecraft:item_frame",
+		"minecraft:lit_pumpkin":              "minecraft:jack_o_lantern",
+		"adamant:knowledge_book":             "minecraft:knowledge_book",
 		"minecraft:silver_glazed_terracotta": "minecraft:light_gray_glazed_terracotta",
-		"minecraft:light_block_15":          "minecraft:light",
-		"minecraft:waterlily":               "minecraft:lily_pad",
-		"minecraft:magma":                   "minecraft:magma_block",
-		"minecraft:empty_map":               "minecraft:map",
-		"minecraft:melon_block":             "minecraft:melon",
-		"minecraft:netherbrick":             "minecraft:nether_brick",
-		"minecraft:nether_brick":            "minecraft:nether_bricks",
-		"minecraft:quartz_ore":              "minecraft:nether_quartz_ore",
-		"minecraft:noteblock":               "minecraft:note_block",
-		"minecraft:wooden_button":           "minecraft:oak_button",
-		"minecraft:wooden_door":             "minecraft:oak_door",
-		"minecraft:fence_gate":              "minecraft:oak_fence_gate",
-		"minecraft:wooden_pressure_plate":   "minecraft:oak_pressure_plate",
-		"minecraft:trapdoor":                "minecraft:oak_trapdoor",
-		"minecraft:golden_rail":             "minecraft:powered_rail",
+		"minecraft:light_block_15":           "minecraft:light",
+		"minecraft:waterlily":                "minecraft:lily_pad",
+		"minecraft:magma":                    "minecraft:magma_block",
+		"minecraft:empty_map":                "minecraft:map",
+		"minecraft:melon_block":              "minecraft:melon",
+		"minecraft:netherbrick":              "minecraft:nether_brick",
+		"minecraft:nether_brick":             "minecraft:nether_bricks",
+		"minecraft:quartz_ore":               "minecraft:nether_quartz_ore",
+		"minecraft:noteblock":                "minecraft:note_block",
+		"minecraft:wooden_button":            "minecraft:oak_button",
+		"minecraft:wooden_door":              "minecraft:oak_door",
+		"minecraft:fence_gate":               "minecraft:oak_fence_gate",
+		"minecraft:wooden_pressure_plate":    "minecraft:oak_pressure_plate",
+		"minecraft:trapdoor":                 "minecraft:oak_trapdoor",
+		"minecraft:golden_rail":              "minecraft:powered_rail",
 		"minecraft:prismarine_bricks_stairs": "minecraft:prismarine_brick_stairs",
-		"minecraft:red_nether_brick":        "minecraft:red_nether_bricks",
-		"minecraft:dirt_with_roots":         "minecraft:rooted_dirt",
-		"minecraft:undyed_shulker_box":      "minecraft:shulker_box",
-		"minecraft:slime":                   "minecraft:slime_block",
-		"minecraft:small_dripleaf_block":    "minecraft:small_dripleaf",
-		"minecraft:snow":                    "minecraft:snow_block",
-		"minecraft:mob_spawner":             "minecraft:spawner",
-		"minecraft:normal_stone_slab":       "minecraft:stone_slab",
-		"minecraft:hardened_clay":           "minecraft:terracotta",
-		"minecraft:waxed_copper":            "minecraft:waxed_copper_block",
-		"minecraft:zombie_pigman_spawn_egg": "minecraft:zombified_piglin_spawn_egg",
+		"minecraft:red_nether_brick":         "minecraft:red_nether_bricks",
+		"minecraft:dirt_with_roots":          "minecraft:rooted_dirt",
+		"minecraft:undyed_shulker_box":       "minecraft:shulker_box",
+		"minecraft:slime":                    "minecraft:slime_block",
+		"minecraft:small_dripleaf_block":     "minecraft:small_dripleaf",
+		"minecraft:snow":                     "minecraft:snow_block",
+		"minecraft:mob_spawner":              "minecraft:spawner",
+		"minecraft:normal_stone_slab":        "minecraft:stone_slab",
+		"minecraft:hardened_clay":            "minecraft:terracotta",
+		"minecraft:waxed_copper":             "minecraft:waxed_copper_block",
+		"minecraft:zombie_pigman_spawn_egg":  "minecraft:zombified_piglin_spawn_egg",
 	}
-	return m
 }
 
 func buildEnchantmentMap() map[string]item.EnchantmentType {
@@ -106,21 +97,44 @@ func buildTrimPatternMap() map[string]item.SmithingTemplateType {
 	return m
 }
 
-// encodeItemStack converts a server item.Stack into a Java 26.3 wire ItemStack.
-func encodeItemStack(it item.Stack) v777.ItemStack {
+// encodeItemStack converts a server item.Stack into a wire ItemStack for data,
+// falling back to a compatible item with a non-italic display name when missing.
+func encodeItemStack(data *javadata.Table, it item.Stack) v777.ItemStack {
 	if it.Empty() {
 		return v777.ItemStack{}
 	}
+	if data == nil {
+		data = javadata.Latest()
+	}
 	name := javaItemName(it.Item())
-	id, ok := javadata.ItemID(name)
+	id, _, fallbackUsed, ok := data.ResolveItem(name)
 	if !ok {
 		return v777.ItemStack{}
 	}
 	return v777.ItemStack{
 		Count:  int32(it.Count()),
 		ItemID: id,
-		Patch:  encodeItemPatch(it),
+		Patch:  encodeItemPatch(data, it, name, fallbackUsed),
 	}
+}
+
+func fallbackItemLabel(name string) string {
+	if idx := strings.IndexByte(name, ':'); idx >= 0 {
+		name = name[idx+1:]
+	}
+	parts := strings.Split(name, "_")
+	var b strings.Builder
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(strings.ToUpper(p[:1]))
+		b.WriteString(p[1:])
+	}
+	return b.String()
 }
 
 func javaItemName(it world.Item) string {
@@ -155,95 +169,161 @@ func javaItemName(it world.Item) string {
 	return name
 }
 
-func encodeItemPatch(it item.Stack) v777.DataComponentPatch {
+func encodeItemPatch(data *javadata.Table, it item.Stack, itemName string, fallbackUsed bool) v777.DataComponentPatch {
 	var added []v777.DataComponent
 	if customName := it.CustomName(); customName != "" {
-		added = append(added, v777.DataComponent{
-			TypeID: componentIDOr("minecraft:custom_name", v777.ComponentCustomName),
-			Value:  javatext.NBT(text.ParseLegacy(customName)),
-		})
-	}
-	if lore := it.Lore(); len(lore) > 0 {
-		lines := make([]any, len(lore))
-		for i, line := range lore {
-			lines[i] = javatext.NBT(text.ParseLegacy(line))
-		}
-		added = append(added, v777.DataComponent{
-			TypeID: componentIDOr("minecraft:lore", v777.ComponentLore),
-			Value:  lines,
-		})
-	}
-	if maxDur := it.MaxDurability(); maxDur > 0 {
-		if dmg := maxDur - it.Durability(); dmg > 0 {
+		if cid, ok := data.DataComponentTypeID("minecraft:custom_name"); ok {
 			added = append(added, v777.DataComponent{
-				TypeID: componentIDOr("minecraft:damage", v777.ComponentDamage),
-				Value:  int32(dmg),
+				TypeID: cid,
+				Value:  javatext.NBT(text.ParseLegacy(customName)),
+			})
+		}
+	} else if fallbackUsed {
+		if cid, ok := data.DataComponentTypeID("minecraft:custom_name"); ok {
+			label := text.Literal(fallbackItemLabel(itemName)).WithStyle(text.Style{Off: text.Italic})
+			added = append(added, v777.DataComponent{
+				TypeID: cid,
+				Value:  javatext.NBT(label),
 			})
 		}
 	}
-	if it.Unbreakable() {
-		added = append(added, v777.DataComponent{
-			TypeID: componentIDOr("minecraft:unbreakable", v777.ComponentUnbreakable),
-			Value:  struct{}{},
-		})
+	if lore := it.Lore(); len(lore) > 0 {
+		if cid, ok := data.DataComponentTypeID("minecraft:lore"); ok {
+			lines := make([]any, len(lore))
+			for i, line := range lore {
+				lines[i] = javatext.NBT(text.ParseLegacy(line))
+			}
+			added = append(added, v777.DataComponent{TypeID: cid, Value: lines})
+		}
 	}
-	added = appendEnchantmentComponents(added, it)
-	added = appendItemSpecificComponents(added, it.Item())
+	if maxDur := it.MaxDurability(); maxDur > 0 {
+		if dmg := maxDur - it.Durability(); dmg > 0 {
+			if cid, ok := data.DataComponentTypeID("minecraft:damage"); ok {
+				added = append(added, v777.DataComponent{TypeID: cid, Value: int32(dmg)})
+			}
+		}
+	}
+	if it.Unbreakable() {
+		if cid, ok := data.DataComponentTypeID("minecraft:unbreakable"); ok {
+			added = append(added, v777.DataComponent{TypeID: cid, Value: struct{}{}})
+		}
+	}
+	added = appendEnchantmentComponents(data, added, it)
+	added = appendItemSpecificComponents(data, added, it.Item())
 	return v777.DataComponentPatch{Added: added}
 }
 
-func appendEnchantmentComponents(added []v777.DataComponent, it item.Stack) []v777.DataComponent {
+func appendEnchantmentComponents(data *javadata.Table, added []v777.DataComponent, it item.Stack) []v777.DataComponent {
 	enchs := it.Enchantments()
 	if len(enchs) == 0 {
 		return added
 	}
 	entries := make([]v777.EnchantmentEntry, 0, len(enchs))
 	for _, e := range enchs {
-		if id, ok := javadata.EnchantmentID(item.CanonicalEnchantmentID(e.Type())); ok {
+		if id, ok := data.EnchantmentID(item.CanonicalEnchantmentID(e.Type())); ok {
 			entries = append(entries, v777.EnchantmentEntry{ID: id, Level: int32(e.Level())})
 		}
 	}
 	if len(entries) == 0 {
 		return added
 	}
-	typeID := componentIDOr("minecraft:enchantments", v777.ComponentEnchantments)
+	compName := "minecraft:enchantments"
+	canonicalID := v777.ComponentEnchantments
 	if _, isBook := it.Item().(item.EnchantedBook); isBook {
-		typeID = componentIDOr("minecraft:stored_enchantments", v777.ComponentStoredEnchantments)
+		compName = "minecraft:stored_enchantments"
+		canonicalID = v777.ComponentStoredEnchantments
 	}
-	return append(added, v777.DataComponent{TypeID: typeID, Value: entries})
+	cid, ok := data.DataComponentTypeID(compName)
+	if !ok {
+		return added
+	}
+	var raw []byte
+	if cid != canonicalID {
+		raw = encodeEnchantmentsRaw(entries)
+	}
+	return append(added, v777.DataComponent{TypeID: cid, Value: entries, Raw: raw})
 }
 
-func appendItemSpecificComponents(added []v777.DataComponent, it world.Item) []v777.DataComponent {
+func appendItemSpecificComponents(data *javadata.Table, added []v777.DataComponent, it world.Item) []v777.DataComponent {
 	if rgb, ok := itemDyedColor(it); ok {
-		added = append(added, v777.DataComponent{
-			TypeID: componentIDOr("minecraft:dyed_color", v777.ComponentDyedColor),
-			Value:  rgb,
-		})
+		if cid, exists := data.DataComponentTypeID("minecraft:dyed_color"); exists {
+			var raw []byte
+			if cid != v777.ComponentDyedColor {
+				var w java.Writer
+				w.Int32(rgb)
+				raw = w.B
+			}
+			added = append(added, v777.DataComponent{TypeID: cid, Value: rgb, Raw: raw})
+		}
 	}
 	if trim, ok := itemTrim(it); ok && !trim.Zero() {
-		if raw := encodeArmorTrimRaw(trim); raw != nil {
-			added = append(added, v777.DataComponent{TypeID: compIDTrim, Raw: raw})
+		if cid, exists := data.DataComponentTypeID("minecraft:trim"); exists {
+			if raw := encodeArmorTrimRaw(data, trim); raw != nil {
+				added = append(added, v777.DataComponent{TypeID: cid, Raw: raw})
+			}
 		}
 	}
 	if p, ok := itemPotion(it); ok {
-		if potID, found := javadata.RegistryID("minecraft:potion", p.ID()); found {
-			added = append(added, v777.DataComponent{
-				TypeID: componentIDOr("minecraft:potion_contents", v777.ComponentPotionContents),
-				Value:  v777.PotionContents{Potion: java.Some(potID)},
-			})
+		if cid, exists := data.DataComponentTypeID("minecraft:potion_contents"); exists {
+			if potID, found := data.RegistryID("minecraft:potion", p.ID()); found {
+				pc := v777.PotionContents{Potion: java.Some(potID)}
+				var raw []byte
+				if cid != v777.ComponentPotionContents {
+					raw = encodePotionContentsRaw(pc)
+				}
+				added = append(added, v777.DataComponent{TypeID: cid, Value: pc, Raw: raw})
+			}
 		}
 	}
 	if m, ok := it.(item.FilledMap); ok && (m.HasCanonicalID || m.HasNativeID) {
-		id := m.CanonicalID
-		if !m.HasCanonicalID {
-			id = int32(m.NativeID)
+		if cid, exists := data.DataComponentTypeID("minecraft:map_id"); exists {
+			id := m.CanonicalID
+			if !m.HasCanonicalID {
+				id = int32(m.NativeID)
+			}
+			var raw []byte
+			if cid != v777.ComponentMapID {
+				var w java.Writer
+				w.VarInt(id)
+				raw = w.B
+			}
+			added = append(added, v777.DataComponent{TypeID: cid, Value: id, Raw: raw})
 		}
-		added = append(added, v777.DataComponent{
-			TypeID: componentIDOr("minecraft:map_id", v777.ComponentMapID),
-			Value:  id,
-		})
 	}
 	return added
+}
+
+func encodeEnchantmentsRaw(entries []v777.EnchantmentEntry) []byte {
+	var w java.Writer
+	java.WriteSlice(&w, entries, func(w *java.Writer, e v777.EnchantmentEntry) {
+		w.VarInt(e.ID)
+		w.VarInt(e.Level)
+	})
+	return w.B
+}
+
+func encodePotionContentsRaw(p v777.PotionContents) []byte {
+	var w java.Writer
+	java.WriteOptional(&w, p.Potion, (*java.Writer).VarInt)
+	java.WriteOptional(&w, p.CustomColor, (*java.Writer).Int32)
+	java.WriteSlice(&w, p.CustomEffects, func(w *java.Writer, e v777.MobEffectInstance) {
+		w.VarInt(e.EffectID)
+		writeMobEffectDetailsRaw(w, &e.Details)
+	})
+	java.WriteOptional(&w, p.CustomName, (*java.Writer).String)
+	return w.B
+}
+
+func writeMobEffectDetailsRaw(w *java.Writer, d *v777.MobEffectDetails) {
+	w.VarInt(d.Amplifier)
+	w.VarInt(d.Duration)
+	w.Bool(d.Ambient)
+	w.Bool(d.ShowParticles)
+	w.Bool(d.ShowIcon)
+	w.Bool(d.Hidden != nil)
+	if d.Hidden != nil {
+		writeMobEffectDetailsRaw(w, d.Hidden)
+	}
 }
 
 func itemPotion(it world.Item) (potion.Potion, bool) {
@@ -306,15 +386,15 @@ func itemTrim(it world.Item) (item.ArmourTrim, bool) {
 	return item.ArmourTrim{}, false
 }
 
-func encodeArmorTrimRaw(trim item.ArmourTrim) []byte {
+func encodeArmorTrimRaw(data *javadata.Table, trim item.ArmourTrim) []byte {
 	if trim.Zero() {
 		return nil
 	}
-	matID, ok := javadata.RegistryID("minecraft:trim_material", "minecraft:"+trim.Material.TrimMaterial())
+	matID, ok := data.RegistryID("minecraft:trim_material", "minecraft:"+trim.Material.TrimMaterial())
 	if !ok {
 		return nil
 	}
-	patID, ok := javadata.RegistryID("minecraft:trim_pattern", "minecraft:"+trim.Template.String())
+	patID, ok := data.RegistryID("minecraft:trim_pattern", "minecraft:"+trim.Template.String())
 	if !ok {
 		return nil
 	}
@@ -324,12 +404,15 @@ func encodeArmorTrimRaw(trim item.ArmourTrim) []byte {
 	return w.B
 }
 
-// decodeItemStack converts a Java 26.3 wire ItemStack into a server item.Stack.
-func decodeItemStack(st v777.ItemStack) item.Stack {
+// decodeItemStack converts a protocol-aware wire ItemStack into a server item.Stack.
+func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 	if st.Count <= 0 {
 		return item.Stack{}
 	}
-	name, ok := javadata.ItemName(st.ItemID)
+	if data == nil {
+		data = javadata.Latest()
+	}
+	name, ok := data.ItemName(st.ItemID)
 	if !ok {
 		return item.Stack{}
 	}
@@ -344,26 +427,31 @@ func decodeItemStack(st v777.ItemStack) item.Stack {
 	s := item.NewStack(it, int(st.Count))
 	maxDur := s.MaxDurability()
 	var customMaxDur int
+	maxDmgID, hasMaxDmg := data.DataComponentTypeID("minecraft:max_damage")
 	for _, c := range st.Patch.Added {
-		if c.TypeID == v777.ComponentMaxDamage {
-			if n, ok := int32FromAny(c.Value); ok && n > 0 {
+		if hasMaxDmg && c.TypeID == maxDmgID {
+			if n, ok := decodeInt32Component(c); ok && n > 0 {
 				customMaxDur = int(n)
 			}
 		}
 	}
 	for _, c := range st.Patch.Added {
-		s = applyDecodedComponent(s, c, maxDur, customMaxDur)
+		s = applyDecodedComponent(data, s, c, maxDur, customMaxDur)
 	}
 	return s
 }
 
-func applyDecodedComponent(s item.Stack, c v777.DataComponent, maxDur, customMaxDur int) item.Stack {
-	switch c.TypeID {
-	case v777.ComponentCustomName, v777.ComponentItemName:
-		if name := nbtComponentToLegacy(c.Value); name != "" {
+func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur int) item.Stack {
+	compName, ok := data.DataComponentTypeName(c.TypeID)
+	if !ok {
+		return s
+	}
+	switch compName {
+	case "minecraft:custom_name", "minecraft:item_name":
+		if name := decodeNBTComponentLegacy(c); name != "" {
 			s = s.WithCustomName(name)
 		}
-	case v777.ComponentLore:
+	case "minecraft:lore":
 		if rawLines, ok := c.Value.([]any); ok {
 			lines := make([]string, 0, len(rawLines))
 			for _, line := range rawLines {
@@ -371,8 +459,8 @@ func applyDecodedComponent(s item.Stack, c v777.DataComponent, maxDur, customMax
 			}
 			s = s.WithLore(lines...)
 		}
-	case v777.ComponentDamage:
-		if dmg, ok := int32FromAny(c.Value); ok && dmg >= 0 && maxDur > 0 {
+	case "minecraft:damage":
+		if dmg, ok := decodeVarIntComponent(c); ok && dmg >= 0 && maxDur > 0 {
 			effectiveMax := maxDur
 			if customMaxDur > 0 && customMaxDur < effectiveMax {
 				effectiveMax = customMaxDur
@@ -380,24 +468,12 @@ func applyDecodedComponent(s item.Stack, c v777.DataComponent, maxDur, customMax
 			clamped := min(int(dmg), effectiveMax-1)
 			s = s.WithDurability(maxDur - clamped)
 		}
-	case v777.ComponentUnbreakable:
+	case "minecraft:unbreakable":
 		s = s.AsUnbreakable()
-	case v777.ComponentEnchantments, v777.ComponentStoredEnchantments:
-		if entries, ok := c.Value.([]v777.EnchantmentEntry); ok {
-			var enchs []item.Enchantment
-			for _, entry := range entries {
-				if name, ok := javadata.EnchantmentName(entry.ID); ok {
-					if et, ok := canonicalEnchByName[name]; ok && entry.Level > 0 {
-						enchs = append(enchs, item.NewEnchantment(et, int(min(entry.Level, 255))))
-					}
-				}
-			}
-			if len(enchs) > 0 {
-				s = s.WithForcedEnchantments(enchs...)
-			}
-		}
-	case v777.ComponentDyedColor:
-		if rgb, ok := int32FromAny(c.Value); ok {
+	case "minecraft:enchantments", "minecraft:stored_enchantments":
+		s = applyDecodedEnchantments(data, s, c)
+	case "minecraft:dyed_color":
+		if rgb, ok := decodeInt32Component(c); ok {
 			s = applyDecodedDyedColor(s, color.RGBA{
 				R: uint8((rgb >> 16) & 0xff),
 				G: uint8((rgb >> 8) & 0xff),
@@ -405,24 +481,24 @@ func applyDecodedComponent(s item.Stack, c v777.DataComponent, maxDur, customMax
 				A: 0xff,
 			})
 		}
-	case v777.ComponentPotionContents:
-		if pc, ok := c.Value.(v777.PotionContents); ok && pc.Potion.Set {
-			if name, ok := javadata.RegistryName("minecraft:potion", pc.Potion.Val); ok {
-				if p, ok := potion.FromID(name); ok {
+	case "minecraft:potion_contents":
+		if potID, ok := decodePotionIDComponent(c); ok {
+			if name, exists := data.RegistryName("minecraft:potion", potID); exists {
+				if p, valid := potion.FromID(name); valid {
 					s = applyDecodedPotion(s, p)
 				}
 			}
 		}
-	case v777.ComponentMapID:
-		if id, ok := int32FromAny(c.Value); ok && id >= 0 {
+	case "minecraft:map_id":
+		if id, ok := decodeVarIntComponent(c); ok && id >= 0 {
 			if m, ok := s.Item().(item.FilledMap); ok {
 				m.CanonicalID, m.HasCanonicalID = id, true
 				s = s.WithItem(m)
 			}
 		}
-	default:
-		if c.TypeID == compIDTrim && len(c.Raw) > 0 {
-			if trim, ok := decodeArmorTrimRaw(c.Raw); ok {
+	case "minecraft:trim":
+		if len(c.Raw) > 0 {
+			if trim, ok := decodeArmorTrimRaw(data, c.Raw); ok {
 				if trimmable, ok := s.Item().(item.Trimmable); ok {
 					s = s.WithItem(trimmable.WithTrim(trim))
 				}
@@ -430,6 +506,88 @@ func applyDecodedComponent(s item.Stack, c v777.DataComponent, maxDur, customMax
 		}
 	}
 	return s
+}
+
+func applyDecodedEnchantments(data *javadata.Table, s item.Stack, c v777.DataComponent) item.Stack {
+	entries, ok := c.Value.([]v777.EnchantmentEntry)
+	if !ok && len(c.Raw) > 0 {
+		r := java.NewReader(c.Raw)
+		entries = java.ReadSlice(r, 256, func(r *java.Reader) v777.EnchantmentEntry {
+			return v777.EnchantmentEntry{ID: r.VarInt(), Level: r.VarInt()}
+		})
+		ok = r.Err() == nil
+	}
+	if !ok {
+		return s
+	}
+	var enchs []item.Enchantment
+	for _, entry := range entries {
+		if name, exists := data.EnchantmentName(entry.ID); exists {
+			if et, valid := canonicalEnchByName[name]; valid && entry.Level > 0 {
+				enchs = append(enchs, item.NewEnchantment(et, int(min(entry.Level, 255))))
+			}
+		}
+	}
+	if len(enchs) > 0 {
+		s = s.WithForcedEnchantments(enchs...)
+	}
+	return s
+}
+
+func decodeNBTComponentLegacy(c v777.DataComponent) string {
+	if c.Value != nil {
+		return nbtComponentToLegacy(c.Value)
+	}
+	if len(c.Raw) > 0 {
+		r := java.NewReader(c.Raw)
+		v := r.NetworkNBT()
+		if r.Err() == nil {
+			return nbtComponentToLegacy(v)
+		}
+	}
+	return ""
+}
+
+func decodeVarIntComponent(c v777.DataComponent) (int32, bool) {
+	if n, ok := int32FromAny(c.Value); ok {
+		return n, true
+	}
+	if len(c.Raw) > 0 {
+		r := java.NewReader(c.Raw)
+		n := r.VarInt()
+		if r.Err() == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func decodeInt32Component(c v777.DataComponent) (int32, bool) {
+	if n, ok := int32FromAny(c.Value); ok {
+		return n, true
+	}
+	if len(c.Raw) > 0 {
+		r := java.NewReader(c.Raw)
+		n := r.Int32()
+		if r.Err() == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func decodePotionIDComponent(c v777.DataComponent) (int32, bool) {
+	if pc, ok := c.Value.(v777.PotionContents); ok && pc.Potion.Set {
+		return pc.Potion.Val, true
+	}
+	if len(c.Raw) > 0 {
+		r := java.NewReader(c.Raw)
+		opt := java.ReadOptional(r, (*java.Reader).VarInt)
+		if r.Err() == nil && opt.Set {
+			return opt.Val, true
+		}
+	}
+	return 0, false
 }
 
 func applyDecodedDyedColor(s item.Stack, c color.RGBA) item.Stack {
@@ -486,18 +644,18 @@ func applyDecodedPotion(s item.Stack, p potion.Potion) item.Stack {
 	return s
 }
 
-func decodeArmorTrimRaw(raw []byte) (item.ArmourTrim, bool) {
+func decodeArmorTrimRaw(data *javadata.Table, raw []byte) (item.ArmourTrim, bool) {
 	r := java.NewReader(raw)
 	matRef := r.VarInt()
 	patRef := r.VarInt()
 	if r.Err() != nil || matRef <= 0 || patRef <= 0 {
 		return item.ArmourTrim{}, false
 	}
-	matName, ok := javadata.RegistryName("minecraft:trim_material", matRef-1)
+	matName, ok := data.RegistryName("minecraft:trim_material", matRef-1)
 	if !ok {
 		return item.ArmourTrim{}, false
 	}
-	patName, ok := javadata.RegistryName("minecraft:trim_pattern", patRef-1)
+	patName, ok := data.RegistryName("minecraft:trim_pattern", patRef-1)
 	if !ok {
 		return item.ArmourTrim{}, false
 	}

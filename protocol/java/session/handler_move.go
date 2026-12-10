@@ -14,6 +14,14 @@ func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationP
 	rot := cube.Rotation{float64(pk.PosRot.Yaw), float64(pk.PosRot.Pitch)}
 
 	s.teleportMu.Lock()
+	if s.codec().Number < 777 {
+		pos = s.teleportPos
+		if s.hasTeleportRot {
+			rot = s.teleportRot
+		} else {
+			rot = s.lastRot
+		}
+	}
 	matched := s.awaitingTeleport && pk.IDField == s.teleportID
 	if matched {
 		s.awaitingTeleport = false

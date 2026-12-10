@@ -6,6 +6,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/player/bossbar"
 	"github.com/dm-vev/adamant/server/player/scoreboard"
@@ -50,7 +51,7 @@ func TestBuildCommandsGraphAndSuggestions(t *testing.T) {
 		"render": cmd.New("render", "render options", []string{"ren"}, testGraphSetCmd{}, testGraphClearCmd{}),
 		"secret": cmd.New("secret", "hidden", nil, testRestrictedCmd{}),
 	}
-	pk := buildCommandsPacket(commands, fakeCmdSource{})
+	pk := buildCommandsPacket(nil, commands, fakeCmdSource{})
 
 	if pk.RootIndex != 0 || len(pk.Entries) == 0 {
 		t.Fatalf("invalid root in %+v", pk)
@@ -165,5 +166,40 @@ func TestHUDAndScoreboardPackets(t *testing.T) {
 	if !seenDisplay || !seenScore || !seenChat || !seenHealth || !seenFood {
 		t.Fatalf("missing expected HUD packets: display=%v score=%v chat=%v health=%v food=%v",
 			seenDisplay, seenScore, seenChat, seenHealth, seenFood)
+	}
+}
+
+type testPosArgCmd struct {
+	Pos mgl64.Vec3
+}
+
+func (testPosArgCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
+
+func TestBuildCommandsPacketPerProtocolParserIDs(t *testing.T) {
+	commands := map[string]cmd.Command{
+		"tp": cmd.New("tp", "teleport", nil, testPosArgCmd{}),
+	}
+	for _, proto := range []int32{775, 776, 777} {
+		tbl, ok := javadata.ForProtocol(proto)
+		if !ok {
+			t.Fatalf("missing table %d", proto)
+		}
+		wantVec3, ok := tbl.RegistryID("minecraft:command_argument_type", "minecraft:vec3")
+		if !ok {
+			t.Fatalf("proto %d missing vec3 parser ID", proto)
+		}
+		pk := buildCommandsPacket(tbl, commands, fakeCmdSource{})
+		var found bool
+		for _, e := range pk.Entries {
+			if e.Flags&v777.CmdNodeArgument != 0 && e.Name == "Pos" {
+				found = true
+				if e.Argument.ParserID != wantVec3 {
+					t.Errorf("proto %d vec3 ParserID = %d, want %d", proto, e.Argument.ParserID, wantVec3)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("proto %d missing Pos argument node", proto)
+		}
 	}
 }

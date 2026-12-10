@@ -189,7 +189,7 @@ func TestConfigFileKeepsItsMeaning(t *testing.T) {
 			"Network.MaxPendingLogins": 64, "Network.MaxConnectionsPerIP": 8,
 			"Xbox.Enabled": false, "Xbox.TokenFile": "xbox-token.json", "Xbox.AcceptFriends": true, "Xbox.LegacySignaling": false,
 			"Proxy.Address": "", "Proxy.Secret": "",
-			"Java.Address": "", "Java.AuthEnabled": true, "Java.CompressionThreshold": 256, "Java.StatusOnly": false, "Java.Message": "",
+			"Java.Address": "", "Java.AuthEnabled": true, "Java.CompressionThreshold": 256, "Java.Protocols": []int32{775, 776, 777}, "Java.PrimaryProtocol": int32(777), "Java.StatusOnly": false, "Java.Message": "",
 			"RemoteAdmin": "enabled=false addr=localhost:19140 plaintext=false hosts=[] tls=, timeout=10s failures=5 tokens=admin-tokens.txt proxies=[]",
 			"Permissions": "default=0 op=4 blocks=2 roles=3 role=member console=true remote=true commands=map[]",
 			"Audit":       "file=audit.log size=67108864 keep=10 min=2 addresses=true",
@@ -225,7 +225,7 @@ func TestConfigFileKeepsItsMeaning(t *testing.T) {
 			"Network.MaxPendingLogins": 10, "Network.MaxConnectionsPerIP": 3,
 			"Xbox.Enabled": true, "Xbox.TokenFile": "token.json", "Xbox.AcceptFriends": false, "Xbox.LegacySignaling": true,
 			"Proxy.Address": "127.0.0.1:19133", "Proxy.Secret": "0123456789abcdef0123456789abcdef",
-			"Java.Address": ":25565", "Java.AuthEnabled": false, "Java.CompressionThreshold": 512, "Java.StatusOnly": true, "Java.Message": "Use Bedrock.",
+			"Java.Address": ":25565", "Java.AuthEnabled": false, "Java.CompressionThreshold": 512, "Java.Protocols": []int32{775, 776}, "Java.PrimaryProtocol": int32(776), "Java.StatusOnly": true, "Java.Message": "Use Bedrock.",
 			"RemoteAdmin": "enabled=true addr=0.0.0.0:19141 plaintext=true hosts=[admin.example.invalid] tls=cert.pem,key.pem timeout=30s " +
 				"failures=3 tokens=remote-tokens.txt proxies=[10.0.0.0/8 192.0.2.1]",
 			"Permissions": "default=1 op=3 blocks=0 roles=4 role=visitor console=false remote=false commands=map[kick:2 teleport:3]",
@@ -276,6 +276,9 @@ func TestConfigFileErrors(t *testing.T) {
 		"[Network]\nProtocols = [\"1.26.30\"]\n":                                          `line 2: Network.Protocols: protocol "1.26.30" is not supported: this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66)`,
 		"[Network]\nPrimaryProtocol = \"26.70\"\n":                                        `line 2: Network.PrimaryProtocol: protocol "26.70" is not supported: this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66)`,
 		"[Network]\nProtocols = \"1.26.50\"\n":                                            "decode config: (2, 1): Can't convert 1.26.50(string) to []string(slice)",
+		"[Java]\nProtocols = [\"26.0\"]\n":                                                 `line 2: Java.Protocols: protocol "26.0" is not supported: this build supports 26.1–26.1.2 (775), 26.2 (776), 26.3 (777)`,
+		"[Java]\nPrimaryProtocol = \"26.4\"\n":                                            `line 2: Java.PrimaryProtocol: protocol "26.4" is not supported: this build supports 26.1–26.1.2 (775), 26.2 (776), 26.3 (777)`,
+		"[Java]\nProtocols = [\"26.1\"]\nPrimaryProtocol = \"26.3\"\n":                     `line 3: Java.PrimaryProtocol = "26.3": want one of Java.Protocols (26.1)`,
 		"[Server]\nSpawnTimeout = \"soon\"\n":                                             `line 2: Server.SpawnTimeout = "soon": want a duration such as "90s" or "5m"`,
 		"[Server]\nLogLevel = \"loud\"\n":                                                 `line 2: Server.LogLevel: unknown LogLevel "loud": use "debug", "info", "warn" or "error"`,
 		"[AntiCheat.Speed]\nAction = \"throttle\"\n":                                      `AntiCheat.Speed.Action "throttle": use "log", "setback" or "kick"`,
@@ -572,6 +575,8 @@ const everyKeyChanged = `
   AuthEnabled = false
   CompressionThreshold = 512
   Message = "Use Bedrock."
+  PrimaryProtocol = "26.2"
+  Protocols = ["26.1.2", "26.2", "26.1"]
   StatusOnly = true
 
 [Log]
@@ -979,7 +984,11 @@ func loadMeaning(t *testing.T, data []byte) (configMeaning, error) {
 	m["Network.MaxConnectionsPerIP"] = n.MaxConnectionsPerIP
 	m["Xbox.Enabled"], m["Xbox.TokenFile"], m["Xbox.AcceptFriends"], m["Xbox.LegacySignaling"] = x.Enabled, x.TokenFile, x.AcceptFriends, x.LegacySignaling
 	m["Proxy.Address"], m["Proxy.Secret"] = p.Address, p.Secret
-	m["Java.Address"], m["Java.AuthEnabled"], m["Java.CompressionThreshold"], m["Java.StatusOnly"], m["Java.Message"] = j.Address, j.AuthEnabled, j.CompressionThreshold, j.StatusOnly, j.Message
+	var javaProtocols []int32
+	for _, jp := range j.Protocols {
+		javaProtocols = append(javaProtocols, jp.Number)
+	}
+	m["Java.Address"], m["Java.AuthEnabled"], m["Java.CompressionThreshold"], m["Java.Protocols"], m["Java.PrimaryProtocol"], m["Java.StatusOnly"], m["Java.Message"] = j.Address, j.AuthEnabled, j.CompressionThreshold, javaProtocols, j.Primary.Number, j.StatusOnly, j.Message
 	return m, nil
 }
 

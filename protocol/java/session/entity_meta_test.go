@@ -6,6 +6,8 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/entity"
@@ -185,5 +187,34 @@ func TestPlayerListJavaAndCrossPlayRoster(t *testing.T) {
 	remPk := rem[0].(*v777.PlayS2CPlayerInfoRemovePacket)
 	if len(remPk.ProfileIDs) != 1 || remPk.ProfileIDs[0] != [16]byte(wantOffline) {
 		t.Fatalf("unlist ProfileIDs = %v, want %v", remPk.ProfileIDs, wantOffline)
+	}
+}
+
+func TestEntityMetadata775SerializerClampAndEntityFallbacks(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	s, _ := newCapturingSession(t)
+	s.proto = p775
+	s.data = p775.Data
+	s.wireCodec = p775.Wire
+
+	h := newFakeHandle("minecraft:player", mgl64.Vec3{})
+	e := &fakeLivingEntity{handle: h}
+	entries := s.buildEntityMetadata(e)
+	for _, entry := range entries {
+		if entry.Serializer >= v777.SerDyeColor {
+			t.Fatalf("emitted unsupported 775 serializer %d in %+v", entry.Serializer, entry)
+		}
+	}
+	filtered := filterEntitySerializers(p775.Data, []v777.EntityDataEntry{
+		{Index: 0, Serializer: v777.SerByte, Value: byte(1)},
+		{Index: 21, Serializer: v777.SerDyeColor, Value: int32(0)},
+	})
+	if len(filtered) != 1 || filtered[0].Serializer != v777.SerByte {
+		t.Fatalf("filterEntitySerializers = %+v", filtered)
+	}
+
+	t775, _ := javadata.ForProtocol(775)
+	if id, fallback, used, ok := t775.ResolveEntityType("minecraft:sulfur_cube"); !ok || !used || fallback != "minecraft:slime" || id < 0 {
+		t.Fatalf("ResolveEntityType(sulfur_cube) = (%d, %q, %v, %v)", id, fallback, used, ok)
 	}
 }

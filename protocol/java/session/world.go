@@ -21,19 +21,16 @@ import (
 )
 
 var (
-	worldClockIDOnce      sync.Once
-	overworldClockID      int32
 	pausedTimeSessionsMu  sync.RWMutex
 	pausedTimeSessionsSet = make(map[*Session]struct{})
 )
 
-func overworldClockRegistryID() int32 {
-	worldClockIDOnce.Do(func() {
-		if id, ok := javadata.RegistryID("world_clock", "minecraft:overworld"); ok {
-			overworldClockID = id
-		}
-	})
-	return overworldClockID
+func overworldClockRegistryID(data *javadata.Table) int32 {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	id, _ := data.RegistryID("world_clock", "minecraft:overworld")
+	return id
 }
 
 func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
@@ -59,7 +56,7 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	clear(s.loadedChunks)
 	s.chunkBatchPending.Store(false)
 
-	spawnInfo := buildCommonSpawnInfo(w, c.GameMode())
+	spawnInfo := buildCommonSpawnInfo(s.table(), w, c.GameMode())
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: spawnInfo,
 		DataToKeep:            0x03,
@@ -75,10 +72,13 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.ViewEntityTeleport(c, pos)
 }
 
-func buildCommonSpawnInfo(w *world.World, gm world.GameMode) v777.CommonPlayerSpawnInfo {
+func buildCommonSpawnInfo(data *javadata.Table, w *world.World, gm world.GameMode) v777.CommonPlayerSpawnInfo {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	dim := w.Dimension()
 	dimKey := dimensionIdentifier(dim)
-	dimTypeID, _ := javadata.RegistryID("dimension_type", dimKey)
+	dimTypeID, _ := data.RegistryID("dimension_type", dimKey)
 	gmID, _ := world.GameModeID(gm)
 	return v777.CommonPlayerSpawnInfo{
 		DimensionTypeID: dimTypeID,
@@ -123,7 +123,7 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 	if s == nil || s.closing.Load() {
 		return
 	}
-	bm := blockMapFor(s.conf.BlockRegistry)
+	bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
 	sid := s.resolveLayeredBlockState(bm, pos, b, layer)
 
 	s.packetsMu.Lock()
@@ -189,7 +189,7 @@ func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 	if s == nil || s.closing.Load() || u == nil || len(u.Updates) == 0 {
 		return
 	}
-	bm := blockMapFor(s.conf.BlockRegistry)
+	bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
 	if shared, ok := u.Shared.(*sharedJavaBlockUpdates); ok && shared != nil && shared.bm == bm {
 		for _, pk := range shared.packets {
 			s.writePacket(pk)
@@ -227,7 +227,7 @@ func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpd
 
 	packets := groupBlockUpdatePackets(states)
 	for _, u := range beUpdates {
-		if info, ok := toJavaBlockEntityInfo(u.Pos, u.Block); ok {
+		if info, ok := toJavaBlockEntityInfo(s.table(), u.Pos, u.Block); ok {
 			packets = append(packets, blockEntityDataPacket(u.Pos, info))
 		}
 	}
@@ -299,7 +299,7 @@ func groupBlockUpdatePackets(states map[cube.Pos]int32) []v777.Packet {
 }
 
 func (s *Session) sendBlockEntityIfPresent(pos cube.Pos, b world.Block) {
-	if info, ok := toJavaBlockEntityInfo(pos, b); ok {
+	if info, ok := toJavaBlockEntityInfo(s.table(), pos, b); ok {
 		s.writePacket(blockEntityDataPacket(pos, info))
 	}
 }
@@ -328,10 +328,10 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	case block.CloseAction:
 		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: 0, BlockID: s.javaBlockTypeAt(pos, "minecraft:chest")})
 	case block.BellRingAction:
-		id, _ := javadata.BlockID("minecraft:bell")
+		id, _, _, _ := s.table().ResolveBlock("minecraft:bell")
 		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: 2, BlockID: id})
 	case block.DecoratedPotWobbleAction:
-		id, _ := javadata.BlockID("minecraft:decorated_pot")
+		id, _, _, _ := s.table().ResolveBlock("minecraft:decorated_pot")
 		var b1 uint8
 		if t.Success {
 			b1 = 1
@@ -356,16 +356,17 @@ func posBreakerID(pos cube.Pos) int32 {
 }
 
 func (s *Session) javaBlockTypeAt(pos cube.Pos, fallback string) int32 {
-	bm := blockMapFor(s.conf.BlockRegistry)
+	data := s.table()
+	bm := blockMapForProtocol(data, s.conf.BlockRegistry)
 	rid := s.chunkLayerBlockRID(pos, 0, bm.airRID)
 	if sid, _ := bm.mapCell(rid, bm.airRID, 0); sid > 0 {
-		if name, _, ok := javadata.BlockStateByID(sid); ok {
-			if bid, ok := javadata.BlockID(name); ok {
+		if name, _, ok := data.BlockStateByID(sid); ok {
+			if bid, _, _, ok := data.ResolveBlock(name); ok {
 				return bid
 			}
 		}
 	}
-	id, _ := javadata.BlockID(fallback)
+	id, _, _, _ := data.ResolveBlock(fallback)
 	return id
 }
 
@@ -404,7 +405,7 @@ func (s *Session) sendWorldTime() {
 	s.writePacket(&v777.PlayS2CSetTimePacket{
 		GameTime: s.worldAge.Load(),
 		ClockStates: []v777.ClockNetworkState{{
-			ClockID:    overworldClockRegistryID(),
+			ClockID:    overworldClockRegistryID(s.table()),
 			TotalTicks: s.dayTime.Load(),
 			Rate:       rate,
 		}},
@@ -464,7 +465,7 @@ func (s *Session) ViewNamedParticle(pos mgl64.Vec3, name string, _ world.Dimensi
 	if s == nil || s.closing.Load() {
 		return
 	}
-	id, ok := javadata.ParticleTypeID(name)
+	id, _, _, ok := s.table().ResolveParticleType(name)
 	if !ok {
 		return
 	}
@@ -476,41 +477,42 @@ func (s *Session) ViewNamedParticle(pos mgl64.Vec3, name string, _ world.Dimensi
 }
 
 func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2CLevelParticlesPacket, bool) {
+	data := s.table()
 	pk := &v777.PlayS2CLevelParticlesPacket{X: pos[0], Y: pos[1], Z: pos[2], Count: 1}
 	switch pa := p.(type) {
 	case particle.BlockBreak:
-		id, ok := javadata.ParticleTypeID("minecraft:block")
+		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapFor(s.conf.BlockRegistry).mapBlock(pa.Block)}
+		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.conf.BlockRegistry).mapBlock(pa.Block)}
 		pk.Count = 16
 	case particle.PunchBlock:
-		id, ok := javadata.ParticleTypeID("minecraft:block")
+		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapFor(s.conf.BlockRegistry).mapBlock(pa.Block)}
+		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.conf.BlockRegistry).mapBlock(pa.Block)}
 	case particle.Dust:
-		id, ok := javadata.ParticleTypeID("minecraft:dust")
+		id, _, _, ok := data.ResolveParticleType("minecraft:dust")
 		if !ok {
 			return nil, false
 		}
 		pk.Particle = v777.ParticleOptions{TypeID: id, Color: packRGBAInt(pa.Colour), Scale: 1}
 	case particle.Effect:
-		id, ok := javadata.ParticleTypeID("minecraft:effect")
+		id, _, _, ok := data.ResolveParticleType("minecraft:effect")
 		if !ok {
 			return nil, false
 		}
 		pk.Particle = v777.ParticleOptions{TypeID: id, Color: packRGBAInt(pa.Colour), Power: 1}
 	case particle.Splash:
-		id, ok := javadata.ParticleTypeID("minecraft:effect")
+		id, _, _, ok := data.ResolveParticleType("minecraft:effect")
 		if !ok {
 			return nil, false
 		}
 		pk.Particle = v777.ParticleOptions{TypeID: id, Color: packRGBAInt(pa.Colour), Power: 1}
 	case particle.Note:
-		id, ok := javadata.ParticleTypeID("minecraft:note")
+		id, _, _, ok := data.ResolveParticleType("minecraft:note")
 		if !ok {
 			return nil, false
 		}
@@ -522,7 +524,7 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		if !ok {
 			return nil, false
 		}
-		id, ok := javadata.ParticleTypeID(name)
+		id, _, _, ok := data.ResolveParticleType(name)
 		if !ok {
 			return nil, false
 		}
@@ -606,7 +608,7 @@ func (s *Session) PlaySound(t world.Sound, pos mgl64.Vec3) {
 }
 
 func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
-	holder, source, vol, pitch, ok := mapJavaSound(t)
+	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
 		return
 	}
@@ -639,37 +641,40 @@ func (s *Session) StopSound(name string, all bool) {
 	s.writePacket(pk)
 }
 
-func mapJavaSound(t world.Sound) (holder v777.SoundEventHolder, source int32, volume, pitch float32, ok bool) {
+func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHolder, source int32, volume, pitch float32, ok bool) {
 	volume, pitch = 1.0, 1.0
 	source = v777.SoundSourceBlocks
 
 	switch so := t.(type) {
 	case sound.Custom:
 		volume, pitch = float32(so.Volume), float32(so.Pitch)
-		return soundHolderByName(so.Name), v777.SoundSourceMaster, volume, pitch, true
+		return soundHolderByName(data, so.Name), v777.SoundSourceMaster, volume, pitch, true
 	case sound.Note:
 		source = v777.SoundSourceRecords
-		return soundHolderByName(noteInstrumentSoundName(so.Instrument)), source, 3.0, notePitchMultiplier(so.Pitch), true
+		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), source, 3.0, notePitchMultiplier(so.Pitch), true
 	case sound.Event:
 		name := so.Name
 		if name == "" {
 			return v777.SoundEventHolder{}, 0, 0, 0, false
 		}
-		return soundHolderByName(name), v777.SoundSourceBlocks, volume, pitch, true
+		return soundHolderByName(data, name), v777.SoundSourceBlocks, volume, pitch, true
 	}
 
 	name, src := mapTypedSoundName(t)
 	if name == "" {
 		return v777.SoundEventHolder{}, 0, 0, 0, false
 	}
-	return soundHolderByName(name), src, volume, pitch, true
+	return soundHolderByName(data, name), src, volume, pitch, true
 }
 
-func soundHolderByName(name string) v777.SoundEventHolder {
+func soundHolderByName(data *javadata.Table, name string) v777.SoundEventHolder {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	if !strings.Contains(name, ":") {
 		name = "minecraft:" + name
 	}
-	if id, ok := javadata.SoundEventID(name); ok {
+	if id, _, _, ok := data.ResolveSoundEvent(name); ok {
 		return v777.SoundEventHolder{ID: id}
 	}
 	return v777.SoundEventHolder{HasDirect: true, Location: name}

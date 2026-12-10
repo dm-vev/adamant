@@ -32,8 +32,6 @@ const (
 )
 
 var (
-	javaDirectBlockBits = max(15, bits.Len(uint(javadata.BlockStateCount-1)))
-	javaDirectBiomeBits = max(4, bits.Len(uint(javadata.BiomeCount-1)))
 	fullSkyLightSection = func() []byte {
 		b := make([]byte, lightSectionLength)
 		for i := range b {
@@ -64,7 +62,7 @@ func (s *Session) initChunkLoader(tx *world.Tx, pos mgl64.Vec3) {
 		s.conf.BlockRegistry = w.BlockRegistry()
 	}
 	s.blockStatesCachedOnce.Do(func() {
-		warmBlockMap(s.conf.BlockRegistry)
+		warmBlockMapForProtocol(s.table(), s.conf.BlockRegistry)
 	})
 	s.dim = w.Dimension()
 	radius := int(s.chunkRadius.Load())
@@ -150,10 +148,10 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	if s.dim != nil && dim != nil && dim != s.dim {
 		return
 	}
-	cache := col.Cache(javaSlotKey)
+	cache := col.Cache(s.cacheSlotKey())
 	payload, ok := cache.CachedFullChunkPayload()
 	if !ok {
-		bm := blockMapFor(s.conf.BlockRegistry)
+		bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
 		var err error
 		payload, err = encodeChunkPayload(dim, col, bm)
 		if err != nil {
@@ -207,7 +205,7 @@ func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, min
 func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([]byte, error) {
 	c := col.Chunk
 	srcSections, targetSections, minY, worldHeight, hasSky := dimensionChunkLayout(dim)
-	overrides := collectBlockStateOverrides(col.BlockEntities)
+	overrides := collectBlockStateOverrides(bm.meta.data, col.BlockEntities)
 
 	hmWorld := make([]int32, 256)
 	hmMotion := make([]int32, 256)
@@ -235,7 +233,7 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 			{TypeID: v777.HeightmapMotionBlockingNoLeaves, Data: v777.PackHeightmapValues(hmMotionNoLeaves, worldHeight)},
 		},
 		Data:          sectionBytes,
-		BlockEntities: encodeChunkBlockEntities(col.BlockEntities),
+		BlockEntities: encodeChunkBlockEntities(bm.meta.data, col.BlockEntities),
 	}
 	lightData := encodeChunkLight(c, srcSections, targetSections, hasSky)
 
@@ -249,7 +247,7 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 	return w.B[8:], nil
 }
 
-func collectBlockStateOverrides(bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
+func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
 	var overrides map[cube.Pos]int32
 	for pos, b := range bes {
 		cs, ok := b.(interface{ CanonicalState() world.BlockState })
@@ -260,7 +258,7 @@ func collectBlockStateOverrides(bes map[cube.Pos]world.Block) map[cube.Pos]int32
 			overrides = make(map[cube.Pos]int32, 4)
 		}
 		st := cs.CanonicalState()
-		overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = lookupJavaState(st.Name, st.Properties, false)
+		overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = lookupJavaState(data, st.Name, st.Properties, false)
 	}
 	return overrides
 }
@@ -273,7 +271,7 @@ func encodeChunkSection(
 	overrides map[cube.Pos]int32,
 	hmWorld, hmMotion, hmMotionNoLeaves []int32,
 ) v777.LevelChunkSection {
-	biomes := encodeSectionBiomes(c, secBaseY)
+	biomes := encodeSectionBiomes(bm.meta, c, secBaseY)
 	if sub == nil || (sub.Empty() && !hasOverrideInSection(overrides, secBaseY)) {
 		return v777.LevelChunkSection{
 			States: v777.NewSinglePalettedContainer(0),
@@ -286,7 +284,7 @@ func encodeChunkSection(
 	return v777.LevelChunkSection{
 		BlockCount: blockCount,
 		FluidCount: fluidCount,
-		States:     buildBlockPalettedContainer(&states),
+		States:     buildBlockPalettedContainer(bm.meta.directBlockBits, &states),
 		Biomes:     biomes,
 	}
 }
@@ -338,7 +336,7 @@ func fillSectionStates(
 				if hasOverrides {
 					if ov, ok := overrides[cube.Pos{x, secBaseY + y, z}]; ok {
 						sid = ov
-						hmFlags = heightmapFlagsForState(sid, false)
+						hmFlags = heightmapFlagsForState(bm.meta, sid, false)
 					}
 				}
 				states[yzOff|x] = sid
@@ -367,7 +365,7 @@ func fillSectionStates(
 	return blockCount, fluidCount
 }
 
-func buildBlockPalettedContainer(states *[chunkSectionCells]int32) v777.PalettedContainer {
+func buildBlockPalettedContainer(directBits int, states *[chunkSectionCells]int32) v777.PalettedContainer {
 	first := states[0]
 	uniform := true
 	for i := 1; i < chunkSectionCells; i++ {
@@ -390,8 +388,8 @@ func buildBlockPalettedContainer(states *[chunkSectionCells]int32) v777.Paletted
 		idx := findOrAddPalette(&palette, &pLen, &indexByID, sid)
 		if idx < 0 {
 			return v777.PalettedContainer{
-				BitsPerEntry: uint8(javaDirectBlockBits),
-				Data:         v777.PackPalettedIndices(states[:], javaDirectBlockBits),
+				BitsPerEntry: uint8(directBits),
+				Data:         v777.PackPalettedIndices(states[:], directBits),
 			}
 		}
 		indices[i] = idx
@@ -436,7 +434,7 @@ func findOrAddPalette(palette *[256]int32, pLen *int, m *map[int32]int32, sid in
 	return idx
 }
 
-func encodeSectionBiomes(c *chunk.Chunk, secBaseY int) v777.PalettedContainer {
+func encodeSectionBiomes(meta *protoMeta, c *chunk.Chunk, secBaseY int) v777.PalettedContainer {
 	r := c.Range()
 	minY, maxY := r.Min(), r.Max()
 
@@ -451,7 +449,7 @@ func encodeSectionBiomes(c *chunk.Chunk, secBaseY int) v777.PalettedContainer {
 		for z4 := range 4 {
 			for x4 := range 4 {
 				cellIdx := (y4 << 4) | (z4 << 2) | x4
-				bid := mapBiomeID(c.Biome(uint8(x4*4), int16(sampleY), uint8(z4*4)))
+				bid := meta.mapBiomeID(c.Biome(uint8(x4*4), int16(sampleY), uint8(z4*4)))
 				cells[cellIdx] = bid
 				if direct {
 					continue
@@ -490,8 +488,8 @@ func encodeSectionBiomes(c *chunk.Chunk, secBaseY int) v777.PalettedContainer {
 		}
 	}
 	return v777.PalettedContainer{
-		BitsPerEntry: uint8(javaDirectBiomeBits),
-		Data:         v777.PackPalettedIndices(cells[:], javaDirectBiomeBits),
+		BitsPerEntry: uint8(meta.directBiomeBits),
+		Data:         v777.PackPalettedIndices(cells[:], meta.directBiomeBits),
 	}
 }
 
@@ -586,20 +584,23 @@ func extractYZXLight(sub *chunk.SubChunk, sky bool) ([]byte, bool) {
 	return out, true
 }
 
-func encodeChunkBlockEntities(bes map[cube.Pos]world.Block) []v777.BlockEntityInfo {
+func encodeChunkBlockEntities(data *javadata.Table, bes map[cube.Pos]world.Block) []v777.BlockEntityInfo {
 	if len(bes) == 0 {
 		return nil
 	}
 	out := make([]v777.BlockEntityInfo, 0, len(bes))
 	for pos, b := range bes {
-		if info, ok := toJavaBlockEntityInfo(pos, b); ok {
+		if info, ok := toJavaBlockEntityInfo(data, pos, b); ok {
 			out = append(out, info)
 		}
 	}
 	return out
 }
 
-func toJavaBlockEntityInfo(pos cube.Pos, b world.Block) (v777.BlockEntityInfo, bool) {
+func toJavaBlockEntityInfo(data *javadata.Table, pos cube.Pos, b world.Block) (v777.BlockEntityInfo, bool) {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	nbter, ok := b.(world.NBTer)
 	if !ok {
 		return v777.BlockEntityInfo{}, false
@@ -610,7 +611,7 @@ func toJavaBlockEntityInfo(pos cube.Pos, b world.Block) (v777.BlockEntityInfo, b
 	if !ok {
 		return v777.BlockEntityInfo{}, false
 	}
-	typeID, ok := javadata.BlockEntityTypeID(javaName)
+	typeID, _, _, ok := data.ResolveBlockEntityType(javaName)
 	if !ok {
 		return v777.BlockEntityInfo{}, false
 	}

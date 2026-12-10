@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/world"
 	"golang.org/x/text/language"
@@ -122,11 +123,117 @@ var playHandlers = map[int32]rawPacketHandler{
 }
 
 func (s *Session) handleRawPacket(id int32, body []byte, tx *world.Tx, c Controllable) error {
-	handler, ok := playHandlers[id]
-	if !ok {
+	wc := s.codec()
+	pk, err := wc.DecodePacket(codec.StatePlay, id, body)
+	if err != nil {
+		return err
+	}
+	if pk != nil {
+		return s.dispatchPlayPacket(pk, tx, c)
+	}
+	// Fallback when wire codec has not populated DecodePacket (v777 baseline).
+	if wc == nil || wc.Number == 777 {
+		handler, ok := playHandlers[id]
+		if !ok {
+			return nil
+		}
+		return handler(s, java.NewReader(body), tx, c)
+	}
+	return nil
+}
+
+func (s *Session) dispatchPlayPacket(pk v777.Packet, tx *world.Tx, c Controllable) error {
+	switch p := pk.(type) {
+	case *v777.PlayC2SKeepAlivePacket:
+		s.handleKeepAlive(p.KeepAliveID)
+		return nil
+	case *v777.PlayC2SChunkBatchReceivedPacket:
+		s.handleChunkBatchReceived(p.DesiredChunksPerTick)
+		return nil
+	case *v777.PlayC2SPingRequestPacket:
+		s.writePacket(&v777.PlayS2CPongResponsePacket{Time: p.Time})
+		return nil
+	case *v777.PlayC2SClientInformationPacket:
+		return s.handleClientInformation(p, tx, c)
+	case *v777.PlayC2SAcceptTeleportationPacket:
+		return s.handleAcceptTeleportation(p, tx, c)
+	case *v777.PlayC2SMovePlayerPosPacket:
+		return s.handleMovePlayerPos(p, tx, c)
+	case *v777.PlayC2SMovePlayerPosRotPacket:
+		return s.handleMovePlayerPosRot(p, tx, c)
+	case *v777.PlayC2SMovePlayerRotPacket:
+		return s.handleMovePlayerRot(p, tx, c)
+	case *v777.PlayC2SMovePlayerStatusOnlyPacket:
+		return s.handleMovePlayerStatusOnly(p, tx, c)
+	case *v777.PlayC2SPlayerInputPacket:
+		return s.handlePlayerInput(p, tx, c)
+	case *v777.PlayC2SPlayerCommandPacket:
+		return s.handlePlayerCommand(p, tx, c)
+	case *v777.PlayC2SPlayerAbilitiesPacket:
+		return s.handlePlayerAbilities(p, tx, c)
+	case *v777.PlayC2SClientCommandPacket:
+		return s.handleClientCommand(p, tx, c)
+	case *v777.PlayC2SChangeGameModePacket:
+		return s.handleChangeGameMode(p, tx, c)
+	case *v777.PlayC2SPlayerLoadedPacket:
+		return s.handlePlayerLoaded(p, tx, c)
+	default:
+		return s.dispatchPlayWorldAndMenuPacket(pk, tx, c)
+	}
+}
+
+func (s *Session) dispatchPlayWorldAndMenuPacket(pk v777.Packet, tx *world.Tx, c Controllable) error {
+	switch p := pk.(type) {
+	case *v777.PlayC2SPlayerActionPacket:
+		return s.handlePlayerAction(p, tx, c)
+	case *v777.PlayC2SUseItemOnPacket:
+		return s.handleUseItemOn(p, tx, c)
+	case *v777.PlayC2SUseItemPacket:
+		return s.handleUseItem(p, tx, c)
+	case *v777.PlayC2SPunchPacket:
+		return s.handlePunch(p, tx, c)
+	case *v777.PlayC2SAttackPacket:
+		return s.handleAttack(p, tx, c)
+	case *v777.PlayC2SInteractPacket:
+		return s.handleInteract(p, tx, c)
+	case *v777.PlayC2SPickItemFromBlockPacket:
+		return s.handlePickItemFromBlock(p, tx, c)
+	case *v777.PlayC2SPickItemFromEntityPacket:
+		return s.handlePickItemFromEntity(p, tx, c)
+	case *v777.PlayC2SSignUpdatePacket:
+		return s.handleSignUpdate(p, tx, c)
+	case *v777.PlayC2SEditBookPacket:
+		return s.handleEditBook(p, tx, c)
+	case *v777.PlayC2SSetCarriedItemPacket:
+		return s.handleSetCarriedItem(p, tx, c)
+	case *v777.PlayC2SContainerClickPacket:
+		return s.handleContainerClick(p, tx, c)
+	case *v777.PlayC2SContainerClosePacket:
+		return s.handleContainerClose(p, tx, c)
+	case *v777.PlayC2SContainerButtonClickPacket:
+		return s.handleContainerButtonClick(p, tx, c)
+	case *v777.PlayC2SContainerSlotStateChangedPacket:
+		return s.handleContainerSlotStateChanged(p, tx, c)
+	case *v777.PlayC2SSetCreativeModeSlotPacket:
+		return s.handleSetCreativeModeSlot(p, tx, c)
+	case *v777.PlayC2SSelectTradePacket:
+		return s.handleSelectTrade(p, tx, c)
+	case *v777.PlayC2SRenameItemPacket:
+		return s.handleRenameItem(p, tx, c)
+	case *v777.PlayC2SSetBeaconPacket:
+		return s.handleSetBeacon(p, tx, c)
+	case *v777.PlayC2SChatPacket:
+		return s.handleChat(p, tx, c)
+	case *v777.PlayC2SChatCommandPacket:
+		return s.handleChatCommand(p, tx, c)
+	case *v777.PlayC2SChatCommandSignedPacket:
+		return s.handleChatCommandSigned(p, tx, c)
+	case *v777.PlayC2SCommandSuggestionPacket:
+		s.handleCommandSuggestion(p, tx, c)
+		return nil
+	default:
 		return nil
 	}
-	return handler(s, java.NewReader(body), tx, c)
 }
 
 func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {

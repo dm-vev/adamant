@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/client"
@@ -189,7 +190,7 @@ func (s *Session) Disconnect(reason text.Text) {
 	}
 	if s.conn != nil && !s.closing.Load() {
 		s.connWriteMu.Lock()
-		_ = v777.WritePacket(s.conn, &v777.PlayS2CDisconnectPacket{Reason: javatext.NBT(reason)})
+		_ = s.codec().WritePacket(s.conn, codec.StatePlay, &v777.PlayS2CDisconnectPacket{Reason: javatext.NBT(reason)})
 		s.connWriteMu.Unlock()
 	}
 	s.CloseConnection()

@@ -17,7 +17,7 @@ func (s *Session) sendCommands(_ *world.Tx, c Controllable) {
 	if c == nil {
 		return
 	}
-	s.writePacket(buildCommandsPacket(cmd.Commands(), c))
+	s.writePacket(buildCommandsPacket(s.table(), cmd.Commands(), c))
 }
 
 type commandNodeBuilder struct {
@@ -49,7 +49,10 @@ func (b *commandNodeBuilder) ensureChild(parent int32, key string, entry v777.Co
 	return idx
 }
 
-func buildCommandsPacket(commands map[string]cmd.Command, src cmd.Source) *v777.PlayS2CCommandsPacket {
+func buildCommandsPacket(data *javadata.Table, commands map[string]cmd.Command, src cmd.Source) *v777.PlayS2CCommandsPacket {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	b := newCommandNodeBuilder()
 	cmdNodes := make(map[string]int32)
 	names := slices.Sorted(maps.Keys(commands))
@@ -70,7 +73,7 @@ func buildCommandsPacket(commands map[string]cmd.Command, src cmd.Source) *v777.
 			b.entries[cmdIdx].Flags |= v777.CmdFlagExecutable
 		}
 		for _, overload := range overloads {
-			appendCommandOverload(b, cmdIdx, overload)
+			appendCommandOverload(data, b, cmdIdx, overload)
 		}
 	}
 
@@ -104,7 +107,7 @@ func buildCommandsPacket(commands map[string]cmd.Command, src cmd.Source) *v777.
 	}
 }
 
-func appendCommandOverload(b *commandNodeBuilder, parent int32, overload []cmd.ParamInfo) {
+func appendCommandOverload(data *javadata.Table, b *commandNodeBuilder, parent int32, overload []cmd.ParamInfo) {
 	if len(overload) == 0 {
 		b.entries[parent].Flags |= v777.CmdFlagExecutable
 		return
@@ -114,7 +117,7 @@ func appendCommandOverload(b *commandNodeBuilder, parent int32, overload []cmd.P
 		if p.Optional {
 			b.entries[cur].Flags |= v777.CmdFlagExecutable
 		}
-		entry, edgeKey := paramToCommandNode(p)
+		entry, edgeKey := paramToCommandNode(data, p)
 		if i == len(overload)-1 {
 			entry.Flags |= v777.CmdFlagExecutable
 		}
@@ -122,14 +125,14 @@ func appendCommandOverload(b *commandNodeBuilder, parent int32, overload []cmd.P
 	}
 }
 
-func paramToCommandNode(p cmd.ParamInfo) (v777.CommandNodeEntry, string) {
+func paramToCommandNode(data *javadata.Table, p cmd.ParamInfo) (v777.CommandNodeEntry, string) {
 	if _, isSub := p.Value.(cmd.SubCommand); isSub {
 		return v777.CommandNodeEntry{
 			Flags: v777.CmdNodeLiteral,
 			Name:  p.Name,
 		}, "lit:" + p.Name
 	}
-	props, suggestAskServer := commandArgumentProps(p.Value)
+	props, suggestAskServer := commandArgumentProps(data, p.Value)
 	flags := v777.CmdNodeArgument
 	suggType := ""
 	if suggestAskServer {
@@ -145,48 +148,51 @@ func paramToCommandNode(p cmd.ParamInfo) (v777.CommandNodeEntry, string) {
 	}, key
 }
 
-func commandArgumentProps(val any) (v777.CommandArgumentProperties, bool) {
+func commandArgumentProps(data *javadata.Table, val any) (v777.CommandArgumentProperties, bool) {
 	switch val.(type) {
 	case bool:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:bool")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:bool")}, false
 	case int, int8, int16, int32, uint, uint8, uint16, uint32:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:integer")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:integer")}, false
 	case int64, uint64:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:long")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:long")}, false
 	case float32:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:float")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:float")}, false
 	case float64:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:double")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:double")}, false
 	case cmd.Varargs:
 		return v777.CommandArgumentProperties{
-			ParserID:   cmdArgParserID("brigadier:string"),
+			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 2,
 		}, false
 	case mgl64.Vec3:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:vec3")}, false
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:vec3")}, false
 	case []cmd.Target, cmd.Entities:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x00}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x00}, true
 	case cmd.OneEntity:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x01}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x01}, true
 	case cmd.Players:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x02}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x02}, true
 	case cmd.OnePlayer:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x03}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x03}, true
 	case cmd.Enum:
 		return v777.CommandArgumentProperties{
-			ParserID:   cmdArgParserID("brigadier:string"),
+			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 0,
 		}, true
 	default:
 		return v777.CommandArgumentProperties{
-			ParserID:   cmdArgParserID("brigadier:string"),
+			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 0,
 		}, false
 	}
 }
 
-func cmdArgParserID(name string) int32 {
-	if id, ok := javadata.RegistryID("minecraft:command_argument_type", name); ok {
+func cmdArgParserID(data *javadata.Table, name string) int32 {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	if id, ok := data.RegistryID("minecraft:command_argument_type", name); ok {
 		return id
 	}
 	return 5 // brigadier:string

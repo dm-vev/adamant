@@ -13,6 +13,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -184,8 +185,9 @@ func TestListenerFailsOnABoundAddress(t *testing.T) {
 	}
 }
 
-// TestPlayableListenerAdvertises26_3 verifies that default StatusOnly=false delegates
-// to the playable 26.3 (protocol 777) listener and includes deterministic player samples.
+// TestPlayableListenerAdvertises26_3 verifies that default StatusOnly=false advertises
+// 26.1–26.3, echoes supported protocols (775, 776, 777), falls back to primary (777)
+// for unsupported clients, and includes deterministic player samples.
 func TestPlayableListenerAdvertises26_3(t *testing.T) {
 	addr := freeAddr(t)
 	host := testHost{
@@ -199,8 +201,8 @@ func TestPlayableListenerAdvertises26_3(t *testing.T) {
 	defer l.Close()
 
 	st := queryStatus(t, addr)
-	if st.Version.Name != "26.3" || st.Version.Protocol != v777.ProtocolVersion {
-		t.Fatalf("version = %+v, want 26.3 / %d", st.Version, v777.ProtocolVersion)
+	if st.Version.Name != "26.1–26.3" || st.Version.Protocol != v777.ProtocolVersion {
+		t.Fatalf("version = %+v, want 26.1–26.3 / %d", st.Version, v777.ProtocolVersion)
 	}
 	if st.Description.Text != "Adamant Java" || st.Players.Online != 2 || st.Players.Max != 42 {
 		t.Fatalf("status = %+v", st)
@@ -208,6 +210,70 @@ func TestPlayableListenerAdvertises26_3(t *testing.T) {
 	if len(st.Players.Sample) != 2 || st.Players.Sample[0].Name != "Notch" || st.Players.Sample[0].ID == "" {
 		t.Fatalf("player sample = %+v", st.Players.Sample)
 	}
+	for _, proto := range []int32{775, 776, 777} {
+		pst := queryStatusAs(t, addr, proto)
+		if pst.Version.Protocol != proto || pst.Version.Name != "26.1–26.3" {
+			t.Errorf("ping proto=%d -> %+v, want echoed %d", proto, pst.Version, proto)
+		}
+	}
+	if old := queryStatusAs(t, addr, 774); old.Version.Protocol != v777.ProtocolVersion || old.Version.Name != "26.1–26.3" {
+		t.Errorf("ping proto=774 -> %+v, want fallback %d", old.Version, v777.ProtocolVersion)
+	}
+}
+
+func TestPlayableListenerCustomProtocolRange(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	p776, _ := versions.ByNumber(776)
+	addr := freeAddr(t)
+	l, err := Config{
+		Address:   addr,
+		Protocols: []*versions.Protocol{p775, p776},
+		Primary:   p775,
+	}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{status: server.Status{Name: "Adamant"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	for _, proto := range []int32{775, 776} {
+		st := queryStatusAs(t, addr, proto)
+		if st.Version.Protocol != proto || st.Version.Name != "26.1–26.2" {
+			t.Errorf("ping proto=%d -> %+v, want echoed %d / 26.1–26.2", proto, st.Version, proto)
+		}
+	}
+	if st := queryStatusAs(t, addr, 777); st.Version.Protocol != 775 || st.Version.Name != "26.1–26.2" {
+		t.Errorf("ping proto=777 -> %+v, want primary 775 / 26.1–26.2", st.Version)
+	}
+}
+
+func queryStatusAs(t *testing.T, addr string, protocol int32) javaStatus {
+	t.Helper()
+	nc, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	_ = nc.SetDeadline(time.Now().Add(5 * time.Second))
+	c := java.NewConn(nc)
+	hs := java.AppendVarInt(nil, protocol)
+	hs = java.AppendString(hs, "localhost")
+	hs = append(hs, 0x63, 0xdd, 1)
+	if err := c.WritePacket(0x00, hs); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WritePacket(0x00, nil); err != nil {
+		t.Fatal(err)
+	}
+	id, fields, err := c.ReadPacket()
+	if err != nil || id != 0x00 {
+		t.Fatalf("status packet = %#x, err=%v", id, err)
+	}
+	raw := java.NewReader(fields).String()
+	var st javaStatus
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	return st
 }
 
 // javaStatus is the part of the status of the server a test reads.

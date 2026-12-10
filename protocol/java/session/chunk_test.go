@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
@@ -308,5 +309,45 @@ func TestChunkBatchingFlowAndFeedback(t *testing.T) {
 	// Drain the 3 batch packets.
 	for range 3 {
 		readClientPlayPacket(t, cliConn)
+	}
+}
+
+func TestChunkCacheIsolatedPerProtocol(t *testing.T) {
+	p775, _ := versions.ByNumber(775)
+	p776, _ := versions.ByNumber(776)
+	p777, _ := versions.ByNumber(777)
+
+	world.DefaultBlockRegistry.Finalize()
+	reg := world.DefaultBlockRegistry
+	c := chunk.New(reg, world.Overworld.Range())
+	c.SetBlock(0, 64, 0, 0, reg.BlockRuntimeID(block.StrawBed{Facing: cube.South, Head: true}))
+	col := &world.Column{Chunk: c, BlockEntities: map[cube.Pos]world.Block{}}
+
+	srv775, cli775 := testTCPJavaPair(t)
+	s775 := New(srv775, Config{BlockRegistry: reg}, Options{Protocol: p775})
+	defer s775.CloseConnection()
+
+	srv777, cli777 := testTCPJavaPair(t)
+	s777 := New(srv777, Config{BlockRegistry: reg}, Options{Protocol: p777})
+	defer s777.CloseConnection()
+
+	if slotKeyFor(p775) == slotKeyFor(p776) || slotKeyFor(p776) == slotKeyFor(p777) {
+		t.Fatalf("slot keys collide across protocols")
+	}
+
+	s775.ViewChunk(world.ChunkPos{1, 1}, world.Overworld, col)
+	for range 3 {
+		readClientPlayPacket(t, cli775)
+	}
+	s777.ViewChunk(world.ChunkPos{1, 1}, world.Overworld, col)
+	for range 3 {
+		readClientPlayPacket(t, cli777)
+	}
+
+	cached775, ok775 := col.Cache(slotKeyFor(p775)).CachedFullChunkPayload()
+	_, ok776 := col.Cache(slotKeyFor(p776)).CachedFullChunkPayload()
+	cached777, ok777 := col.Cache(slotKeyFor(p777)).CachedFullChunkPayload()
+	if !ok775 || ok776 || !ok777 || len(cached775) == 0 || len(cached777) == 0 {
+		t.Fatalf("cache states: 775=%v(%d) 776=%v 777=%v(%d)", ok775, len(cached775), ok776, ok777, len(cached777))
 	}
 }

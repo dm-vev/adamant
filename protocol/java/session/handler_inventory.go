@@ -78,11 +78,11 @@ func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, 
 	if m == nil || m.Kind() != menu.Beacon {
 		return nil
 	}
-	primary, ok := beaconEffectFromOptional(pk.Primary)
+	primary, ok := beaconEffectFromOptional(s.table(), pk.Primary)
 	if !ok {
 		return nil
 	}
-	secondary, _ := beaconEffectFromOptional(pk.Secondary)
+	secondary, _ := beaconEffectFromOptional(s.table(), pk.Secondary)
 	ex := s.extras()
 	ex.inInventoryTx.Store(true)
 	defer ex.inInventoryTx.Store(false)
@@ -98,12 +98,15 @@ func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, 
 	return nil
 }
 
-func beaconEffectFromOptional(optID interface{ Value() (int32, bool) }) (effect.LastingType, bool) {
+func beaconEffectFromOptional(data *javadata.Table, optID interface{ Value() (int32, bool) }) (effect.LastingType, bool) {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	id, ok := optID.Value()
 	if !ok {
 		return nil, false
 	}
-	name, ok := javadata.MobEffectName(id)
+	name, ok := data.MobEffectName(id)
 	if !ok {
 		return nil, false
 	}
@@ -157,7 +160,7 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 	if c == nil || !c.GameMode().CreativeInventory() {
 		return nil
 	}
-	wanted := decodeItemStack(pk.Item)
+	wanted := decodeItemStack(s.table(), pk.Item)
 	if pk.SlotNum < 0 {
 		if !wanted.Empty() {
 			c.Drop(wanted)

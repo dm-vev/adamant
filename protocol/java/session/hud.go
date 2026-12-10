@@ -248,7 +248,7 @@ func (s *Session) SendHealth(health, maxHP, _ float64) {
 	sat := ex.lastSaturation
 	ex.mu.Unlock()
 
-	if attrID, ok := javadata.RegistryID("minecraft:attribute", "minecraft:max_health"); ok && maxHP > 0 {
+	if attrID, ok := s.table().RegistryID("minecraft:attribute", "minecraft:max_health"); ok && maxHP > 0 {
 		s.writePacket(&v777.PlayS2CUpdateAttributesPacket{
 			EntityID: selfEntityID,
 			Attributes: []v777.AttributeSnapshot{{
@@ -308,7 +308,7 @@ func (s *Session) sendSelfEffect(e effect.Effect) {
 	if !ok {
 		return
 	}
-	id, ok := javadata.MobEffectID("minecraft:" + name)
+	id, _, _, ok := s.table().ResolveMobEffect("minecraft:" + name)
 	if !ok {
 		return
 	}
@@ -341,7 +341,7 @@ func (s *Session) SendEffectRemoval(t effect.Type) {
 	if !ok {
 		return
 	}
-	id, ok := javadata.MobEffectID("minecraft:" + name)
+	id, _, _, ok := s.table().ResolveMobEffect("minecraft:" + name)
 	if !ok {
 		return
 	}
@@ -353,7 +353,7 @@ func (s *Session) SendEffectRemoval(t effect.Type) {
 
 // SendSpeed sends the movement speed attribute for the player entity.
 func (s *Session) SendSpeed(speed float64) {
-	if attrID, ok := javadata.RegistryID("minecraft:attribute", "minecraft:movement_speed"); ok {
+	if attrID, ok := s.table().RegistryID("minecraft:attribute", "minecraft:movement_speed"); ok {
 		s.writePacket(&v777.PlayS2CUpdateAttributesPacket{
 			EntityID: selfEntityID,
 			Attributes: []v777.AttributeSnapshot{{
@@ -433,7 +433,7 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 	if dim == nil {
 		dim = world.Overworld
 	}
-	dimName, dimTypeID := javaDimensionInfo(dim)
+	dimName, dimTypeID := javaDimensionInfo(s.table(), dim)
 	gm := v777.GameTypeSurvival
 	if c != nil {
 		gm = GameTypeFromMode(c.GameMode())
@@ -464,7 +464,7 @@ func (s *Session) SendPlayerSpawn(pos mgl64.Vec3) {
 	if dim == nil {
 		dim = world.Overworld
 	}
-	dimName, _ := javaDimensionInfo(dim)
+	dimName, _ := javaDimensionInfo(s.table(), dim)
 	p := cube.PosFromVec3(pos)
 	s.writePacket(&v777.PlayS2CSetDefaultSpawnPositionPacket{
 		RespawnData: v777.GlobalPos{
@@ -480,7 +480,7 @@ func (s *Session) SetPlayerSpawn(pos cube.Pos, dim world.Dimension) {
 	if dim != nil {
 		s.spawnDim = dim
 	}
-	dimName, _ := javaDimensionInfo(s.spawnDim)
+	dimName, _ := javaDimensionInfo(s.table(), s.spawnDim)
 	s.writePacket(&v777.PlayS2CSetDefaultSpawnPositionPacket{
 		RespawnData: v777.GlobalPos{
 			Dimension: dimName,
@@ -656,7 +656,10 @@ func (s *Session) EnableInstantRespawn(enable bool) {
 	})
 }
 
-func javaDimensionInfo(dim world.Dimension) (string, int32) {
+func javaDimensionInfo(data *javadata.Table, dim world.Dimension) (string, int32) {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	dimName := "minecraft:overworld"
 	if dim != nil {
 		if id, ok := world.DimensionID(dim); ok {
@@ -668,7 +671,7 @@ func javaDimensionInfo(dim world.Dimension) (string, int32) {
 			}
 		}
 	}
-	typeID, _ := javadata.RegistryID("minecraft:dimension_type", dimName)
+	typeID, _ := data.RegistryID("minecraft:dimension_type", dimName)
 	return dimName, typeID
 }
 

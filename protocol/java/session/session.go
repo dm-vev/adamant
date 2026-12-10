@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -9,7 +10,10 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
@@ -36,8 +40,37 @@ const (
 	defaultRadius    = 10
 )
 
+var (
+	slotKeysMu sync.RWMutex
+	slotKeys   = map[int32]*world.SlotKey{
+		775: world.NewSlotKey("java:v775"),
+		776: world.NewSlotKey("java:v776"),
+		777: world.NewSlotKey("java:v777"),
+	}
+)
+
 // javaSlotKey namespaces Java 26.3 full-chunk wire payloads on *world.Column.Cache.
-var javaSlotKey = world.NewSlotKey("java:v777")
+var javaSlotKey = slotKeyFor(versions.Model())
+
+func slotKeyFor(proto *versions.Protocol) *world.SlotKey {
+	num := int32(777)
+	if proto != nil {
+		num = proto.Number
+	}
+	slotKeysMu.RLock()
+	sk := slotKeys[num]
+	slotKeysMu.RUnlock()
+	if sk != nil {
+		return sk
+	}
+	slotKeysMu.Lock()
+	defer slotKeysMu.Unlock()
+	if sk = slotKeys[num]; sk == nil {
+		sk = world.NewSlotKey(fmt.Sprintf("java:v%d", num))
+		slotKeys[num] = sk
+	}
+	return sk
+}
 
 // Compile-time checks verifying Session fulfills the server client contracts.
 var (
@@ -59,6 +92,8 @@ type ListenConfig struct {
 	Blocks               world.BlockRegistry
 	SessionServerURL     string
 	SessionHTTPClient    *http.Client
+	Primary              *versions.Protocol
+	Allowed              []*versions.Protocol
 }
 
 // Config configures a single Java Edition Session.
@@ -69,6 +104,7 @@ type Config struct {
 	Roster         *client.Roster
 	Permissions    func(id uuid.UUID) client.Permissions
 	RequestRole    func(from, target uuid.UUID, r client.RoleRequest)
+	Protocol       *versions.Protocol
 }
 
 // Options carries authenticated login and client settings into New.
@@ -81,6 +117,7 @@ type Options struct {
 	ViewDistance int32
 	MainHand     int32
 	SkinParts    uint8
+	Protocol     *versions.Protocol
 }
 
 type receivedPacket struct {
@@ -94,6 +131,10 @@ type receivedPacket struct {
 type Session struct {
 	conf       Config
 	conn       *java.Conn
+	proto      *versions.Protocol
+	wireCodec  *codec.Codec
+	data       *javadata.Table
+	slotKey    *world.SlotKey
 	identity   client.Identity
 	profile    client.Profile
 	properties []v777.ProfileProperty
@@ -173,6 +214,8 @@ type Session struct {
 	teleportMu       sync.Mutex
 	teleportID       int32
 	teleportPos      mgl64.Vec3
+	teleportRot      cube.Rotation
+	hasTeleportRot   bool
 	awaitingTeleport bool
 
 	moving          atomic.Bool
@@ -221,10 +264,29 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 	if r <= 0 || r > maxR {
 		r = maxR
 	}
-	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", opts.Identity.Name, "uuid", opts.Identity.UUID)
+	proto := opts.Protocol
+	if proto == nil {
+		proto = conf.Protocol
+	}
+	if proto == nil {
+		proto = versions.NewestPrimary()
+	}
+	wireCodec := proto.Wire
+	if wireCodec == nil {
+		wireCodec = codec.V777
+	}
+	data := proto.Data
+	if data == nil {
+		data = javadata.Latest()
+	}
+	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", opts.Identity.Name, "uuid", opts.Identity.UUID, "proto", proto.Number)
 	s := &Session{
 		conf:             conf,
 		conn:             conn,
+		proto:            proto,
+		wireCodec:        wireCodec,
+		data:             data,
+		slotKey:          slotKeyFor(proto),
 		identity:         opts.Identity,
 		profile:          opts.Profile,
 		properties:       slices.Clone(opts.Properties),
@@ -372,17 +434,39 @@ func (s *Session) flushLoop() {
 	}
 }
 
+func (s *Session) table() *javadata.Table {
+	if s != nil && s.data != nil {
+		return s.data
+	}
+	return javadata.Latest()
+}
+
+func (s *Session) codec() *codec.Codec {
+	if s != nil && s.wireCodec != nil {
+		return s.wireCodec
+	}
+	return codec.V777
+}
+
+func (s *Session) cacheSlotKey() *world.SlotKey {
+	if s != nil && s.slotKey != nil {
+		return s.slotKey
+	}
+	return slotKeyFor(nil)
+}
+
 func (s *Session) writeBatch(batch []v777.Packet) {
 	if s.conn == nil {
 		return
 	}
+	wc := s.codec()
 	s.connWriteMu.Lock()
 	defer s.connWriteMu.Unlock()
 	for _, pk := range batch {
 		if s.closing.Load() {
 			return
 		}
-		if err := v777.WritePacket(s.conn, pk); err != nil {
+		if err := wc.WritePacket(s.conn, codec.StatePlay, pk); err != nil {
 			s.conf.Log.Debug("write packet failed", "err", err)
 			go s.CloseConnection()
 			return

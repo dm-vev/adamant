@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
-	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/protocol/java/session"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/client"
@@ -65,9 +65,18 @@ func defaultMessage(primary string, joinable []string) string {
 // Listener returns the listener of the adapter: a server.Listener for
 // server.Config.Listeners. When StatusOnly is true, it shows the host as a
 // Bedrock Edition server and disconnects Java logins with Message. Otherwise it
-// accepts Java Edition 26.3 logins via session.Listen.
+// accepts Java Edition logins via session.Listen for the configured Protocols.
 func (c Config) Listener(conf server.Config, host server.Host) (server.Listener, error) {
 	if !c.StatusOnly {
+		allowed, primary := resolveProtocols(c.Protocols, c.Primary)
+		allowedNumbers := make([]int32, len(allowed))
+		for i, p := range allowed {
+			allowedNumbers[i] = p.Number
+		}
+		name := versions.RangeString(allowed)
+		if name == "" {
+			name = primary.Range()
+		}
 		return session.Listen(c.Address, session.ListenConfig{
 			Log:                  conf.Log,
 			AuthEnabled:          c.AuthEnabled,
@@ -76,6 +85,8 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 			MaxChunkRadius:       conf.MaxChunkRadius,
 			Allower:              conf.Allower,
 			Blocks:               conf.Blocks,
+			Primary:              primary,
+			Allowed:              allowed,
 			StatusProvider: func() java.Status {
 				st := host.Status()
 				maxPlayers := st.MaxPlayers
@@ -83,12 +94,13 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 					maxPlayers = st.PlayerCount + 1
 				}
 				return java.Status{
-					Name:        "26.3",
-					Protocol:    v777.ProtocolVersion,
-					Description: st.Name,
-					Online:      st.PlayerCount,
-					Max:         maxPlayers,
-					Sample:      playerSample(host.PlayerNames()),
+					Name:               name,
+					Protocol:           primary.Number,
+					SupportedProtocols: allowedNumbers,
+					Description:        st.Name,
+					Online:             st.PlayerCount,
+					Max:                maxPlayers,
+					Sample:             playerSample(host.PlayerNames()),
 				}
 			},
 		})
@@ -139,6 +151,23 @@ func playerSample(names []string) []java.StatusPlayer {
 		}
 	}
 	return out
+}
+
+func resolveProtocols(protocols []*versions.Protocol, primary *versions.Protocol) ([]*versions.Protocol, *versions.Protocol) {
+	if len(protocols) == 0 {
+		if primary != nil {
+			return []*versions.Protocol{primary}, primary
+		}
+		return versions.Configurable(), versions.NewestPrimary()
+	}
+	if primary == nil {
+		if p := latestPrimary(protocols, versions.NewestPrimary()); p != nil {
+			primary = p
+		} else {
+			primary = protocols[len(protocols)-1]
+		}
+	}
+	return protocols, primary
 }
 
 // statusListener is the server.Listener of the adapter: a java.Listener

@@ -297,6 +297,14 @@ func TestConfigBounds(t *testing.T) {
 		{table: "Java", key: "CompressionThreshold", values: []value{
 			{"-2", "Java.CompressionThreshold = -2: want -1 or more"}, {"-1", ""}, {"0", ""}, {"256", ""},
 		}},
+		{table: "Java", key: "Protocols", values: []value{
+			{`["all"]`, ""}, {`["26.1", "26.2", "26.3"]`, ""},
+			{`["26.0"]`, `Java.Protocols: protocol "26.0" is not supported: this build supports 26.1–26.1.2 (775), 26.2 (776), 26.3 (777)`},
+		}},
+		{table: "Java", key: "PrimaryProtocol", values: []value{
+			{`"latest"`, ""}, {`"26.2"`, ""},
+			{`"26.4"`, `Java.PrimaryProtocol: protocol "26.4" is not supported: this build supports 26.1–26.1.2 (775), 26.2 (776), 26.3 (777)`},
+		}},
 		{table: "Network", key: "ACMEChallengeAddress", values: []value{
 			{`":80"`, ""}, {`"80"`, `Network.ACMEChallengeAddress = "80": want a host and a port of 0 to 65535, such as ":19132" or "127.0.0.1:19132"`},
 		}},

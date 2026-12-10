@@ -18,16 +18,19 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
-// javaEntityTypeID resolves the 26.3 numeric minecraft:entity_type registry ID for e.
-func javaEntityTypeID(e world.Entity) int32 {
+// javaEntityTypeID resolves the protocol-aware numeric minecraft:entity_type registry ID for e.
+func javaEntityTypeID(data *javadata.Table, e world.Entity) int32 {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	canonical := world.CanonicalEntityID(e)
-	if id, ok := javadata.EntityTypeID(canonical); ok {
+	if id, _, _, ok := data.ResolveEntityType(canonical); ok {
 		return id
 	}
-	if id, ok := javadata.EntityTypeID(world.CanonicalEntityTypeID(e.H().Type().EncodeEntity())); ok {
+	if id, _, _, ok := data.ResolveEntityType(world.CanonicalEntityTypeID(e.H().Type().EncodeEntity())); ok {
 		return id
 	}
-	if id, ok := javadata.EntityTypeID("minecraft:pig"); ok {
+	if id, _, _, ok := data.ResolveEntityType("minecraft:pig"); ok {
 		return id
 	}
 	return 0
@@ -39,7 +42,7 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 		switch e.H().Type() {
 		case entity.FallingBlockType:
 			if fb, ok := ent.Behaviour().(*entity.FallingBlockBehaviour); ok {
-				return blockToJavaStateID(fb.Block())
+				return blockToJavaStateID(s.table(), fb.Block())
 			}
 		case entity.ArrowType:
 			if owner := ent.ProjectileOwner(); owner != nil {
@@ -52,8 +55,9 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 	return 0
 }
 
-// buildEntityMetadata builds the Java 26.3 entity data entries (indices 0..20+) for e.
+// buildEntityMetadata builds the protocol-compatible entity data entries (indices 0..20+) for e.
 func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
+	data := s.table()
 	entries := s.buildBaseEntityMetadata(e)
 	var beh entity.Behaviour
 	if holder, ok := e.(interface{ Behaviour() entity.Behaviour }); ok {
@@ -65,20 +69,38 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		if ib, ok := beh.(*entity.ItemBehaviour); ok {
 			st = ib.Item()
 		}
-		return append(entries, v777.EntityDataEntry{
-			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(st),
+		entries = append(entries, v777.EntityDataEntry{
+			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, st),
 		})
 	case "minecraft:tnt":
-		return appendTNTMetadata(entries, beh)
+		entries = appendTNTMetadata(data, entries, beh)
 	case "minecraft:arrow":
-		return appendArrowMetadata(entries, beh)
+		entries = appendArrowMetadata(entries, beh)
 	case "minecraft:area_effect_cloud":
-		return appendCloudMetadata(entries, beh)
+		entries = appendCloudMetadata(data, entries, beh)
+	default:
+		if living, ok := e.(entity.Living); ok {
+			entries = s.appendLivingMetadata(entries, e, living)
+		}
 	}
-	if living, ok := e.(entity.Living); ok {
-		entries = s.appendLivingMetadata(entries, e, living)
+	return filterEntitySerializers(data, entries)
+}
+
+func filterEntitySerializers(data *javadata.Table, entries []v777.EntityDataEntry) []v777.EntityDataEntry {
+	if data == nil || data.Protocol() >= 777 {
+		return entries
 	}
-	return entries
+	maxSer := int32(data.EntityDataSerializerCount())
+	if maxSer <= 0 || maxSer > v777.SerDyeColor {
+		maxSer = v777.SerDyeColor // Serializer 43 (DYE_COLOR) was added in 777.
+	}
+	out := entries[:0]
+	for _, entry := range entries {
+		if entry.Serializer >= 0 && entry.Serializer < maxSer {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 func (s *Session) buildBaseEntityMetadata(e world.Entity) []v777.EntityDataEntry {
@@ -233,7 +255,7 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 	if living.Dead() || health < 0 {
 		health = 0
 	}
-	particles, ambience := livingEffectParticles(living.Effects())
+	particles, ambience := livingEffectParticles(s.table(), living.Effects())
 	var sleepPos java.Optional[java.Position]
 	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
 		if pos, sleeping := sl.Sleeping(); sleeping {
@@ -300,11 +322,14 @@ func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.En
 	return entries
 }
 
-func livingEffectParticles(effects []effect.Effect) ([]v777.ParticleOptions, bool) {
+func livingEffectParticles(data *javadata.Table, effects []effect.Effect) ([]v777.ParticleOptions, bool) {
 	if len(effects) == 0 {
 		return nil, false
 	}
-	particleID, ok := javadata.ParticleTypeID("minecraft:entity_effect")
+	if data == nil {
+		data = javadata.Latest()
+	}
+	particleID, _, _, ok := data.ResolveParticleType("minecraft:entity_effect")
 	if !ok {
 		return nil, false
 	}
@@ -327,14 +352,14 @@ func livingEffectParticles(effects []effect.Effect) ([]v777.ParticleOptions, boo
 	return list, allAmbient
 }
 
-func appendTNTMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+func appendTNTMetadata(data *javadata.Table, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
 	var fuseTicks int32 = 80
 	if tb, ok := beh.(interface{ Fuse() time.Duration }); ok {
 		fuseTicks = int32(tb.Fuse().Milliseconds() / 50)
 	}
 	return append(entries,
 		v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: fuseTicks},
-		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBlockState, Value: blockToJavaStateID(block.TNT{})},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBlockState, Value: blockToJavaStateID(data, block.TNT{})},
 	)
 }
 
@@ -358,12 +383,15 @@ func appendArrowMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) [
 	)
 }
 
-func appendCloudMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+func appendCloudMetadata(data *javadata.Table, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	var radius float32 = 3.0
 	var particle v777.ParticleOptions
 	if ab, ok := beh.(*entity.AreaEffectCloudBehaviour); ok {
 		radius = float32(ab.Radius())
-		if pid, ok := javadata.ParticleTypeID("minecraft:entity_effect"); ok {
+		if pid, _, _, ok := data.ResolveParticleType("minecraft:entity_effect"); ok {
 			particle = v777.ParticleOptions{TypeID: pid, Color: -1}
 			if effects := ab.Effects(); len(effects) > 0 {
 				c := effects[0].Type().RGBA()
@@ -378,9 +406,12 @@ func appendCloudMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) [
 	)
 }
 
-func blockToJavaStateID(b world.Block) int32 {
+func blockToJavaStateID(data *javadata.Table, b world.Block) int32 {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	if b == nil {
-		id, _ := javadata.DefaultBlockStateID("minecraft:air")
+		id, _, _, _ := data.ResolveBlockState("minecraft:air", nil)
 		return id
 	}
 	name, rawProps := b.EncodeBlock()
@@ -406,12 +437,9 @@ func blockToJavaStateID(b world.Block) int32 {
 		name = canonical
 	}
 	name = strings.Replace(name, "minecraft:concrete_powder", "minecraft:white_concrete_powder", 1)
-	if id, ok := javadata.BlockStateID(name, strProps); ok {
+	if id, _, _, ok := data.ResolveBlockState(name, strProps); ok {
 		return id
 	}
-	if id, ok := javadata.DefaultBlockStateID(name); ok {
-		return id
-	}
-	id, _ := javadata.DefaultBlockStateID("minecraft:sand")
+	id, _, _, _ := data.ResolveBlockState("minecraft:sand", nil)
 	return id
 }
