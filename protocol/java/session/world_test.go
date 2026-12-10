@@ -261,4 +261,6 @@ type dummyControllable struct {
 }
 
 func (d dummyControllable) Position() mgl64.Vec3     { return d.pos }
+func (d dummyControllable) Rotation() cube.Rotation    { return cube.Rotation{} }
 func (d dummyControllable) GameMode() world.GameMode { return d.gm }
+func (d dummyControllable) H() *world.EntityHandle   { return nil }

@@ -108,14 +108,18 @@ func (s *Session) viewEntityID(e world.Entity) int32 {
 	if e == nil {
 		return 0
 	}
-	if e.H() == s.ent {
+	h := e.H()
+	if h == s.ent {
 		return selfEntityID
 	}
-	return s.allocateEntityID(e.H())
+	if h == nil {
+		return 0
+	}
+	return s.allocateEntityID(h)
 }
 
 func (s *Session) entityHidden(e world.Entity) bool {
-	if !s.hidesEntities.Load() || e == nil {
+	if !s.hidesEntities.Load() || e == nil || e.H() == nil {
 		return false
 	}
 	s.entityMu.RLock()
