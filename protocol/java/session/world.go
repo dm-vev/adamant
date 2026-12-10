@@ -57,6 +57,7 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.dim = w.Dimension()
 	s.conf.BlockRegistry = w.BlockRegistry()
 	clear(s.loadedChunks)
+	s.chunkBatchPending.Store(false)
 
 	spawnInfo := buildCommonSpawnInfo(w, c.GameMode())
 	s.writePacket(&v777.PlayS2CRespawnPacket{

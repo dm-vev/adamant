@@ -147,6 +147,9 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	if s == nil || col == nil || col.Chunk == nil {
 		return
 	}
+	if s.dim != nil && dim != nil && dim != s.dim {
+		return
+	}
 	cache := col.Cache(javaSlotKey)
 	payload, ok := cache.CachedFullChunkPayload()
 	if !ok {

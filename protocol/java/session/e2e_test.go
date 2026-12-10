@@ -497,6 +497,8 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 			if pk.Pos == targetPlace && pk.BlockState == 0 {
 				sawAirUpdate = true
 			}
+		case v777.PlayS2CChunkBatchFinished:
+			cli.write(&v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 16})
 		case v777.PlayS2CKeepAlive:
 			var pk v777.PlayS2CKeepAlivePacket
 			decodeStrictE2E(t, &pk, pbody)
