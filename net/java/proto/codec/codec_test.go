@@ -956,3 +956,75 @@ func TestPlayC2SAllModeledDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyLightDataAndFilterMaskBitSet(t *testing.T) {
+	light := v777.LightData{
+		SkyYMask:      []int64{0x05},
+		BlockYMask:    []int64{0x03},
+		EmptySkyMask:  []int64{0x02},
+		EmptyBlockMsk: []int64{0x04},
+		SkyUpdates:    [][]byte{bytes.Repeat([]byte{0x11}, 2048), bytes.Repeat([]byte{0x22}, 2048)},
+		BlockUpdates:  [][]byte{bytes.Repeat([]byte{0x33}, 2048), bytes.Repeat([]byte{0x44}, 2048)},
+	}
+	chunkPk := &v777.PlayS2CLevelChunkWithLightPacket{
+		X:         3,
+		Z:         -4,
+		ChunkData: v777.ChunkData{},
+		LightData: light,
+	}
+	lightPk := &v777.PlayS2CLightUpdatePacket{
+		X:         3,
+		Z:         -4,
+		LightData: light,
+	}
+	for _, c := range []*Codec{V775, V776, V777} {
+		byteBitSet := c.Number >= 777
+		_, cb, send, err := c.EncodePacket(StatePlay, chunkPk)
+		if err != nil || !send {
+			t.Fatalf("v%d encode chunk: send=%v err=%v", c.Number, send, err)
+		}
+		cr := java.NewReader(cb)
+		var gotChunk v777.PlayS2CLevelChunkWithLightPacket
+		gotChunk.DecodeWith(cr, byteBitSet)
+		if cr.Err() != nil || cr.Len() != 0 || !reflect.DeepEqual(gotChunk.LightData, light) {
+			t.Fatalf("v%d chunk light roundtrip err=%v rem=%d", c.Number, cr.Err(), cr.Len())
+		}
+
+		_, lb, send, err := c.EncodePacket(StatePlay, lightPk)
+		if err != nil || !send {
+			t.Fatalf("v%d encode light: send=%v err=%v", c.Number, send, err)
+		}
+		lr := java.NewReader(lb)
+		gotX, gotZ := lr.VarInt(), lr.VarInt()
+		gotLight := v777.DecodeLightDataWith(lr, byteBitSet)
+		if lr.Err() != nil || lr.Len() != 0 || gotX != 3 || gotZ != -4 || !reflect.DeepEqual(gotLight, light) {
+			t.Fatalf("v%d light update roundtrip (%d,%d) err=%v rem=%d", c.Number, gotX, gotZ, lr.Err(), lr.Len())
+		}
+	}
+
+	chatPk := &v777.PlayS2CPlayerChatPacket{
+		Sender:     testUUID(1),
+		BodySalt:   1,
+		FilterMask: v777.FilterMask{Type: 2, Mask: []int64{0x05}},
+		ChatType:   v777.ChatTypeBound{Name: "a"},
+	}
+	_, b777, send777, err777 := V777.EncodePacket(StatePlay, chatPk)
+	if err777 != nil || !send777 {
+		t.Fatalf("v777 encode chat: send=%v err=%v", send777, err777)
+	}
+	cr777 := java.NewReader(b777)
+	var gotChat v777.PlayS2CPlayerChatPacket
+	gotChat.Decode(cr777)
+	if cr777.Err() != nil || cr777.Len() != 0 || !reflect.DeepEqual(gotChat.FilterMask, chatPk.FilterMask) {
+		t.Fatalf("v777 chat roundtrip err=%v rem=%d mask=%+v", cr777.Err(), cr777.Len(), gotChat.FilterMask)
+	}
+	for _, c := range []*Codec{V775, V776} {
+		_, bLeg, send, err := c.EncodePacket(StatePlay, chatPk)
+		if err != nil || !send {
+			t.Fatalf("v%d encode chat: send=%v err=%v", c.Number, send, err)
+		}
+		if diff := len(bLeg) - len(b777); diff != 7 {
+			t.Fatalf("v%d chat FilterMask BitSet delta = %d bytes, want 7 (long[1] vs byte[1])", c.Number, diff)
+		}
+	}
+}

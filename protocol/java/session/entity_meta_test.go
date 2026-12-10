@@ -1,6 +1,7 @@
 package session
 
 import (
+	"net"
 	"testing"
 	"time"
 
@@ -216,5 +217,103 @@ func TestEntityMetadata775SerializerClampAndEntityFallbacks(t *testing.T) {
 	t775, _ := javadata.ForProtocol(775)
 	if id, fallback, used, ok := t775.ResolveEntityType("minecraft:sulfur_cube"); !ok || !used || fallback != "minecraft:slime" || id < 0 {
 		t.Fatalf("ResolveEntityType(sulfur_cube) = (%d, %q, %v, %v)", id, fallback, used, ok)
+	}
+}
+
+func TestViewEntityActionAndWake(t *testing.T) {
+	for _, protoNum := range []int32{775, 777} {
+		srvConn, cliConn := net.Pipe()
+		sConn := java.NewConn(srvConn)
+		cConn := java.NewConn(cliConn)
+		p, ok := versions.ByNumber(protoNum)
+		if !ok {
+			t.Fatalf("missing proto %d", protoNum)
+		}
+		s := New(sConn, Config{MaxChunkRadius: 8}, Options{
+			Identity: client.Identity{Name: "Viewer", UUID: uuid.New()},
+		})
+		s.proto = p
+		s.data = p.Data
+		s.wireCodec = p.Wire
+
+		type rawPkt struct {
+			id   int32
+			body []byte
+		}
+		gotCh := make(chan rawPkt, 16)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				id, body, err := cConn.ReadPacket()
+				if err != nil {
+					return
+				}
+				if id == v777.PlayS2CAnimate || id == v777.PlayS2CSwingAnimation {
+					gotCh <- rawPkt{id: id, body: body}
+				}
+			}
+		}()
+
+		h := newFakeHandle("minecraft:player", mgl64.Vec3{1, 64, 1})
+		e := &fakeLivingEntity{handle: h}
+		s.ViewEntity(e)
+		s.ViewEntityAction(e, entity.SwingArmAction{})
+		s.ViewEntityAction(e, entity.CriticalHitAction{})
+		s.ViewEntityAction(e, entity.EnchantedHitAction{})
+		s.ViewEntityWake(e)
+
+		var got []rawPkt
+		for len(got) < 4 {
+			select {
+			case rp := <-gotCh:
+				got = append(got, rp)
+			case <-time.After(2 * time.Second):
+				t.Fatalf("proto %d timed out waiting for animation packets (got %d)", protoNum, len(got))
+			}
+		}
+
+		s.CloseConnection()
+		_ = cConn.Close()
+		<-done
+		s.clearTrackedPositions()
+		s.clearExtras()
+
+		if protoNum == 777 {
+			if got[0].id != v777.PlayS2CSwingAnimation {
+				t.Fatalf("777 swing wire id = 0x%02X, want 0x%02X", got[0].id, v777.PlayS2CSwingAnimation)
+			}
+			var sw v777.PlayS2CSwingAnimationPacket
+			r := java.NewReader(got[0].body)
+			sw.Decode(r)
+			if r.Err() != nil || r.Len() != 0 || sw.Hand != v777.HandMain || sw.SwingTypeID != 1 || sw.Duration != 6 {
+				t.Fatalf("777 swing decoded = %+v err=%v rem=%d", sw, r.Err(), r.Len())
+			}
+			wantActions := []uint8{1, 2, 0}
+			for i, wantAct := range wantActions {
+				if got[i+1].id != v777.PlayS2CAnimate {
+					t.Fatalf("777 animate[%d] wire id = 0x%02X", i+1, got[i+1].id)
+				}
+				var an v777.PlayS2CAnimatePacket
+				r := java.NewReader(got[i+1].body)
+				an.Decode(r)
+				if r.Err() != nil || r.Len() != 0 || an.Action != wantAct {
+					t.Fatalf("777 animate[%d] action = %d (want %d) err=%v rem=%d", i+1, an.Action, wantAct, r.Err(), r.Len())
+				}
+			}
+		} else {
+			wantActions := []uint8{0, 4, 5, 2}
+			for i, wantAct := range wantActions {
+				if got[i].id != v777.PlayS2CAnimate {
+					t.Fatalf("775 animate[%d] wire id = 0x%02X, want 0x%02X", i, got[i].id, v777.PlayS2CAnimate)
+				}
+				var an v777.PlayS2CAnimatePacket
+				r := java.NewReader(got[i].body)
+				an.Decode(r)
+				if r.Err() != nil || r.Len() != 0 || an.Action != wantAct {
+					t.Fatalf("775 animate[%d] action = %d (want %d) err=%v rem=%d", i, an.Action, wantAct, r.Err(), r.Len())
+				}
+			}
+		}
 	}
 }
