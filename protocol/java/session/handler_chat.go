@@ -1,0 +1,34 @@
+package session
+
+import (
+	"strings"
+
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/server/world"
+)
+
+func (s *Session) handleChat(pk *v777.PlayC2SChatPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	c.Chat(pk.Message)
+	return nil
+}
+
+func (s *Session) handleChatCommand(pk *v777.PlayC2SChatCommandPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	line := strings.TrimPrefix(pk.Command, "/")
+	c.ExecuteCommand("/" + line)
+	return nil
+}
+
+func (s *Session) handleChatCommandSigned(pk *v777.PlayC2SChatCommandSignedPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	line := strings.TrimPrefix(pk.Command, "/")
+	c.ExecuteCommand("/" + line)
+	return nil
+}

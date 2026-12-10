@@ -1,0 +1,574 @@
+package session
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/creative"
+	"github.com/dm-vev/adamant/server/menu"
+	"github.com/dm-vev/adamant/server/world"
+)
+
+func (s *Session) handleSetCarriedItem(pk *v777.PlayC2SSetCarriedItemPacket, _ *world.Tx, c Controllable) error {
+	if c == nil || pk.Slot < 0 || pk.Slot > 8 {
+		return nil
+	}
+	ex := s.extras()
+	ex.changingHeldSlot.Store(true)
+	defer ex.changingHeldSlot.Store(false)
+	_ = c.SetHeldSlot(int(pk.Slot))
+	return nil
+}
+
+func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.dragSlots = nil
+	ex.mu.Unlock()
+
+	if pk.ContainerID == 0 || s.menu.Load() == nil {
+		c.MoveItemsToInventory()
+		return nil
+	}
+	c.CloseMenu(true)
+	return nil
+}
+
+func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotStateChangedPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	m := s.menu.Load()
+	if m == nil || m.Kind() != menu.Crafter {
+		return nil
+	}
+	_ = c.SetCrafterSlotDisabled(m.Pos(), int(pk.SlotID), pk.NewState)
+	return nil
+}
+
+func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx, _ Controllable) error {
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.anvilName = pk.Name
+	ex.mu.Unlock()
+	return nil
+}
+
+func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, _ *world.Tx, _ Controllable) error {
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.selectedTrade = int(pk.Item)
+	ex.mu.Unlock()
+	return nil
+}
+
+func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	m := s.menu.Load()
+	if m == nil || m.Kind() != menu.Beacon {
+		return nil
+	}
+	primary, ok := beaconEffectFromOptional(pk.Primary)
+	if !ok {
+		return nil
+	}
+	secondary, _ := beaconEffectFromOptional(pk.Secondary)
+	ex := s.extras()
+	ex.inInventoryTx.Store(true)
+	defer ex.inInventoryTx.Store(false)
+
+	b := c.BeginMenu(s.nameMenuSlot)
+	if err := b.PayBeacon(primary, secondary); err != nil {
+		b.Rollback()
+		s.ResyncInventory()
+		return nil
+	}
+	b.Commit()
+	s.ResyncInventory()
+	return nil
+}
+
+func beaconEffectFromOptional(optID interface{ Value() (int32, bool) }) (effect.LastingType, bool) {
+	id, ok := optID.Value()
+	if !ok {
+		return nil, false
+	}
+	name, ok := javadata.MobEffectName(id)
+	if !ok {
+		return nil, false
+	}
+	t, ok := effect.ByName(name)
+	if !ok {
+		return nil, false
+	}
+	lt, ok := t.(effect.LastingType)
+	return lt, ok
+}
+
+func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	m := s.menu.Load()
+	if m == nil {
+		return nil
+	}
+	switch m.Kind() {
+	case menu.Enchantment:
+		ex := s.extras()
+		ex.inInventoryTx.Store(true)
+		defer ex.inInventoryTx.Store(false)
+		b := c.BeginMenu(s.nameMenuSlot)
+		if err := b.Enchant(int(pk.ButtonID)); err != nil {
+			b.Rollback()
+			s.ResyncInventory()
+			return nil
+		}
+		b.Commit()
+		s.ResyncInventory()
+	case menu.Lectern:
+		_ = c.TurnLecternPage(m.Pos(), int(pk.ButtonID))
+	case menu.Loom:
+		patterns := block.BannerPatternTypes()
+		if pk.ButtonID >= 0 && int(pk.ButtonID) < len(patterns) {
+			b := c.BeginMenu(s.nameMenuSlot)
+			if err := b.Weave(patterns[pk.ButtonID], 1); err != nil {
+				b.Rollback()
+			} else {
+				b.Commit()
+			}
+			s.ResyncInventory()
+		}
+	}
+	return nil
+}
+
+func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotPacket, _ *world.Tx, c Controllable) error {
+	if c == nil || !c.GameMode().CreativeInventory() {
+		return nil
+	}
+	wanted := decodeItemStack(pk.Item)
+	if pk.SlotNum < 0 {
+		if !wanted.Empty() {
+			c.Drop(wanted)
+		}
+		return nil
+	}
+	dst, ok := s.playerContainerToMenuSlot(int(pk.SlotNum))
+	if !ok || dst.Inv == nil || s.ui == nil {
+		return nil
+	}
+	ex := s.extras()
+	ex.inInventoryTx.Store(true)
+	defer ex.inInventoryTx.Store(false)
+
+	b := c.BeginMenu(s.nameMenuSlot)
+	if err := s.applyCreativeSlot(b, dst, wanted); err != nil {
+		b.Rollback()
+		s.ResyncInventory()
+		return nil
+	}
+	b.Commit()
+	s.ResyncInventory()
+	return nil
+}
+
+func (s *Session) applyCreativeSlot(b *menu.Tx, dst menu.Slot, wanted item.Stack) error {
+	dstRef := menu.Ref{Slot: dst, Name: s.nameMenuSlot(dst, 0)}
+	if cur, err := b.Item(dst); err == nil && !cur.Empty() {
+		if err := b.Destroy(dstRef, cur.Count()); err != nil {
+			return err
+		}
+	}
+	if wanted.Empty() {
+		return nil
+	}
+	idx := findCreativeItemIndex(wanted)
+	if idx < 0 {
+		return fmt.Errorf("creative item not found")
+	}
+	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
+	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
+	if prevRes, err := b.Item(resSlot); err == nil && !prevRes.Empty() {
+		if err := b.Destroy(resRef, prevRes.Count()); err != nil {
+			return err
+		}
+	}
+	if err := b.CreateCreative(idx); err != nil {
+		return err
+	}
+	created, err := b.Item(resSlot)
+	if err != nil || created.Empty() {
+		return fmt.Errorf("missing creative output")
+	}
+	takeCount := min(wanted.Count(), created.Count())
+	if takeCount > 0 {
+		if err := b.Move(resRef, dstRef, takeCount); err != nil {
+			return err
+		}
+	}
+	if rem, err := b.Item(resSlot); err == nil && !rem.Empty() {
+		_ = b.Destroy(resRef, rem.Count())
+	}
+	return nil
+}
+
+func findCreativeItemIndex(wanted item.Stack) int {
+	wantName := javaItemName(wanted.Item())
+	items := creative.Items()
+	for i, ci := range items {
+		if ci.Stack.Comparable(wanted) {
+			return i
+		}
+	}
+	for i, ci := range items {
+		if javaItemName(ci.Stack.Item()) == wantName {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *world.Tx, c Controllable) error {
+	if c == nil || s.ui == nil || s.inv == nil {
+		return nil
+	}
+	m := s.menu.Load()
+	if pk.ContainerID == 0 {
+		m = nil
+	} else if m == nil || pk.ContainerID != s.menuContainerID {
+		s.ResyncInventory()
+		return nil
+	}
+	ex := s.extras()
+	ex.inInventoryTx.Store(true)
+	defer ex.inInventoryTx.Store(false)
+
+	b := c.BeginMenu(s.nameMenuSlot)
+	err := s.applyContainerClick(b, pk, m, c)
+	if err != nil {
+		b.Rollback()
+		s.ResyncInventory()
+		return nil
+	}
+	b.Commit()
+	s.ResyncInventory()
+	return nil
+}
+
+func (s *Session) applyContainerClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, c Controllable) error {
+	cursorSlot := menu.Slot{Inv: s.ui, Index: menu.UICursor}
+	cursorRef := menu.Ref{Slot: cursorSlot, Name: s.nameMenuSlot(cursorSlot, 0)}
+
+	if pk.ContainerIn == v777.ContainerInputQuickCraft {
+		return s.applyQuickCraftClick(b, pk, m, cursorRef)
+	}
+	if pk.SlotNum == -999 || pk.SlotNum == -1 {
+		return s.applyOutsideClick(b, pk, cursorRef)
+	}
+	targetSlot, ok := s.resolveClickSlot(m, int(pk.SlotNum))
+	if !ok || targetSlot.Inv == nil {
+		return fmt.Errorf("invalid container slot %d", pk.SlotNum)
+	}
+	targetRef := menu.Ref{Slot: targetSlot, Name: s.nameMenuSlot(targetSlot, 0)}
+
+	switch pk.ContainerIn {
+	case v777.ContainerInputPickup:
+		return s.applyPickupClick(b, pk.ButtonNum, m, c, targetRef, cursorRef)
+	case v777.ContainerInputQuickMove:
+		return s.applyQuickMoveClick(b, m, int(pk.SlotNum), targetRef)
+	case v777.ContainerInputSwap:
+		return s.applySwapClick(b, pk.ButtonNum, targetRef)
+	case v777.ContainerInputThrow:
+		return s.applyThrowClick(b, pk.ButtonNum, targetRef)
+	case v777.ContainerInputPickupAll:
+		return s.applyPickupAllClick(b, m, cursorRef)
+	default:
+		return fmt.Errorf("unsupported container input %d", pk.ContainerIn)
+	}
+}
+
+func (s *Session) applyOutsideClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPacket, cursorRef menu.Ref) error {
+	if pk.ContainerIn != v777.ContainerInputPickup {
+		return nil
+	}
+	cur, err := b.Item(cursorRef.Slot)
+	if err != nil || cur.Empty() {
+		return nil
+	}
+	count := cur.Count()
+	if pk.ButtonNum == 1 {
+		count = 1
+	}
+	return b.Drop(cursorRef, count)
+}
+
+func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Controllable, targetRef, cursorRef menu.Ref) error {
+	if targetRef.Inv == s.ui && targetRef.Index == menu.UIResult {
+		_ = s.prepareMenuResult(b, m, c)
+	}
+	targetStack, err := b.Item(targetRef.Slot)
+	if err != nil {
+		return err
+	}
+	cursorStack, err := b.Item(cursorRef.Slot)
+	if err != nil {
+		return err
+	}
+	if btn == 1 {
+		if cursorStack.Empty() && !targetStack.Empty() {
+			return b.Move(targetRef, cursorRef, (targetStack.Count()+1)/2)
+		}
+		if !cursorStack.Empty() {
+			if targetStack.Empty() || (cursorStack.Comparable(targetStack) && targetStack.Count() < targetStack.MaxCount()) {
+				return b.Move(cursorRef, targetRef, 1)
+			}
+			return b.Swap(cursorRef, targetRef)
+		}
+		return nil
+	}
+	if cursorStack.Empty() {
+		if targetStack.Empty() {
+			return nil
+		}
+		return b.Move(targetRef, cursorRef, targetStack.Count())
+	}
+	if targetStack.Empty() {
+		return b.Move(cursorRef, targetRef, cursorStack.Count())
+	}
+	if cursorStack.Comparable(targetStack) {
+		space := targetStack.MaxCount() - targetStack.Count()
+		if space > 0 {
+			return b.Move(cursorRef, targetRef, min(cursorStack.Count(), space))
+		}
+		return nil
+	}
+	return b.Swap(cursorRef, targetRef)
+}
+
+func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) error {
+	if res, err := b.Item(menu.Slot{Inv: s.ui, Index: menu.UIResult}); err == nil && !res.Empty() {
+		return nil
+	}
+	if m == nil || m.Kind() == menu.Crafting {
+		return b.CraftDynamic(1)
+	}
+	switch m.Kind() {
+	case menu.Anvil:
+		ex := s.extras()
+		ex.mu.Lock()
+		name := ex.anvilName
+		ex.anvilName = ""
+		ex.mu.Unlock()
+		return b.Repair(&name)
+	case menu.Grindstone:
+		return b.Grind()
+	}
+	return nil
+}
+
+func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, clickSlot int, srcRef menu.Ref) error {
+	srcStack, err := b.Item(srcRef.Slot)
+	if err != nil || srcStack.Empty() {
+		return nil
+	}
+	targets := s.quickMoveTargets(m, clickSlot)
+	rem := srcStack.Count()
+	for _, dstSlot := range targets {
+		if rem <= 0 {
+			break
+		}
+		dstStack, err := b.Item(dstSlot)
+		if err != nil || dstStack.Empty() || !srcStack.Comparable(dstStack) {
+			continue
+		}
+		add := min(rem, dstStack.MaxCount()-dstStack.Count())
+		if add > 0 {
+			if err := b.Move(srcRef, menu.Ref{Slot: dstSlot}, add); err == nil {
+				rem -= add
+			}
+		}
+	}
+	for _, dstSlot := range targets {
+		if rem <= 0 {
+			break
+		}
+		dstStack, err := b.Item(dstSlot)
+		if err != nil || !dstStack.Empty() {
+			continue
+		}
+		if err := b.Move(srcRef, menu.Ref{Slot: dstSlot}, rem); err == nil {
+			rem = 0
+		}
+	}
+	return nil
+}
+
+func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
+	var out []menu.Slot
+	if m == nil {
+		if clickSlot >= 36 && clickSlot <= 44 {
+			for i := 9; i < 36; i++ {
+				out = append(out, menu.Slot{Inv: s.inv, Index: i})
+			}
+			return out
+		}
+		for i := 0; i < 9; i++ {
+			out = append(out, menu.Slot{Inv: s.inv, Index: i})
+		}
+		for i := 9; i < 36; i++ {
+			out = append(out, menu.Slot{Inv: s.inv, Index: i})
+		}
+		return out
+	}
+	menuSlots := menuSlotCountOf(m)
+	if clickSlot < menuSlots {
+		for i := 0; i < 36; i++ {
+			out = append(out, menu.Slot{Inv: s.inv, Index: i})
+		}
+		return out
+	}
+	for i := 0; i < menuSlots; i++ {
+		if sl, ok := s.openMenuSlotToGameSlot(m, i); ok {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+func (s *Session) applySwapClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {
+	var dst menu.Slot
+	switch {
+	case btn >= 0 && btn <= 8:
+		dst = menu.Slot{Inv: s.inv, Index: int(btn)}
+	case btn == 40:
+		dst = menu.Slot{Inv: s.offHand, Index: 0}
+	default:
+		return nil
+	}
+	if dst.Inv == nil {
+		return nil
+	}
+	return b.Swap(srcRef, menu.Ref{Slot: dst})
+}
+
+func (s *Session) applyThrowClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {
+	st, err := b.Item(srcRef.Slot)
+	if err != nil || st.Empty() {
+		return nil
+	}
+	count := 1
+	if btn != 0 {
+		count = st.Count()
+	}
+	return b.Drop(srcRef, count)
+}
+
+func (s *Session) applyPickupAllClick(b *menu.Tx, m *menu.Menu, cursorRef menu.Ref) error {
+	cursor, err := b.Item(cursorRef.Slot)
+	if err != nil || cursor.Empty() {
+		return nil
+	}
+	space := cursor.MaxCount() - cursor.Count()
+	if space <= 0 {
+		return nil
+	}
+	totalSlots := 46
+	if m != nil {
+		totalSlots = menuSlotCountOf(m) + 36
+	}
+	for slot := range totalSlots {
+		if space <= 0 {
+			break
+		}
+		sl, ok := s.resolveClickSlot(m, slot)
+		if !ok || sl.Inv == nil {
+			continue
+		}
+		st, err := b.Item(sl)
+		if err != nil || st.Empty() || !cursor.Comparable(st) {
+			continue
+		}
+		take := min(space, st.Count())
+		if take > 0 && b.Move(menu.Ref{Slot: sl}, cursorRef, take) == nil {
+			space -= take
+		}
+	}
+	return nil
+}
+
+func (s *Session) applyQuickCraftClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, cursorRef menu.Ref) error {
+	ex := s.extras()
+	mode := pk.ButtonNum & 0x03
+	dragType := (pk.ButtonNum >> 2) & 0x03
+	switch mode {
+	case 0:
+		ex.mu.Lock()
+		ex.dragMode = dragType
+		ex.dragSlots = ex.dragSlots[:0]
+		ex.mu.Unlock()
+	case 1:
+		ex.mu.Lock()
+		if pk.SlotNum >= 0 && !slices.Contains(ex.dragSlots, pk.SlotNum) {
+			ex.dragSlots = append(ex.dragSlots, pk.SlotNum)
+		}
+		ex.mu.Unlock()
+	case 2:
+		ex.mu.Lock()
+		slots := slices.Clone(ex.dragSlots)
+		dt := ex.dragMode
+		ex.dragSlots = nil
+		ex.mu.Unlock()
+		if len(slots) == 0 {
+			return nil
+		}
+		cur, err := b.Item(cursorRef.Slot)
+		if err != nil || cur.Empty() {
+			return nil
+		}
+		perSlot := cur.Count() / len(slots)
+		if dt == 1 {
+			perSlot = 1
+		}
+		if perSlot <= 0 {
+			return nil
+		}
+		for _, num := range slots {
+			dst, ok := s.resolveClickSlot(m, int(num))
+			if !ok || dst.Inv == nil {
+				continue
+			}
+			existing, _ := b.Item(dst)
+			if existing.Empty() {
+				_ = b.Move(cursorRef, menu.Ref{Slot: dst}, perSlot)
+			} else if cur.Comparable(existing) {
+				add := min(perSlot, existing.MaxCount()-existing.Count())
+				if add > 0 {
+					_ = b.Move(cursorRef, menu.Ref{Slot: dst}, add)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Session) resolveClickSlot(m *menu.Menu, slot int) (menu.Slot, bool) {
+	if m == nil {
+		return s.playerContainerToMenuSlot(slot)
+	}
+	return s.openMenuSlotToGameSlot(m, slot)
+}
+
+func (s *Session) nameMenuSlot(sl menu.Slot, _ menu.Role) menu.Name {
+	return menu.Name(sl.Index)
+}

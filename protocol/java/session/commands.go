@@ -1,0 +1,345 @@
+package session
+
+import (
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/server/cmd"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
+)
+
+func (s *Session) sendCommands(_ *world.Tx, c Controllable) {
+	if c == nil {
+		return
+	}
+	s.writePacket(buildCommandsPacket(cmd.Commands(), c))
+}
+
+type commandNodeBuilder struct {
+	entries []v777.CommandNodeEntry
+	edges   map[int32]map[string]int32
+}
+
+func newCommandNodeBuilder() *commandNodeBuilder {
+	return &commandNodeBuilder{
+		entries: []v777.CommandNodeEntry{{Flags: v777.CmdNodeRoot}},
+		edges:   make(map[int32]map[string]int32),
+	}
+}
+
+func (b *commandNodeBuilder) ensureChild(parent int32, key string, entry v777.CommandNodeEntry) int32 {
+	byKey := b.edges[parent]
+	if byKey == nil {
+		byKey = make(map[string]int32)
+		b.edges[parent] = byKey
+	}
+	if existing, ok := byKey[key]; ok {
+		b.entries[existing].Flags |= entry.Flags & v777.CmdFlagExecutable
+		return existing
+	}
+	idx := int32(len(b.entries))
+	b.entries = append(b.entries, entry)
+	b.entries[parent].Children = append(b.entries[parent].Children, idx)
+	byKey[key] = idx
+	return idx
+}
+
+func buildCommandsPacket(commands map[string]cmd.Command, src cmd.Source) *v777.PlayS2CCommandsPacket {
+	b := newCommandNodeBuilder()
+	cmdNodes := make(map[string]int32)
+	names := slices.Sorted(maps.Keys(commands))
+
+	for _, key := range names {
+		c := commands[key]
+		if c.Name() != key || len(c.Runnables(src)) == 0 {
+			continue
+		}
+		cmdIdx := b.ensureChild(0, "lit:"+c.Name(), v777.CommandNodeEntry{
+			Flags: v777.CmdNodeLiteral,
+			Name:  c.Name(),
+		})
+		cmdNodes[c.Name()] = cmdIdx
+
+		overloads := c.Params(src)
+		if len(overloads) == 0 {
+			b.entries[cmdIdx].Flags |= v777.CmdFlagExecutable
+		}
+		for _, overload := range overloads {
+			appendCommandOverload(b, cmdIdx, overload)
+		}
+	}
+
+	for _, key := range names {
+		c := commands[key]
+		if c.Name() != key {
+			continue
+		}
+		targetIdx, ok := cmdNodes[c.Name()]
+		if !ok {
+			continue
+		}
+		for _, alias := range c.Aliases() {
+			if alias == "" || alias == c.Name() {
+				continue
+			}
+			if _, taken := b.edges[0]["lit:"+alias]; taken {
+				continue
+			}
+			b.ensureChild(0, "lit:"+alias, v777.CommandNodeEntry{
+				Flags:        v777.CmdNodeLiteral | v777.CmdFlagRedirect | (b.entries[targetIdx].Flags & v777.CmdFlagExecutable),
+				RedirectNode: targetIdx,
+				Name:         alias,
+			})
+		}
+	}
+
+	return &v777.PlayS2CCommandsPacket{
+		Entries:   b.entries,
+		RootIndex: 0,
+	}
+}
+
+func appendCommandOverload(b *commandNodeBuilder, parent int32, overload []cmd.ParamInfo) {
+	if len(overload) == 0 {
+		b.entries[parent].Flags |= v777.CmdFlagExecutable
+		return
+	}
+	cur := parent
+	for i, p := range overload {
+		if p.Optional {
+			b.entries[cur].Flags |= v777.CmdFlagExecutable
+		}
+		entry, edgeKey := paramToCommandNode(p)
+		if i == len(overload)-1 {
+			entry.Flags |= v777.CmdFlagExecutable
+		}
+		cur = b.ensureChild(cur, edgeKey, entry)
+	}
+}
+
+func paramToCommandNode(p cmd.ParamInfo) (v777.CommandNodeEntry, string) {
+	if _, isSub := p.Value.(cmd.SubCommand); isSub {
+		return v777.CommandNodeEntry{
+			Flags: v777.CmdNodeLiteral,
+			Name:  p.Name,
+		}, "lit:" + p.Name
+	}
+	props, suggestAskServer := commandArgumentProps(p.Value)
+	flags := v777.CmdNodeArgument
+	suggType := ""
+	if suggestAskServer {
+		flags |= v777.CmdFlagCustomSuggestions
+		suggType = "minecraft:ask_server"
+	}
+	key := "arg:" + p.Name + ":" + suggType + ":" + string(rune(props.ParserID)) + ":" + string(rune(props.StringMode)) + ":" + string(rune(props.EntityFlag))
+	return v777.CommandNodeEntry{
+		Flags:           flags,
+		Name:            p.Name,
+		Argument:        props,
+		SuggestionsType: suggType,
+	}, key
+}
+
+func commandArgumentProps(val any) (v777.CommandArgumentProperties, bool) {
+	switch val.(type) {
+	case bool:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:bool")}, false
+	case int, int8, int16, int32, uint, uint8, uint16, uint32:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:integer")}, false
+	case int64, uint64:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:long")}, false
+	case float32:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:float")}, false
+	case float64:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("brigadier:double")}, false
+	case cmd.Varargs:
+		return v777.CommandArgumentProperties{
+			ParserID:   cmdArgParserID("brigadier:string"),
+			StringMode: 2,
+		}, false
+	case mgl64.Vec3:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:vec3")}, false
+	case []cmd.Target, cmd.Entities:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x00}, true
+	case cmd.OneEntity:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x01}, true
+	case cmd.Players:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x02}, true
+	case cmd.OnePlayer:
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID("minecraft:entity"), EntityFlag: 0x03}, true
+	case cmd.Enum:
+		return v777.CommandArgumentProperties{
+			ParserID:   cmdArgParserID("brigadier:string"),
+			StringMode: 0,
+		}, true
+	default:
+		return v777.CommandArgumentProperties{
+			ParserID:   cmdArgParserID("brigadier:string"),
+			StringMode: 0,
+		}, false
+	}
+}
+
+func cmdArgParserID(name string) int32 {
+	if id, ok := javadata.RegistryID("minecraft:command_argument_type", name); ok {
+		return id
+	}
+	return 5 // brigadier:string
+}
+
+func (s *Session) handleCommandSuggestion(pk *v777.PlayC2SCommandSuggestionPacket, _ *world.Tx, c Controllable) {
+	if c == nil {
+		return
+	}
+	raw := pk.Command
+	slashOffset := 0
+	if strings.HasPrefix(raw, "/") {
+		raw = raw[1:]
+		slashOffset = 1
+	}
+	commands := cmd.Commands()
+	trailingSpace := strings.HasSuffix(raw, " ")
+	tokens := strings.Fields(raw)
+
+	var start, length int32
+	var candidates []string
+	if len(tokens) == 0 || (len(tokens) == 1 && !trailingSpace) {
+		prefix := ""
+		if len(tokens) == 1 {
+			prefix = strings.ToLower(tokens[0])
+		}
+		start = int32(slashOffset)
+		length = int32(len(prefix))
+		candidates = completeCommandNames(commands, c, prefix)
+	} else {
+		cmdName := strings.ToLower(tokens[0])
+		argIdx := len(tokens) - 1
+		prefix := ""
+		if trailingSpace {
+			start = int32(len(pk.Command))
+		} else {
+			argIdx--
+			prefix = tokens[len(tokens)-1]
+			start = int32(len(pk.Command) - len(prefix))
+			length = int32(len(prefix))
+		}
+		if cm, ok := commands[cmdName]; ok {
+			candidates = s.completeCommandArg(cm, c, tokens[1:], argIdx, prefix)
+		}
+	}
+
+	entries := make([]v777.CommandSuggestionEntry, len(candidates))
+	for i, text := range candidates {
+		entries[i] = v777.CommandSuggestionEntry{Text: text}
+	}
+	s.writePacket(&v777.PlayS2CCommandSuggestionsPacket{
+		RequestID:   pk.TransactionID,
+		Start:       start,
+		Length:      length,
+		Suggestions: entries,
+	})
+}
+
+func completeCommandNames(commands map[string]cmd.Command, src cmd.Source, prefix string) []string {
+	seen := make(map[string]struct{})
+	for alias, cm := range commands {
+		if len(cm.Runnables(src)) == 0 {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(alias), prefix) {
+			seen[alias] = struct{}{}
+		}
+	}
+	out := slices.Collect(maps.Keys(seen))
+	sort.Strings(out)
+	return out
+}
+
+func (s *Session) completeCommandArg(cm cmd.Command, c Controllable, args []string, argIdx int, prefix string) []string {
+	seen := make(map[string]struct{})
+	lowPrefix := strings.ToLower(prefix)
+	for _, overload := range cm.Params(c) {
+		if argIdx < 0 || argIdx >= len(overload) {
+			continue
+		}
+		if !overloadPrefixMatches(overload[:argIdx], args, c) {
+			continue
+		}
+		p := overload[argIdx]
+		switch v := p.Value.(type) {
+		case cmd.SubCommand:
+			if strings.HasPrefix(strings.ToLower(p.Name), lowPrefix) {
+				seen[p.Name] = struct{}{}
+			}
+		case cmd.Enum:
+			for _, opt := range v.Options(c) {
+				if strings.HasPrefix(strings.ToLower(opt), lowPrefix) {
+					seen[opt] = struct{}{}
+				}
+			}
+		case bool:
+			for _, opt := range []string{"true", "false"} {
+				if strings.HasPrefix(opt, lowPrefix) {
+					seen[opt] = struct{}{}
+				}
+			}
+		case []cmd.Target, cmd.Entities, cmd.OneEntity, cmd.Players, cmd.OnePlayer:
+			s.addSelectorSuggestions(seen, lowPrefix, v)
+		}
+	}
+	out := slices.Collect(maps.Keys(seen))
+	sort.Strings(out)
+	return out
+}
+
+func overloadPrefixMatches(prefixParams []cmd.ParamInfo, typedArgs []string, src cmd.Source) bool {
+	if len(typedArgs) < len(prefixParams) {
+		return false
+	}
+	for i, p := range prefixParams {
+		arg := strings.ToLower(typedArgs[i])
+		switch v := p.Value.(type) {
+		case cmd.SubCommand:
+			if arg != strings.ToLower(p.Name) {
+				return false
+			}
+		case cmd.Enum:
+			matched := false
+			for _, opt := range v.Options(src) {
+				if strings.ToLower(opt) == arg {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (s *Session) addSelectorSuggestions(seen map[string]struct{}, lowPrefix string, v any) {
+	if r := s.roster(); r != nil {
+		for _, p := range r.Players() {
+			if strings.HasPrefix(strings.ToLower(p.Identity.Name), lowPrefix) {
+				seen[p.Identity.Name] = struct{}{}
+			}
+		}
+	}
+	selectors := []string{"@s", "@a", "@p", "@r"}
+	switch v.(type) {
+	case []cmd.Target, cmd.Entities, cmd.OneEntity:
+		selectors = append(selectors, "@e")
+	}
+	for _, sel := range selectors {
+		if strings.HasPrefix(sel, lowPrefix) {
+			seen[sel] = struct{}{}
+		}
+	}
+}

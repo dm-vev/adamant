@@ -1,0 +1,417 @@
+package session
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	javatext "github.com/dm-vev/adamant/protocol/java/text"
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/text"
+	"github.com/dm-vev/adamant/server/world"
+)
+
+// javaEntityTypeID resolves the 26.3 numeric minecraft:entity_type registry ID for e.
+func javaEntityTypeID(e world.Entity) int32 {
+	canonical := world.CanonicalEntityID(e)
+	if id, ok := javadata.EntityTypeID(canonical); ok {
+		return id
+	}
+	if id, ok := javadata.EntityTypeID(world.CanonicalEntityTypeID(e.H().Type().EncodeEntity())); ok {
+		return id
+	}
+	if id, ok := javadata.EntityTypeID("minecraft:pig"); ok {
+		return id
+	}
+	return 0
+}
+
+// entitySpawnData computes the VarInt data field for PlayS2CAddEntityPacket.
+func (s *Session) entitySpawnData(e world.Entity) int32 {
+	if ent, ok := e.(*entity.Ent); ok {
+		switch e.H().Type() {
+		case entity.FallingBlockType:
+			if fb, ok := ent.Behaviour().(*entity.FallingBlockBehaviour); ok {
+				return blockToJavaStateID(fb.Block())
+			}
+		case entity.ArrowType:
+			if owner := ent.ProjectileOwner(); owner != nil {
+				if id, ok := s.lookupEntityID(owner); ok {
+					return id + 1
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// buildEntityMetadata builds the Java 26.3 entity data entries (indices 0..20+) for e.
+func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
+	entries := s.buildBaseEntityMetadata(e)
+	var beh entity.Behaviour
+	if holder, ok := e.(interface{ Behaviour() entity.Behaviour }); ok {
+		beh = holder.Behaviour()
+	}
+	switch e.H().Type().EncodeEntity() {
+	case "minecraft:item":
+		var st item.Stack
+		if ib, ok := beh.(*entity.ItemBehaviour); ok {
+			st = ib.Item()
+		}
+		return append(entries, v777.EntityDataEntry{
+			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(st),
+		})
+	case "minecraft:tnt":
+		return appendTNTMetadata(entries, beh)
+	case "minecraft:arrow":
+		return appendArrowMetadata(entries, beh)
+	case "minecraft:area_effect_cloud":
+		return appendCloudMetadata(entries, beh)
+	}
+	if living, ok := e.(entity.Living); ok {
+		entries = s.appendLivingMetadata(entries, e, living)
+	}
+	return entries
+}
+
+func (s *Session) buildBaseEntityMetadata(e world.Entity) []v777.EntityDataEntry {
+	nameTag, nameVisible := s.resolvedNameTag(e)
+	var nameOpt java.Optional[any]
+	if nameTag != "" {
+		nameOpt = java.Some(javatext.NBT(text.ParseLegacy(nameTag)))
+	}
+	return []v777.EntityDataEntry{
+		{Index: 0, Serializer: v777.SerByte, Value: s.entitySharedFlags(e)},
+		{Index: 1, Serializer: v777.SerInt, Value: entityAirTicks(e)},
+		{Index: 2, Serializer: v777.SerOptionalComponent, Value: nameOpt},
+		{Index: 3, Serializer: v777.SerBoolean, Value: nameVisible},
+		{Index: 4, Serializer: v777.SerBoolean, Value: entitySilent(e)},
+		{Index: 5, Serializer: v777.SerBoolean, Value: entityNoGravity(e)},
+		{Index: 6, Serializer: v777.SerPose, Value: entityPose(e)},
+		{Index: 7, Serializer: v777.SerInt, Value: entityFrozenTicks(e)},
+	}
+}
+
+func (s *Session) entitySharedFlags(e world.Entity) byte {
+	var flags byte
+	if f, ok := e.(interface{ OnFireDuration() time.Duration }); ok && f.OnFireDuration() > 0 {
+		flags |= 0x01
+	}
+	if sn, ok := e.(interface{ Sneaking() bool }); ok && sn.Sneaking() {
+		flags |= 0x02
+	}
+	if sp, ok := e.(interface{ Sprinting() bool }); ok && sp.Sprinting() {
+		flags |= 0x08
+	}
+	if sw, ok := e.(interface{ Swimming() bool }); ok && sw.Swimming() {
+		flags |= 0x10
+	}
+	if s.entityInvisible(e) {
+		flags |= 0x20
+	}
+	if gl, ok := e.(interface{ Gliding() bool }); ok && gl.Gliding() {
+		flags |= 0x80
+	}
+	return flags
+}
+
+func (s *Session) entityInvisible(e world.Entity) bool {
+	if s.viewLayer != nil && s.viewLayerActive.Load() {
+		vis := s.viewLayer.Visibility(e)
+		if vis == world.EnforceInvisible() {
+			return true
+		}
+		if vis == world.EnforceVisible() {
+			return false
+		}
+	}
+	if gm, ok := e.(interface{ GameMode() world.GameMode }); ok && !gm.GameMode().Visible() {
+		return true
+	}
+	if inv, ok := e.(interface{ Invisible() bool }); ok && inv.Invisible() {
+		return true
+	}
+	return false
+}
+
+func (s *Session) resolvedNameTag(e world.Entity) (name string, visible bool) {
+	visible = true
+	if nt, ok := e.(interface{ NameTag() string }); ok {
+		name = nt.NameTag()
+	} else if ent, ok := e.(*entity.Ent); ok {
+		if nt, ok := ent.Behaviour().(interface{ NameTag() string }); ok {
+			name = nt.NameTag()
+		}
+	}
+	if as, ok := e.(interface{ AlwaysShowNameTag() bool }); ok {
+		visible = as.AlwaysShowNameTag()
+	} else if ent, ok := e.(*entity.Ent); ok {
+		if as, ok := ent.Behaviour().(interface{ AlwaysShowNameTag() bool }); ok {
+			visible = as.AlwaysShowNameTag()
+		}
+	}
+	if s.viewLayer != nil && s.viewLayerActive.Load() {
+		if ov, ok := s.viewLayer.NameTag(e); ok {
+			name = ov
+		}
+		if ov, ok := s.viewLayer.AlwaysShowNameTag(e); ok {
+			visible = ov
+		}
+	}
+	return name, visible && name != ""
+}
+
+func entityAirTicks(e world.Entity) int32 {
+	if br, ok := e.(interface{ AirSupply() time.Duration }); ok {
+		ticks := int32(br.AirSupply().Milliseconds() / 50)
+		if ticks < 0 {
+			return 0
+		}
+		return ticks
+	}
+	return 300
+}
+
+func entitySilent(e world.Entity) bool {
+	if sl, ok := e.(interface{ Silent() bool }); ok {
+		return sl.Silent()
+	}
+	return false
+}
+
+func entityNoGravity(e world.Entity) bool {
+	if im, ok := e.(interface{ Immobile() bool }); ok {
+		return im.Immobile()
+	}
+	return false
+}
+
+func entityFrozenTicks(e world.Entity) int32 {
+	if fr, ok := e.(interface{ FrozenTicks() int }); ok {
+		return int32(max(0, min(fr.FrozenTicks(), 140)))
+	}
+	return 0
+}
+
+func entityPose(e world.Entity) int32 {
+	if living, ok := e.(entity.Living); ok && living.Dead() {
+		return v777.PoseDying
+	}
+	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
+		if _, ok := sl.Sleeping(); ok {
+			return v777.PoseSleeping
+		}
+	}
+	if gl, ok := e.(interface{ Gliding() bool }); ok && gl.Gliding() {
+		return v777.PoseFallFlying
+	}
+	if sw, ok := e.(interface{ Swimming() bool }); ok && sw.Swimming() {
+		return v777.PoseSwimming
+	}
+	if cr, ok := e.(interface{ Crawling() bool }); ok && cr.Crawling() {
+		return v777.PoseSwimming
+	}
+	if sn, ok := e.(interface{ Sneaking() bool }); ok && sn.Sneaking() {
+		return v777.PoseCrouching
+	}
+	return v777.PoseStanding
+}
+
+func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.Entity, living entity.Living) []v777.EntityDataEntry {
+	var handStates byte
+	if us, ok := e.(interface{ UsingItem() bool }); ok && us.UsingItem() {
+		handStates |= 0x01
+	}
+	health := float32(living.Health())
+	if living.Dead() || health < 0 {
+		health = 0
+	}
+	particles, ambience := livingEffectParticles(living.Effects())
+	var sleepPos java.Optional[java.Position]
+	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
+		if pos, sleeping := sl.Sleeping(); sleeping {
+			sleepPos = java.Some(java.Position{X: int32(pos[0]), Y: int32(pos[1]), Z: int32(pos[2])})
+		}
+	}
+	entries = append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerByte, Value: handStates},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerFloat, Value: health},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerParticles, Value: particles},
+		v777.EntityDataEntry{Index: 11, Serializer: v777.SerBoolean, Value: ambience},
+		v777.EntityDataEntry{Index: 12, Serializer: v777.SerInt, Value: int32(0)},
+		v777.EntityDataEntry{Index: 13, Serializer: v777.SerInt, Value: int32(0)},
+		v777.EntityDataEntry{Index: 14, Serializer: v777.SerOptionalBlockPos, Value: sleepPos},
+	)
+	if _, isPlayer := e.(Controllable); isPlayer || e.H().Type().EncodeEntity() == "minecraft:player" {
+		return s.appendPlayerMetadata(entries, e)
+	}
+	return appendMobMetadata(entries, e)
+}
+
+func (s *Session) appendPlayerMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	mainHand := v777.ArmRight
+	skinParts := byte(0x7F)
+	if e.H() == s.ent {
+		mainHand = s.mainHand.Load()
+		if sp := s.skinParts.Load(); sp != 0 {
+			skinParts = byte(sp)
+		}
+	}
+	var absorption float32
+	if ab, ok := e.(interface{ Absorption() float64 }); ok {
+		absorption = float32(ab.Absorption())
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 15, Serializer: v777.SerHumanoidArm, Value: mainHand},
+		v777.EntityDataEntry{Index: 16, Serializer: v777.SerByte, Value: skinParts},
+		v777.EntityDataEntry{Index: 17, Serializer: v777.SerFloat, Value: absorption},
+		v777.EntityDataEntry{Index: 18, Serializer: v777.SerInt, Value: int32(0)},
+		v777.EntityDataEntry{Index: 19, Serializer: v777.SerOptionalUnsignedInt, Value: java.None[int32]()},
+		v777.EntityDataEntry{Index: 20, Serializer: v777.SerOptionalUnsignedInt, Value: java.None[int32]()},
+	)
+}
+
+func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	var mobFlags byte
+	if entityNoGravity(e) {
+		mobFlags |= 0x01
+	}
+	entries = append(entries, v777.EntityDataEntry{Index: 15, Serializer: v777.SerByte, Value: mobFlags})
+	if baby, ok := e.(interface{ Baby() bool }); ok {
+		entries = append(entries,
+			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
+			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
+		)
+	}
+	if sh, ok := e.(*entity.Sheep); ok {
+		wool := byte(sh.WoolColor() & 0x0F)
+		if sh.Sheared() {
+			wool |= 0x10
+		}
+		entries = append(entries, v777.EntityDataEntry{Index: 18, Serializer: v777.SerByte, Value: wool})
+	}
+	return entries
+}
+
+func livingEffectParticles(effects []effect.Effect) ([]v777.ParticleOptions, bool) {
+	if len(effects) == 0 {
+		return nil, false
+	}
+	particleID, ok := javadata.ParticleTypeID("minecraft:entity_effect")
+	if !ok {
+		return nil, false
+	}
+	var list []v777.ParticleOptions
+	allAmbient := true
+	for _, ef := range effects {
+		if ef.ParticlesHidden() {
+			continue
+		}
+		if !ef.Ambient() {
+			allAmbient = false
+		}
+		c := ef.Type().RGBA()
+		argb := int32(uint32(0xFF)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+		list = append(list, v777.ParticleOptions{TypeID: particleID, Color: argb})
+	}
+	if len(list) == 0 {
+		return nil, false
+	}
+	return list, allAmbient
+}
+
+func appendTNTMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var fuseTicks int32 = 80
+	if tb, ok := beh.(interface{ Fuse() time.Duration }); ok {
+		fuseTicks = int32(tb.Fuse().Milliseconds() / 50)
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: fuseTicks},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBlockState, Value: blockToJavaStateID(block.TNT{})},
+	)
+}
+
+func appendArrowMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var flags byte
+	var color int32 = -1
+	if pb, ok := beh.(*entity.ProjectileBehaviour); ok {
+		if pb.Critical() {
+			flags |= 0x01
+		}
+		if effects := pb.Potion().Effects(); len(effects) > 0 {
+			c := effects[0].Type().RGBA()
+			color = int32(c.R)<<16 | int32(c.G)<<8 | int32(c.B)
+		}
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerByte, Value: flags},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerByte, Value: byte(0)},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerBoolean, Value: false},
+		v777.EntityDataEntry{Index: 11, Serializer: v777.SerInt, Value: color},
+	)
+}
+
+func appendCloudMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var radius float32 = 3.0
+	var particle v777.ParticleOptions
+	if ab, ok := beh.(*entity.AreaEffectCloudBehaviour); ok {
+		radius = float32(ab.Radius())
+		if pid, ok := javadata.ParticleTypeID("minecraft:entity_effect"); ok {
+			particle = v777.ParticleOptions{TypeID: pid, Color: -1}
+			if effects := ab.Effects(); len(effects) > 0 {
+				c := effects[0].Type().RGBA()
+				particle.Color = int32(uint32(0xFF)<<24 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B))
+			}
+		}
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerFloat, Value: radius},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: false},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerParticle, Value: particle},
+	)
+}
+
+func blockToJavaStateID(b world.Block) int32 {
+	if b == nil {
+		id, _ := javadata.DefaultBlockStateID("minecraft:air")
+		return id
+	}
+	name, rawProps := b.EncodeBlock()
+	var strProps map[string]string
+	if len(rawProps) > 0 {
+		strProps = make(map[string]string, len(rawProps))
+		for k, v := range rawProps {
+			switch val := v.(type) {
+			case string:
+				strProps[k] = val
+			case bool:
+				strProps[k] = strconv.FormatBool(val)
+			case int:
+				strProps[k] = strconv.Itoa(val)
+			case int32:
+				strProps[k] = strconv.FormatInt(int64(val), 10)
+			case uint8:
+				strProps[k] = strconv.Itoa(int(val))
+			}
+		}
+	}
+	if canonical, ok := bedrockToJavaAlias[name]; ok {
+		name = canonical
+	}
+	name = strings.Replace(name, "minecraft:concrete_powder", "minecraft:white_concrete_powder", 1)
+	if id, ok := javadata.BlockStateID(name, strProps); ok {
+		return id
+	}
+	if id, ok := javadata.DefaultBlockStateID(name); ok {
+		return id
+	}
+	id, _ := javadata.DefaultBlockStateID("minecraft:sand")
+	return id
+}
