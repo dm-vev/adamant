@@ -450,13 +450,18 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		if id == selfEntityID && s.extras().swingingArm.Load() {
 			return
 		}
-		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 0})
+		s.writePacket(&v777.PlayS2CSwingAnimationPacket{
+			EntityID:    id,
+			Hand:        v777.HandMain,
+			SwingTypeID: 1, // SwingAnimationType.WHACK
+			Duration:    6,
+		})
 	case entity.HurtAction:
 		s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
 	case entity.CriticalHitAction:
-		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 4})
+		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 1})
 	case entity.EnchantedHitAction:
-		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 5})
+		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 2})
 	case entity.DeathAction:
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 3})
 	case entity.PickedUpAction:
@@ -522,14 +527,14 @@ func (s *Session) ViewEmote(world.Entity, uuid.UUID) {}
 // ViewSkin updates player skin visibility if needed.
 func (s *Session) ViewSkin(world.Entity) {}
 
-// ViewEntityWake sends LeaveBed animation (Action=2) for e.
+// ViewEntityWake sends WAKE_UP animation (v777 Action=0) for e.
 func (s *Session) ViewEntityWake(e world.Entity) {
 	if e == nil || s.entityHidden(e) {
 		return
 	}
 	s.writePacket(&v777.PlayS2CAnimatePacket{
 		EntityID: s.viewEntityID(e),
-		Action:   2,
+		Action:   0,
 	})
 }
 

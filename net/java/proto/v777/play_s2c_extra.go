@@ -525,12 +525,20 @@ type FilterMask struct {
 	Mask []int64
 }
 
-func (f FilterMask) encode(w *java.Writer) {
+// EncodeWith writes f using ByteBitSet when byteBitSet is true (26.3+),
+// or FriendlyByteBuf.writeBitSet when false (26.1–26.2).
+func (f FilterMask) EncodeWith(w *java.Writer, byteBitSet bool) {
 	w.VarInt(f.Type)
 	if f.Type == 2 {
-		w.ByteBitSet(f.Mask)
+		if byteBitSet {
+			w.ByteBitSet(f.Mask)
+		} else {
+			w.BitSet(f.Mask)
+		}
 	}
 }
+
+func (f FilterMask) encode(w *java.Writer) { f.EncodeWith(w, true) }
 
 func decodeFilterMask(r *java.Reader) FilterMask {
 	t := r.VarInt()
@@ -580,8 +588,12 @@ type PlayS2CPlayerChatPacket struct {
 	ChatType        ChatTypeBound
 }
 
-func (p *PlayS2CPlayerChatPacket) ID() int32 { return PlayS2CPlayerChat }
-func (p *PlayS2CPlayerChatPacket) Encode(w *java.Writer) {
+func (p *PlayS2CPlayerChatPacket) ID() int32             { return PlayS2CPlayerChat }
+func (p *PlayS2CPlayerChatPacket) Encode(w *java.Writer) { p.EncodeWith(w, true) }
+
+// EncodeWith writes p using ByteBitSet for FilterMask when byteBitSet is true (26.3+),
+// or FriendlyByteBuf.writeBitSet when false (26.1–26.2).
+func (p *PlayS2CPlayerChatPacket) EncodeWith(w *java.Writer, byteBitSet bool) {
 	w.VarInt(p.GlobalIndex)
 	w.UUID(p.Sender)
 	w.VarInt(p.Index)
@@ -597,7 +609,7 @@ func (p *PlayS2CPlayerChatPacket) Encode(w *java.Writer) {
 	w.Int64(p.BodySalt)
 	java.WriteSlice(w, p.LastSeen, func(w *java.Writer, m MessageSignaturePacked) { m.encode(w) })
 	java.WriteOptional(w, p.UnsignedContent, func(w *java.Writer, v any) { _ = w.NetworkNBT(v) })
-	p.FilterMask.encode(w)
+	p.FilterMask.EncodeWith(w, byteBitSet)
 	p.ChatType.encode(w)
 }
 func (p *PlayS2CPlayerChatPacket) Decode(r *java.Reader) {

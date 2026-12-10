@@ -72,6 +72,12 @@ func encodeLegacyPlay(proto int32, w *java.Writer, pk v777.Packet) error {
 	case *v777.PlayS2CRespawnPacket:
 		encodeLegacySpawnInfo(w, p.CommonPlayerSpawnInfo)
 		w.Byte(p.DataToKeep)
+	case *v777.PlayS2CLevelChunkWithLightPacket:
+		p.EncodeWith(w, false)
+	case *v777.PlayS2CLightUpdatePacket:
+		p.EncodeWith(w, false)
+	case *v777.PlayS2CPlayerChatPacket:
+		p.EncodeWith(w, false)
 	case *v777.PlayS2CAnimatePacket:
 		return encodeLegacyAnimate(w, p)
 	case *v777.PlayS2CSwingAnimationPacket:

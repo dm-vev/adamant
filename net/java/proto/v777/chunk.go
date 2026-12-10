@@ -293,25 +293,42 @@ func decodeLightUpdates(r *java.Reader) [][]byte {
 	})
 }
 
-func (l LightData) encode(w *java.Writer) {
-	w.ByteBitSet(l.SkyYMask)
-	w.ByteBitSet(l.BlockYMask)
-	w.ByteBitSet(l.EmptySkyMask)
-	w.ByteBitSet(l.EmptyBlockMsk)
+// EncodeWith writes l using ByteBufCodecs.BIT_SET (byte length + LE bytes)
+// when byteBitSet is true (26.3+), or FriendlyByteBuf.writeBitSet (long count
+// + big-endian int64 words) when false (26.1–26.2).
+func (l LightData) EncodeWith(w *java.Writer, byteBitSet bool) {
+	writeMask := (*java.Writer).BitSet
+	if byteBitSet {
+		writeMask = (*java.Writer).ByteBitSet
+	}
+	writeMask(w, l.SkyYMask)
+	writeMask(w, l.BlockYMask)
+	writeMask(w, l.EmptySkyMask)
+	writeMask(w, l.EmptyBlockMsk)
 	encodeLightUpdates(w, l.SkyUpdates)
 	encodeLightUpdates(w, l.BlockUpdates)
 }
 
-func decodeLightData(r *java.Reader) LightData {
+func (l LightData) encode(w *java.Writer) { l.EncodeWith(w, true) }
+
+// DecodeLightDataWith reads LightData using ByteBitSet when byteBitSet is true,
+// or legacy long-array BitSet when false.
+func DecodeLightDataWith(r *java.Reader, byteBitSet bool) LightData {
+	readMask := (*java.Reader).BitSet
+	if byteBitSet {
+		readMask = (*java.Reader).ByteBitSet
+	}
 	return LightData{
-		SkyYMask:      r.ByteBitSet(),
-		BlockYMask:    r.ByteBitSet(),
-		EmptySkyMask:  r.ByteBitSet(),
-		EmptyBlockMsk: r.ByteBitSet(),
+		SkyYMask:      readMask(r),
+		BlockYMask:    readMask(r),
+		EmptySkyMask:  readMask(r),
+		EmptyBlockMsk: readMask(r),
 		SkyUpdates:    decodeLightUpdates(r),
 		BlockUpdates:  decodeLightUpdates(r),
 	}
 }
+
+func decodeLightData(r *java.Reader) LightData { return DecodeLightDataWith(r, true) }
 
 // PlayS2CLevelChunkWithLightPacket is Play S2C 0x2E.
 type PlayS2CLevelChunkWithLightPacket struct {
@@ -321,18 +338,27 @@ type PlayS2CLevelChunkWithLightPacket struct {
 	LightData LightData
 }
 
-func (p *PlayS2CLevelChunkWithLightPacket) ID() int32 { return PlayS2CLevelChunkWithLight }
-func (p *PlayS2CLevelChunkWithLightPacket) Encode(w *java.Writer) {
+func (p *PlayS2CLevelChunkWithLightPacket) ID() int32             { return PlayS2CLevelChunkWithLight }
+func (p *PlayS2CLevelChunkWithLightPacket) Encode(w *java.Writer) { p.EncodeWith(w, true) }
+
+// EncodeWith writes p using ByteBitSet when byteBitSet is true (26.3+),
+// or legacy long-array BitSet when false (26.1–26.2).
+func (p *PlayS2CLevelChunkWithLightPacket) EncodeWith(w *java.Writer, byteBitSet bool) {
 	w.Int32(p.X)
 	w.Int32(p.Z)
 	p.ChunkData.encode(w)
-	p.LightData.encode(w)
+	p.LightData.EncodeWith(w, byteBitSet)
 }
-func (p *PlayS2CLevelChunkWithLightPacket) Decode(r *java.Reader) {
+
+func (p *PlayS2CLevelChunkWithLightPacket) Decode(r *java.Reader) { p.DecodeWith(r, true) }
+
+// DecodeWith reads p using ByteBitSet when byteBitSet is true (26.3+),
+// or legacy long-array BitSet when false (26.1–26.2).
+func (p *PlayS2CLevelChunkWithLightPacket) DecodeWith(r *java.Reader, byteBitSet bool) {
 	p.X = r.Int32()
 	p.Z = r.Int32()
 	p.ChunkData = decodeChunkData(r)
-	p.LightData = decodeLightData(r)
+	p.LightData = DecodeLightDataWith(r, byteBitSet)
 }
 
 // PlayS2CLightUpdatePacket is Play S2C 0x31.
@@ -342,11 +368,15 @@ type PlayS2CLightUpdatePacket struct {
 	LightData LightData
 }
 
-func (p *PlayS2CLightUpdatePacket) ID() int32 { return PlayS2CLightUpdate }
-func (p *PlayS2CLightUpdatePacket) Encode(w *java.Writer) {
+func (p *PlayS2CLightUpdatePacket) ID() int32             { return PlayS2CLightUpdate }
+func (p *PlayS2CLightUpdatePacket) Encode(w *java.Writer) { p.EncodeWith(w, true) }
+
+// EncodeWith writes p using ByteBitSet when byteBitSet is true (26.3+),
+// or legacy long-array BitSet when false (26.1–26.2).
+func (p *PlayS2CLightUpdatePacket) EncodeWith(w *java.Writer, byteBitSet bool) {
 	w.VarInt(p.X)
 	w.VarInt(p.Z)
-	p.LightData.encode(w)
+	p.LightData.EncodeWith(w, byteBitSet)
 }
 func (p *PlayS2CLightUpdatePacket) Decode(r *java.Reader) {
 	p.X = r.VarInt()

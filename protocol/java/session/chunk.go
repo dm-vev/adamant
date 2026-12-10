@@ -239,7 +239,7 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 
 	var w java.Writer
 	pk := v777.PlayS2CLevelChunkWithLightPacket{ChunkData: chunkData, LightData: lightData}
-	pk.Encode(&w)
+	pk.EncodeWith(&w, bm.meta.data.Protocol() >= 777)
 	if err := w.Err(); err != nil {
 		return nil, err
 	}
