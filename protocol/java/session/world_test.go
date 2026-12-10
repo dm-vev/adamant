@@ -1,0 +1,264 @@
+package session
+
+import (
+	"net"
+	"testing"
+	"time"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/text"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
+)
+
+func TestWorldBlockUpdatesGroupingAndWaterlogging(t *testing.T) {
+	srvConn, cliConn := testTCPJavaPair(t)
+	world.DefaultBlockRegistry.Finalize()
+	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{})
+	defer s.CloseConnection()
+
+	// Batched updates in the same section should coalesce into PlayS2CSectionBlocksUpdatePacket,
+	// while a lone update in another section should send PlayS2CBlockUpdatePacket.
+	s.BeginBatch()
+	s.ViewBlockUpdate(cube.Pos{1, 64, 1}, block.Stone{}, 0)
+	s.ViewBlockUpdate(cube.Pos{2, 64, 2}, block.Dirt{}, 0)
+	s.ViewBlockUpdate(cube.Pos{20, 64, 20}, block.Stone{}, 0)
+	s.EndBatch()
+
+	gotMulti, gotSingle := 0, 0
+	for range 2 {
+		id, body := readClientPlayPacket(t, cliConn)
+		switch id {
+		case v777.PlayS2CSectionBlocksUpdate:
+			var pk v777.PlayS2CSectionBlocksUpdatePacket
+			pk.Decode(java.NewReader(body))
+			if len(pk.Blocks) != 2 {
+				t.Fatalf("section update count = %d, want 2", len(pk.Blocks))
+			}
+			gotMulti++
+		case v777.PlayS2CBlockUpdate:
+			var pk v777.PlayS2CBlockUpdatePacket
+			pk.Decode(java.NewReader(body))
+			if pk.Pos != (java.Position{X: 20, Y: 64, Z: 20}) {
+				t.Fatalf("single block pos = %+v", pk.Pos)
+			}
+			gotSingle++
+		default:
+			t.Fatalf("unexpected packet id %#x", id)
+		}
+	}
+	if gotMulti != 1 || gotSingle != 1 {
+		t.Fatalf("gotMulti=%d gotSingle=%d", gotMulti, gotSingle)
+	}
+
+	// ViewBlockUpdates with shared grouping and NBT block entity.
+	u := &world.BlockUpdates{
+		Updates: []world.BlockUpdate{
+			{Pos: cube.Pos{3, 70, 3}, Block: block.Stone{}, Layer: 0},
+			{Pos: cube.Pos{4, 70, 4}, Block: block.Sign{Wood: block.OakWood()}, Layer: 0},
+		},
+	}
+	s.ViewBlockUpdates(u)
+	idA, _ := readClientPlayPacket(t, cliConn)
+	idB, _ := readClientPlayPacket(t, cliConn)
+	if idA != v777.PlayS2CSectionBlocksUpdate || idB != v777.PlayS2CBlockEntityData {
+		t.Fatalf("ViewBlockUpdates ids = (%#x, %#x)", idA, idB)
+	}
+}
+
+func TestWorldEventsTimeWeatherParticlesAndSounds(t *testing.T) {
+	srvConn, cliConn := testTCPJavaPair(t)
+	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{})
+	defer s.CloseConnection()
+
+	s.ViewTime(6000)
+	id, body := readClientPlayPacket(t, cliConn)
+	if id != v777.PlayS2CSetTime {
+		t.Fatalf("ViewTime id = %#x, want PlayS2CSetTime", id)
+	}
+	var tp v777.PlayS2CSetTimePacket
+	tp.Decode(java.NewReader(body))
+	if len(tp.ClockStates) != 1 || tp.ClockStates[0].TotalTicks != 6000 || tp.ClockStates[0].Rate != 1.0 {
+		t.Fatalf("SetTime = %+v", tp)
+	}
+
+	s.ViewTimeCycle(false)
+	_, body = readClientPlayPacket(t, cliConn)
+	tp.Decode(java.NewReader(body))
+	if tp.ClockStates[0].Rate != 0.0 {
+		t.Fatalf("paused time rate = %v, want 0.0", tp.ClockStates[0].Rate)
+	}
+
+	s.ViewWeather(true, true)
+	// StartRaining + RainLevelChange + ThunderLevelChange
+	evIDs := make([]uint8, 3)
+	for i := range 3 {
+		pid, pbody := readClientPlayPacket(t, cliConn)
+		if pid != v777.PlayS2CGameEvent {
+			t.Fatalf("weather packet %d id = %#x", i, pid)
+		}
+		var gep v777.PlayS2CGameEventPacket
+		gep.Decode(java.NewReader(pbody))
+		evIDs[i] = gep.Event
+	}
+	if evIDs[0] != v777.GameEventStartRaining || evIDs[1] != v777.GameEventRainLevelChange || evIDs[2] != v777.GameEventThunderLevelChange {
+		t.Fatalf("weather events = %v", evIDs)
+	}
+
+	s.ViewWorldSpawn(cube.Pos{10, 65, -20})
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CSetDefaultSpawnPosition {
+		t.Fatalf("ViewWorldSpawn id = %#x", pid)
+	}
+
+	s.ViewBlockAction(cube.Pos{1, 2, 3}, block.OpenAction{})
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CBlockEvent {
+		t.Fatalf("OpenAction id = %#x", pid)
+	}
+
+	s.ViewParticle(mgl64.Vec3{1, 64, 1}, particle.Flame{})
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CLevelParticles {
+		t.Fatalf("ViewParticle id = %#x", pid)
+	}
+	s.ViewNamedParticle(mgl64.Vec3{1, 64, 1}, "minecraft:heart", world.Overworld)
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CLevelParticles {
+		t.Fatalf("ViewNamedParticle id = %#x", pid)
+	}
+
+	s.PlaySound(sound.ChestOpen{}, mgl64.Vec3{1, 64, 1})
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CSound {
+		t.Fatalf("PlaySound id = %#x", pid)
+	}
+	s.StopSound("minecraft:music.menu", false)
+	if pid, _ := readClientPlayPacket(t, cliConn); pid != v777.PlayS2CStopSound {
+		t.Fatalf("StopSound id = %#x", pid)
+	}
+}
+
+func TestKeepAliveStatsTransferAndDisconnect(t *testing.T) {
+	srvConn, cliConn := testTCPJavaPair(t)
+	s := New(srvConn, Config{}, Options{})
+
+	base := time.Now()
+	if err := s.tickKeepAlive(base); err != nil {
+		t.Fatalf("tickKeepAlive: %v", err)
+	}
+	id, body := readClientPlayPacket(t, cliConn)
+	if id != v777.PlayS2CKeepAlive {
+		t.Fatalf("keepalive id = %#x", id)
+	}
+	var ka v777.PlayS2CKeepAlivePacket
+	ka.Decode(java.NewReader(body))
+
+	time.Sleep(2 * time.Millisecond)
+	s.handleKeepAlive(ka.KeepAliveID)
+	if s.Latency() <= 0 {
+		t.Fatalf("expected positive Latency after handleKeepAlive, got %v", s.Latency())
+	}
+
+	// Simulate timeout when pending keepalive goes unanswered >= 30s.
+	_ = s.tickKeepAlive(base.Add(keepAliveInterval + time.Second))
+	readClientPlayPacket(t, cliConn)
+	if err := s.tickKeepAlive(base.Add(keepAliveInterval + keepAliveTimeout + 2*time.Second)); err == nil {
+		t.Fatal("expected keepalive timeout error after 30s")
+	}
+
+	s.Transfer(net.ParseIP("127.0.0.1"), 25566)
+	tid, tbody := readClientPlayPacket(t, cliConn)
+	if tid != v777.PlayS2CTransfer {
+		t.Fatalf("Transfer packet id = %#x", tid)
+	}
+	var tr v777.PlayS2CTransferPacket
+	tr.Decode(java.NewReader(tbody))
+	if tr.Host != "127.0.0.1" || tr.Port != 25566 {
+		t.Fatalf("Transfer = %+v", tr)
+	}
+
+	st := s.NetStats()
+	if st.Addr == nil || st.Latency <= 0 {
+		t.Fatalf("NetStats = %+v", st)
+	}
+
+	s.Disconnect(text.Literal("Goodbye Java"))
+	did, dbody := readClientPlayPacket(t, cliConn)
+	if did != v777.PlayS2CDisconnect {
+		t.Fatalf("Disconnect packet id = %#x", did)
+	}
+	var dp v777.PlayS2CDisconnectPacket
+	dp.Decode(java.NewReader(dbody))
+	tag, ok := dp.Reason.(map[string]any)
+	if !ok || tag["text"] != "Goodbye Java" {
+		t.Fatalf("Disconnect Reason = %#v", dp.Reason)
+	}
+}
+
+func TestWorldSwitchSendsRespawnAndResetsLoadedChunks(t *testing.T) {
+	w1 := world.Config{Dim: world.Overworld}.New()
+	defer w1.Close()
+	w2 := world.Config{Dim: world.Nether}.New()
+	defer w2.Close()
+
+	srvConn, cliConn := testTCPJavaPair(t)
+	s := New(srvConn, Config{BlockRegistry: w1.BlockRegistry()}, Options{})
+	defer s.CloseConnection()
+
+	<-w1.Exec(func(tx *world.Tx) {
+		s.initChunkLoader(tx, mgl64.Vec3{0, 64, 0})
+		s.loadedChunks[world.ChunkPos{0, 0}] = struct{}{}
+	})
+
+	var afterLoaded int
+	var afterDim world.Dimension
+	// Trigger switch from Overworld to Nether inside a transaction on w2.
+	<-w2.Exec(func(tx *world.Tx) {
+		ctrl := dummyControllable{pos: mgl64.Vec3{16, 64, 16}, gm: world.GameModeSurvival}
+		s.switchWorldDimension(tx, w2, ctrl)
+		afterLoaded = len(s.loadedChunks)
+		afterDim = s.dim
+	})
+
+	if afterLoaded != 0 || afterDim != world.Nether {
+		t.Fatalf("after switch dim=%v loaded=%d, want Nether/0", afterDim, afterLoaded)
+	}
+
+	var sawRespawn, sawGameEvent, sawCenter bool
+	for range 12 {
+		if sawRespawn && sawGameEvent && sawCenter {
+			break
+		}
+		pid, pbody := readClientPlayPacket(t, cliConn)
+		switch pid {
+		case v777.PlayS2CRespawn:
+			var rp v777.PlayS2CRespawnPacket
+			rp.Decode(java.NewReader(pbody))
+			if rp.CommonPlayerSpawnInfo.Dimension != "minecraft:the_nether" {
+				t.Fatalf("respawn dim = %q", rp.CommonPlayerSpawnInfo.Dimension)
+			}
+			sawRespawn = true
+		case v777.PlayS2CGameEvent:
+			var gp v777.PlayS2CGameEventPacket
+			gp.Decode(java.NewReader(pbody))
+			if gp.Event == v777.GameEventLevelChunksStart {
+				sawGameEvent = true
+			}
+		case v777.PlayS2CSetChunkCacheCenter:
+			sawCenter = true
+		}
+	}
+	if !sawRespawn || !sawGameEvent || !sawCenter {
+		t.Fatalf("missing switch packets: respawn=%v gameEvent=%v center=%v", sawRespawn, sawGameEvent, sawCenter)
+	}
+}
+
+type dummyControllable struct {
+	Controllable
+	pos mgl64.Vec3
+	gm  world.GameMode
+}
+
+func (d dummyControllable) Position() mgl64.Vec3     { return d.pos }
+func (d dummyControllable) GameMode() world.GameMode { return d.gm }

@@ -1,0 +1,818 @@
+package session
+
+import (
+	"math"
+	"math/bits"
+	"strings"
+	"sync"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	javatext "github.com/dm-vev/adamant/protocol/java/text"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/text"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/chunk"
+	"github.com/go-gl/mathgl/mgl64"
+)
+
+type chunkBatchState struct {
+	sent int32
+}
+
+var activeChunkBatches sync.Map // *Session -> *chunkBatchState
+
+const (
+	chunkSectionCells  = 4096
+	biomeSectionCells  = 64
+	lightSectionLength = 2048
+	netherJavaSections = 16
+	maxChunkBatchSize  = 64
+)
+
+var (
+	javaDirectBlockBits = max(15, bits.Len(uint(javadata.BlockStateCount-1)))
+	javaDirectBiomeBits = max(4, bits.Len(uint(javadata.BiomeCount-1)))
+	fullSkyLightSection = func() []byte {
+		b := make([]byte, lightSectionLength)
+		for i := range b {
+			b[i] = 0xff
+		}
+		return b
+	}()
+)
+
+// cachedChunkPacket wraps pre-serialized ChunkData+LightData wire bytes with
+// per-coordinate X and Z so ColumnCache hits avoid re-encoding blocks and light.
+type cachedChunkPacket struct {
+	x, z    int32
+	payload []byte
+}
+
+func (p *cachedChunkPacket) ID() int32 { return v777.PlayS2CLevelChunkWithLight }
+func (p *cachedChunkPacket) Encode(w *java.Writer) {
+	w.Int32(p.x)
+	w.Int32(p.z)
+	w.Bytes(p.payload)
+}
+func (p *cachedChunkPacket) Decode(*java.Reader) {}
+
+func (s *Session) initChunkLoader(tx *world.Tx, pos mgl64.Vec3) {
+	w := tx.World()
+	if s.conf.BlockRegistry == nil {
+		s.conf.BlockRegistry = w.BlockRegistry()
+	}
+	s.blockStatesCachedOnce.Do(func() {
+		warmBlockMap(s.conf.BlockRegistry)
+	})
+	s.dim = w.Dimension()
+	radius := int(s.chunkRadius.Load())
+	if radius <= 0 {
+		radius = defaultRadius
+	}
+	s.chunkLoader = world.NewLoader(radius, w, s)
+	s.chunkLoader.Move(tx, pos)
+	s.lastChunkPos = chunkPosFromVec(pos)
+	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()})
+}
+
+func (s *Session) closeChunkLoader(tx *world.Tx) {
+	if tx != nil && s.chunkLoader != nil {
+		s.chunkLoader.Close(tx)
+	}
+}
+
+func (s *Session) handleChunkBatchReceived(desired float32) {
+	n := int32(math.Round(float64(desired)))
+	if n < 1 {
+		n = 1
+	} else if n > maxChunkBatchSize {
+		n = maxChunkBatchSize
+	}
+	s.chunksPerTick.Store(n)
+	s.chunkBatchPending.Store(false)
+}
+
+func (s *Session) tickChunks(tx *world.Tx, c Controllable) {
+	if s.chunkLoader == nil {
+		return
+	}
+	pos := c.Position()
+	s.chunkLoader.Move(tx, pos)
+	cp := chunkPosFromVec(pos)
+	if cp != s.lastChunkPos {
+		s.lastChunkPos = cp
+		s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
+	}
+	s.unloadEvictedChunks()
+
+	if s.chunkBatchPending.Load() {
+		return
+	}
+	perTick := int(s.chunksPerTick.Load())
+	if perTick <= 0 {
+		perTick = 10
+	}
+	s.loadChunkBatch(tx, perTick)
+}
+
+func (s *Session) unloadEvictedChunks() {
+	for pos := range s.loadedChunks {
+		if _, ok := s.chunkLoader.Chunk(pos); !ok {
+			delete(s.loadedChunks, pos)
+			s.writePacket(&v777.PlayS2CForgetLevelChunkPacket{
+				Pos: v777.ChunkPos{X: pos.X(), Z: pos.Z()},
+			})
+		}
+	}
+}
+
+// loadChunkBatch loads up to n chunks inside a 26.3 chunk batch when synchronous
+// chunks are delivered during Load.
+func (s *Session) loadChunkBatch(tx *world.Tx, n int) {
+	state := &chunkBatchState{}
+	activeChunkBatches.Store(s, state)
+	defer activeChunkBatches.Delete(s)
+
+	s.chunkLoader.Load(tx, n)
+	if state.sent > 0 {
+		s.writePacket(&v777.PlayS2CChunkBatchFinishedPacket{BatchSize: state.sent})
+		s.chunkBatchPending.Store(true)
+	}
+}
+
+// ViewChunk encodes and sends pos/col using ColumnCache when possible.
+func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.Column) {
+	if s == nil || col == nil || col.Chunk == nil {
+		return
+	}
+	cache := col.Cache(javaSlotKey)
+	payload, ok := cache.CachedFullChunkPayload()
+	if !ok {
+		bm := blockMapFor(s.conf.BlockRegistry)
+		var err error
+		payload, err = encodeChunkPayload(dim, col, bm)
+		if err != nil {
+			if s.conf.Log != nil {
+				s.conf.Log.Error("encode Java chunk failed", "pos", pos, "err", err)
+			}
+			return
+		}
+		cache.CacheFullChunkPayload(payload)
+	}
+	s.loadedChunks[pos] = struct{}{}
+
+	if v, ok := activeChunkBatches.Load(s); ok {
+		state := v.(*chunkBatchState)
+		if state.sent == 0 {
+			s.writePacket(&v777.PlayS2CChunkBatchStartPacket{})
+		}
+		state.sent++
+		s.writePacket(&cachedChunkPacket{x: pos.X(), z: pos.Z(), payload: payload})
+		return
+	}
+	s.writePacket(&v777.PlayS2CChunkBatchStartPacket{})
+	s.writePacket(&cachedChunkPacket{x: pos.X(), z: pos.Z(), payload: payload})
+	s.writePacket(&v777.PlayS2CChunkBatchFinishedPacket{BatchSize: 1})
+	s.chunkBatchPending.Store(true)
+}
+
+func chunkPosFromVec(pos mgl64.Vec3) world.ChunkPos {
+	bp := cube.PosFromVec3(pos)
+	return world.ChunkPos{int32(bp[0] >> 4), int32(bp[2] >> 4)}
+}
+
+func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, minY, worldHeight int, skyLight bool) {
+	r := dim.Range()
+	minY = r.Min()
+	worldHeight = r.Height() + 1
+	srcSections = worldHeight >> 4
+	targetSections = srcSections
+	skyLight = true
+	if hl, ok := dim.(interface{ HasSkyLight() bool }); ok {
+		skyLight = hl.HasSkyLight()
+	}
+	if dim == world.Nether && targetSections < netherJavaSections {
+		// Vanilla minecraft:the_nether expects 16 sections covering Y [0, 256).
+		targetSections = netherJavaSections
+		worldHeight = netherJavaSections * 16
+	}
+	return srcSections, targetSections, minY, worldHeight, skyLight
+}
+
+func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([]byte, error) {
+	c := col.Chunk
+	srcSections, targetSections, minY, worldHeight, hasSky := dimensionChunkLayout(dim)
+	overrides := collectBlockStateOverrides(col.BlockEntities)
+
+	hmWorld := make([]int32, 256)
+	hmMotion := make([]int32, 256)
+	hmMotionNoLeaves := make([]int32, 256)
+
+	subs := c.Sub()
+	sections := make([]v777.LevelChunkSection, targetSections)
+	for i := range targetSections {
+		secBaseY := minY + i*16
+		var sub *chunk.SubChunk
+		if i < srcSections && i < len(subs) {
+			sub = subs[i]
+		}
+		sections[i] = encodeChunkSection(c, sub, secBaseY, minY, bm, overrides, hmWorld, hmMotion, hmMotionNoLeaves)
+	}
+
+	sectionBytes, err := v777.EncodeChunkSections(sections)
+	if err != nil {
+		return nil, err
+	}
+	chunkData := v777.ChunkData{
+		Heightmaps: []v777.HeightmapEntry{
+			{TypeID: v777.HeightmapWorldSurface, Data: v777.PackHeightmapValues(hmWorld, worldHeight)},
+			{TypeID: v777.HeightmapMotionBlocking, Data: v777.PackHeightmapValues(hmMotion, worldHeight)},
+			{TypeID: v777.HeightmapMotionBlockingNoLeaves, Data: v777.PackHeightmapValues(hmMotionNoLeaves, worldHeight)},
+		},
+		Data:          sectionBytes,
+		BlockEntities: encodeChunkBlockEntities(col.BlockEntities),
+	}
+	lightData := encodeChunkLight(c, srcSections, targetSections, hasSky)
+
+	var w java.Writer
+	pk := v777.PlayS2CLevelChunkWithLightPacket{ChunkData: chunkData, LightData: lightData}
+	pk.Encode(&w)
+	if err := w.Err(); err != nil {
+		return nil, err
+	}
+	// Strip the leading 8-byte (X, Z) header so ColumnCache stores position-independent data.
+	return w.B[8:], nil
+}
+
+func collectBlockStateOverrides(bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
+	var overrides map[cube.Pos]int32
+	for pos, b := range bes {
+		cs, ok := b.(interface{ CanonicalState() world.BlockState })
+		if !ok {
+			continue
+		}
+		if overrides == nil {
+			overrides = make(map[cube.Pos]int32, 4)
+		}
+		st := cs.CanonicalState()
+		overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = lookupJavaState(st.Name, st.Properties, false)
+	}
+	return overrides
+}
+
+func encodeChunkSection(
+	c *chunk.Chunk,
+	sub *chunk.SubChunk,
+	secBaseY, minY int,
+	bm *blockMap,
+	overrides map[cube.Pos]int32,
+	hmWorld, hmMotion, hmMotionNoLeaves []int32,
+) v777.LevelChunkSection {
+	biomes := encodeSectionBiomes(c, secBaseY)
+	if sub == nil || (sub.Empty() && !hasOverrideInSection(overrides, secBaseY)) {
+		return v777.LevelChunkSection{
+			States: v777.NewSinglePalettedContainer(0),
+			Biomes: biomes,
+		}
+	}
+
+	var states [chunkSectionCells]int32
+	blockCount, fluidCount := fillSectionStates(sub, secBaseY, minY, bm, overrides, &states, hmWorld, hmMotion, hmMotionNoLeaves)
+	return v777.LevelChunkSection{
+		BlockCount: blockCount,
+		FluidCount: fluidCount,
+		States:     buildBlockPalettedContainer(&states),
+		Biomes:     biomes,
+	}
+}
+
+func hasOverrideInSection(overrides map[cube.Pos]int32, secBaseY int) bool {
+	for pos := range overrides {
+		if pos[1] >= secBaseY && pos[1] < secBaseY+16 {
+			return true
+		}
+	}
+	return false
+}
+
+func fillSectionStates(
+	sub *chunk.SubChunk,
+	secBaseY, minY int,
+	bm *blockMap,
+	overrides map[cube.Pos]int32,
+	states *[chunkSectionCells]int32,
+	hmWorld, hmMotion, hmMotionNoLeaves []int32,
+) (blockCount, fluidCount int16) {
+	layers := sub.Layers()
+	var layer0, layer1 *chunk.PalettedStorage
+	if len(layers) > 0 {
+		layer0 = layers[0]
+	}
+	if len(layers) > 1 {
+		layer1 = layers[1]
+	}
+	hasOverrides := hasOverrideInSection(overrides, secBaseY)
+
+	for y := range 16 {
+		relY := int32((secBaseY + y + 1) - minY)
+		yOff := y << 8
+		for z := range 16 {
+			yzOff := yOff | (z << 4)
+			for x := range 16 {
+				rid := bm.airRID
+				var retained uint32
+				if layer0 != nil {
+					rid = layer0.At(byte(x), byte(y), byte(z))
+					retained = layer0.StateID(byte(x), byte(y), byte(z))
+				}
+				liq := bm.airRID
+				if layer1 != nil {
+					liq = layer1.At(byte(x), byte(y), byte(z))
+				}
+				sid, hmFlags := bm.mapCell(rid, liq, retained)
+				if hasOverrides {
+					if ov, ok := overrides[cube.Pos{x, secBaseY + y, z}]; ok {
+						sid = ov
+						hmFlags = heightmapFlagsForState(sid, false)
+					}
+				}
+				states[yzOff|x] = sid
+				if hmFlags&hmWorldSurface != 0 {
+					blockCount++
+					if zx := (z << 4) | x; relY > hmWorld[zx] {
+						hmWorld[zx] = relY
+					}
+				}
+				if bm.liquidIsWater(rid) || bm.liquidIsWater(liq) || bm.reg.LiquidBlock(rid) {
+					fluidCount++
+				}
+				if hmFlags&hmMotionBlocking != 0 {
+					if zx := (z << 4) | x; relY > hmMotion[zx] {
+						hmMotion[zx] = relY
+					}
+				}
+				if hmFlags&hmMotionBlockingNoLeaves != 0 {
+					if zx := (z << 4) | x; relY > hmMotionNoLeaves[zx] {
+						hmMotionNoLeaves[zx] = relY
+					}
+				}
+			}
+		}
+	}
+	return blockCount, fluidCount
+}
+
+func buildBlockPalettedContainer(states *[chunkSectionCells]int32) v777.PalettedContainer {
+	first := states[0]
+	uniform := true
+	for i := 1; i < chunkSectionCells; i++ {
+		if states[i] != first {
+			uniform = false
+			break
+		}
+	}
+	if uniform {
+		return v777.NewSinglePalettedContainer(first)
+	}
+
+	var palette [256]int32
+	var indices [chunkSectionCells]int32
+	palette[0] = first
+	pLen := 1
+	indexByID := map[int32]int32(nil)
+
+	for i, sid := range states {
+		idx := findOrAddPalette(&palette, &pLen, &indexByID, sid)
+		if idx < 0 {
+			return v777.PalettedContainer{
+				BitsPerEntry: uint8(javaDirectBlockBits),
+				Data:         v777.PackPalettedIndices(states[:], javaDirectBlockBits),
+			}
+		}
+		indices[i] = idx
+	}
+	bpe := max(4, bits.Len(uint(pLen-1)))
+	return v777.PalettedContainer{
+		BitsPerEntry: uint8(bpe),
+		Palette:      append([]int32(nil), palette[:pLen]...),
+		Data:         v777.PackPalettedIndices(indices[:], bpe),
+	}
+}
+
+func findOrAddPalette(palette *[256]int32, pLen *int, m *map[int32]int32, sid int32) int32 {
+	if *m == nil {
+		for i := range *pLen {
+			if palette[i] == sid {
+				return int32(i)
+			}
+		}
+		if *pLen < 16 {
+			idx := int32(*pLen)
+			palette[*pLen] = sid
+			*pLen++
+			return idx
+		}
+		built := make(map[int32]int32, 32)
+		for i := range *pLen {
+			built[palette[i]] = int32(i)
+		}
+		*m = built
+	}
+	if idx, ok := (*m)[sid]; ok {
+		return idx
+	}
+	if *pLen >= len(palette) {
+		return -1
+	}
+	idx := int32(*pLen)
+	palette[*pLen] = sid
+	*pLen++
+	(*m)[sid] = idx
+	return idx
+}
+
+func encodeSectionBiomes(c *chunk.Chunk, secBaseY int) v777.PalettedContainer {
+	r := c.Range()
+	minY, maxY := r.Min(), r.Max()
+
+	var cells [biomeSectionCells]int32
+	var palette [8]int32
+	pLen := 0
+	var indices [biomeSectionCells]int32
+	direct := false
+
+	for y4 := range 4 {
+		sampleY := min(max(secBaseY+y4*4, minY), maxY)
+		for z4 := range 4 {
+			for x4 := range 4 {
+				cellIdx := (y4 << 4) | (z4 << 2) | x4
+				bid := mapBiomeID(c.Biome(uint8(x4*4), int16(sampleY), uint8(z4*4)))
+				cells[cellIdx] = bid
+				if direct {
+					continue
+				}
+				found := -1
+				for i := range pLen {
+					if palette[i] == bid {
+						found = i
+						break
+					}
+				}
+				if found < 0 {
+					if pLen < len(palette) {
+						found = pLen
+						palette[pLen] = bid
+						pLen++
+					} else {
+						direct = true
+						continue
+					}
+				}
+				indices[cellIdx] = int32(found)
+			}
+		}
+	}
+
+	if !direct && pLen == 1 {
+		return v777.NewSinglePalettedContainer(palette[0])
+	}
+	if !direct {
+		bpe := max(1, bits.Len(uint(pLen-1)))
+		return v777.PalettedContainer{
+			BitsPerEntry: uint8(bpe),
+			Palette:      append([]int32(nil), palette[:pLen]...),
+			Data:         v777.PackPalettedIndices(indices[:], bpe),
+		}
+	}
+	return v777.PalettedContainer{
+		BitsPerEntry: uint8(javaDirectBiomeBits),
+		Data:         v777.PackPalettedIndices(cells[:], javaDirectBiomeBits),
+	}
+}
+
+func encodeChunkLight(c *chunk.Chunk, srcSections, targetSections int, hasSky bool) v777.LightData {
+	totalBits := targetSections + 2
+	words := (totalBits + 63) / 64
+
+	ld := v777.LightData{
+		BlockYMask:    make([]int64, words),
+		EmptyBlockMsk: make([]int64, words),
+	}
+	if hasSky {
+		ld.SkyYMask = make([]int64, words)
+		ld.EmptySkyMask = make([]int64, words)
+	}
+
+	subs := c.Sub()
+	// Below-world border light section (bit 0).
+	setLightBit(ld.EmptyBlockMsk, 0)
+	if hasSky {
+		setLightBit(ld.EmptySkyMask, 0)
+	}
+
+	for i := range targetSections {
+		bit := i + 1
+		var sub *chunk.SubChunk
+		if i < srcSections && i < len(subs) {
+			sub = subs[i]
+		}
+		if blockArr, nonEmpty := extractYZXLight(sub, false); nonEmpty {
+			setLightBit(ld.BlockYMask, bit)
+			ld.BlockUpdates = append(ld.BlockUpdates, blockArr)
+		} else {
+			setLightBit(ld.EmptyBlockMsk, bit)
+		}
+		if hasSky {
+			if skyArr, nonEmpty := extractYZXLight(sub, true); nonEmpty {
+				setLightBit(ld.SkyYMask, bit)
+				ld.SkyUpdates = append(ld.SkyUpdates, skyArr)
+			} else {
+				setLightBit(ld.EmptySkyMask, bit)
+			}
+		}
+	}
+
+	// Above-world border light section (bit targetSections+1).
+	topBit := targetSections + 1
+	setLightBit(ld.EmptyBlockMsk, topBit)
+	if hasSky {
+		setLightBit(ld.SkyYMask, topBit)
+		ld.SkyUpdates = append(ld.SkyUpdates, fullSkyLightSection)
+	}
+	return ld
+}
+
+func setLightBit(mask []int64, bit int) {
+	mask[bit>>6] |= 1 << uint(bit&63)
+}
+
+// extractYZXLight converts Adamant sub-chunk light nibbles into a 2048-byte
+// Java YZX array indexed by (y<<8)|(z<<4)|x, returning false if all zero.
+func extractYZXLight(sub *chunk.SubChunk, sky bool) ([]byte, bool) {
+	if sub == nil {
+		return nil, false
+	}
+	var arr [lightSectionLength]byte
+	var anyNonZero byte
+	for y := range 16 {
+		yOff := y << 8
+		for z := range 16 {
+			yzOff := yOff | (z << 4)
+			for x := 0; x < 16; x += 2 {
+				var lo, hi uint8
+				if sky {
+					lo = sub.SkyLight(byte(x), byte(y), byte(z))
+					hi = sub.SkyLight(byte(x+1), byte(y), byte(z))
+				} else {
+					lo = sub.BlockLight(byte(x), byte(y), byte(z))
+					hi = sub.BlockLight(byte(x+1), byte(y), byte(z))
+				}
+				b := (lo & 0x0f) | ((hi & 0x0f) << 4)
+				arr[(yzOff|x)>>1] = b
+				anyNonZero |= b
+			}
+		}
+	}
+	if anyNonZero == 0 {
+		return nil, false
+	}
+	out := make([]byte, lightSectionLength)
+	copy(out, arr[:])
+	return out, true
+}
+
+func encodeChunkBlockEntities(bes map[cube.Pos]world.Block) []v777.BlockEntityInfo {
+	if len(bes) == 0 {
+		return nil
+	}
+	out := make([]v777.BlockEntityInfo, 0, len(bes))
+	for pos, b := range bes {
+		if info, ok := toJavaBlockEntityInfo(pos, b); ok {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+func toJavaBlockEntityInfo(pos cube.Pos, b world.Block) (v777.BlockEntityInfo, bool) {
+	nbter, ok := b.(world.NBTer)
+	if !ok {
+		return v777.BlockEntityInfo{}, false
+	}
+	raw := nbter.EncodeNBT()
+	id, _ := raw["id"].(string)
+	javaName, ok := mapBlockEntityName(id, b)
+	if !ok {
+		return v777.BlockEntityInfo{}, false
+	}
+	typeID, ok := javadata.BlockEntityTypeID(javaName)
+	if !ok {
+		return v777.BlockEntityInfo{}, false
+	}
+	tag := translateBlockEntityNBT(javaName, raw)
+	var wireTag any
+	if len(tag) > 0 {
+		wireTag = tag
+	}
+	return v777.BlockEntityInfo{
+		PackedXZ: v777.PackBlockEntityXZ(pos[0], pos[2]),
+		Y:        int16(pos[1]),
+		TypeID:   typeID,
+		Tag:      wireTag,
+	}, true
+}
+
+var bedrockToJavaBlockEntityIDs = map[string]string{
+	"Furnace":               "minecraft:furnace",
+	"Chest":                 "minecraft:chest",
+	"CopperChest":           "minecraft:chest",
+	"EnderChest":            "minecraft:ender_chest",
+	"Jukebox":               "minecraft:jukebox",
+	"Dispenser":             "minecraft:dispenser",
+	"Dropper":               "minecraft:dropper",
+	"Sign":                  "minecraft:sign",
+	"HangingSign":           "minecraft:hanging_sign",
+	"MobSpawner":            "minecraft:mob_spawner",
+	"CreakingHeart":         "minecraft:creaking_heart",
+	"MovingBlock":           "minecraft:piston",
+	"BrewingStand":          "minecraft:brewing_stand",
+	"EnchantTable":          "minecraft:enchanting_table",
+	"EndPortal":             "minecraft:end_portal",
+	"Beacon":                "minecraft:beacon",
+	"Skull":                 "minecraft:skull",
+	"DaylightDetector":      "minecraft:daylight_detector",
+	"Hopper":                "minecraft:hopper",
+	"Comparator":            "minecraft:comparator",
+	"Banner":                "minecraft:banner",
+	"StructureBlock":        "minecraft:structure_block",
+	"EndGateway":            "minecraft:end_gateway",
+	"CommandBlock":          "minecraft:command_block",
+	"ShulkerBox":            "minecraft:shulker_box",
+	"Conduit":               "minecraft:conduit",
+	"Barrel":                "minecraft:barrel",
+	"Smoker":                "minecraft:smoker",
+	"BlastFurnace":          "minecraft:blast_furnace",
+	"Lectern":               "minecraft:lectern",
+	"Bell":                  "minecraft:bell",
+	"Jigsaw":                "minecraft:jigsaw",
+	"Campfire":              "minecraft:campfire",
+	"Beehive":               "minecraft:beehive",
+	"SculkSensor":           "minecraft:sculk_sensor",
+	"CalibratedSculkSensor": "minecraft:calibrated_sculk_sensor",
+	"SculkCatalyst":         "minecraft:sculk_catalyst",
+	"SculkShrieker":         "minecraft:sculk_shrieker",
+	"ChiseledBookshelf":     "minecraft:chiseled_bookshelf",
+	"Shelf":                 "minecraft:shelf",
+	"BrushableBlock":        "minecraft:brushable_block",
+	"DecoratedPot":          "minecraft:decorated_pot",
+	"Crafter":               "minecraft:crafter",
+	"TrialSpawner":          "minecraft:trial_spawner",
+	"Vault":                 "minecraft:vault",
+	"CopperGolemStatue":     "minecraft:copper_golem_statue",
+	"PotentSulfur":          "minecraft:potent_sulfur",
+}
+
+func mapBlockEntityName(bedrockID string, b world.Block) (string, bool) {
+	if bedrockID == "Chest" && b != nil {
+		if name, _ := b.EncodeBlock(); name == "minecraft:trapped_chest" {
+			return "minecraft:trapped_chest", true
+		}
+	}
+	javaName, ok := bedrockToJavaBlockEntityIDs[bedrockID]
+	return javaName, ok
+}
+
+func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any {
+	out := make(map[string]any)
+	if name, ok := raw["CustomName"].(string); ok && name != "" {
+		out["CustomName"] = javatext.NBT(text.Literal(name))
+	}
+	switch javaName {
+	case "minecraft:sign", "minecraft:hanging_sign":
+		if waxed, ok := raw["IsWaxed"].(uint8); ok && waxed != 0 {
+			out["is_waxed"] = byte(1)
+		}
+		if front, ok := raw["FrontText"].(map[string]any); ok {
+			out["front_text"] = translateSignSideNBT(front)
+		}
+		if back, ok := raw["BackText"].(map[string]any); ok {
+			out["back_text"] = translateSignSideNBT(back)
+		}
+	case "minecraft:banner":
+		if patterns := translateBannerPatterns(raw["Patterns"]); len(patterns) > 0 {
+			out["patterns"] = patterns
+		}
+	case "minecraft:decorated_pot":
+		if sherds, ok := raw["sherds"].([]any); ok && len(sherds) > 0 {
+			out["sherds"] = sherds
+		}
+	case "minecraft:beacon":
+		if levels, ok := raw["Levels"].(int32); ok {
+			out["Levels"] = levels
+		}
+	}
+	return out
+}
+
+func translateSignSideNBT(side map[string]any) map[string]any {
+	rawText, _ := side["Text"].(string)
+	lines := strings.SplitN(rawText, "\n", 4)
+	msgs := make([]map[string]any, 4)
+	for i := range 4 {
+		var line string
+		if i < len(lines) {
+			line = lines[i]
+		}
+		msgs[i] = javatext.NBT(text.Literal(line)).(map[string]any)
+	}
+	res := map[string]any{
+		"messages": msgs,
+		"color":    "black",
+	}
+	if glowing, ok := side["IgnoreLighting"].(uint8); ok && glowing != 0 {
+		res["has_glowing_text"] = byte(1)
+	}
+	return res
+}
+
+var bedrockBannerPatterns = map[string]string{
+	"bo":  "minecraft:border",
+	"bri": "minecraft:bricks",
+	"mc":  "minecraft:circle",
+	"cre": "minecraft:creeper",
+	"cr":  "minecraft:cross",
+	"cbo": "minecraft:curly_border",
+	"ld":  "minecraft:diagonal_left",
+	"rd":  "minecraft:diagonal_right",
+	"lud": "minecraft:diagonal_up_left",
+	"rud": "minecraft:diagonal_up_right",
+	"flo": "minecraft:flower",
+	"gra": "minecraft:gradient",
+	"gru": "minecraft:gradient_up",
+	"hh":  "minecraft:half_horizontal",
+	"hhb": "minecraft:half_horizontal_bottom",
+	"vh":  "minecraft:half_vertical",
+	"vhr": "minecraft:half_vertical_right",
+	"moj": "minecraft:mojang",
+	"mr":  "minecraft:rhombus",
+	"sku": "minecraft:skull",
+	"ss":  "minecraft:small_stripes",
+	"sc":  "minecraft:straight_cross",
+	"bl":  "minecraft:square_bottom_left",
+	"br":  "minecraft:square_bottom_right",
+	"tl":  "minecraft:square_top_left",
+	"tr":  "minecraft:square_top_right",
+	"bs":  "minecraft:stripe_bottom",
+	"cs":  "minecraft:stripe_center",
+	"dls": "minecraft:stripe_downleft",
+	"drs": "minecraft:stripe_downright",
+	"ls":  "minecraft:stripe_left",
+	"ms":  "minecraft:stripe_middle",
+	"rs":  "minecraft:stripe_right",
+	"ts":  "minecraft:stripe_top",
+	"bt":  "minecraft:triangle_bottom",
+	"tt":  "minecraft:triangle_top",
+	"bts": "minecraft:triangles_bottom",
+	"tts": "minecraft:triangles_top",
+	"glb": "minecraft:globe",
+	"pig": "minecraft:piglin",
+	"flw": "minecraft:flow",
+	"gus": "minecraft:guster",
+}
+
+var invertedDyeNames = [16]string{
+	"black", "red", "green", "brown",
+	"blue", "purple", "cyan", "light_gray",
+	"gray", "pink", "lime", "yellow",
+	"light_blue", "magenta", "orange", "white",
+}
+
+func translateBannerPatterns(raw any) []map[string]any {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, entry := range items {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		pat, _ := m["Pattern"].(string)
+		javaPat, ok := bedrockBannerPatterns[pat]
+		if !ok {
+			continue
+		}
+		colorIdx, _ := m["Color"].(int32)
+		if colorIdx < 0 || int(colorIdx) >= len(invertedDyeNames) {
+			colorIdx = 0
+		}
+		out = append(out, map[string]any{
+			"pattern": javaPat,
+			"color":   invertedDyeNames[colorIdx],
+		})
+	}
+	return out
+}

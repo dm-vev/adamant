@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -22,7 +23,7 @@ import (
 func TestListenerShowsToJava(t *testing.T) {
 	addr := freeAddr(t)
 	host := testHost{status: server.Status{Name: "Adamant", MaxPlayers: 20}}
-	l, err := Config{Address: addr}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
+	l, err := Config{Address: addr, StatusOnly: true}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestListenerShowsToJava(t *testing.T) {
 func TestStatusNamesTheJoinableVersions(t *testing.T) {
 	addr := freeAddr(t)
 	host := testHost{status: server.Status{Name: "Adamant"}, primary: "1.26.60", joinable: []string{"26.50–26.52", "26.60–26.61"}}
-	l, err := Config{Address: addr}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
+	l, err := Config{Address: addr, StatusOnly: true}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func TestStatusNamesTheJoinableVersions(t *testing.T) {
 // joinable version is named by its primary.
 func TestStatusNamesThePrimaryWithoutJoinable(t *testing.T) {
 	addr := freeAddr(t)
-	l, err := Config{Address: addr}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{primary: "1.26.50"})
+	l, err := Config{Address: addr, StatusOnly: true}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{primary: "1.26.50"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func loginRefusal(t *testing.T, addr string) string {
 func TestListenerCountsThePlayersOfTheHost(t *testing.T) {
 	addr := freeAddr(t)
 	host := testHost{status: server.Status{Name: "Adamant", PlayerCount: 3}}
-	l, err := Config{Address: addr}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
+	l, err := Config{Address: addr, StatusOnly: true}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestListenerCountsThePlayersOfTheHost(t *testing.T) {
 // TestListenerAcceptsNoJoin checks that Accept blocks until the listener is
 // closed, and that it then fails.
 func TestListenerAcceptsNoJoin(t *testing.T) {
-	l, err := Config{Address: "127.0.0.1:0"}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{})
+	l, err := Config{Address: "127.0.0.1:0", StatusOnly: true}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,9 +174,39 @@ func TestListenerFailsOnABoundAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	if _, err := (Config{Address: taken.Addr().String()}).Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{}); err == nil ||
+	if _, err := (Config{Address: taken.Addr().String(), StatusOnly: true}).Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{}); err == nil ||
 		!strings.HasPrefix(err.Error(), "listen for Java Edition: ") {
 		t.Fatalf("listening on a bound address: %v", err)
+	}
+	if _, err := (Config{Address: taken.Addr().String()}).Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, testHost{}); err == nil ||
+		!strings.HasPrefix(err.Error(), "listen for Java Edition: ") {
+		t.Fatalf("playable listener on a bound address: %v", err)
+	}
+}
+
+// TestPlayableListenerAdvertises26_3 verifies that default StatusOnly=false delegates
+// to the playable 26.3 (protocol 777) listener and includes deterministic player samples.
+func TestPlayableListenerAdvertises26_3(t *testing.T) {
+	addr := freeAddr(t)
+	host := testHost{
+		status:  server.Status{Name: "Adamant Java", PlayerCount: 2, MaxPlayers: 42},
+		players: []string{"Notch", "Alex"},
+	}
+	l, err := Config{Address: addr}.Listener(server.Config{Log: slog.New(slog.DiscardHandler)}, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	st := queryStatus(t, addr)
+	if st.Version.Name != "26.3" || st.Version.Protocol != v777.ProtocolVersion {
+		t.Fatalf("version = %+v, want 26.3 / %d", st.Version, v777.ProtocolVersion)
+	}
+	if st.Description.Text != "Adamant Java" || st.Players.Online != 2 || st.Players.Max != 42 {
+		t.Fatalf("status = %+v", st)
+	}
+	if len(st.Players.Sample) != 2 || st.Players.Sample[0].Name != "Notch" || st.Players.Sample[0].ID == "" {
+		t.Fatalf("player sample = %+v", st.Players.Sample)
 	}
 }
 
@@ -185,7 +216,10 @@ type javaStatus struct {
 		Name     string
 		Protocol int32
 	}
-	Players     struct{ Online, Max int }
+	Players struct {
+		Online, Max int
+		Sample      []java.StatusPlayer
+	}
 	Description struct{ Text string }
 }
 
@@ -221,10 +255,11 @@ type testHost struct {
 	status   server.Status
 	primary  string
 	joinable []string
+	players  []string
 }
 
 func (h testHost) Status() server.Status  { return h.status }
-func (h testHost) PlayerNames() []string  { return nil }
+func (h testHost) PlayerNames() []string  { return h.players }
 func (h testHost) World() *world.World    { return nil }
 func (h testHost) WhitelistEnabled() bool { return false }
 func (h testHost) GameVersions() (string, []string) {

@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/session"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/logging"
@@ -61,11 +63,36 @@ func defaultMessage(primary string, joinable []string) string {
 }
 
 // Listener returns the listener of the adapter: a server.Listener for
-// server.Config.Listeners. It shows clients of Java Edition the status of
-// the host, as a server of Bedrock Edition, and tells those that join
-// c.Message. Its Accept never yields a Join: it blocks until the listener
-// is closed.
+// server.Config.Listeners. When StatusOnly is true, it shows the host as a
+// Bedrock Edition server and disconnects Java logins with Message. Otherwise it
+// accepts Java Edition 26.3 logins via session.Listen.
 func (c Config) Listener(conf server.Config, host server.Host) (server.Listener, error) {
+	if !c.StatusOnly {
+		return session.Listen(c.Address, session.ListenConfig{
+			Log:                  conf.Log,
+			AuthEnabled:          c.AuthEnabled,
+			CompressionThreshold: c.CompressionThreshold,
+			MaxPlayers:           conf.MaxPlayers,
+			MaxChunkRadius:       conf.MaxChunkRadius,
+			Allower:              conf.Allower,
+			Blocks:               conf.Blocks,
+			StatusProvider: func() java.Status {
+				st := host.Status()
+				maxPlayers := st.MaxPlayers
+				if maxPlayers == 0 {
+					maxPlayers = st.PlayerCount + 1
+				}
+				return java.Status{
+					Name:        "26.3",
+					Protocol:    v777.ProtocolVersion,
+					Description: st.Name,
+					Online:      st.PlayerCount,
+					Max:         maxPlayers,
+					Sample:      playerSample(host.PlayerNames()),
+				}
+			},
+		})
+	}
 	jl, err := java.Listen(c.Address, func() java.Status {
 		st := host.Status()
 		maxPlayers := st.MaxPlayers
@@ -96,6 +123,22 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 		}
 	}()
 	return l, nil
+}
+
+const maxStatusSamplePlayers = 12
+
+func playerSample(names []string) []java.StatusPlayer {
+	if len(names) == 0 || len(names) > maxStatusSamplePlayers {
+		return nil
+	}
+	out := make([]java.StatusPlayer, len(names))
+	for i, name := range names {
+		out[i] = java.StatusPlayer{
+			Name: name,
+			ID:   java.FormatUUID(java.OfflineUUID(name)),
+		}
+	}
+	return out
 }
 
 // statusListener is the server.Listener of the adapter: a java.Listener

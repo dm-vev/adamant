@@ -1,0 +1,651 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	javatext "github.com/dm-vev/adamant/protocol/java/text"
+	"github.com/dm-vev/adamant/server"
+	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/identity"
+	"github.com/dm-vev/adamant/server/logging"
+	"github.com/dm-vev/adamant/server/player/skin"
+	"github.com/dm-vev/adamant/server/text"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/google/uuid"
+	"golang.org/x/text/language"
+)
+
+const loginConfigTimeout = 30 * time.Second
+
+// Listener implements server.Listener for Java Edition 26.3 (protocol 777),
+// running the Login and Configuration state machines before handing clients
+// to the server.
+type Listener struct {
+	jl       *java.Listener
+	conf     ListenConfig
+	key      *java.ServerKey
+	sessions *java.SessionClient
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	ready  chan client.Join
+	done   chan struct{}
+	once   sync.Once
+	wg     sync.WaitGroup
+
+	slotsMu     sync.Mutex
+	activeSlots int
+}
+
+// Listen starts a Java 26.3 TCP listener at addr and pre-warms conf.Blocks if set.
+func Listen(addr string, conf ListenConfig) (*Listener, error) {
+	if conf.Log == nil {
+		conf.Log = slog.Default()
+	}
+	conf.Log = logging.Sub(conf.Log, logging.Network)
+	if conf.Blocks != nil {
+		warmBlockMap(conf.Blocks)
+	}
+	var key *java.ServerKey
+	if conf.AuthEnabled {
+		var err error
+		if key, err = java.GenerateServerKey(); err != nil {
+			return nil, fmt.Errorf("listen for Java Edition: %w", err)
+		}
+	}
+	sc := buildSessionClient(conf)
+	jl, err := java.Listen(addr, conf.StatusProvider)
+	if err != nil {
+		return nil, fmt.Errorf("listen for Java Edition: %w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	l := &Listener{
+		jl:       jl,
+		conf:     conf,
+		key:      key,
+		sessions: sc,
+		ctx:      ctx,
+		cancel:   cancel,
+		ready:    make(chan client.Join, 32),
+		done:     make(chan struct{}),
+	}
+	l.wg.Add(1)
+	go l.acceptLoop()
+	conf.Log.Info("Clients of Java Edition see the server.", "addr", jl.Addr())
+	return l, nil
+}
+
+func buildSessionClient(conf ListenConfig) *java.SessionClient {
+	base := conf.SessionServerURL
+	if base == "" {
+		base = java.DefaultSessionServerURL
+	}
+	hc := conf.SessionHTTPClient
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &java.SessionClient{BaseURL: base, HTTPClient: hc}
+}
+
+// Accept blocks until the next configured Java client is ready to join, or the listener closes.
+func (l *Listener) Accept() (client.Join, error) {
+	select {
+	case j := <-l.ready:
+		return j, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+// Close shuts down the listener and waits for active handshake goroutines to stop.
+func (l *Listener) Close() error {
+	l.once.Do(func() {
+		close(l.done)
+		l.cancel()
+		_ = l.jl.Close()
+		l.wg.Wait()
+	})
+	return nil
+}
+
+// Addr returns the local TCP address of the listener.
+func (l *Listener) Addr() net.Addr {
+	return l.jl.Addr()
+}
+
+// GameVersions returns the primary and joinable Java Edition game versions.
+func (l *Listener) GameVersions() (string, []string) {
+	return javadata.MinecraftVersion, []string{javadata.MinecraftVersion}
+}
+
+func (l *Listener) acceptLoop() {
+	defer l.wg.Done()
+	for {
+		login, err := l.jl.Accept()
+		if err != nil {
+			return
+		}
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.handleLogin(login)
+		}()
+	}
+}
+
+func (l *Listener) handleLogin(login *java.Login) {
+	conn := login.Conn
+	stopClose := context.AfterFunc(l.ctx, func() { _ = conn.Close() })
+	timeoutTimer := time.AfterFunc(loginConfigTimeout, func() { _ = conn.Close() })
+	handedOff := false
+	defer func() {
+		timeoutTimer.Stop()
+		stopClose()
+		if !handedOff {
+			_ = conn.Close()
+		}
+	}()
+
+	if login.Protocol != v777.ProtocolVersion {
+		disconnectLogin(conn, "Outdated client! Please use Minecraft: Java Edition 26.3.")
+		return
+	}
+	id, wireProfile, ok := l.authenticateLogin(login)
+	if !ok {
+		return
+	}
+	if !l.admitPlayer(conn, id) {
+		return
+	}
+	slotReleased := false
+	releaseSlot := l.slotReleaser(&slotReleased)
+	if !l.finishLoginPhase(conn, wireProfile) {
+		releaseSlot()
+		return
+	}
+	info, ok := l.runConfigurationExchange(conn)
+	if !ok {
+		releaseSlot()
+		return
+	}
+	timeoutTimer.Stop()
+	stopClose()
+
+	j := &javaJoin{
+		l:           l,
+		conn:        conn,
+		id:          id,
+		profile:     client.Profile{SelfSignedID: id.UUID.String()},
+		wireProfile: wireProfile,
+		clientInfo:  info,
+		releaseFn:   releaseSlot,
+	}
+	select {
+	case l.ready <- j:
+		handedOff = true
+	case <-l.done:
+		j.Reject(text.Literal("Server closed."))
+	}
+}
+
+func (l *Listener) authenticateLogin(login *java.Login) (client.Identity, v777.GameProfile, bool) {
+	if !l.conf.AuthEnabled {
+		if _, err := identity.OfName(login.Name); err != nil {
+			disconnectLogin(login.Conn, "Invalid username.")
+			return client.Identity{}, v777.GameProfile{}, false
+		}
+		offUID := java.OfflineUUID(login.Name)
+		id := client.Identity{Name: login.Name, UUID: uuid.UUID(offUID)}
+		return id, v777.GameProfile{ID: offUID, Name: login.Name}, true
+	}
+
+	verifyToken, err := java.GenerateVerifyToken()
+	if err != nil {
+		disconnectLogin(login.Conn, "Internal authentication error.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	hello := &v777.LoginHelloS2CPacket{
+		PublicKey:          l.key.PublicDER,
+		Challenge:          verifyToken,
+		ShouldAuthenticate: true,
+	}
+	if err := v777.WritePacket(login.Conn, hello); err != nil {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	keyPk, ok := readExpectedLoginKey(login.Conn)
+	if !ok {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	secret, err := l.key.VerifyEncryptionResponse(keyPk.KeyBytes, keyPk.EncryptedChallenge, verifyToken)
+	if err != nil {
+		disconnectLogin(login.Conn, "Failed to verify encryption.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	if err := login.Conn.EnableEncryption(secret); err != nil {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+
+	serverHash := java.ServerHash("", secret, l.key.PublicDER)
+	gp, err := l.sessions.HasJoined(l.ctx, login.Name, serverHash, "")
+	if err != nil {
+		l.conf.Log.Debug("Java session verification failed", "name", login.Name, "err", err)
+		disconnectLogin(login.Conn, "Failed to verify username!")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	uid := uuid.UUID(gp.UUID)
+	if _, err := identity.OfJavaUUID(uid); err != nil {
+		disconnectLogin(login.Conn, "Invalid Mojang account UUID.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	return client.Identity{Name: gp.Name, UUID: uid, Authenticated: true}, toWireProfile(gp), true
+}
+
+func readExpectedLoginKey(conn *java.Conn) (v777.LoginKeyPacket, bool) {
+	for {
+		id, body, err := conn.ReadPacket()
+		if err != nil {
+			return v777.LoginKeyPacket{}, false
+		}
+		if id == v777.LoginC2SCookieResp {
+			continue
+		}
+		if id != v777.LoginC2SKey {
+			return v777.LoginKeyPacket{}, false
+		}
+		r := java.NewReader(body)
+		var pk v777.LoginKeyPacket
+		pk.Decode(r)
+		if r.Err() != nil || r.Len() != 0 {
+			return v777.LoginKeyPacket{}, false
+		}
+		return pk, true
+	}
+}
+
+func toWireProfile(gp *java.GameProfile) v777.GameProfile {
+	props := make([]v777.ProfileProperty, len(gp.Properties))
+	for i, p := range gp.Properties {
+		var sig java.Optional[string]
+		if p.Signature != "" {
+			sig = java.Some(p.Signature)
+		}
+		props[i] = v777.ProfileProperty{Name: p.Name, Value: p.Value, Signature: sig}
+	}
+	return v777.GameProfile{ID: gp.UUID, Name: gp.Name, Properties: props}
+}
+
+func (l *Listener) admitPlayer(conn *java.Conn, id client.Identity) bool {
+	if err := server.ValidateName(id); err != nil {
+		disconnectLogin(conn, "Invalid username: "+err.Error())
+		return false
+	}
+	prof := client.Profile{SelfSignedID: id.UUID.String()}
+	if l.conf.Allower != nil {
+		if msg, ok := l.conf.Allower.Allow(conn.RemoteAddr(), id, prof); !ok {
+			if msg == "" {
+				msg = "You are not allowed to join this server."
+			}
+			disconnectLogin(conn, msg)
+			return false
+		}
+	}
+	if !l.acquireSlot(id) {
+		disconnectLogin(conn, "The server is full.")
+		return false
+	}
+	return true
+}
+
+func (l *Listener) acquireSlot(id client.Identity) bool {
+	l.slotsMu.Lock()
+	defer l.slotsMu.Unlock()
+	if l.conf.MaxPlayers > 0 && l.activeSlots >= l.conf.MaxPlayers {
+		if b, ok := l.conf.Allower.(server.PlayerLimitBypasser); !ok || !b.BypassesPlayerLimit(id) {
+			return false
+		}
+	}
+	l.activeSlots++
+	return true
+}
+
+func (l *Listener) slotReleaser(released *bool) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			*released = true
+			l.slotsMu.Lock()
+			l.activeSlots--
+			l.slotsMu.Unlock()
+		})
+	}
+}
+
+func (l *Listener) finishLoginPhase(conn *java.Conn, wp v777.GameProfile) bool {
+	if l.conf.CompressionThreshold >= 0 {
+		if err := v777.WritePacket(conn, &v777.LoginCompressionPacket{
+			Threshold: int32(l.conf.CompressionThreshold),
+		}); err != nil {
+			return false
+		}
+		conn.SetCompression(l.conf.CompressionThreshold)
+	}
+	var sid [16]byte
+	_, _ = rand.Read(sid[:])
+	if err := v777.WritePacket(conn, &v777.LoginFinishedPacket{Profile: wp, SessionID: sid}); err != nil {
+		return false
+	}
+	for {
+		id, body, err := conn.ReadPacket()
+		if err != nil {
+			return false
+		}
+		if id == v777.LoginC2SCookieResp {
+			continue
+		}
+		return id == v777.LoginC2SAcknowledged && len(body) == 0
+	}
+}
+
+func (l *Listener) runConfigurationExchange(conn *java.Conn) (v777.ConfigClientInformationPacket, bool) {
+	brand := &v777.ConfigCustomPayloadS2CPacket{
+		Channel: "minecraft:brand",
+		Data:    java.AppendString(nil, "Adamant"),
+	}
+	if err := v777.WritePacket(conn, brand); err != nil {
+		return v777.ConfigClientInformationPacket{}, false
+	}
+	core := javadata.CoreKnownPack()
+	kp := &v777.ConfigSelectKnownPacksS2CPacket{
+		Packs: []v777.KnownPack{{Namespace: core.Namespace, ID: core.ID, Version: core.Version}},
+	}
+	if err := v777.WritePacket(conn, kp); err != nil {
+		return v777.ConfigClientInformationPacket{}, false
+	}
+
+	info := defaultClientInfo()
+	var clientPacks []javadata.KnownPack
+	for {
+		id, body, err := conn.ReadPacket()
+		if err != nil {
+			return info, false
+		}
+		handled, packs, ok := handleConfigPacket(conn, id, body, &info)
+		if !ok {
+			return info, false
+		}
+		if handled {
+			clientPacks = packs
+			break
+		}
+	}
+
+	if err := sendRegistriesAndTags(conn, clientPacks); err != nil {
+		return info, false
+	}
+	return info, true
+}
+
+func defaultClientInfo() v777.ConfigClientInformationPacket {
+	return v777.ConfigClientInformationPacket{
+		Language:     "en_us",
+		ViewDistance: defaultRadius,
+		MainHand:     v777.ArmRight,
+	}
+}
+
+func handleConfigPacket(conn *java.Conn, id int32, body []byte, info *v777.ConfigClientInformationPacket) (gotKnownPacks bool, packs []javadata.KnownPack, ok bool) {
+	r := java.NewReader(body)
+	switch id {
+	case v777.ConfigC2SClientInformation:
+		var pk v777.ConfigClientInformationPacket
+		pk.Decode(r)
+		if r.Err() != nil {
+			return false, nil, false
+		}
+		*info = pk
+		return false, nil, true
+	case v777.ConfigC2SSelectKnownPacks:
+		var pk v777.ConfigSelectKnownPacksC2SPacket
+		pk.Decode(r)
+		if r.Err() != nil {
+			return false, nil, false
+		}
+		packs = make([]javadata.KnownPack, len(pk.Packs))
+		for i, p := range pk.Packs {
+			packs[i] = javadata.KnownPack{Namespace: p.Namespace, ID: p.ID, Version: p.Version}
+		}
+		return true, packs, true
+	case v777.ConfigC2SKeepAlive, v777.ConfigC2SPong:
+		return false, nil, true
+	default:
+		return false, nil, true
+	}
+}
+
+func sendRegistriesAndTags(conn *java.Conn, knownPacks []javadata.KnownPack) error {
+	for _, reg := range javadata.SynchronizedRegistries(knownPacks) {
+		entries := make([]v777.PackedRegistryEntry, len(reg.Entries))
+		for i, e := range reg.Entries {
+			var data java.Optional[any]
+			if len(e.Data) > 0 {
+				data = java.Some[any](java.RawNetworkNBT(e.Data))
+			}
+			entries[i] = v777.PackedRegistryEntry{ID: e.Name, Data: data}
+		}
+		if err := v777.WritePacket(conn, &v777.ConfigRegistryDataPacket{
+			Registry: reg.Name,
+			Entries:  entries,
+		}); err != nil {
+			return err
+		}
+	}
+
+	vanillaTags := javadata.VanillaTags()
+	wireTags := make([]v777.RegistryTags, len(vanillaTags))
+	for i, tr := range vanillaTags {
+		entries := make([]v777.TagEntry, len(tr.Tags))
+		for j, tag := range tr.Tags {
+			entries[j] = v777.TagEntry{Name: tag.Name, IDs: tag.IDs}
+		}
+		wireTags[i] = v777.RegistryTags{Registry: tr.Registry, Tags: entries}
+	}
+	return v777.WritePacket(conn, &v777.ConfigUpdateTagsPacket{Registries: wireTags})
+}
+
+func disconnectLogin(conn *java.Conn, msg string) {
+	b, _ := json.Marshal(map[string]string{"text": msg})
+	_ = v777.WritePacket(conn, &v777.LoginDisconnectPacket{ReasonJSON: string(b)})
+	_ = conn.Close()
+}
+
+type javaJoin struct {
+	l           *Listener
+	conn        *java.Conn
+	id          client.Identity
+	profile     client.Profile
+	wireProfile v777.GameProfile
+	clientInfo  v777.ConfigClientInformationPacket
+	releaseFn   func()
+	finishOnce  sync.Once
+}
+
+func (j *javaJoin) Login() client.Login {
+	loc, _ := language.Parse(strings.ReplaceAll(j.clientInfo.Language, "_", "-"))
+	if loc == language.Und {
+		loc = language.English
+	}
+	return client.Login{
+		Identity: j.id,
+		Profile:  j.profile,
+		Locale:   loc,
+		Addr:     j.conn.RemoteAddr(),
+	}
+}
+
+func (j *javaJoin) Reject(reason text.Text) {
+	j.finishOnce.Do(func() {
+		_ = v777.WritePacket(j.conn, &v777.ConfigDisconnectPacket{Reason: javatext.NBT(reason)})
+		_ = j.conn.Close()
+		j.releaseFn()
+	})
+}
+
+func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- j.finishConfiguration()
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			return nil, err
+		}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	loc, _ := language.Parse(strings.ReplaceAll(j.clientInfo.Language, "_", "-"))
+	opts := Options{
+		Identity:     j.id,
+		Profile:      j.profile,
+		Properties:   j.wireProfile.Properties,
+		Skin:         skin.Skin{},
+		Locale:       loc,
+		ViewDistance: int32(j.clientInfo.ViewDistance),
+		MainHand:     j.clientInfo.MainHand,
+		SkinParts:    j.clientInfo.ModelCustomisation,
+	}
+	var reg world.BlockRegistry
+	if g.World != nil {
+		reg = g.World.BlockRegistry()
+	}
+	s := New(j.conn, Config{
+		Log:            j.l.conf.Log,
+		MaxChunkRadius: g.MaxChunkRadius,
+		BlockRegistry:  reg,
+		Roster:         g.Roster,
+		Permissions:    g.PermissionsOf,
+		RequestRole:    g.RequestRole,
+	}, opts)
+
+	var transferredSlot bool
+	j.finishOnce.Do(func() {
+		transferredSlot = true
+		registerSessionCleanup(s, j.releaseFn)
+	})
+	if !transferredSlot {
+		s.CloseConnection()
+		return nil, net.ErrClosed
+	}
+
+	if err := j.sendInitialPlayState(s, g); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (j *javaJoin) finishConfiguration() error {
+	if err := v777.WritePacket(j.conn, &v777.ConfigFinishPacket{}); err != nil {
+		return err
+	}
+	for {
+		id, body, err := j.conn.ReadPacket()
+		if err != nil {
+			return err
+		}
+		if id == v777.ConfigC2SFinishConfiguration {
+			return nil
+		}
+		_, _, ok := handleConfigPacket(j.conn, id, body, &j.clientInfo)
+		if !ok {
+			return fmt.Errorf("java: invalid config packet %#x during finish", id)
+		}
+	}
+}
+
+func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
+	w := g.World
+	s.dim = w.Dimension()
+	s.spawnPos = w.Spawn()
+	s.spawnDim = w.Dimension()
+	s.lastChunkPos = chunkPosFromVec(g.Position)
+
+	maxPlayers := int32(j.l.conf.MaxPlayers)
+	if maxPlayers <= 0 {
+		maxPlayers = 20
+	}
+	gm := w.DefaultGameMode()
+	diffID, _ := world.DifficultyID(w.Difficulty())
+	spawn := w.Spawn()
+	dimKey := dimensionIdentifier(w.Dimension())
+
+	packets := []v777.Packet{
+		&v777.PlayS2CLoginPacket{
+			PlayerID:              selfEntityID,
+			Hardcore:              w.GameRuleBool("hardcore"),
+			Levels:                []string{"minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"},
+			MaxPlayers:            maxPlayers,
+			ChunkRadius:           s.ChunkRadius(),
+			SimulationDistance:    s.ChunkRadius(),
+			ReducedDebugInfo:      w.GameRuleBool("reduced_debug_info"),
+			ShowDeathScreen:       !w.GameRuleBool("do_immediate_respawn"),
+			DoLimitedCrafting:     w.GameRuleBool("do_limited_crafting"),
+			CommonPlayerSpawnInfo: buildCommonSpawnInfo(w, gm),
+			OnlineMode:            j.l.conf.AuthEnabled,
+			EnforcesSecureChat:    false,
+		},
+		&v777.PlayS2CSetDefaultSpawnPositionPacket{
+			RespawnData: v777.GlobalPos{
+				Dimension: dimKey,
+				Pos:       java.Position{X: int32(spawn[0]), Y: int32(spawn[1]), Z: int32(spawn[2])},
+			},
+		},
+		&v777.PlayS2CChangeDifficultyPacket{Difficulty: uint8(diffID)},
+		&v777.PlayS2CPlayerAbilitiesPacket{
+			Flags:        abilitiesFlagsForGameMode(gm),
+			FlyingSpeed:  0.05,
+			WalkingSpeed: 0.1,
+		},
+		&v777.PlayS2CSetHeldSlotPacket{Slot: 0},
+		&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart},
+		&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()},
+	}
+	for _, pk := range packets {
+		if err := v777.WritePacket(j.conn, pk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func abilitiesFlagsForGameMode(gm world.GameMode) uint8 {
+	var flags uint8
+	if !gm.AllowsTakingDamage() {
+		flags |= 0x01
+	}
+	if gm.AllowsFlying() {
+		flags |= 0x04
+		if !gm.HasCollision() {
+			flags |= 0x02
+		}
+	}
+	if gm.CreativeInventory() {
+		flags |= 0x08
+	}
+	return flags
+}
