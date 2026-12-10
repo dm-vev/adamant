@@ -45,15 +45,16 @@ func (p *Player) exemptFrom(ac *acState, c anticheat.Check) bool {
 }
 
 // listedExempt reports whether the player is one of the ExemptPlayers, by
-// its name or its XUID.
+// its name, its XUID, or its Java UUID.
 func (p *Player) listedExempt(ac *acState) bool {
 	if len(ac.conf.ExemptPlayers) == 0 {
 		return false
 	}
 	name, _ := identity.OfName(p.Name())
-	xuid, err := identity.OfXUID(p.XUID())
+	xuid, xErr := identity.OfXUID(p.XUID())
+	javaUUID, jErr := identity.OfJavaUUID(p.UUID())
 	for _, k := range ac.conf.ExemptPlayers {
-		if k == name || (err == nil && k == xuid) {
+		if k == name || (xErr == nil && k == xuid) || (jErr == nil && k == javaUUID) {
 			return true
 		}
 	}

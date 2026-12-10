@@ -185,3 +185,11 @@ func TestAuditCapsOutput(t *testing.T) {
 		t.Errorf("capped output: %d lines, %d bytes", len(out), len(strings.Join(out, "")))
 	}
 }
+
+func TestActorStringIncludesJavaUUID(t *testing.T) {
+	id := "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	a := Actor{Kind: KindPlayer, Name: "JavaOp", Key: "java:" + id}
+	if got, want := a.String(), "JavaOp (java:"+id+")"; got != want {
+		t.Fatalf("Actor.String() = %q, want %q", got, want)
+	}
+}

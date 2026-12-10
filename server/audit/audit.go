@@ -77,7 +77,7 @@ func (a Actor) String() string {
 	case KindRemote:
 		return "remote:" + a.Token
 	case KindPlayer:
-		if strings.HasPrefix(a.Key, "xuid:") {
+		if strings.HasPrefix(a.Key, "xuid:") || strings.HasPrefix(a.Key, "java:") {
 			return a.Name + " (" + a.Key + ")"
 		}
 		return a.Name

@@ -297,7 +297,8 @@ func readConfigFile(path string) (fileConfig, error) {
 // (Bedrock Xbox Live sign-in or an active Java listener with AuthEnabled = true).
 func (f fileConfig) check(p *config.Problems, javaDecoded bool) {
 	bedrockAuth := f.Bedrock.Server.AuthEnabled
-	javaAuth := javaDecoded && f.Java.Java.Address != "" && f.Java.Java.AuthEnabled
+	javaPlay := javaDecoded && f.Java.Java.Address != "" && !f.Java.Java.StatusOnly
+	javaAuth := javaPlay && f.Java.Java.AuthEnabled
 	if mode, err := identity.ParseMode(f.Server.Server.IdentityKey); err == nil && mode == identity.XUID && !bedrockAuth && !javaAuth {
 		p.Errorf("Server.IdentityKey", "%v", errIdentityXUIDOffline)
 	}
@@ -354,7 +355,8 @@ func (f fileConfig) compose(log *slog.Logger) (server.Config, bedrockadapter.Con
 	if err != nil {
 		return server.Config{}, bc, jc, err
 	}
-	key, err := identityKey(f.Server.Server.IdentityKey, !bc.AuthDisabled, jc.Address != "" && jc.AuthEnabled, jc.Address != "", serverLog)
+	javaPlay := jc.Address != "" && !jc.StatusOnly
+	key, err := identityKey(f.Server.Server.IdentityKey, !bc.AuthDisabled, javaPlay && jc.AuthEnabled, javaPlay, serverLog)
 	if err != nil {
 		return server.Config{}, bc, jc, err
 	}

@@ -398,3 +398,27 @@ func TestGraceOfAWorldChange(t *testing.T) {
 		}
 	})
 }
+
+func TestExemptPlayersSupportsJavaUUID(t *testing.T) {
+	javaID := uuid.MustParse("069a79f4-44e9-4726-a5be-fca90e38aaf5")
+	k, err := identity.OfJavaUUID(javaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _ := clientTestWorld(t)
+	conf := withPolicy(anticheat.MovedTooQuickly, func(p *anticheat.Policy) { p.ActAt = 1 })
+	conf.ExemptPlayers = []identity.Key{k}
+	pos := mgl64.Vec3{0.5, 100, 0.5}
+	handle := world.EntitySpawnOpts{Position: pos, ID: javaID}.New(Type, Config{
+		Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New(), AntiCheat: conf, Name: "JavaUser",
+		Log: slog.New(slog.DiscardHandler),
+	})
+	<-w.Exec(func(tx *world.Tx) {
+		p := tx.AddEntity(handle).(*Player)
+		h := &violationRecorder{}
+		p.Handle(h)
+		if got := farMove(p); got != client.MoveApplied || h.count(anticheat.MovedTooQuickly) != 0 {
+			t.Fatalf("exempt java:<uuid> player got %v with %d violations, want applied & 0", got, h.count(anticheat.MovedTooQuickly))
+		}
+	})
+}

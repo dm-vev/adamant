@@ -513,6 +513,15 @@ func TestConfigChecksNameKnownKeys(t *testing.T) {
 	}
 }
 
+func TestConfigStatusOnlyDoesNotSatisfyIdentityKeyXUID(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const file = "[Server]\nAuthEnabled = false\nIdentityKey = \"xuid\"\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\nStatusOnly = true\n"
+	_, err := readCheckedConfig(t, file)
+	if err == nil || !strings.Contains(err.Error(), `IdentityKey "xuid" needs AuthEnabled = true`) {
+		t.Fatalf("expected IdentityKey xuid offline error when Java.StatusOnly = true, got %v", err)
+	}
+}
+
 func errString(err error) string {
 	if err == nil {
 		return ""

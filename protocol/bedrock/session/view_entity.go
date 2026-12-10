@@ -101,8 +101,7 @@ func (s *Session) ViewEntity(e world.Entity) {
 	switch v := e.(type) {
 	case Controllable:
 		listed, ok := s.roster().Player(v.UUID())
-		_, ofSession := listed.Client.(*Session)
-		actualPlayer := ok && ofSession
+		actualPlayer := ok && listed.Client != nil
 		if !actualPlayer {
 			s.writePacket(s.temporaryListEntry(v, e))
 		}

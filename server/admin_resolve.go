@@ -111,8 +111,14 @@ func (srv *Server) ResolvePlayer(s string) (Target, error) {
 			return Target{Key: acc, Name: p.id.Name, Found: FoundOnline}, nil
 		}
 	}
-	if p, ok := srv.known.named(s); ok {
-		return Target{Key: p.key(), Name: p.Name, Found: FoundKnown}, nil
+	if matches := srv.known.namedAll(s); len(matches) > 1 {
+		acEntries := make([]entry, 0, len(matches))
+		for _, m := range matches {
+			acEntries = append(acEntries, entry{key: m.key(), name: m.Name})
+		}
+		return Target{}, fmt.Errorf("%s: name one with %s", srv.describeAccounts("several known accounts had the name "+name+":", acEntries), accountKeyHint(nil, acEntries))
+	} else if len(matches) == 1 {
+		return Target{Key: matches[0].key(), Name: matches[0].Name, Found: FoundKnown}, nil
 	}
 	return Target{Key: k, Name: name, Found: FoundPending, Pending: true}, nil
 }
@@ -184,9 +190,18 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 			err = fmt.Errorf("%s: name one with %s", srv.describeAccounts("several entries of the list had the name "+name+":", accounts), accountKeyHint(nil, accounts))
 		default:
 			t = Target{Key: k, Name: name, Found: FoundPending, Pending: true}
-			if p, ok := srv.known.named(s); ok {
-				if acc := p.key(); !acc.IsZero() && e.has(acc) {
-					t = Target{Key: acc, Name: p.Name, Found: FoundKnown}
+			var onList []entry
+			for _, m := range srv.known.namedAll(s) {
+				if acc := m.key(); !acc.IsZero() && e.has(acc) {
+					onList = append(onList, entry{key: acc, name: m.Name})
+				}
+			}
+			switch len(onList) {
+			case 1:
+				t = Target{Key: onList[0].key, Name: onList[0].name, Found: FoundKnown}
+			default:
+				if len(onList) > 1 {
+					err = fmt.Errorf("%s: name one with %s", srv.describeAccounts("several known accounts on the list had the name "+name+":", onList), accountKeyHint(nil, onList))
 				}
 			}
 		}

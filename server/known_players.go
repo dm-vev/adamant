@@ -210,6 +210,34 @@ func (k *knownPlayers) named(name string) (knownPlayer, bool) {
 	return k.byKey[key], true
 }
 
+// namedAll returns all known accounts whose last seen normalized name matches
+// name (e.g. a Bedrock XUID account and a Java UUID account sharing a name),
+// sorted most recently seen first.
+func (k *knownPlayers) namedAll(name string) []knownPlayer {
+	n := identity.Normalize(name)
+	if k == nil || n == "" {
+		return nil
+	}
+	k.mu.Lock()
+	var out []knownPlayer
+	for _, p := range k.byKey {
+		if identity.Normalize(p.Name) == n {
+			out = append(out, p)
+		}
+	}
+	k.mu.Unlock()
+	slices.SortFunc(out, func(a, b knownPlayer) int {
+		if !a.LastSeen.Equal(b.LastSeen) {
+			if a.LastSeen.After(b.LastSeen) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.key().String(), b.key().String())
+	})
+	return out
+}
+
 // account returns what is known of the account of the XUID passed.
 func (k *knownPlayers) account(xuid string) (knownPlayer, bool) {
 	key, err := identity.OfXUID(xuid)

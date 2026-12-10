@@ -419,6 +419,14 @@ func (s *Session) Bind(handle *world.EntityHandle, skin skin.Skin) {
 	s.conf.Roster.List(client.Listed{Identity: identityOf(s.conn), Handle: handle, Client: s})
 }
 
+// ClearViewLayer removes c from the viewer's hidden/view layer when another
+// session (Bedrock or Java) unlists from the shared Roster.
+func (s *Session) ClearViewLayer(c client.Controllable) {
+	if s != nil && s.viewLayer != nil && c != nil {
+		s.viewLayer.Remove(c)
+	}
+}
+
 // unlist unlists the player c of the Session from its Roster, last in its
 // teardown, and then, outside the lock of the Roster, removes c from the
 // view layers of the sessions still listed.
@@ -429,8 +437,8 @@ func (s *Session) unlist(c Controllable) {
 		return
 	}
 	for _, p := range r.Players() {
-		if other, ok := p.Client.(*Session); ok && other.viewLayer != nil {
-			other.viewLayer.Remove(c)
+		if other, ok := p.Client.(interface{ ClearViewLayer(client.Controllable) }); ok && p.Client != s {
+			other.ClearViewLayer(c)
 		}
 	}
 }

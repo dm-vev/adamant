@@ -331,6 +331,8 @@ func TestIdentityKeyResolves(t *testing.T) {
 		{"[Server]\nAuthEnabled = false\n[Java]\nAddress = \":25565\"\nAuthEnabled = false\n", "name", "sign-in is off"},
 		{"[Server]\nAuthEnabled = false\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\n", "xuid", "Java Edition sign-in is on"},
 		{"[Server]\nAuthEnabled = false\nIdentityKey = \"xuid\"\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\n", "xuid", "Java Edition sign-in is on"},
+		{"[Server]\nAuthEnabled = false\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\nStatusOnly = true\n", "name", "sign-in is off"},
+		{"[Server]\nAuthEnabled = true\n[Java]\nAddress = \":25565\"\nAuthEnabled = false\nStatusOnly = true\n", "xuid", `level=INFO msg="Players are keyed by their Xbox accounts (IdentityKey = \"xuid\")."`},
 		{"[Server]\nAuthEnabled = true\n[Java]\nAddress = \":25565\"\nAuthEnabled = false\n", "xuid", "Java Edition sign-in is off"},
 	} {
 		t.Chdir(t.TempDir())

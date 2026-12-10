@@ -90,7 +90,8 @@ var fallbackSteveSkin = func() skin.Skin {
 }()
 
 // listForeignPlayer maps p.Handle (if non-nil) to a runtime ID in s and sends
-// a PlayerListPacket add entry for p.Identity with fallbackSteveSkin.
+// a PlayerListPacket add entry for p.Identity with fallbackSteveSkin and its
+// initial AbilityData when an entity handle is present.
 func (s *Session) listForeignPlayer(p client.Listed) {
 	var uniqueID int64
 	if p.Handle != nil {
@@ -107,6 +108,30 @@ func (s *Session) listForeignPlayer(p client.Listed) {
 		BuildPlatform:  int32(mc.DeviceUnknown),
 		Skin:           skinToProtocol(fallbackSteveSkin, s.primary().Version),
 	}}})
+	if uniqueID != 0 {
+		s.writePacket(&mc.UpdateAbilitiesPacket{AbilityData: s.foreignAbilityData(id, uniqueID)})
+	}
+}
+
+func (s *Session) foreignAbilityData(id uuid.UUID, uniqueID int64) mc.AbilityData {
+	perms := client.MemberPermissions()
+	if s.conf.Permissions != nil && id != uuid.Nil {
+		perms = s.conf.Permissions(id)
+	}
+	abilities := roleAbilities(world.GameModeSurvival, perms)
+	return mc.AbilityData{
+		EntityUniqueID:     uniqueID,
+		PlayerPermissions:  permissionLevel(perms.Role),
+		CommandPermissions: commandLevel(perms.Level),
+		Layers: []mc.AbilityLayer{{
+			Type:             mc.AbilityLayerTypeBase,
+			Abilities:        mc.AbilityCount - 1,
+			Values:           abilities,
+			FlySpeed:         0.05,
+			VerticalFlySpeed: 1.0,
+			WalkSpeed:        mc.AbilityBaseWalkSpeed,
+		}},
+	}
 }
 
 // unlistForeignPlayer removes p.Handle (if mapped) from s's runtime ID maps

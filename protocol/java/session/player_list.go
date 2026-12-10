@@ -141,6 +141,14 @@ func (s *Session) Close(tx *world.Tx) {
 	}
 }
 
+// ClearViewLayer removes c from the session's view layer when another
+// player (Java or Bedrock) unlists from the shared Roster.
+func (s *Session) ClearViewLayer(c client.Controllable) {
+	if s != nil && s.viewLayer != nil && c != nil {
+		s.viewLayer.Remove(c)
+	}
+}
+
 func (s *Session) unlist(c Controllable) {
 	r := s.roster()
 	if r == nil {
@@ -151,8 +159,8 @@ func (s *Session) unlist(c Controllable) {
 		return
 	}
 	for _, p := range r.Players() {
-		if other, ok := p.Client.(*Session); ok && other != s && other.viewLayer != nil {
-			other.viewLayer.Remove(c)
+		if other, ok := p.Client.(interface{ ClearViewLayer(client.Controllable) }); ok && p.Client != s {
+			other.ClearViewLayer(c)
 		}
 	}
 }

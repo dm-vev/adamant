@@ -188,3 +188,56 @@ func TestJavaJoinKnownPlayersAndBan(t *testing.T) {
 		t.Fatalf("reloaded account = %+v, %t", p, ok)
 	}
 }
+
+func TestCrossEditionSameNameRefusesSecondAccountOnlineAndDisambiguatesOffline(t *testing.T) {
+	dir := t.TempDir()
+	knownPath := filepath.Join(dir, "known-players.json")
+	jt := newJoinTest(t, player.NopProvider{}, Config{IdentityKey: identity.XUID})
+	var err error
+	if jt.srv.known, _, err = loadKnownPlayers(knownPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	jt.start()
+	defer func() { _ = jt.srv.Close() }()
+
+	// Bedrock Steve (xuid) joins first.
+	bJoin := joinLogin("Steve", steveXUID)
+	bJoin.L.Identity.Authenticated = true
+	jt.join(t, bJoin)
+
+	// Java Steve (distinct java:<uuid>) joins simultaneously -> refused without kicking Bedrock Steve!
+	javaID := uuid.MustParse("069a79f4-44e9-4726-a5be-fca90e38aaf5")
+	jJoin := joinLogin("Steve", "")
+	jJoin.L.Identity = javaAccount("Steve", javaID)
+	jt.l.Send(jJoin)
+	awaitRejected(t, jJoin, "A player with that name is already online.")
+	if _, ok := jt.srv.Player(bJoin.L.Identity.UUID); !ok {
+		t.Fatal("existing Bedrock player was wrongly kicked on Java same-name collision")
+	}
+
+	// Simulate both accounts having been seen offline with normalized name "Steve".
+	bKey, _ := identity.OfXUID(steveXUID)
+	jKey, _ := identity.OfJavaUUID(javaID)
+	jt.srv.known.seenKey(jKey, "Steve", javaID)
+	matches := jt.srv.known.namedAll("steve")
+	if len(matches) != 2 {
+		t.Fatalf("namedAll(steve) = %d entries, want 2 (xuid + java)", len(matches))
+	}
+
+	// When Bedrock Steve disconnects, ResolvePlayer("Steve") must report ambiguity instead of silently picking one!
+	if bHandle, ok := jt.srv.Player(bJoin.L.Identity.UUID); ok {
+		if pl, ok := jt.srv.players.player(bJoin.L.Identity.UUID); ok {
+			_ = pl
+		}
+		_ = bHandle
+	}
+	// Disconnect Bedrock Steve via direct registry removal for offline disambiguation test.
+	jt.srv.players.mu.Lock()
+	delete(jt.srv.players.online, bJoin.L.Identity.UUID)
+	jt.srv.players.mu.Unlock()
+
+	if _, err := jt.srv.ResolvePlayer("Steve"); err == nil || !strings.Contains(err.Error(), "several known accounts") ||
+		!strings.Contains(err.Error(), bKey.String()) || !strings.Contains(err.Error(), jKey.String()) {
+		t.Fatalf("ResolvePlayer(Steve) = %v, want disambiguation listing %s and %s", err, bKey, jKey)
+	}
+}

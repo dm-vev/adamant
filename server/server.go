@@ -715,6 +715,12 @@ func (srv *Server) join(ctx context.Context, j client.Join) {
 		if !srv.handleReconnect(j, login, handle) {
 			return
 		}
+	} else if srv.IdentityKey() == identity.XUID {
+		if other, ok := srv.players.named(login.Identity.Name); ok && other.id.UUID != login.Identity.UUID {
+			j.Reject(text.Literal("A player with that name is already online."))
+			srv.conf.Log.Debug("spawn failed: another account with that name is online", "name", login.Identity.Name, "raddr", login.Addr)
+			return
+		}
 	}
 
 	var (
