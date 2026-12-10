@@ -9,7 +9,6 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
-	"github.com/dm-vev/adamant/server/item/creative"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -32,6 +31,7 @@ func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.dragSlots = nil
+	ex.selectedStonecutter = 0
 	ex.mu.Unlock()
 
 	if pk.ContainerID == 0 || s.menu.Load() == nil {
@@ -141,6 +141,12 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 		s.ResyncInventory()
 	case menu.Lectern:
 		_ = c.TurnLecternPage(m.Pos(), int(pk.ButtonID))
+	case menu.Stonecutter:
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.selectedStonecutter = int(pk.ButtonID)
+		ex.mu.Unlock()
+		s.ResyncInventory()
 	case menu.Loom:
 		patterns := block.BannerPatternTypes()
 		if pk.ButtonID >= 0 && int(pk.ButtonID) < len(patterns) {
@@ -167,6 +173,10 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 		}
 		return nil
 	}
+	if pk.SlotNum >= 46 {
+		s.ResyncInventory()
+		return nil
+	}
 	dst, ok := s.playerContainerToMenuSlot(int(pk.SlotNum))
 	if !ok || dst.Inv == nil || s.ui == nil {
 		return nil
@@ -176,7 +186,7 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 	defer ex.inInventoryTx.Store(false)
 
 	b := c.BeginMenu(s.nameMenuSlot)
-	if err := s.applyCreativeSlot(b, dst, wanted); err != nil {
+	if err := s.applyCreativeSlot(b, pk.SlotNum, dst, pk.Item, wanted); err != nil {
 		b.Rollback()
 		s.ResyncInventory()
 		return nil
@@ -186,7 +196,7 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 	return nil
 }
 
-func (s *Session) applyCreativeSlot(b *menu.Tx, dst menu.Slot, wanted item.Stack) error {
+func (s *Session) applyCreativeSlot(b *menu.Tx, slotNum int16, dst menu.Slot, wire v777.ItemStack, wanted item.Stack) error {
 	dstRef := menu.Ref{Slot: dst, Name: s.nameMenuSlot(dst, 0)}
 	if cur, err := b.Item(dst); err == nil && !cur.Empty() {
 		if err := b.Destroy(dstRef, cur.Count()); err != nil {
@@ -194,11 +204,8 @@ func (s *Session) applyCreativeSlot(b *menu.Tx, dst menu.Slot, wanted item.Stack
 		}
 	}
 	if wanted.Empty() {
+		s.rememberCreativeSlot(slotNum, v777.ItemStack{}, item.Stack{})
 		return nil
-	}
-	idx := findCreativeItemIndex(wanted)
-	if idx < 0 {
-		return fmt.Errorf("creative item not found")
 	}
 	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
 	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
@@ -207,7 +214,7 @@ func (s *Session) applyCreativeSlot(b *menu.Tx, dst menu.Slot, wanted item.Stack
 			return err
 		}
 	}
-	if err := b.CreateCreative(idx); err != nil {
+	if err := b.CreateCreativeStack(wanted); err != nil {
 		return err
 	}
 	created, err := b.Item(resSlot)
@@ -223,23 +230,15 @@ func (s *Session) applyCreativeSlot(b *menu.Tx, dst menu.Slot, wanted item.Stack
 	if rem, err := b.Item(resSlot); err == nil && !rem.Empty() {
 		_ = b.Destroy(resRef, rem.Count())
 	}
+	s.rememberCreativeSlot(slotNum, wire, wanted)
 	return nil
 }
 
-func findCreativeItemIndex(wanted item.Stack) int {
-	wantName := javaItemName(wanted.Item())
-	items := creative.Items()
-	for i, ci := range items {
-		if ci.Stack.Comparable(wanted) {
-			return i
-		}
-	}
-	for i, ci := range items {
-		if javaItemName(ci.Stack.Item()) == wantName {
-			return i
-		}
-	}
-	return -1
+func (s *Session) currentMenuContainerID() int32 {
+	s.menuMu.Lock()
+	cid := s.menuContainerID
+	s.menuMu.Unlock()
+	return cid
 }
 
 func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *world.Tx, c Controllable) error {
@@ -249,7 +248,7 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	m := s.menu.Load()
 	if pk.ContainerID == 0 {
 		m = nil
-	} else if m == nil || pk.ContainerID != s.menuContainerID {
+	} else if m == nil || pk.ContainerID != s.currentMenuContainerID() {
 		s.ResyncInventory()
 		return nil
 	}
@@ -279,6 +278,9 @@ func (s *Session) applyContainerClick(b *menu.Tx, pk *v777.PlayC2SContainerClick
 	if pk.SlotNum == -999 || pk.SlotNum == -1 {
 		return s.applyOutsideClick(b, pk, cursorRef)
 	}
+	if m != nil && ((m.Kind() == menu.Crafter && pk.SlotNum == 45) || m.Kind() == menu.Lectern) {
+		return nil
+	}
 	targetSlot, ok := s.resolveClickSlot(m, int(pk.SlotNum))
 	if !ok || targetSlot.Inv == nil {
 		return fmt.Errorf("invalid container slot %d", pk.SlotNum)
@@ -289,11 +291,11 @@ func (s *Session) applyContainerClick(b *menu.Tx, pk *v777.PlayC2SContainerClick
 	case v777.ContainerInputPickup:
 		return s.applyPickupClick(b, pk.ButtonNum, m, c, targetRef, cursorRef)
 	case v777.ContainerInputQuickMove:
-		return s.applyQuickMoveClick(b, m, int(pk.SlotNum), targetRef)
+		return s.applyQuickMoveClick(b, m, c, int(pk.SlotNum), targetRef)
 	case v777.ContainerInputSwap:
 		return s.applySwapClick(b, pk.ButtonNum, targetRef)
 	case v777.ContainerInputThrow:
-		return s.applyThrowClick(b, pk.ButtonNum, targetRef)
+		return s.applyThrowClick(b, m, c, pk.ButtonNum, targetRef)
 	case v777.ContainerInputPickupAll:
 		return s.applyPickupAllClick(b, m, cursorRef)
 	default:
@@ -318,7 +320,7 @@ func (s *Session) applyOutsideClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPa
 
 func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Controllable, targetRef, cursorRef menu.Ref) error {
 	if targetRef.Inv == s.ui && targetRef.Index == menu.UIResult {
-		_ = s.prepareMenuResult(b, m, c)
+		return s.applyResultPickup(b, m, c, targetRef, cursorRef)
 	}
 	targetStack, err := b.Item(targetRef.Slot)
 	if err != nil {
@@ -359,12 +361,38 @@ func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Control
 	return b.Swap(cursorRef, targetRef)
 }
 
+func (s *Session) applyResultPickup(b *menu.Tx, m *menu.Menu, c Controllable, targetRef, cursorRef menu.Ref) error {
+	cursorStack, err := b.Item(cursorRef.Slot)
+	if err != nil {
+		return err
+	}
+	if err := s.prepareMenuResult(b, m, c); err != nil {
+		return err
+	}
+	targetStack, err := b.Item(targetRef.Slot)
+	if err != nil || targetStack.Empty() {
+		return err
+	}
+	if !cursorStack.Empty() && (!cursorStack.Comparable(targetStack) || cursorStack.Count()+targetStack.Count() > cursorStack.MaxCount()) {
+		return fmt.Errorf("crafted result does not fit into cursor")
+	}
+	return b.Move(targetRef, cursorRef, targetStack.Count())
+}
+
 func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) error {
 	if res, err := b.Item(menu.Slot{Inv: s.ui, Index: menu.UIResult}); err == nil && !res.Empty() {
 		return nil
 	}
 	if m == nil || m.Kind() == menu.Crafting {
-		return b.CraftDynamic(1)
+		offset, size := m.Grid()
+		r, isDyn, _, ok := matchCraftingGrid(s.ui, offset, size, s.conf.BlockRegistry)
+		if !ok {
+			return fmt.Errorf("no matching crafting recipe")
+		}
+		if isDyn {
+			return b.CraftDynamic(1)
+		}
+		return b.Craft(r, 1)
 	}
 	switch m.Kind() {
 	case menu.Anvil:
@@ -376,16 +404,90 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		return b.Repair(&name)
 	case menu.Grindstone:
 		return b.Grind()
+	case menu.Stonecutter:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedStonecutter
+		ex.mu.Unlock()
+		if r, _, ok := matchStonecutterRecipe(s.ui, sel); ok {
+			return b.Cut(r, 1)
+		}
+	case menu.Smithing:
+		if r, _, ok := matchSmithingRecipe(s.ui); ok {
+			return b.Smith(r)
+		}
+	case menu.Merchant:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedTrade
+		ex.mu.Unlock()
+		return b.Trade(sel, 1)
 	}
 	return nil
 }
 
-func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, clickSlot int, srcRef menu.Ref) error {
+func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
+	if srcRef.Inv == s.ui && srcRef.Index == menu.UIResult {
+		return s.applyResultQuickMove(b, m, c)
+	}
 	srcStack, err := b.Item(srcRef.Slot)
 	if err != nil || srcStack.Empty() {
 		return nil
 	}
-	targets := s.quickMoveTargets(m, clickSlot)
+	return s.moveStackToTargets(b, srcRef, srcStack, s.quickMoveTargets(m, clickSlot))
+}
+
+func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable) error {
+	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
+	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
+	targets := s.quickMoveTargets(m, 0)
+	for crafted := range 64 {
+		if preview, ok := s.previewMenuResult(m); ok && !s.canFitEntireStack(b, preview, targets) {
+			break
+		}
+		if err := s.prepareMenuResult(b, m, c); err != nil {
+			break
+		}
+		res, err := b.Item(resSlot)
+		if err != nil || res.Empty() {
+			break
+		}
+		if !s.canFitEntireStack(b, res, targets) {
+			if crafted == 0 {
+				return fmt.Errorf("insufficient inventory space for crafted result")
+			}
+			break
+		}
+		if err := s.moveStackToTargets(b, resRef, res, targets); err != nil {
+			return err
+		}
+		if rem, _ := b.Item(resSlot); !rem.Empty() {
+			break
+		}
+	}
+	return nil
+}
+
+func (s *Session) canFitEntireStack(b *menu.Tx, st item.Stack, targets []menu.Slot) bool {
+	rem := st.Count()
+	for _, dstSlot := range targets {
+		dstStack, err := b.Item(dstSlot)
+		if err != nil {
+			continue
+		}
+		if dstStack.Empty() {
+			rem -= st.MaxCount()
+		} else if st.Comparable(dstStack) {
+			rem -= dstStack.MaxCount() - dstStack.Count()
+		}
+		if rem <= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) moveStackToTargets(b *menu.Tx, srcRef menu.Ref, srcStack item.Stack, targets []menu.Slot) error {
 	rem := srcStack.Count()
 	for _, dstSlot := range targets {
 		if rem <= 0 {
@@ -450,6 +552,9 @@ func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
 }
 
 func (s *Session) applySwapClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {
+	if srcRef.Inv == s.ui && srcRef.Index == menu.UIResult {
+		return nil
+	}
 	var dst menu.Slot
 	switch {
 	case btn >= 0 && btn <= 8:
@@ -465,13 +570,19 @@ func (s *Session) applySwapClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {
 	return b.Swap(srcRef, menu.Ref{Slot: dst})
 }
 
-func (s *Session) applyThrowClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {
+func (s *Session) applyThrowClick(b *menu.Tx, m *menu.Menu, c Controllable, btn int8, srcRef menu.Ref) error {
+	isResult := srcRef.Inv == s.ui && srcRef.Index == menu.UIResult
+	if isResult {
+		if err := s.prepareMenuResult(b, m, c); err != nil {
+			return err
+		}
+	}
 	st, err := b.Item(srcRef.Slot)
 	if err != nil || st.Empty() {
 		return nil
 	}
 	count := 1
-	if btn != 0 {
+	if isResult || btn != 0 {
 		count = st.Count()
 	}
 	return b.Drop(srcRef, count)
@@ -495,7 +606,7 @@ func (s *Session) applyPickupAllClick(b *menu.Tx, m *menu.Menu, cursorRef menu.R
 			break
 		}
 		sl, ok := s.resolveClickSlot(m, slot)
-		if !ok || sl.Inv == nil {
+		if !ok || sl.Inv == nil || (sl.Inv == s.ui && sl.Index == menu.UIResult) {
 			continue
 		}
 		st, err := b.Item(sl)
@@ -514,6 +625,10 @@ func (s *Session) applyQuickCraftClick(b *menu.Tx, pk *v777.PlayC2SContainerClic
 	ex := s.extras()
 	mode := pk.ButtonNum & 0x03
 	dragType := (pk.ButtonNum >> 2) & 0x03
+	totalSlots := 46
+	if m != nil {
+		totalSlots = menuSlotCountOf(m) + 36
+	}
 	switch mode {
 	case 0:
 		ex.mu.Lock()
@@ -521,8 +636,14 @@ func (s *Session) applyQuickCraftClick(b *menu.Tx, pk *v777.PlayC2SContainerClic
 		ex.dragSlots = ex.dragSlots[:0]
 		ex.mu.Unlock()
 	case 1:
+		if pk.SlotNum < 0 || int(pk.SlotNum) >= totalSlots {
+			return nil
+		}
+		if dst, ok := s.resolveClickSlot(m, int(pk.SlotNum)); !ok || (dst.Inv == s.ui && dst.Index == menu.UIResult) {
+			return nil
+		}
 		ex.mu.Lock()
-		if pk.SlotNum >= 0 && !slices.Contains(ex.dragSlots, pk.SlotNum) {
+		if len(ex.dragSlots) < 128 && !slices.Contains(ex.dragSlots, pk.SlotNum) {
 			ex.dragSlots = append(ex.dragSlots, pk.SlotNum)
 		}
 		ex.mu.Unlock()
@@ -548,7 +669,7 @@ func (s *Session) applyQuickCraftClick(b *menu.Tx, pk *v777.PlayC2SContainerClic
 		}
 		for _, num := range slots {
 			dst, ok := s.resolveClickSlot(m, int(num))
-			if !ok || dst.Inv == nil {
+			if !ok || dst.Inv == nil || (dst.Inv == s.ui && dst.Index == menu.UIResult) {
 				continue
 			}
 			existing, _ := b.Item(dst)

@@ -6,6 +6,7 @@ import (
 	"weak"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/item"
@@ -17,27 +18,34 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+type creativeSlotEntry struct {
+	wire  v777.ItemStack
+	stack item.Stack
+}
+
 type sessionExtras struct {
-	mu               sync.Mutex
-	inInventoryTx    atomic.Bool
-	changingHeldSlot atomic.Bool
-	swingingArm      atomic.Bool
-	lastHealth       float64
-	lastAbsorption   float64
-	lastFood         int
-	lastSaturation   float64
-	lastXP           float32
-	lastLevel        int32
-	prevInputFlags   uint8
-	menuSlotCount    int
-	anvilName        string
-	selectedTrade    int
-	dragMode         int8
-	dragSlots        []int16
-	hiddenHud        map[hud.Element]bool
-	hudUpdates       map[hud.Element]bool
-	debugShapes      map[debug.Shape]struct{}
-	inputLocks       map[input.Lock]bool
+	mu                  sync.Mutex
+	inInventoryTx       atomic.Bool
+	changingHeldSlot    atomic.Bool
+	swingingArm         atomic.Bool
+	lastHealth          float64
+	lastAbsorption      float64
+	lastFood            int
+	lastSaturation      float64
+	lastXP              float32
+	lastLevel           int32
+	prevInputFlags      uint8
+	menuSlotCount       int
+	anvilName           string
+	selectedTrade       int
+	selectedStonecutter int
+	dragMode            int8
+	dragSlots           []int16
+	creativeMem         [46]creativeSlotEntry
+	hiddenHud           map[hud.Element]bool
+	hudUpdates          map[hud.Element]bool
+	debugShapes         map[debug.Shape]struct{}
+	inputLocks          map[input.Lock]bool
 }
 
 var (
@@ -134,11 +142,13 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 				Slot:        mSlot,
 				Item:        encodeItemStack(s.table(), after),
 			})
+			s.sendCraftingPreviewForUISlot(m, slot)
 			return
 		}
 	}
 	if pSlot, ok := uiIndexToPlayerSlot(slot); ok {
 		s.sendPlayerSlot(pSlot, after)
+		s.sendCraftingPreviewForUISlot(nil, slot)
 	}
 }
 
@@ -166,8 +176,41 @@ func (s *Session) sendPlayerSlot(slot int16, st item.Stack) {
 		ContainerID: 0,
 		StateID:     s.menuStateID.Add(1),
 		Slot:        slot,
-		Item:        encodeItemStack(s.table(), st),
+		Item:        s.encodePlayerSlotStack(s.table(), s.extras(), slot, st),
 	})
+}
+
+func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras, slot int16, st item.Stack) v777.ItemStack {
+	if ex != nil && slot >= 0 && int(slot) < len(ex.creativeMem) {
+		ex.mu.Lock()
+		entry := ex.creativeMem[slot]
+		if !st.Empty() && !entry.stack.Empty() && entry.stack.Comparable(st) && entry.stack.Durability() == st.Durability() {
+			wire := entry.wire
+			wire.Count = int32(st.Count())
+			ex.mu.Unlock()
+			return wire
+		}
+		if !entry.stack.Empty() {
+			ex.creativeMem[slot] = creativeSlotEntry{}
+		}
+		ex.mu.Unlock()
+	}
+	return encodeItemStack(data, st)
+}
+
+func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.Stack) {
+	if slot < 0 || int(slot) >= 46 {
+		return
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	if st.Empty() {
+		ex.creativeMem[slot] = creativeSlotEntry{}
+	} else {
+		wire.Count = int32(st.Count())
+		ex.creativeMem[slot] = creativeSlotEntry{wire: wire, stack: st}
+	}
+	ex.mu.Unlock()
 }
 
 func (s *Session) sendOpenMenuSlot(slot int16, st item.Stack) {
@@ -187,10 +230,18 @@ func (s *Session) sendOpenMenuSlot(slot int16, st item.Stack) {
 
 // ViewSlotChange notifies the client of a slot update inside the currently open menu.
 func (s *Session) ViewSlotChange(slot int, newItem item.Stack) {
-	if s.menu.Load() == nil || s.extras().inInventoryTx.Load() {
+	m := s.menu.Load()
+	if m == nil || s.extras().inInventoryTx.Load() {
 		return
 	}
+	if m.Kind() == menu.BrewingStand {
+		slot = serverToJavaBrewingSlot(slot)
+	}
 	s.sendOpenMenuSlot(int16(slot), newItem)
+	if m.Kind() == menu.Crafter && slot >= 0 && slot < 9 {
+		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.conf.BlockRegistry)
+		s.sendOpenMenuSlot(45, preview)
+	}
 }
 
 // SendHeldSlot sends the selected hotbar slot 0..8 to the Java client.
@@ -207,9 +258,14 @@ func (s *Session) SendHeldSlot(slot int, _ Controllable, force bool) {
 // ResyncInventory resends the full player container (and any open menu container) plus cursor.
 func (s *Session) ResyncInventory() {
 	data := s.table()
+	ex := s.extras()
 	items := make([]v777.ItemStack, 46)
 	if s.ui != nil {
-		items[0] = encodeItemStack(data, slotItemOrEmpty(s.ui, menu.UIResult))
+		res := slotItemOrEmpty(s.ui, menu.UIResult)
+		if res.Empty() {
+			_, _, res, _ = matchCraftingGrid(s.ui, menu.UICraftingSmall, 4, s.conf.BlockRegistry)
+		}
+		items[0] = encodeItemStack(data, res)
 		for i := range 4 {
 			items[1+i] = encodeItemStack(data, slotItemOrEmpty(s.ui, menu.UICraftingSmall+i))
 		}
@@ -217,20 +273,20 @@ func (s *Session) ResyncInventory() {
 	if s.armour != nil {
 		if aInv := s.armour.Inventory(); aInv != nil {
 			for i := range 4 {
-				items[5+i] = encodeItemStack(data, slotItemOrEmpty(aInv, i))
+				items[5+i] = s.encodePlayerSlotStack(data, ex, int16(5+i), slotItemOrEmpty(aInv, i))
 			}
 		}
 	}
 	if s.inv != nil {
 		for i := range 27 {
-			items[9+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, 9+i))
+			items[9+i] = s.encodePlayerSlotStack(data, ex, int16(9+i), slotItemOrEmpty(s.inv, 9+i))
 		}
 		for i := range 9 {
-			items[36+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, i))
+			items[36+i] = s.encodePlayerSlotStack(data, ex, int16(36+i), slotItemOrEmpty(s.inv, i))
 		}
 	}
 	if s.offHand != nil {
-		items[45] = encodeItemStack(data, slotItemOrEmpty(s.offHand, 0))
+		items[45] = s.encodePlayerSlotStack(data, ex, 45, slotItemOrEmpty(s.offHand, 0))
 	}
 	s.writePacket(&v777.PlayS2CContainerSetContentPacket{
 		ContainerID: 0,

@@ -81,6 +81,9 @@ func (s *Session) sendInitialMenuProperties(m *menu.Menu, tx *world.Tx, cid int3
 			total = 100
 		}
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: total})
+	case menu.BrewingStand:
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 2, Value: 400})
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: 20})
 	}
 }
 
@@ -113,20 +116,47 @@ func (s *Session) sendMenuContent(m *menu.Menu) {
 		return
 	}
 	data := s.table()
+	if m.Kind() == menu.Lectern {
+		items := make([]v777.ItemStack, 1)
+		if sl, ok := s.openMenuSlotToGameSlot(m, 0); ok && sl.Inv != nil {
+			items[0] = encodeItemStack(data, slotItemOrEmpty(sl.Inv, sl.Index))
+		}
+		s.writePacket(&v777.PlayS2CContainerSetContentPacket{
+			ContainerID: cid,
+			StateID:     s.menuStateID.Add(1),
+			Items:       items,
+			CarriedItem: encodeItemStack(data, s.currentCursor()),
+		})
+		return
+	}
 	n := menuSlotCountOf(m)
 	total := n + 36
+	if m.Kind() == menu.Crafter {
+		total = n + 36 + 1
+	}
 	items := make([]v777.ItemStack, total)
 	for slot := range n {
 		if sl, ok := s.openMenuSlotToGameSlot(m, slot); ok {
-			items[slot] = encodeItemStack(data, slotItemOrEmpty(sl.Inv, sl.Index))
+			st := slotItemOrEmpty(sl.Inv, sl.Index)
+			if st.Empty() && sl.Inv == s.ui && sl.Index == menu.UIResult {
+				if prev, ok := s.previewMenuResult(m); ok {
+					st = prev
+				}
+			}
+			items[slot] = encodeItemStack(data, st)
 		}
 	}
+	if m.Kind() == menu.Crafter && total == 46 {
+		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.conf.BlockRegistry)
+		items[45] = encodeItemStack(data, preview)
+	}
 	if s.inv != nil {
+		ex := s.extras()
 		for i := range 27 {
-			items[n+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, 9+i))
+			items[n+i] = s.encodePlayerSlotStack(data, ex, int16(9+i), slotItemOrEmpty(s.inv, 9+i))
 		}
 		for i := range 9 {
-			items[n+27+i] = encodeItemStack(data, slotItemOrEmpty(s.inv, i))
+			items[n+27+i] = s.encodePlayerSlotStack(data, ex, int16(36+i), slotItemOrEmpty(s.inv, i))
 		}
 	}
 	s.writePacket(&v777.PlayS2CContainerSetContentPacket{
@@ -161,7 +191,7 @@ func (s *Session) ViewFurnaceUpdate(prevCook, cook, prevFuel, fuel, prevMaxFuel,
 }
 
 // ViewBrewingUpdate pushes brew timer and fuel level via ContainerSetData.
-func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel, _, _ int32) {
+func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel, prevTotalFuel, totalFuel int32) {
 	m := s.menu.Load()
 	if m == nil || m.Kind() != menu.BrewingStand {
 		return
@@ -177,6 +207,9 @@ func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel
 	}
 	if prevFuel != fuel {
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 1, Value: int16(fuel)})
+	}
+	if prevTotalFuel != totalFuel {
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: int16(totalFuel)})
 	}
 }
 
@@ -495,7 +528,13 @@ func (s *Session) openMenuSlotToGameSlot(m *menu.Menu, slot int) (menu.Slot, boo
 	if slot < 0 {
 		return menu.Slot{}, false
 	}
+	if m.Kind() == menu.Lectern && slot >= 1 {
+		return menu.Slot{}, false
+	}
 	n := menuSlotCountOf(m)
+	if m.Kind() == menu.Crafter && slot >= n+36 {
+		return menu.Slot{}, false
+	}
 	if slot >= n {
 		invIdx := slot - n
 		switch {
@@ -507,7 +546,11 @@ func (s *Session) openMenuSlotToGameSlot(m *menu.Menu, slot int) (menu.Slot, boo
 		return menu.Slot{}, false
 	}
 	if m.Inventory() != nil && isInventoryBackedMenu(m.Kind()) {
-		return menu.Slot{Inv: m.Inventory(), Index: slot}, slot < m.Inventory().Size()
+		idx := slot
+		if m.Kind() == menu.BrewingStand {
+			idx = javaToServerBrewingSlot(slot)
+		}
+		return menu.Slot{Inv: m.Inventory(), Index: idx}, idx >= 0 && idx < m.Inventory().Size()
 	}
 	if s.ui == nil {
 		return menu.Slot{}, false
@@ -516,6 +559,28 @@ func (s *Session) openMenuSlotToGameSlot(m *menu.Menu, slot int) (menu.Slot, boo
 		return menu.Slot{Inv: s.ui, Index: idx}, true
 	}
 	return menu.Slot{}, false
+}
+
+func javaToServerBrewingSlot(slot int) int {
+	switch slot {
+	case 0, 1, 2:
+		return slot + 1
+	case 3:
+		return 0
+	default:
+		return slot
+	}
+}
+
+func serverToJavaBrewingSlot(slot int) int {
+	switch slot {
+	case 0:
+		return 3
+	case 1, 2, 3:
+		return slot - 1
+	default:
+		return slot
+	}
 }
 
 func isInventoryBackedMenu(k menu.Kind) bool {
