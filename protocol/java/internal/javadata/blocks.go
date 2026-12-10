@@ -28,33 +28,32 @@ type blockTable struct {
 	byName      map[string]int
 }
 
-func loadBlockStates() error {
-	r, err := readGzipAsset("data/blockstates.bin.gz", "JAVABLK1\x00")
+func loadBlockStates(dir string) (blockTable, error) {
+	r, err := readGzipAsset(dir+"/blockstates.bin.gz", "JAVABLK1\x00")
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
 	totalStates, err := r.uvarint()
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
 	poolLen, err := r.uvarint()
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
 	blockCount, err := r.uvarint()
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
 	pool, err := readPropPool(r, poolLen)
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
 	blocks, byName, err := readBlocks(r, pool, blockCount)
 	if err != nil {
-		return err
+		return blockTable{}, err
 	}
-	blockData = blockTable{totalStates: totalStates, propPool: pool, blocks: blocks, byName: byName}
-	return nil
+	return blockTable{totalStates: totalStates, propPool: pool, blocks: blocks, byName: byName}, nil
 }
 
 func readPropPool(r *binReader, count int) ([]blockPropDef, error) {
@@ -155,26 +154,26 @@ func decodeRadix(offset int, props []int, pool []blockPropDef) []int {
 }
 
 // BlockStateID resolves a Java block identifier and optional property overrides
-// into its 26.3 network block state ID. Properties omitted from props use the
-// block's default state value; unknown properties or invalid values return false.
-func BlockStateID(name string, props map[string]string) (int32, bool) {
-	ensureLoaded()
-	bi, ok := blockData.byName[normalizeID(name)]
+// into its network block state ID in this table. Properties omitted from props
+// use the block's default state value; unknown properties or invalid values
+// return false.
+func (t *Table) BlockStateID(name string, props map[string]string) (int32, bool) {
+	bi, ok := t.blocks.byName[normalizeID(name)]
 	if !ok {
 		return 0, false
 	}
-	blk := &blockData.blocks[bi]
+	blk := &t.blocks.blocks[bi]
 	if len(props) == 0 {
 		return blk.startState + blk.defaultOff, true
 	}
-	return computeBlockStateID(blk, props)
+	return t.computeBlockStateID(blk, props)
 }
 
-func computeBlockStateID(blk *blockDef, props map[string]string) (int32, bool) {
+func (t *Table) computeBlockStateID(blk *blockDef, props map[string]string) (int32, bool) {
 	matched := 0
 	offset := 0
 	for i, pi := range blk.props {
-		p := &blockData.propPool[pi]
+		p := &t.blocks.propPool[pi]
 		vi := blk.defValues[i]
 		if raw, set := props[p.name]; set {
 			idx, ok := p.index[raw]
@@ -192,50 +191,75 @@ func computeBlockStateID(blk *blockDef, props map[string]string) (int32, bool) {
 	return blk.startState + int32(offset), true
 }
 
-// DefaultBlockStateID returns the default 26.3 block state ID for a block name.
-func DefaultBlockStateID(name string) (int32, bool) {
-	return BlockStateID(name, nil)
+// DefaultBlockStateID returns the default block state ID for a block name in this table.
+func (t *Table) DefaultBlockStateID(name string) (int32, bool) {
+	return t.BlockStateID(name, nil)
 }
 
-// BlockStateByID resolves a 26.3 network block state ID back to its block name
-// and full property map. Blocks without properties yield nil props.
-func BlockStateByID(id int32) (string, map[string]string, bool) {
-	ensureLoaded()
-	if id < 0 || int(id) >= blockData.totalStates {
+// BlockStateByID resolves a network block state ID back to its block name and
+// full property map in this table. Blocks without properties yield nil props.
+func (t *Table) BlockStateByID(id int32) (string, map[string]string, bool) {
+	if id < 0 || int(id) >= t.blocks.totalStates {
 		return "", nil, false
 	}
-	idx := sort.Search(len(blockData.blocks), func(i int) bool {
-		b := &blockData.blocks[i]
+	idx := sort.Search(len(t.blocks.blocks), func(i int) bool {
+		b := &t.blocks.blocks[i]
 		return b.startState+b.stateCount > id
 	})
-	if idx >= len(blockData.blocks) {
+	if idx >= len(t.blocks.blocks) {
 		return "", nil, false
 	}
-	blk := &blockData.blocks[idx]
+	blk := &t.blocks.blocks[idx]
 	if len(blk.props) == 0 {
 		return blk.name, nil, true
 	}
-	vals := decodeRadix(int(id-blk.startState), blk.props, blockData.propPool)
+	vals := decodeRadix(int(id-blk.startState), blk.props, t.blocks.propPool)
 	out := make(map[string]string, len(blk.props))
 	for i, pi := range blk.props {
-		p := &blockData.propPool[pi]
+		p := &t.blocks.propPool[pi]
 		out[p.name] = p.values[vals[i]]
 	}
 	return blk.name, out, true
 }
 
 // BlockID returns the numeric registry ID of a block in minecraft:block.
-func BlockID(name string) (int32, bool) {
-	ensureLoaded()
-	i, ok := blockData.byName[normalizeID(name)]
+func (t *Table) BlockID(name string) (int32, bool) {
+	i, ok := t.blocks.byName[normalizeID(name)]
 	return int32(i), ok
 }
 
 // BlockName returns the identifier of a block by its numeric minecraft:block ID.
-func BlockName(id int32) (string, bool) {
-	ensureLoaded()
-	if id < 0 || int(id) >= len(blockData.blocks) {
+func (t *Table) BlockName(id int32) (string, bool) {
+	if id < 0 || int(id) >= len(t.blocks.blocks) {
 		return "", false
 	}
-	return blockData.blocks[id].name, true
+	return t.blocks.blocks[id].name, true
+}
+
+// BlockStateID resolves a Java block identifier and optional property overrides
+// into its 26.3 network block state ID. Properties omitted from props use the
+// block's default state value; unknown properties or invalid values return false.
+func BlockStateID(name string, props map[string]string) (int32, bool) {
+	return Latest().BlockStateID(name, props)
+}
+
+// DefaultBlockStateID returns the default 26.3 block state ID for a block name.
+func DefaultBlockStateID(name string) (int32, bool) {
+	return Latest().DefaultBlockStateID(name)
+}
+
+// BlockStateByID resolves a 26.3 network block state ID back to its block name
+// and full property map. Blocks without properties yield nil props.
+func BlockStateByID(id int32) (string, map[string]string, bool) {
+	return Latest().BlockStateByID(id)
+}
+
+// BlockID returns the numeric registry ID of a block in minecraft:block.
+func BlockID(name string) (int32, bool) {
+	return Latest().BlockID(name)
+}
+
+// BlockName returns the identifier of a block by its numeric minecraft:block ID.
+func BlockName(id int32) (string, bool) {
+	return Latest().BlockName(id)
 }

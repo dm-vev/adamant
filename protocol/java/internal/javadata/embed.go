@@ -1,6 +1,7 @@
-// Package javadata provides authoritative Minecraft: Java Edition 26.3
-// (protocol 777) block-state, registry, synchronized-registry, and tag tables
-// embedded from Mojang's official data.
+// Package javadata provides authoritative Minecraft: Java Edition 26.1.2, 26.2,
+// and 26.3 (protocols 775, 776, 777) block-state, registry,
+// synchronized-registry, tag, and lossless fallback tables embedded from
+// Mojang's official data.
 package javadata
 
 import (
@@ -11,45 +12,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 )
 
-//go:embed data/*.bin.gz
+//go:embed data/v*/*.bin.gz data/v*/*.json
 var dataFS embed.FS
-
-var (
-	loadOnce sync.Once
-	loadErr  error
-
-	blockData    blockTable
-	builtinRegs  map[string]*registryIndex
-	syncRegs     []syncRegistryData
-	syncRegIndex map[string]*registryIndex
-	tagRegs      []TagRegistry
-	tagIndex     map[string]map[string][]int32
-)
-
-func ensureLoaded() {
-	loadOnce.Do(func() {
-		loadErr = loadAll()
-	})
-	if loadErr != nil {
-		panic(fmt.Sprintf("javadata: %v", loadErr))
-	}
-}
-
-func loadAll() error {
-	if err := loadBlockStates(); err != nil {
-		return err
-	}
-	if err := loadBuiltinRegistries(); err != nil {
-		return err
-	}
-	if err := loadSyncRegistries(); err != nil {
-		return err
-	}
-	return loadTags()
-}
 
 func readGzipAsset(name, magic string) (*binReader, error) {
 	compressed, err := dataFS.ReadFile(name)

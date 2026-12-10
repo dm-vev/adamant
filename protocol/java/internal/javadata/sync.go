@@ -9,22 +9,6 @@ type KnownPack struct {
 	Version   string
 }
 
-// CoreKnownPack returns the vanilla 26.3 core known pack identifier.
-func CoreKnownPack() KnownPack {
-	return KnownPack{Namespace: "minecraft", ID: "core", Version: MinecraftVersion}
-}
-
-// HasCoreKnownPack reports whether packs contains the vanilla 26.3 core known pack.
-func HasCoreKnownPack(packs []KnownPack) bool {
-	core := CoreKnownPack()
-	for _, p := range packs {
-		if p == core {
-			return true
-		}
-	}
-	return false
-}
-
 // RegistryEntry represents one packed entry sent inside ClientboundRegistryDataPacket.
 // When omitted due to a matching known pack, Data is nil; otherwise Data holds raw
 // NbtIo.writeAnyTag network NBT bytes (tag byte + payload, no root name).
@@ -50,28 +34,26 @@ type syncRegistryData struct {
 	entries []syncEntryData
 }
 
-func loadSyncRegistries() error {
-	r, err := readGzipAsset("data/syncregistries.bin.gz", "JAVASYN1\x00")
+func loadSyncRegistries(dir string) ([]syncRegistryData, map[string]*registryIndex, error) {
+	r, err := readGzipAsset(dir+"/syncregistries.bin.gz", "JAVASYN1\x00")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	count, err := r.uvarint()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	regs := make([]syncRegistryData, count)
 	idxMap := make(map[string]*registryIndex, count)
 	for i := range count {
 		sr, idx, err := readOneSyncRegistry(r)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		regs[i] = sr
 		idxMap[sr.name] = idx
 	}
-	syncRegs = regs
-	syncRegIndex = idxMap
-	return nil
+	return regs, idxMap, nil
 }
 
 func readOneSyncRegistry(r *binReader) (syncRegistryData, *registryIndex, error) {
@@ -106,14 +88,23 @@ func readOneSyncRegistry(r *binReader) (syncRegistryData, *registryIndex, error)
 	return syncRegistryData{name: name, entries: entries}, &registryIndex{names: names, toID: toID}, nil
 }
 
-// SynchronizedRegistries returns all 32 network-synchronized registries ready for
-// ClientboundRegistryDataPacket. If knownPacks omits minecraft:core 26.3, every
-// entry includes its serialized fallback network NBT bytes.
-func SynchronizedRegistries(knownPacks []KnownPack) []SynchronizedRegistry {
-	ensureLoaded()
-	hasCore := HasCoreKnownPack(knownPacks)
-	out := make([]SynchronizedRegistry, len(syncRegs))
-	for i, sr := range syncRegs {
+// CoreKnownPack returns the vanilla core known pack identifier for this table's exact exported version.
+func (t *Table) CoreKnownPack() KnownPack {
+	return KnownPack{Namespace: "minecraft", ID: "core", Version: t.meta.Version}
+}
+
+// HasCoreKnownPack reports whether packs contains this table's exact vanilla core known pack.
+func (t *Table) HasCoreKnownPack(packs []KnownPack) bool {
+	return slices.Contains(packs, t.CoreKnownPack())
+}
+
+// SynchronizedRegistries returns all network-synchronized registries for this table ready for
+// ClientboundRegistryDataPacket. If knownPacks omits this table's exact minecraft:core version,
+// every entry includes its serialized fallback network NBT bytes.
+func (t *Table) SynchronizedRegistries(knownPacks []KnownPack) []SynchronizedRegistry {
+	hasCore := t.HasCoreKnownPack(knownPacks)
+	out := make([]SynchronizedRegistry, len(t.syncRegs))
+	for i, sr := range t.syncRegs {
 		out[i] = SynchronizedRegistry{
 			Name:    sr.name,
 			Entries: buildSyncEntries(sr.entries, hasCore),
@@ -124,16 +115,24 @@ func SynchronizedRegistries(knownPacks []KnownPack) []SynchronizedRegistry {
 
 // SynchronizedRegistryEntries returns the packed entries for a single named
 // synchronized registry, honoring client knownPacks.
-func SynchronizedRegistryEntries(registry string, knownPacks []KnownPack) ([]RegistryEntry, bool) {
-	ensureLoaded()
+func (t *Table) SynchronizedRegistryEntries(registry string, knownPacks []KnownPack) ([]RegistryEntry, bool) {
 	reg := normalizeID(registry)
-	hasCore := HasCoreKnownPack(knownPacks)
-	for _, sr := range syncRegs {
+	hasCore := t.HasCoreKnownPack(knownPacks)
+	for _, sr := range t.syncRegs {
 		if sr.name == reg {
 			return buildSyncEntries(sr.entries, hasCore), true
 		}
 	}
 	return nil, false
+}
+
+// SynchronizedRegistryNames returns the ordered identifiers of all synchronized registries in this table.
+func (t *Table) SynchronizedRegistryNames() []string {
+	names := make([]string, len(t.syncRegs))
+	for i, sr := range t.syncRegs {
+		names[i] = sr.name
+	}
+	return names
 }
 
 func buildSyncEntries(src []syncEntryData, hasCore bool) []RegistryEntry {
@@ -148,12 +147,24 @@ func buildSyncEntries(src []syncEntryData, hasCore bool) []RegistryEntry {
 	return entries
 }
 
-// SynchronizedRegistryNames returns the ordered identifiers of all 32 synchronized registries.
-func SynchronizedRegistryNames() []string {
-	ensureLoaded()
-	names := make([]string, len(syncRegs))
-	for i, sr := range syncRegs {
-		names[i] = sr.name
-	}
-	return names
+// CoreKnownPack returns the vanilla 26.3 core known pack identifier.
+func CoreKnownPack() KnownPack { return Latest().CoreKnownPack() }
+
+// HasCoreKnownPack reports whether packs contains the vanilla 26.3 core known pack.
+func HasCoreKnownPack(packs []KnownPack) bool { return Latest().HasCoreKnownPack(packs) }
+
+// SynchronizedRegistries returns all 32 network-synchronized registries ready for
+// ClientboundRegistryDataPacket. If knownPacks omits minecraft:core 26.3, every
+// entry includes its serialized fallback network NBT bytes.
+func SynchronizedRegistries(knownPacks []KnownPack) []SynchronizedRegistry {
+	return Latest().SynchronizedRegistries(knownPacks)
 }
+
+// SynchronizedRegistryEntries returns the packed entries for a single named
+// synchronized registry, honoring client knownPacks.
+func SynchronizedRegistryEntries(registry string, knownPacks []KnownPack) ([]RegistryEntry, bool) {
+	return Latest().SynchronizedRegistryEntries(registry, knownPacks)
+}
+
+// SynchronizedRegistryNames returns the ordered identifiers of all 32 synchronized registries.
+func SynchronizedRegistryNames() []string { return Latest().SynchronizedRegistryNames() }

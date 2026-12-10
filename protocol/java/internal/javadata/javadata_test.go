@@ -350,3 +350,341 @@ func assertTagLookupHelpers(t *testing.T) {
 		t.Fatalf("expected water fluid (%d) in fluid #water", waterFID)
 	}
 }
+
+func TestProtocolsAndTableMetadata(t *testing.T) {
+	protos := Protocols()
+	want := []int32{775, 776, 777}
+	if !slices.Equal(protos, want) {
+		t.Fatalf("Protocols() = %v, want %v", protos, want)
+	}
+	protos[0] = 999
+	if !slices.Equal(Protocols(), want) {
+		t.Fatalf("mutating Protocols() affected internal slice")
+	}
+	if tbl, ok := ForProtocol(774); ok || tbl != nil {
+		t.Fatalf("ForProtocol(774) = (%v, %v), want (nil, false)", tbl, ok)
+	}
+
+	latest := Latest()
+	t777, ok := ForProtocol(777)
+	if !ok || latest != t777 {
+		t.Fatalf("Latest() mismatch against ForProtocol(777)")
+	}
+	if latest.Version() != MinecraftVersion || latest.Protocol() != ProtocolVersion || latest.WorldVersion() != WorldVersion {
+		t.Fatalf("Latest metadata mismatch: %s %d %d", latest.Version(), latest.Protocol(), latest.WorldVersion())
+	}
+	if latest.DataPackFormat() != DataPackFormat || latest.ResourcePackFormat() != ResourcePackFormat ||
+		latest.BlockStateCount() != BlockStateCount || latest.BlockCount() != BlockCount ||
+		latest.ItemCount() != ItemCount || latest.EntityTypeCount() != EntityTypeCount ||
+		latest.BiomeCount() != BiomeCount || latest.SoundEventCount() != SoundEventCount ||
+		latest.ParticleTypeCount() != ParticleTypeCount || latest.MobEffectCount() != MobEffectCount ||
+		latest.MenuTypeCount() != MenuTypeCount || latest.EnchantmentCount() != EnchantmentCount ||
+		latest.DataComponentTypeCount() != DataComponentTypeCount || latest.BlockEntityTypeCount() != BlockEntityTypeCount ||
+		latest.SynchronizedRegistryCount() != SynchronizedRegistryCount || latest.TagRegistryCount() != TagRegistryCount ||
+		latest.EntityDataSerializerCount() != EntityDataSerializerCount {
+		t.Fatalf("Latest table counts diverged from meta_generated constants")
+	}
+
+	t775, ok := ForProtocol(775)
+	if !ok {
+		t.Fatal("ForProtocol(775) missing")
+	}
+	if t775.Version() != "26.1.2" || t775.Protocol() != 775 || t775.WorldVersion() != 4790 ||
+		t775.DataPackFormat() != 101 || t775.ResourcePackFormat() != 84 ||
+		t775.BlockStateCount() != 29873 || t775.BlockCount() != 1168 || t775.ItemCount() != 1506 ||
+		t775.EntityTypeCount() != 157 || t775.BiomeCount() != 65 || t775.SoundEventCount() != 1902 ||
+		t775.ParticleTypeCount() != 117 || t775.MobEffectCount() != 40 || t775.MenuTypeCount() != 25 ||
+		t775.EnchantmentCount() != 43 || t775.DataComponentTypeCount() != 110 ||
+		t775.BlockEntityTypeCount() != 49 || t775.SynchronizedRegistryCount() != 28 ||
+		t775.TagRegistryCount() != 15 || t775.EntityDataSerializerCount() != 43 {
+		t.Fatalf("v775 metadata mismatch: %+v", t775.meta)
+	}
+
+	t776, ok := ForProtocol(776)
+	if !ok {
+		t.Fatal("ForProtocol(776) missing")
+	}
+	if t776.Version() != "26.2" || t776.Protocol() != 776 || t776.WorldVersion() != 4903 ||
+		t776.DataPackFormat() != 107 || t776.ResourcePackFormat() != 88 ||
+		t776.BlockStateCount() != 32366 || t776.BlockCount() != 1196 || t776.ItemCount() != 1537 ||
+		t776.EntityTypeCount() != 158 || t776.BiomeCount() != 66 || t776.SoundEventCount() != 1968 ||
+		t776.ParticleTypeCount() != 125 || t776.MobEffectCount() != 40 || t776.MenuTypeCount() != 25 ||
+		t776.EnchantmentCount() != 43 || t776.DataComponentTypeCount() != 111 ||
+		t776.BlockEntityTypeCount() != 49 || t776.SynchronizedRegistryCount() != 29 ||
+		t776.TagRegistryCount() != 15 || t776.EntityDataSerializerCount() != 43 {
+		t.Fatalf("v776 metadata mismatch: %+v", t776.meta)
+	}
+}
+
+func TestMultiProtocolKnownPacksAndTables(t *testing.T) {
+	t775, _ := ForProtocol(775)
+	if core := t775.CoreKnownPack(); core != (KnownPack{Namespace: "minecraft", ID: "core", Version: "26.1.2"}) {
+		t.Fatalf("v775 CoreKnownPack() = %+v", core)
+	}
+	if !t775.HasCoreKnownPack([]KnownPack{{Namespace: "minecraft", ID: "core", Version: "26.1.2"}}) {
+		t.Fatal("v775 should accept exact 26.1.2 known pack")
+	}
+	for _, older := range []string{"26.1", "26.1.1", "26.2", "26.3"} {
+		packs := []KnownPack{{Namespace: "minecraft", ID: "core", Version: older}}
+		if t775.HasCoreKnownPack(packs) {
+			t.Fatalf("v775 HasCoreKnownPack should reject %q", older)
+		}
+		regs := t775.SynchronizedRegistries(packs)
+		if len(regs) != t775.SynchronizedRegistryCount() {
+			t.Fatalf("v775 sync registry count mismatch for %s", older)
+		}
+		for _, r := range regs {
+			for _, e := range r.Entries {
+				if len(e.Data) == 0 {
+					t.Fatalf("v775 expected fallback NBT for client known pack %q on %s/%s", older, r.Name, e.Name)
+				}
+			}
+		}
+	}
+
+	t776, _ := ForProtocol(776)
+	if core := t776.CoreKnownPack(); core != (KnownPack{Namespace: "minecraft", ID: "core", Version: "26.2"}) {
+		t.Fatalf("v776 CoreKnownPack() = %+v", core)
+	}
+	if t776.HasCoreKnownPack([]KnownPack{{Namespace: "minecraft", ID: "core", Version: "26.1.2"}}) {
+		t.Fatal("v776 should reject 26.1.2 known pack")
+	}
+
+	for _, proto := range []int32{775, 776} {
+		tbl, _ := ForProtocol(proto)
+		checkTableRoundTrip(t, tbl)
+	}
+}
+
+func checkTableRoundTrip(t *testing.T, tbl *Table) {
+	t.Helper()
+	for id := range int32(tbl.BlockStateCount()) {
+		name, props, ok := tbl.BlockStateByID(id)
+		if !ok || name == "" {
+			t.Fatalf("v%d BlockStateByID(%d) failed", tbl.Protocol(), id)
+		}
+		got, ok := tbl.BlockStateID(name, props)
+		if !ok || got != id {
+			t.Fatalf("v%d round-trip state %d (%s %v) -> (%d, %v)", tbl.Protocol(), id, name, props, got, ok)
+		}
+	}
+	checkRegistry := func(reg string, count int, idFn func(string) (int32, bool), nameFn func(int32) (string, bool)) {
+		for id := range int32(count) {
+			name, ok := nameFn(id)
+			if !ok || name == "" {
+				t.Fatalf("v%d %s[%d] missing", tbl.Protocol(), reg, id)
+			}
+			got, ok := idFn(name)
+			if !ok || got != id {
+				t.Fatalf("v%d %s(%q) = (%d, %v), want %d", tbl.Protocol(), reg, name, got, ok, id)
+			}
+		}
+	}
+	checkRegistry("item", tbl.ItemCount(), tbl.ItemID, tbl.ItemName)
+	checkRegistry("entity_type", tbl.EntityTypeCount(), tbl.EntityTypeID, tbl.EntityTypeName)
+	checkRegistry("worldgen/biome", tbl.BiomeCount(), tbl.BiomeID, tbl.BiomeName)
+	checkRegistry("sound_event", tbl.SoundEventCount(), tbl.SoundEventID, tbl.SoundEventName)
+	checkRegistry("particle_type", tbl.ParticleTypeCount(), tbl.ParticleTypeID, tbl.ParticleTypeName)
+	checkRegistry("mob_effect", tbl.MobEffectCount(), tbl.MobEffectID, tbl.MobEffectName)
+	checkRegistry("menu", tbl.MenuTypeCount(), tbl.MenuTypeID, tbl.MenuTypeName)
+	checkRegistry("enchantment", tbl.EnchantmentCount(), tbl.EnchantmentID, tbl.EnchantmentName)
+	checkRegistry("data_component_type", tbl.DataComponentTypeCount(), tbl.DataComponentTypeID, tbl.DataComponentTypeName)
+	checkRegistry("block_entity_type", tbl.BlockEntityTypeCount(), tbl.BlockEntityTypeID, tbl.BlockEntityTypeName)
+	if tags := tbl.VanillaTags(); len(tags) != tbl.TagRegistryCount() {
+		t.Fatalf("v%d VanillaTags count = %d, want %d", tbl.Protocol(), len(tags), tbl.TagRegistryCount())
+	}
+}
+
+func TestExhaustiveLosslessFallbacksFrom777(t *testing.T) {
+	src := Latest()
+	for _, proto := range []int32{775, 776} {
+		dst, ok := ForProtocol(proto)
+		if !ok {
+			t.Fatalf("missing table v%d", proto)
+		}
+		checkAll777BlockStatesResolve(t, src, dst)
+		checkAll777RegistriesResolve(t, src, dst)
+	}
+}
+
+func checkAll777BlockStatesResolve(t *testing.T, src, dst *Table) {
+	t.Helper()
+	for id := range int32(src.BlockStateCount()) {
+		name, props, ok := src.BlockStateByID(id)
+		if !ok {
+			t.Fatalf("v777 BlockStateByID(%d) failed", id)
+		}
+		resolvedID, fbName, _, ok := dst.ResolveBlockState(name, props)
+		if !ok || fbName == "" || resolvedID < 0 || int(resolvedID) >= dst.BlockStateCount() {
+			t.Fatalf("v%d ResolveBlockState(%q, %v) = (%d, %q, %v)", dst.Protocol(), name, props, resolvedID, fbName, ok)
+		}
+		gotName, _, roundOK := dst.BlockStateByID(resolvedID)
+		if !roundOK || gotName != fbName {
+			t.Fatalf("v%d BlockStateByID(%d) = (%q, %v), want %q", dst.Protocol(), resolvedID, gotName, roundOK, fbName)
+		}
+		blockID, blockFB, _, blockOK := dst.ResolveBlock(name)
+		if !blockOK || blockID < 0 || int(blockID) >= dst.BlockCount() || blockFB != fbName {
+			t.Fatalf("v%d ResolveBlock(%q) = (%d, %q, %v), want %q", dst.Protocol(), name, blockID, blockFB, blockOK, fbName)
+		}
+	}
+}
+
+func checkAll777RegistriesResolve(t *testing.T, src, dst *Table) {
+	t.Helper()
+	typedChecks := []struct {
+		reg     string
+		count   int
+		resolve func(string) (int32, string, bool, bool)
+	}{
+		{"minecraft:item", src.ItemCount(), dst.ResolveItem},
+		{"minecraft:entity_type", src.EntityTypeCount(), dst.ResolveEntityType},
+		{"minecraft:worldgen/biome", src.BiomeCount(), dst.ResolveBiome},
+		{"minecraft:sound_event", src.SoundEventCount(), dst.ResolveSoundEvent},
+		{"minecraft:particle_type", src.ParticleTypeCount(), dst.ResolveParticleType},
+		{"minecraft:mob_effect", src.MobEffectCount(), dst.ResolveMobEffect},
+		{"minecraft:menu", src.MenuTypeCount(), dst.ResolveMenuType},
+		{"minecraft:enchantment", src.EnchantmentCount(), dst.ResolveEnchantment},
+		{"minecraft:data_component_type", src.DataComponentTypeCount(), dst.ResolveDataComponentType},
+		{"minecraft:block_entity_type", src.BlockEntityTypeCount(), dst.ResolveBlockEntityType},
+	}
+	for _, tc := range typedChecks {
+		for id := range int32(tc.count) {
+			name, ok := src.RegistryName(tc.reg, id)
+			if !ok {
+				t.Fatalf("v777 %s[%d] missing", tc.reg, id)
+			}
+			gotID, fbName, _, ok := tc.resolve(name)
+			if !ok || fbName == "" {
+				t.Fatalf("v%d %s resolve(%q) failed", dst.Protocol(), tc.reg, name)
+			}
+			rev, revOK := dst.RegistryName(tc.reg, gotID)
+			if !revOK || rev != fbName {
+				t.Fatalf("v%d %s[%d] = (%q, %v), want %q", dst.Protocol(), tc.reg, gotID, rev, revOK, fbName)
+			}
+		}
+	}
+	for _, extraReg := range []string{"minecraft:attribute", "minecraft:command_argument_type", "minecraft:game_event"} {
+		for id := int32(0); ; id++ {
+			name, ok := src.RegistryName(extraReg, id)
+			if !ok {
+				break
+			}
+			gotID, fbName, _, ok := dst.ResolveRegistry(extraReg, name)
+			if !ok || fbName == "" {
+				t.Fatalf("v%d ResolveRegistry(%s, %q) failed", dst.Protocol(), extraReg, name)
+			}
+			rev, revOK := dst.RegistryName(extraReg, gotID)
+			if !revOK || rev != fbName {
+				t.Fatalf("v%d %s[%d] = (%q, %v), want %q", dst.Protocol(), extraReg, gotID, rev, revOK, fbName)
+			}
+		}
+	}
+}
+
+func TestTargetedFallbackPropertiesAndUnknown(t *testing.T) {
+	t775, _ := ForProtocol(775)
+	t776, _ := ForProtocol(776)
+
+	for _, tbl := range []*Table{t775, t776} {
+		// shelf_mushroom uses default_props waterlogged=false while preserving facing,
+		// and honors caller waterlogged override when explicitly provided.
+		id, fb, used, ok := tbl.ResolveBlockState("shelf_mushroom", map[string]string{
+			"facing":   "east",
+			"segments": "3", // non-existent on target dead_brain_coral_wall_fan
+		})
+		if !ok || !used || fb != "minecraft:dead_brain_coral_wall_fan" {
+			t.Fatalf("v%d shelf_mushroom resolve = (%d, %q, %v, %v)", tbl.Protocol(), id, fb, used, ok)
+		}
+		_, props, _ := tbl.BlockStateByID(id)
+		if props["facing"] != "east" || props["waterlogged"] != "false" {
+			t.Fatalf("v%d shelf_mushroom props = %v, want facing=east waterlogged=false", tbl.Protocol(), props)
+		}
+
+		idOverride, _, _, ok := tbl.ResolveBlockState("minecraft:shelf_mushroom", map[string]string{
+			"facing":      "west",
+			"waterlogged": "true",
+		})
+		if !ok {
+			t.Fatalf("v%d shelf_mushroom waterlogged override failed", tbl.Protocol())
+		}
+		_, propsOverride, _ := tbl.BlockStateByID(idOverride)
+		if propsOverride["facing"] != "west" || propsOverride["waterlogged"] != "true" {
+			t.Fatalf("v%d shelf_mushroom override props = %v", tbl.Protocol(), propsOverride)
+		}
+
+		// black_wool_stairs -> blackstone_stairs with stairs properties preserved.
+		stID, stFB, stUsed, ok := tbl.ResolveBlockState("black_wool_stairs", map[string]string{
+			"facing":      "south",
+			"half":        "top",
+			"shape":       "inner_left",
+			"waterlogged": "true",
+		})
+		if !ok || !stUsed || stFB != "minecraft:blackstone_stairs" {
+			t.Fatalf("v%d black_wool_stairs = (%d, %q, %v, %v)", tbl.Protocol(), stID, stFB, stUsed, ok)
+		}
+		_, stProps, _ := tbl.BlockStateByID(stID)
+		if stProps["facing"] != "south" || stProps["half"] != "top" || stProps["shape"] != "inner_left" || stProps["waterlogged"] != "true" {
+			t.Fatalf("v%d black_wool_stairs props = %v", tbl.Protocol(), stProps)
+		}
+
+		// Invalid properties on existing block clamp cleanly on ResolveBlockState, while BlockStateID rejects.
+		if _, ok := tbl.BlockStateID("minecraft:stone", map[string]string{"bogus": "1"}); ok {
+			t.Fatalf("v%d BlockStateID should reject bogus property", tbl.Protocol())
+		}
+		stoneID, stoneFB, stoneUsed, ok := tbl.ResolveBlockState("minecraft:stone", map[string]string{"bogus": "1"})
+		wantStone, _ := tbl.DefaultBlockStateID("minecraft:stone")
+		if !ok || !stoneUsed || stoneFB != "minecraft:stone" || stoneID != wantStone {
+			t.Fatalf("v%d ResolveBlockState stone clamp = (%d, %q, %v, %v), want %d", tbl.Protocol(), stoneID, stoneFB, stoneUsed, ok, wantStone)
+		}
+
+		// Completely unknown block/item/registry return ok=false.
+		if _, _, _, ok := tbl.ResolveBlockState("minecraft:no_such_block_ever", nil); ok {
+			t.Fatalf("v%d unknown ResolveBlockState should fail", tbl.Protocol())
+		}
+		if _, _, _, ok := tbl.ResolveBlock("minecraft:no_such_block_ever"); ok {
+			t.Fatalf("v%d unknown ResolveBlock should fail", tbl.Protocol())
+		}
+		if _, _, _, ok := tbl.ResolveItem("minecraft:no_such_item_ever"); ok {
+			t.Fatalf("v%d unknown ResolveItem should fail", tbl.Protocol())
+		}
+	}
+
+	// Specific v775 26.1.2-missing entries check: straw_bed, poplar_door, golden_dandelion, sulfur.
+	bedID, bedFB, bedUsed, ok := t775.ResolveBlockState("straw_bed", map[string]string{
+		"facing":   "east",
+		"occupied": "true",
+		"part":     "head",
+	})
+	if !ok || !bedUsed || bedFB != "minecraft:yellow_bed" {
+		t.Fatalf("v775 straw_bed = (%d, %q, %v, %v)", bedID, bedFB, bedUsed, ok)
+	}
+	_, bedProps, _ := t775.BlockStateByID(bedID)
+	if bedProps["facing"] != "east" || bedProps["occupied"] != "true" || bedProps["part"] != "head" {
+		t.Fatalf("v775 straw_bed props = %v", bedProps)
+	}
+
+	doorID, doorFB, doorUsed, ok := t775.ResolveBlockState("poplar_door", map[string]string{
+		"facing":  "west",
+		"half":    "upper",
+		"hinge":   "right",
+		"open":    "true",
+		"powered": "true",
+	})
+	if !ok || !doorUsed || doorFB != "minecraft:oak_door" {
+		t.Fatalf("v775 poplar_door = (%d, %q, %v, %v)", doorID, doorFB, doorUsed, ok)
+	}
+	_, doorProps, _ := t775.BlockStateByID(doorID)
+	if doorProps["facing"] != "west" || doorProps["half"] != "upper" || doorProps["hinge"] != "right" || doorProps["open"] != "true" || doorProps["powered"] != "true" {
+		t.Fatalf("v775 poplar_door props = %v", doorProps)
+	}
+
+	if _, fb, used, ok := t775.ResolveItem("golden_dandelion"); !ok || used || fb != "minecraft:golden_dandelion" {
+		t.Fatalf("v775 golden_dandelion should resolve natively: (%q, %v, %v)", fb, used, ok)
+	}
+	if _, fb, used, ok := t775.ResolveItem("red_cushion"); !ok || !used || fb != "minecraft:red_carpet" {
+		t.Fatalf("v775 red_cushion item fallback = (%q, %v, %v), want minecraft:red_carpet", fb, used, ok)
+	}
+	if _, fb, used, ok := t775.ResolveBlock("sulfur"); !ok || !used || fb == "" {
+		t.Fatalf("v775 sulfur block fallback failed: (%q, %v, %v)", fb, used, ok)
+	}
+}

@@ -28,7 +28,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 
 /**
- * Exports authoritative Minecraft: Java Edition 26.3 protocol tables,
+ * Exports authoritative Minecraft: Java Edition protocol tables,
  * built-in registries, block-state mappings, synchronized registry payloads
  * (with fallback NBT for clients lacking the minecraft:core known pack),
  * and vanilla network tags directly from Mojang's runtime classes.
@@ -105,6 +105,27 @@ public final class JavaProtocolExporter {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object enumValueAny(Class<?> enumCls, String... names) {
+        for (String name : names) {
+            try {
+                return Enum.valueOf((Class<Enum>) enumCls, name);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        throw new IllegalArgumentException("No enum constant among " + String.join(", ", names) + " in " + enumCls.getName());
+    }
+
+    private static Object staticFieldAny(Class<?> owner, String... names) throws IllegalAccessException {
+        for (String name : names) {
+            try {
+                return owner.getField(name).get(null);
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        throw new IllegalStateException("No public field among " + String.join(", ", names) + " on " + owner.getName());
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private static Object loadLayeredRegistries() throws Exception {
         Object repo = cls("net.minecraft.server.packs.repository.ServerPacksSource")
             .getMethod("createVanillaTrustedRepository").invoke(null);
@@ -120,7 +141,7 @@ public final class JavaProtocolExporter {
         Class<?> rlCls = cls("net.minecraft.server.RegistryLayer");
         Object layered = rlCls.getMethod("createRegistryAccess").invoke(null);
         Object staticLayer = Enum.valueOf((Class<Enum>) rlCls, "STATIC");
-        Object worldLayer = Enum.valueOf((Class<Enum>) rlCls, "WORLD");
+        Object worldLayer = enumValueAny(rlCls, "WORLD", "WORLDGEN");
 
         Class<?> rmIface = cls("net.minecraft.server.packs.resources.ResourceManager");
         Class<?> raIface = cls("net.minecraft.core.RegistryAccess");
@@ -135,7 +156,7 @@ public final class JavaProtocolExporter {
             .invoke(null, worldLoadAccess, staticTags);
 
         Class<?> rdlCls = cls("net.minecraft.resources.RegistryDataLoader");
-        List<?> worldRegData = (List<?>) rdlCls.getField("WORLD_REGISTRIES").get(null);
+        List<?> worldRegData = (List<?>) staticFieldAny(rdlCls, "WORLD_REGISTRIES", "WORLDGEN_REGISTRIES");
         Executor exec = (Executor) cls("net.minecraft.util.Util").getMethod("backgroundExecutor").invoke(null);
         CompletableFuture<?> fut = (CompletableFuture<?>) rdlCls.getMethod(
             "load", rmIface, List.class, List.class, Executor.class
@@ -449,7 +470,7 @@ public final class JavaProtocolExporter {
         for (var e : netTags.entrySet()) {
             Object rk = e.getKey();
             String regName = rk.getClass().getMethod("identifier").invoke(rk).toString();
-            Map<?, ?> rawTags = (Map<?, ?>) e.getValue().getClass().getMethod("tags").invoke(e.getValue());
+            Map<?, ?> rawTags = extractPayloadTags(e.getValue());
             TreeMap<String, int[]> tagMap = new TreeMap<>();
             for (var te : rawTags.entrySet()) {
                 String tagName = te.getKey().toString();
@@ -482,6 +503,16 @@ public final class JavaProtocolExporter {
         }
         sb.append("  ]");
         return sb.toString();
+    }
+
+    private static Map<?, ?> extractPayloadTags(Object payload) throws Exception {
+        try {
+            return (Map<?, ?>) payload.getClass().getMethod("tags").invoke(payload);
+        } catch (NoSuchMethodException ignored) {
+            Field f = payload.getClass().getDeclaredField("tags");
+            f.setAccessible(true);
+            return (Map<?, ?>) f.get(payload);
+        }
     }
 
     private static void kv(StringBuilder sb, String indent, String key, String rawJsonVal, boolean comma) {

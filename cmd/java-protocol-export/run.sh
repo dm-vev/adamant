@@ -6,10 +6,36 @@ JAVA_BIN=${JAVA_BIN:-$(command -v java)}
 JAVAC_BIN=${JAVAC_BIN:-$(command -v javac)}
 
 PRISM_BASE_DEFAULT="$HOME/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"
+SCRATCH_MC_DEFAULT="/home/tikhon/.gemini/antigravity/brain/49f53dcf-5790-41bd-b4e1-eadec7a64efd/scratch/mc_jars"
 MC_VERSION=${MC_VERSION:-26.3}
-MC_MANIFEST=${MC_MANIFEST:-"$PRISM_BASE_DEFAULT/meta/net.minecraft/${MC_VERSION}.json"}
-MC_LIBRARIES_DIR=${MC_LIBRARIES_DIR:-"$PRISM_BASE_DEFAULT/libraries"}
-MC_CLIENT_JAR=${MC_CLIENT_JAR:-"$MC_LIBRARIES_DIR/com/mojang/minecraft/${MC_VERSION}/minecraft-${MC_VERSION}-client.jar"}
+
+find_first() {
+    for candidate in "$@"; do
+        if [[ -n "$candidate" && -f "$candidate" ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+MC_MANIFEST=$(find_first \
+    "${MC_MANIFEST:-}" \
+    "$PRISM_BASE_DEFAULT/meta/net.minecraft/${MC_VERSION}.json" \
+    "$SCRATCH_MC_DEFAULT/${MC_VERSION}.json") || {
+    echo "missing Java version manifest for ${MC_VERSION}" >&2
+    exit 1
+}
+
+MC_CLIENT_JAR=$(find_first \
+    "${MC_CLIENT_JAR:-}" \
+    "$PRISM_BASE_DEFAULT/libraries/com/mojang/minecraft/${MC_VERSION}/minecraft-${MC_VERSION}-client.jar" \
+    "$SCRATCH_MC_DEFAULT/minecraft-${MC_VERSION}-client.jar") || {
+    echo "missing Java client jar for ${MC_VERSION}" >&2
+    exit 1
+}
+
+LIB_SEARCH_DIRS=${MC_LIBRARIES_DIR:-"$PRISM_BASE_DEFAULT/libraries:$SCRATCH_MC_DEFAULT/libraries"}
 
 for tool in "$JAVA_BIN" "$JAVAC_BIN" python3; do
     if [[ "$tool" == */* ]]; then
@@ -18,13 +44,12 @@ for tool in "$JAVA_BIN" "$JAVAC_BIN" python3; do
         command -v "$tool" >/dev/null || { echo "missing executable: $tool" >&2; exit 1; }
     fi
 done
-[[ -f "$MC_CLIENT_JAR" ]] || { echo "missing Java client jar: $MC_CLIENT_JAR" >&2; exit 1; }
-[[ -f "$MC_MANIFEST" ]] || { echo "missing Java version manifest: $MC_MANIFEST" >&2; exit 1; }
 
-classpath=$(python3 - "$MC_MANIFEST" "$MC_LIBRARIES_DIR" "$MC_CLIENT_JAR" "$MC_VERSION" <<'PY'
+classpath=$(python3 - "$MC_MANIFEST" "$LIB_SEARCH_DIRS" "$MC_CLIENT_JAR" "$MC_VERSION" <<'PY'
 import json, os, platform, sys
 
-manifest_path, libs_dir, client_jar, expected_ver = sys.argv[1:5]
+manifest_path, libs_dirs_raw, client_jar, expected_ver = sys.argv[1:5]
+libs_dirs = [d for d in libs_dirs_raw.split(":") if d]
 with open(manifest_path, "r", encoding="utf-8") as f:
     manifest = json.load(f)
 
@@ -61,11 +86,16 @@ for lib in manifest.get("libraries", []):
         rel = os.path.join(grp, art, ver, jar_name)
     if rel is None:
         continue
-    p = os.path.join(libs_dir, rel)
-    if os.path.exists(p):
-        cp.append(p)
+    found = None
+    for d in libs_dirs:
+        p = os.path.join(d, rel)
+        if os.path.exists(p):
+            found = p
+            break
+    if found:
+        cp.append(found)
     else:
-        missing.append(p)
+        missing.append(rel)
 
 if missing:
     raise SystemExit(f"missing {len(missing)} libraries, first: {missing[0]}")

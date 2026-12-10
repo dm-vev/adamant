@@ -1,4 +1,4 @@
-// Command java-protocol-export compiles Mojang Java 26.3 registry, block-state,
+// Command java-protocol-export compiles Mojang Java registry, block-state,
 // synchronized-registry, and tag exports into compact embedded assets for
 // protocol/java/internal/javadata.
 package main
@@ -13,14 +13,28 @@ import (
 	"os"
 )
 
+type exportExpectations struct {
+	Version         string
+	ProtocolVersion int
+	WorldVersion    int
+}
+
 func main() {
 	input := flag.String("input", "", "JSON export path (or /dev/stdin)")
 	outDir := flag.String("out", "", "output javadata directory")
+	version := flag.String("version", "", "expected Minecraft version string")
+	protocol := flag.Int("protocol", 0, "expected Java protocol version")
+	worldVersion := flag.Int("world-version", 0, "expected Minecraft world version")
 	flag.Parse()
 	if *input == "" || *outDir == "" || flag.NArg() != 0 {
-		fatal(errors.New("usage: java-protocol-export -input export.json -out protocol/java/internal/javadata"))
+		fatal(errors.New("usage: java-protocol-export -input export.json -out protocol/java/internal/javadata [-version V -protocol P -world-version W]"))
 	}
-	if err := run(*input, *outDir); err != nil {
+	expect := exportExpectations{
+		Version:         *version,
+		ProtocolVersion: *protocol,
+		WorldVersion:    *worldVersion,
+	}
+	if err := runWithExpectations(*input, *outDir, expect); err != nil {
 		fatal(err)
 	}
 }
@@ -31,6 +45,10 @@ func fatal(err error) {
 }
 
 func run(inputPath, outDir string) error {
+	return runWithExpectations(inputPath, outDir, exportExpectations{})
+}
+
+func runWithExpectations(inputPath, outDir string, expect exportExpectations) error {
 	raw, err := readInput(inputPath)
 	if err != nil {
 		return err
@@ -39,7 +57,7 @@ func run(inputPath, outDir string) error {
 	if err := json.Unmarshal(raw, &exp); err != nil {
 		return fmt.Errorf("decode export json: %w", err)
 	}
-	if err := validateExport(&exp); err != nil {
+	if err := validateExport(&exp, expect); err != nil {
 		return err
 	}
 	return writeAssets(outDir, &exp)
@@ -52,9 +70,18 @@ func readInput(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-func validateExport(exp *exportPayload) error {
-	if exp.Version != "26.3" || exp.ProtocolVersion != 777 || exp.WorldVersion != 5023 {
-		return fmt.Errorf("unexpected version metadata: ver=%q proto=%d world=%d", exp.Version, exp.ProtocolVersion, exp.WorldVersion)
+func validateExport(exp *exportPayload, expect exportExpectations) error {
+	if exp.Version == "" || exp.ProtocolVersion <= 0 || exp.WorldVersion <= 0 {
+		return fmt.Errorf("invalid version metadata: ver=%q proto=%d world=%d", exp.Version, exp.ProtocolVersion, exp.WorldVersion)
+	}
+	if expect.Version != "" && exp.Version != expect.Version {
+		return fmt.Errorf("version mismatch: got %q, want %q", exp.Version, expect.Version)
+	}
+	if expect.ProtocolVersion > 0 && exp.ProtocolVersion != expect.ProtocolVersion {
+		return fmt.Errorf("protocol mismatch: got %d, want %d", exp.ProtocolVersion, expect.ProtocolVersion)
+	}
+	if expect.WorldVersion > 0 && exp.WorldVersion != expect.WorldVersion {
+		return fmt.Errorf("world_version mismatch: got %d, want %d", exp.WorldVersion, expect.WorldVersion)
 	}
 	if err := validateBlocks(exp); err != nil {
 		return err

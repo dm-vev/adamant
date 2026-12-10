@@ -17,28 +17,26 @@ type TagRegistry struct {
 	Tags     []TagEntry
 }
 
-func loadTags() error {
-	r, err := readGzipAsset("data/tags.bin.gz", "JAVATAG1\x00")
+func loadTags(dir string) ([]TagRegistry, map[string]map[string][]int32, error) {
+	r, err := readGzipAsset(dir+"/tags.bin.gz", "JAVATAG1\x00")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	regCount, err := r.uvarint()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	regs := make([]TagRegistry, regCount)
 	idx := make(map[string]map[string][]int32, regCount)
 	for i := range regCount {
 		tr, m, err := readTagRegistry(r)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		regs[i] = tr
 		idx[tr.Registry] = m
 	}
-	tagRegs = regs
-	tagIndex = idx
-	return nil
+	return regs, idx, nil
 }
 
 func readTagRegistry(r *binReader) (TagRegistry, map[string][]int32, error) {
@@ -77,10 +75,9 @@ func readTagRegistry(r *binReader) (TagRegistry, map[string][]int32, error) {
 
 // VanillaTags returns all vanilla network tags across all taggable registries
 // in deterministic order suitable for ClientboundUpdateTagsPacket.
-func VanillaTags() []TagRegistry {
-	ensureLoaded()
-	out := make([]TagRegistry, len(tagRegs))
-	for i, tr := range tagRegs {
+func (t *Table) VanillaTags() []TagRegistry {
+	out := make([]TagRegistry, len(t.tagRegs))
+	for i, tr := range t.tagRegs {
 		out[i] = TagRegistry{
 			Registry: tr.Registry,
 			Tags:     cloneTagEntries(tr.Tags),
@@ -90,10 +87,9 @@ func VanillaTags() []TagRegistry {
 }
 
 // VanillaTagsForRegistry returns all vanilla tags for a registry (e.g. "minecraft:block").
-func VanillaTagsForRegistry(registry string) ([]TagEntry, bool) {
-	ensureLoaded()
+func (t *Table) VanillaTagsForRegistry(registry string) ([]TagEntry, bool) {
 	reg := normalizeID(registry)
-	for _, tr := range tagRegs {
+	for _, tr := range t.tagRegs {
 		if tr.Registry == reg {
 			return cloneTagEntries(tr.Tags), true
 		}
@@ -103,9 +99,8 @@ func VanillaTagsForRegistry(registry string) ([]TagEntry, bool) {
 
 // VanillaTagIDs returns the numeric element IDs belonging to a vanilla tag.
 // An optional leading '#' and omitted "minecraft:" prefix are accepted.
-func VanillaTagIDs(registry, tag string) ([]int32, bool) {
-	ensureLoaded()
-	m := tagIndex[normalizeID(registry)]
+func (t *Table) VanillaTagIDs(registry, tag string) ([]int32, bool) {
+	m := t.tagIndex[normalizeID(registry)]
 	if m == nil {
 		return nil, false
 	}
@@ -117,9 +112,8 @@ func VanillaTagIDs(registry, tag string) ([]int32, bool) {
 }
 
 // TagContainsID reports whether id belongs to the given vanilla tag.
-func TagContainsID(registry, tag string, id int32) bool {
-	ensureLoaded()
-	m := tagIndex[normalizeID(registry)]
+func (t *Table) TagContainsID(registry, tag string, id int32) bool {
+	m := t.tagIndex[normalizeID(registry)]
 	if m == nil {
 		return false
 	}
@@ -132,4 +126,24 @@ func cloneTagEntries(src []TagEntry) []TagEntry {
 		out[i] = TagEntry{Name: t.Name, IDs: slices.Clone(t.IDs)}
 	}
 	return out
+}
+
+// VanillaTags returns all vanilla network tags across all taggable registries
+// in deterministic order suitable for ClientboundUpdateTagsPacket.
+func VanillaTags() []TagRegistry { return Latest().VanillaTags() }
+
+// VanillaTagsForRegistry returns all vanilla tags for a registry (e.g. "minecraft:block").
+func VanillaTagsForRegistry(registry string) ([]TagEntry, bool) {
+	return Latest().VanillaTagsForRegistry(registry)
+}
+
+// VanillaTagIDs returns the numeric element IDs belonging to a vanilla tag.
+// An optional leading '#' and omitted "minecraft:" prefix are accepted.
+func VanillaTagIDs(registry, tag string) ([]int32, bool) {
+	return Latest().VanillaTagIDs(registry, tag)
+}
+
+// TagContainsID reports whether id belongs to the given vanilla tag.
+func TagContainsID(registry, tag string, id int32) bool {
+	return Latest().TagContainsID(registry, tag, id)
 }
