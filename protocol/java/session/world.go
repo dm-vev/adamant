@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math/rand/v2"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -18,11 +17,6 @@ import (
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
-)
-
-var (
-	pausedTimeSessionsMu  sync.RWMutex
-	pausedTimeSessionsSet = make(map[*Session]struct{})
 )
 
 func overworldClockRegistryID(data *javadata.Table) int32 {
@@ -50,7 +44,9 @@ func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
 			s.chunkLoader.ChangeWorld(tx, w)
 			pos := c.Position()
 			cp := chunkPosFromVec(pos)
+			s.dimMu.Lock()
 			s.lastChunkPos = cp
+			s.dimMu.Unlock()
 			s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 			s.chunkLoader.Move(tx, pos)
 		}
@@ -60,27 +56,32 @@ func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
 }
 
 func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controllable) {
-	s.dim = w.Dimension()
-	s.conf.BlockRegistry = w.BlockRegistry()
-	s.lastWorldSeed = w.Seed()
-	s.hasWorldSeed = true
-	s.resetClientWorldState()
-
 	gm := c.GameMode()
 	s.cachedGameMode.Store(GameTypeFromMode(gm))
 	spawnInfo := buildCommonSpawnInfo(s.table(), w, gm)
+	diffID, _ := world.DifficultyID(w.Difficulty())
+
+	s.dimMu.Lock()
+	s.dim = w.Dimension()
+	s.blockReg = w.BlockRegistry()
+	s.lastWorldSeed = w.Seed()
+	s.hasWorldSeed = true
+	s.resetClientWorldState()
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: spawnInfo,
 		DataToKeep:            0x03,
 	})
-	diffID, _ := world.DifficultyID(w.Difficulty())
 	s.writePacket(&v777.PlayS2CChangeDifficultyPacket{Difficulty: uint8(diffID)})
 	s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart})
+	s.dimMu.Unlock()
 
 	s.chunkLoader.ChangeWorld(tx, w)
 	pos := c.Position()
-	s.lastChunkPos = chunkPosFromVec(pos)
-	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()})
+	cp := chunkPosFromVec(pos)
+	s.dimMu.Lock()
+	s.lastChunkPos = cp
+	s.dimMu.Unlock()
+	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	s.ViewEntityTeleport(c, pos)
 	if c != nil && c.H() != nil {
 		s.SendAbilities(c)
@@ -144,7 +145,7 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 	if s == nil || s.closing.Load() {
 		return
 	}
-	bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
+	bm := blockMapForProtocol(s.table(), s.blockRegistry())
 	sid := s.resolveLayeredBlockState(bm, pos, b, layer)
 
 	if s.isBatching() {
@@ -216,7 +217,7 @@ func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 	if s == nil || s.closing.Load() || u == nil || len(u.Updates) == 0 {
 		return
 	}
-	bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
+	bm := blockMapForProtocol(s.table(), s.blockRegistry())
 	if shared, ok := u.Shared.(*sharedJavaBlockUpdates); ok && shared != nil && shared.bm == bm {
 		for _, pk := range shared.packets {
 			s.writePacket(pk)
@@ -391,7 +392,7 @@ func posBreakerID(pos cube.Pos) int32 {
 
 func (s *Session) javaBlockTypeAt(pos cube.Pos, fallback string) int32 {
 	data := s.table()
-	bm := blockMapForProtocol(data, s.conf.BlockRegistry)
+	bm := blockMapForProtocol(data, s.blockRegistry())
 	rid := s.chunkLayerBlockRID(pos, 0, bm.airRID)
 	if sid, _ := bm.mapCell(rid, bm.airRID, 0); sid > 0 {
 		if name, _, ok := data.BlockStateByID(sid); ok {
@@ -418,23 +419,15 @@ func (s *Session) ViewTimeCycle(doDayLightCycle bool) {
 	if s == nil || s.closing.Load() {
 		return
 	}
-	pausedTimeSessionsMu.Lock()
-	if doDayLightCycle {
-		delete(pausedTimeSessionsSet, s)
-	} else {
-		pausedTimeSessionsSet[s] = struct{}{}
-	}
-	pausedTimeSessionsMu.Unlock()
+	s.timePaused.Store(!doDayLightCycle)
 	s.sendWorldTime()
 }
 
 func (s *Session) sendWorldTime() {
 	rate := float32(1.0)
-	pausedTimeSessionsMu.RLock()
-	if _, paused := pausedTimeSessionsSet[s]; paused {
+	if s.timePaused.Load() {
 		rate = 0.0
 	}
-	pausedTimeSessionsMu.RUnlock()
 
 	s.writePacket(&v777.PlayS2CSetTimePacket{
 		GameTime: s.worldAge.Load(),
@@ -453,7 +446,7 @@ func (s *Session) ViewWorldSpawn(pos cube.Pos) {
 	}
 	s.writePacket(&v777.PlayS2CSetDefaultSpawnPositionPacket{
 		RespawnData: v777.GlobalPos{
-			Dimension: dimensionIdentifier(s.dim),
+			Dimension: dimensionIdentifier(s.currentDim()),
 			Pos:       java.Position{X: int32(pos[0]), Y: int32(pos[1]), Z: int32(pos[2])},
 		},
 	})
@@ -464,8 +457,7 @@ func (s *Session) ViewWeather(raining, thunder bool) {
 	if s == nil || s.closing.Load() {
 		return
 	}
-	if raining != s.knownWeatherRain {
-		s.knownWeatherRain = raining
+	if s.knownWeatherRain.Swap(raining) != raining {
 		if raining {
 			s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventStartRaining})
 			s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventRainLevelChange, Param: 1})
@@ -474,8 +466,7 @@ func (s *Session) ViewWeather(raining, thunder bool) {
 			s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventRainLevelChange, Param: 0})
 		}
 	}
-	if thunder != s.knownWeatherThunder {
-		s.knownWeatherThunder = thunder
+	if s.knownWeatherThunder.Swap(thunder) != thunder {
 		var level float32
 		if thunder {
 			level = 1
@@ -519,14 +510,14 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.conf.BlockRegistry).mapBlock(pa.Block)}
+		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 		pk.Count = 16
 	case particle.PunchBlock:
 		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.conf.BlockRegistry).mapBlock(pa.Block)}
+		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 	case particle.Dust:
 		id, _, _, ok := data.ResolveParticleType("minecraft:dust")
 		if !ok {

@@ -3,7 +3,6 @@ package session
 import (
 	"sync"
 	"sync/atomic"
-	"weak"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
@@ -48,36 +47,17 @@ type sessionExtras struct {
 	inputLocks          map[input.Lock]bool
 }
 
-var (
-	extrasMu  sync.Mutex
-	extrasMap = map[weak.Pointer[Session]]*sessionExtras{}
-)
-
 func (s *Session) extras() *sessionExtras {
-	wp := weak.Make(s)
-	extrasMu.Lock()
-	defer extrasMu.Unlock()
-	ex := extrasMap[wp]
-	if ex == nil {
-		ex = &sessionExtras{
-			lastHealth:     20,
-			lastFood:       20,
-			lastSaturation: 5,
-			hiddenHud:      make(map[hud.Element]bool),
-			hudUpdates:     make(map[hud.Element]bool),
-			debugShapes:    make(map[debug.Shape]struct{}),
-			inputLocks:     make(map[input.Lock]bool),
-		}
-		extrasMap[wp] = ex
-	}
-	return ex
-}
-
-func (s *Session) clearExtras() {
-	wp := weak.Make(s)
-	extrasMu.Lock()
-	delete(extrasMap, wp)
-	extrasMu.Unlock()
+	s.extrasOnce.Do(func() {
+		s.extrasState.lastHealth = 20
+		s.extrasState.lastFood = 20
+		s.extrasState.lastSaturation = 5
+		s.extrasState.hiddenHud = make(map[hud.Element]bool)
+		s.extrasState.hudUpdates = make(map[hud.Element]bool)
+		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
+		s.extrasState.inputLocks = make(map[input.Lock]bool)
+	})
+	return &s.extrasState
 }
 
 // ViewInventories binds the player's inventories and returns callbacks to reflect updates to the Java client.
@@ -239,7 +219,7 @@ func (s *Session) ViewSlotChange(slot int, newItem item.Stack) {
 	}
 	s.sendOpenMenuSlot(int16(slot), newItem)
 	if m.Kind() == menu.Crafter && slot >= 0 && slot < 9 {
-		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.conf.BlockRegistry)
+		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.blockRegistry())
 		s.sendOpenMenuSlot(45, preview)
 	}
 }
@@ -263,7 +243,7 @@ func (s *Session) ResyncInventory() {
 	if s.ui != nil {
 		res := slotItemOrEmpty(s.ui, menu.UIResult)
 		if res.Empty() {
-			_, _, res, _ = matchCraftingGrid(s.ui, menu.UICraftingSmall, 4, s.conf.BlockRegistry)
+			_, _, res, _ = matchCraftingGrid(s.ui, menu.UICraftingSmall, 4, s.blockRegistry())
 		}
 		items[0] = encodeItemStack(data, res)
 		for i := range 4 {

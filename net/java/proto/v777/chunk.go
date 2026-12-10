@@ -157,7 +157,7 @@ func decodeLevelChunkSection(r *java.Reader) LevelChunkSection {
 // EncodeChunkSections encodes a slice of LevelChunkSection payloads into raw section bytes
 // suitable for ChunkData.Data.
 func EncodeChunkSections(sections []LevelChunkSection) ([]byte, error) {
-	var w java.Writer
+	w := java.Writer{B: make([]byte, 0, len(sections)*32)}
 	for _, s := range sections {
 		s.encode(&w)
 	}

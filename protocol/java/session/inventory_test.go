@@ -189,7 +189,7 @@ func TestContainerClickPreserves26_3FallbackItemOn775(t *testing.T) {
 	p775, _ := versions.ByNumber(775)
 	s, pkts := newCapturingSession(t)
 	s.proto = p775
-	s.data = p775.Data
+	s.data = p775.Table()
 	s.wireCodec = p775.Wire
 	s.inv = inventory.New(36, nil)
 	s.offHand = inventory.New(1, nil)
@@ -218,7 +218,7 @@ func TestContainerClickPreserves26_3FallbackItemOn775(t *testing.T) {
 	}
 	got := pkts.drain()
 	var sawContent bool
-	wantPlanksID, _ := p775.Data.ItemID("minecraft:oak_planks")
+	wantPlanksID, _ := p775.Table().ItemID("minecraft:oak_planks")
 	for _, pk := range got {
 		if sc, ok := pk.(*v777.PlayS2CContainerSetContentPacket); ok {
 			sawContent = true
@@ -236,7 +236,7 @@ func TestAcceptTeleportationFallbackPosRotFor775(t *testing.T) {
 	p775, _ := versions.ByNumber(775)
 	s, _ := newCapturingSession(t)
 	s.proto = p775
-	s.data = p775.Data
+	s.data = p775.Table()
 	s.wireCodec = p775.Wire
 	c := &stubControllable{s: s, handle: newFakeHandle("minecraft:player", mgl64.Vec3{})}
 

@@ -108,3 +108,44 @@ func randomTerrain(rng *rand.Rand, r cube.Range) *chunk.Chunk {
 	}
 	return c
 }
+
+func TestSubChunkCopyLightYZX(t *testing.T) {
+	sub := chunk.NewSubChunk(0)
+	var buf [2048]byte
+	if z, f := sub.CopyLightYZX(&buf, false); !z || f {
+		t.Fatalf("empty sub block light = (%v,%v), want (true,false)", z, f)
+	}
+	for x := range byte(16) {
+		for y := range byte(16) {
+			for z := range byte(16) {
+				sub.SetBlockLight(x, y, z, (x*3+y*5+z*7)&15)
+				sub.SetSkyLight(x, y, z, (x*11+y*2+z)&15)
+			}
+		}
+	}
+	for _, sky := range []bool{false, true} {
+		allZero, allFull := sub.CopyLightYZX(&buf, sky)
+		if allZero || allFull {
+			t.Fatalf("sky=%v CopyLightYZX = (%v,%v), want (false,false)", sky, allZero, allFull)
+		}
+		for y := range byte(16) {
+			for z := range byte(16) {
+				for x := byte(0); x < 16; x += 2 {
+					gotByte := buf[((int(y)<<8)|(int(z)<<4)|int(x))>>1]
+					var wantLo, wantHi uint8
+					if sky {
+						wantLo, wantHi = sub.SkyLight(x, y, z), sub.SkyLight(x+1, y, z)
+					} else {
+						wantLo, wantHi = sub.BlockLight(x, y, z), sub.BlockLight(x+1, y, z)
+					}
+					if gotLo := gotByte & 0x0f; gotLo != wantLo {
+						t.Fatalf("sky=%v (%d,%d,%d) lo=%d, want %d", sky, x, y, z, gotLo, wantLo)
+					}
+					if gotHi := gotByte >> 4; gotHi != wantHi {
+						t.Fatalf("sky=%v (%d,%d,%d) hi=%d, want %d", sky, x+1, y, z, gotHi, wantHi)
+					}
+				}
+			}
+		}
+	}
+}

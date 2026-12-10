@@ -78,7 +78,6 @@ func newCapturingSession(t *testing.T) (*Session, *packetCapture) {
 		_ = cConn.Close()
 		<-done
 		s.clearTrackedPositions()
-		s.clearExtras()
 	})
 	return s, cap
 }

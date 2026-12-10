@@ -58,8 +58,8 @@ func TestByNumberAndOrdering(t *testing.T) {
 		if !ok || got != p {
 			t.Errorf("ByNumber(%d) = %v, %v; want %v", p.Number, got, ok, p)
 		}
-		if p.Data == nil || p.Data.Protocol() != p.Number {
-			t.Errorf("protocol %d Data invalid: %v", p.Number, p.Data)
+		if tbl := p.Table(); tbl == nil || tbl.Protocol() != p.Number {
+			t.Errorf("protocol %d Table invalid: %v", p.Number, tbl)
 		}
 		if p.Wire == nil || p.Wire.Number != p.Number {
 			t.Errorf("protocol %d Wire invalid: %v", p.Number, p.Wire)

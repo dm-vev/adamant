@@ -351,3 +351,62 @@ func TestChunkCacheIsolatedPerProtocol(t *testing.T) {
 		t.Fatalf("cache states: 775=%v(%d) 776=%v 777=%v(%d)", ok775, len(cached775), ok776, ok777, len(cached777))
 	}
 }
+
+func BenchmarkBuildProtoMeta(b *testing.B) {
+	data := javadata.Latest()
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = buildProtoMeta(data)
+	}
+}
+
+func BenchmarkEncodeChunk(b *testing.B) {
+	benchmarkEncodeChunk(b, false)
+}
+
+func BenchmarkEncodeChunkWithLight(b *testing.B) {
+	benchmarkEncodeChunk(b, true)
+}
+
+func benchmarkEncodeChunk(b *testing.B, withLight bool) {
+	b.Helper()
+	world.DefaultBlockRegistry.Finalize()
+	reg := world.DefaultBlockRegistry
+	bm := blockMapForProtocol(javadata.Latest(), reg)
+	stoneRID := reg.BlockRuntimeID(block.Stone{})
+	waterRID := reg.BlockRuntimeID(block.Water{Still: true, Depth: 8})
+	c := chunk.New(reg, world.Overworld.Range())
+	subs := c.Sub()
+	for x := range uint8(16) {
+		for z := range uint8(16) {
+			for y := int16(-64); y < 64; y++ {
+				if y == 63 && (x+z)%3 == 0 {
+					c.SetBlock(x, y, z, 0, waterRID)
+				} else {
+					c.SetBlock(x, y, z, 0, stoneRID)
+				}
+				if withLight {
+					sec := (int(y) + 64) >> 4
+					ly := byte(y & 15)
+					subs[sec].SetBlockLight(x, ly, z, uint8((int(x)+int(y)+int(z))&15))
+				}
+			}
+			if withLight {
+				for y := int16(64); y < 96; y++ {
+					sec := (int(y) + 64) >> 4
+					ly := byte(y & 15)
+					subs[sec].SetSkyLight(x, ly, z, uint8((int(y)-64)&15))
+				}
+			}
+		}
+	}
+	col := &world.Column{Chunk: c, BlockEntities: map[cube.Pos]world.Block{}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		payload, err := encodeChunkPayload(world.Overworld, col, bm)
+		if err != nil || len(payload) == 0 {
+			b.Fatalf("encodeChunkPayload err=%v len=%d", err, len(payload))
+		}
+	}
+}

@@ -1174,3 +1174,48 @@ func TestLegacyLightDataAndFilterMaskBitSet(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkCodecWritePacket(b *testing.B) {
+	pk := &v777.PlayS2CMoveEntityPosRotPacket{
+		EntityID: 42,
+		Delta:    v777.VecDelta{XA: 120, YA: -32, ZA: 64},
+		YRot:     45,
+		XRot:     -15,
+		OnGround: true,
+	}
+	for _, tc := range []struct {
+		name string
+		c    *Codec
+	}{
+		{"V777", V777},
+		{"V775", V775},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			srv, cli := net.Pipe()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				var buf [4096]byte
+				for {
+					if _, err := cli.Read(buf[:]); err != nil {
+						return
+					}
+				}
+			}()
+			sc := java.NewConn(srv)
+			b.Cleanup(func() {
+				_ = sc.Close()
+				_ = cli.Close()
+				<-done
+			})
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if err := tc.c.WritePacket(sc, StatePlay, pk); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.StopTimer()
+		})
+	}
+}

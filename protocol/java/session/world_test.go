@@ -208,7 +208,9 @@ func TestWorldSwitchSendsRespawnAndResetsLoadedChunks(t *testing.T) {
 
 	<-w1.Exec(func(tx *world.Tx) {
 		s.initChunkLoader(tx, mgl64.Vec3{0, 64, 0})
+		s.loadedChunksMu.Lock()
 		s.loadedChunks[world.ChunkPos{0, 0}] = struct{}{}
+		s.loadedChunksMu.Unlock()
 	})
 
 	var afterLoaded int
@@ -217,8 +219,10 @@ func TestWorldSwitchSendsRespawnAndResetsLoadedChunks(t *testing.T) {
 	<-w2.Exec(func(tx *world.Tx) {
 		ctrl := dummyControllable{pos: mgl64.Vec3{16, 64, 16}, gm: world.GameModeSurvival}
 		s.switchWorldDimension(tx, w2, ctrl)
+		s.loadedChunksMu.Lock()
 		afterLoaded = len(s.loadedChunks)
-		afterDim = s.dim
+		s.loadedChunksMu.Unlock()
+		afterDim = s.currentDim()
 	})
 
 	if afterLoaded != 0 || afterDim != world.Nether {

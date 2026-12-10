@@ -2,16 +2,14 @@ package session
 
 import (
 	"math"
-	"sync"
-	"weak"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
-	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -25,57 +23,41 @@ type trackedEntityState struct {
 	onGround bool
 }
 
-var (
-	trackedPosMu sync.Mutex
-	trackedPos   = map[weak.Pointer[Session]]map[int32]trackedEntityState{}
-)
-
 func (s *Session) sessionTrackedMap() map[int32]trackedEntityState {
-	wp := weak.Make(s)
-	trackedPosMu.Lock()
-	defer trackedPosMu.Unlock()
-	m := trackedPos[wp]
-	if m == nil {
-		m = make(map[int32]trackedEntityState)
-		trackedPos[wp] = m
+	s.trackedPosMu.Lock()
+	defer s.trackedPosMu.Unlock()
+	if s.trackedPos == nil {
+		s.trackedPos = make(map[int32]trackedEntityState)
 	}
-	return m
+	return s.trackedPos
 }
 
 func (s *Session) clearTrackedPositions() {
-	wp := weak.Make(s)
-	trackedPosMu.Lock()
-	delete(trackedPos, wp)
-	trackedPosMu.Unlock()
+	s.trackedPosMu.Lock()
+	clear(s.trackedPos)
+	s.trackedPosMu.Unlock()
 }
 
 func (s *Session) setTrackedPos(id int32, st trackedEntityState) {
-	wp := weak.Make(s)
-	trackedPosMu.Lock()
-	m := trackedPos[wp]
-	if m == nil {
-		m = make(map[int32]trackedEntityState)
-		trackedPos[wp] = m
+	s.trackedPosMu.Lock()
+	if s.trackedPos == nil {
+		s.trackedPos = make(map[int32]trackedEntityState)
 	}
-	m[id] = st
-	trackedPosMu.Unlock()
+	s.trackedPos[id] = st
+	s.trackedPosMu.Unlock()
 }
 
 func (s *Session) getTrackedPos(id int32) (trackedEntityState, bool) {
-	wp := weak.Make(s)
-	trackedPosMu.Lock()
-	defer trackedPosMu.Unlock()
-	st, ok := trackedPos[wp][id]
+	s.trackedPosMu.Lock()
+	defer s.trackedPosMu.Unlock()
+	st, ok := s.trackedPos[id]
 	return st, ok
 }
 
 func (s *Session) deleteTrackedPos(id int32) {
-	wp := weak.Make(s)
-	trackedPosMu.Lock()
-	if m := trackedPos[wp]; m != nil {
-		delete(m, id)
-	}
-	trackedPosMu.Unlock()
+	s.trackedPosMu.Lock()
+	delete(s.trackedPos, id)
+	s.trackedPosMu.Unlock()
 }
 
 func (s *Session) allocateEntityID(h *world.EntityHandle) int32 {

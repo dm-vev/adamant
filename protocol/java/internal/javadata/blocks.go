@@ -222,6 +222,15 @@ func (t *Table) BlockStateByID(id int32) (string, map[string]string, bool) {
 	return blk.name, out, true
 }
 
+// BlockStateRange returns the identifier, first state ID, and state count for blockID.
+func (t *Table) BlockStateRange(blockID int32) (name string, startState, stateCount int32, ok bool) {
+	if blockID < 0 || int(blockID) >= len(t.blocks.blocks) {
+		return "", 0, 0, false
+	}
+	blk := &t.blocks.blocks[blockID]
+	return blk.name, blk.startState, blk.stateCount, true
+}
+
 // BlockID returns the numeric registry ID of a block in minecraft:block.
 func (t *Table) BlockID(name string) (int32, bool) {
 	i, ok := t.blocks.byName[normalizeID(name)]

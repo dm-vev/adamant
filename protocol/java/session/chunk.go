@@ -19,10 +19,10 @@ import (
 )
 
 type chunkBatchState struct {
+	mu   sync.Mutex
 	sent int32
+	dim  world.Dimension
 }
-
-var activeChunkBatches sync.Map // *Session -> *chunkBatchState
 
 const (
 	chunkSectionCells  = 4096
@@ -59,21 +59,28 @@ func (p *cachedChunkPacket) Decode(*java.Reader) {}
 
 func (s *Session) initChunkLoader(tx *world.Tx, pos mgl64.Vec3) {
 	w := tx.World()
-	if s.conf.BlockRegistry == nil {
-		s.conf.BlockRegistry = w.BlockRegistry()
+	cp := chunkPosFromVec(pos)
+	s.dimMu.Lock()
+	if s.blockReg == nil && s.conf.BlockRegistry != nil {
+		s.blockReg = s.conf.BlockRegistry
 	}
-	s.blockStatesCachedOnce.Do(func() {
-		warmBlockMapForProtocol(s.table(), s.conf.BlockRegistry)
-	})
+	if s.blockReg == nil {
+		s.blockReg = w.BlockRegistry()
+	}
 	s.dim = w.Dimension()
+	s.lastChunkPos = cp
+	s.dimMu.Unlock()
+
+	s.blockStatesCachedOnce.Do(func() {
+		warmBlockMapForProtocol(s.table(), s.blockRegistry())
+	})
 	radius := int(s.chunkRadius.Load())
 	if radius <= 0 {
 		radius = defaultRadius
 	}
 	s.chunkLoader = world.NewLoader(radius, w, s)
 	s.chunkLoader.Move(tx, pos)
-	s.lastChunkPos = chunkPosFromVec(pos)
-	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()})
+	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 }
 
 func (s *Session) closeChunkLoader(tx *world.Tx) {
@@ -100,8 +107,13 @@ func (s *Session) tickChunks(tx *world.Tx, c Controllable) {
 	pos := c.Position()
 	s.chunkLoader.Move(tx, pos)
 	cp := chunkPosFromVec(pos)
-	if cp != s.lastChunkPos {
+	s.dimMu.Lock()
+	centerChanged := cp != s.lastChunkPos
+	if centerChanged {
 		s.lastChunkPos = cp
+	}
+	s.dimMu.Unlock()
+	if centerChanged {
 		s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	}
 	s.unloadEvictedChunks()
@@ -117,26 +129,35 @@ func (s *Session) tickChunks(tx *world.Tx, c Controllable) {
 }
 
 func (s *Session) unloadEvictedChunks() {
+	var evicted []world.ChunkPos
+	s.loadedChunksMu.Lock()
 	for pos := range s.loadedChunks {
 		if _, ok := s.chunkLoader.Chunk(pos); !ok {
 			delete(s.loadedChunks, pos)
-			s.writePacket(&v777.PlayS2CForgetLevelChunkPacket{
-				Pos: v777.ChunkPos{X: pos.X(), Z: pos.Z()},
-			})
+			evicted = append(evicted, pos)
 		}
+	}
+	s.loadedChunksMu.Unlock()
+	for _, pos := range evicted {
+		s.writePacket(&v777.PlayS2CForgetLevelChunkPacket{
+			Pos: v777.ChunkPos{X: pos.X(), Z: pos.Z()},
+		})
 	}
 }
 
 // loadChunkBatch loads up to n chunks inside a 26.3 chunk batch when synchronous
 // chunks are delivered during Load.
 func (s *Session) loadChunkBatch(tx *world.Tx, n int) {
-	state := &chunkBatchState{}
-	activeChunkBatches.Store(s, state)
-	defer activeChunkBatches.Delete(s)
+	state := &chunkBatchState{dim: tx.World().Dimension()}
+	s.chunkBatch.Store(state)
+	defer s.chunkBatch.Store(nil)
 
 	s.chunkLoader.Load(tx, n)
-	if state.sent > 0 {
-		s.writePacket(&v777.PlayS2CChunkBatchFinishedPacket{BatchSize: state.sent})
+	state.mu.Lock()
+	sent := state.sent
+	state.mu.Unlock()
+	if sent > 0 {
+		s.writePacket(&v777.PlayS2CChunkBatchFinishedPacket{BatchSize: sent})
 		s.chunkBatchPending.Store(true)
 	}
 }
@@ -146,13 +167,20 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	if s == nil || col == nil || col.Chunk == nil {
 		return
 	}
-	if s.dim != nil && dim != nil && dim != s.dim {
+	s.dimMu.RLock()
+	curDim := s.dim
+	reg := s.blockReg
+	s.dimMu.RUnlock()
+	if curDim != nil && dim != nil && dim != curDim {
 		return
+	}
+	if reg == nil {
+		reg = s.conf.BlockRegistry
 	}
 	cache := col.Cache(s.cacheSlotKey())
 	payload, ok := cache.CachedFullChunkPayload()
 	if !ok {
-		bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
+		bm := blockMapForProtocol(s.table(), reg)
 		var err error
 		payload, err = encodeChunkPayload(dim, col, bm)
 		if err != nil {
@@ -163,14 +191,25 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 		}
 		cache.CacheFullChunkPayload(payload)
 	}
+	s.dimMu.RLock()
+	defer s.dimMu.RUnlock()
+	if s.dim != nil && dim != nil && dim != s.dim {
+		return
+	}
+	s.loadedChunksMu.Lock()
+	if s.loadedChunks == nil {
+		s.loadedChunks = make(map[world.ChunkPos]struct{})
+	}
 	s.loadedChunks[pos] = struct{}{}
+	s.loadedChunksMu.Unlock()
 
-	if v, ok := activeChunkBatches.Load(s); ok {
-		state := v.(*chunkBatchState)
+	if state := s.chunkBatch.Load(); state != nil && (state.dim == nil || dim == nil || state.dim == dim) {
+		state.mu.Lock()
 		if state.sent == 0 {
 			s.writePacket(&v777.PlayS2CChunkBatchStartPacket{})
 		}
 		state.sent++
+		state.mu.Unlock()
 		s.writePacket(&cachedChunkPacket{x: pos.X(), z: pos.Z(), payload: payload})
 		return
 	}
@@ -238,7 +277,8 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 	}
 	lightData := encodeChunkLight(c, srcSections, targetSections, hasSky)
 
-	var w java.Writer
+	est := 128 + len(sectionBytes) + (len(lightData.SkyUpdates)+len(lightData.BlockUpdates))*lightSectionLength
+	w := java.Writer{B: make([]byte, 0, est)}
 	pk := v777.PlayS2CLevelChunkWithLightPacket{ChunkData: chunkData, LightData: lightData}
 	pk.EncodeWith(&w, bm.meta.data.Protocol() >= 777)
 	if err := w.Err(); err != nil {
@@ -347,7 +387,7 @@ func fillSectionStates(
 						hmWorld[zx] = relY
 					}
 				}
-				if bm.liquidIsWater(rid) || bm.liquidIsWater(liq) || bm.reg.LiquidBlock(rid) {
+				if bm.liquidIsWater(rid) || bm.liquidIsWater(liq) || bm.liquidBlock(rid) {
 					fluidCount++
 				}
 				if hmFlags&hmMotionBlocking != 0 {
@@ -514,20 +554,21 @@ func encodeChunkLight(c *chunk.Chunk, srcSections, targetSections int, hasSky bo
 		setLightBit(ld.EmptySkyMask, 0)
 	}
 
+	var scratch [lightSectionLength]byte
 	for i := range targetSections {
 		bit := i + 1
 		var sub *chunk.SubChunk
 		if i < srcSections && i < len(subs) {
 			sub = subs[i]
 		}
-		if blockArr, nonEmpty := extractYZXLight(sub, false); nonEmpty {
+		if blockArr, nonEmpty := extractYZXLightInto(sub, false, &scratch); nonEmpty {
 			setLightBit(ld.BlockYMask, bit)
 			ld.BlockUpdates = append(ld.BlockUpdates, blockArr)
 		} else {
 			setLightBit(ld.EmptyBlockMsk, bit)
 		}
 		if hasSky {
-			if skyArr, nonEmpty := extractYZXLight(sub, true); nonEmpty {
+			if skyArr, nonEmpty := extractYZXLightInto(sub, true, &scratch); nonEmpty {
 				setLightBit(ld.SkyYMask, bit)
 				ld.SkyUpdates = append(ld.SkyUpdates, skyArr)
 			} else {
@@ -550,38 +591,26 @@ func setLightBit(mask []int64, bit int) {
 	mask[bit>>6] |= 1 << uint(bit&63)
 }
 
-// extractYZXLight converts Adamant sub-chunk light nibbles into a 2048-byte
-// Java YZX array indexed by (y<<8)|(z<<4)|x, returning false if all zero.
 func extractYZXLight(sub *chunk.SubChunk, sky bool) ([]byte, bool) {
+	var scratch [lightSectionLength]byte
+	return extractYZXLightInto(sub, sky, &scratch)
+}
+
+// extractYZXLightInto converts Adamant sub-chunk light nibbles into a 2048-byte
+// Java YZX array indexed by (y<<8)|(z<<4)|x, returning false if all zero.
+func extractYZXLightInto(sub *chunk.SubChunk, sky bool, scratch *[lightSectionLength]byte) ([]byte, bool) {
 	if sub == nil {
 		return nil, false
 	}
-	var arr [lightSectionLength]byte
-	var anyNonZero byte
-	for y := range 16 {
-		yOff := y << 8
-		for z := range 16 {
-			yzOff := yOff | (z << 4)
-			for x := 0; x < 16; x += 2 {
-				var lo, hi uint8
-				if sky {
-					lo = sub.SkyLight(byte(x), byte(y), byte(z))
-					hi = sub.SkyLight(byte(x+1), byte(y), byte(z))
-				} else {
-					lo = sub.BlockLight(byte(x), byte(y), byte(z))
-					hi = sub.BlockLight(byte(x+1), byte(y), byte(z))
-				}
-				b := (lo & 0x0f) | ((hi & 0x0f) << 4)
-				arr[(yzOff|x)>>1] = b
-				anyNonZero |= b
-			}
-		}
-	}
-	if anyNonZero == 0 {
+	allZero, allFull := sub.CopyLightYZX(scratch, sky)
+	if allZero {
 		return nil, false
 	}
+	if allFull {
+		return fullSkyLightSection, true
+	}
 	out := make([]byte, lightSectionLength)
-	copy(out, arr[:])
+	copy(out, scratch[:])
 	return out, true
 }
 

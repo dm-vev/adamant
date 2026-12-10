@@ -67,8 +67,10 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 		s.lastRot = c.Rotation()
 	}
 	if tx != nil && tx.World() != nil {
+		s.dimMu.Lock()
 		s.lastWorldSeed = tx.World().Seed()
 		s.hasWorldSeed = true
+		s.dimMu.Unlock()
 	}
 
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())

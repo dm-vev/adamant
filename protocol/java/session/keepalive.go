@@ -40,9 +40,6 @@ func runSessionCleanup(s *Session) {
 	if fn != nil {
 		fn()
 	}
-	pausedTimeSessionsMu.Lock()
-	delete(pausedTimeSessionsSet, s)
-	pausedTimeSessionsMu.Unlock()
 }
 
 func (s *Session) tickKeepAlive(now time.Time) error {

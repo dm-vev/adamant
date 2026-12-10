@@ -65,7 +65,7 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 	}
 	if conf.Blocks != nil {
 		for _, p := range conf.Allowed {
-			warmBlockMapForProtocol(p.Data, conf.Blocks)
+			warmBlockMapForProtocol(p.Table(), conf.Blocks)
 		}
 	}
 	var key *java.ServerKey
@@ -444,7 +444,7 @@ func (l *Listener) runConfigurationExchange(conn *java.Conn, proto *versions.Pro
 	if err := writeWirePacket(proto.Wire, conn, codec.StateConfig, brand); err != nil {
 		return v777.ConfigClientInformationPacket{}, false
 	}
-	core := proto.Data.CoreKnownPack()
+	core := proto.Table().CoreKnownPack()
 	kp := &v777.ConfigSelectKnownPacksS2CPacket{
 		Packs: []v777.KnownPack{{Namespace: core.Namespace, ID: core.ID, Version: core.Version}},
 	}
@@ -533,7 +533,7 @@ func convertKnownPacks(wirePacks []v777.KnownPack) []javadata.KnownPack {
 }
 
 func sendRegistriesAndTags(conn *java.Conn, proto *versions.Protocol, knownPacks []javadata.KnownPack) error {
-	for _, reg := range proto.Data.SynchronizedRegistries(knownPacks) {
+	for _, reg := range proto.Table().SynchronizedRegistries(knownPacks) {
 		entries := make([]v777.PackedRegistryEntry, len(reg.Entries))
 		for i, e := range reg.Entries {
 			var data java.Optional[any]
@@ -550,7 +550,7 @@ func sendRegistriesAndTags(conn *java.Conn, proto *versions.Protocol, knownPacks
 		}
 	}
 
-	vanillaTags := proto.Data.VanillaTags()
+	vanillaTags := proto.Table().VanillaTags()
 	wireTags := make([]v777.RegistryTags, len(vanillaTags))
 	for i, tr := range vanillaTags {
 		entries := make([]v777.TagEntry, len(tr.Tags))
@@ -704,12 +704,18 @@ func (j *javaJoin) finishConfiguration() error {
 
 func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 	w := g.World
+	cp := chunkPosFromVec(g.Position)
+	s.dimMu.Lock()
 	s.dim = w.Dimension()
 	s.spawnPos = w.Spawn()
 	s.spawnDim = w.Dimension()
+	if s.blockReg == nil {
+		s.blockReg = w.BlockRegistry()
+	}
 	s.lastWorldSeed = w.Seed()
 	s.hasWorldSeed = true
-	s.lastChunkPos = chunkPosFromVec(g.Position)
+	s.lastChunkPos = cp
+	s.dimMu.Unlock()
 
 	maxPlayers := int32(j.l.conf.MaxPlayers)
 	if maxPlayers <= 0 {
@@ -750,7 +756,7 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 		},
 		&v777.PlayS2CSetHeldSlotPacket{Slot: 0},
 		&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart},
-		&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()},
+		&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()},
 	}
 	for _, pk := range packets {
 		if err := writeWirePacket(s.codec(), j.conn, codec.StatePlay, pk); err != nil {

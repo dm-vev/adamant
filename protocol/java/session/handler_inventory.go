@@ -385,7 +385,7 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 	}
 	if m == nil || m.Kind() == menu.Crafting {
 		offset, size := m.Grid()
-		r, isDyn, _, ok := matchCraftingGrid(s.ui, offset, size, s.conf.BlockRegistry)
+		r, isDyn, _, ok := matchCraftingGrid(s.ui, offset, size, s.blockRegistry())
 		if !ok {
 			return fmt.Errorf("no matching crafting recipe")
 		}

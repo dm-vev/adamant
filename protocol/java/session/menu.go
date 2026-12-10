@@ -147,7 +147,7 @@ func (s *Session) sendMenuContent(m *menu.Menu) {
 		}
 	}
 	if m.Kind() == menu.Crafter && total == 46 {
-		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.conf.BlockRegistry)
+		_, _, preview, _ := matchCraftingGrid(m.Inventory(), 0, 9, s.blockRegistry())
 		items[45] = encodeItemStack(data, preview)
 	}
 	if s.inv != nil {

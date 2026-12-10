@@ -42,7 +42,7 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 		switch e.H().Type() {
 		case entity.FallingBlockType:
 			if fb, ok := ent.Behaviour().(*entity.FallingBlockBehaviour); ok {
-				return blockToJavaStateID(s.table(), s.conf.BlockRegistry, fb.Block())
+				return blockToJavaStateID(s.table(), s.blockRegistry(), fb.Block())
 			}
 		case entity.ArrowType:
 			if owner := ent.ProjectileOwner(); owner != nil {
@@ -73,7 +73,7 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, st),
 		})
 	case "minecraft:tnt":
-		entries = appendTNTMetadata(data, s.conf.BlockRegistry, entries, beh)
+		entries = appendTNTMetadata(data, s.blockRegistry(), entries, beh)
 	case "minecraft:arrow":
 		entries = appendArrowMetadata(entries, beh)
 	case "minecraft:area_effect_cloud":

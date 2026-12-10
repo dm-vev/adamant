@@ -170,32 +170,38 @@ type Session struct {
 	inboxClosed  bool
 	lastActivity atomic.Int64
 
-	// World, chunk, and keepalive state owned by world/chunk modules.
-	chunkLoader           *world.Loader
-	chunkRadius           atomic.Int32
-	maxChunkRadius        int32
-	lastChunkPos          world.ChunkPos
-	dim                   world.Dimension
-	loadedChunks          map[world.ChunkPos]struct{}
-	chunksPerTick         atomic.Int32
-	chunkBatchPending     atomic.Bool
-	blockUpdatesMu        sync.Mutex
-	blockUpdates          map[cube.Pos]int32
-	blockEntityUpdates    map[cube.Pos]world.Block
-	blockAckSeq           atomic.Int32
-	keepAliveMu           sync.Mutex
-	keepAliveID           int64
-	keepAliveSent         time.Time
-	keepAlivePending      bool
-	latency               atomic.Int64
-	respawnedChunkReset   atomic.Bool
-	lastWorldSeed         int64
-	hasWorldSeed          bool
-	worldAge              atomic.Int64
-	dayTime               atomic.Int64
-	knownWeatherRain      bool
-	knownWeatherThunder   bool
+	blockReg         world.BlockRegistry
+	chunkLoader      *world.Loader
+	chunkRadius      atomic.Int32
+	maxChunkRadius   int32
+	dimMu            sync.RWMutex
+	lastChunkPos     world.ChunkPos
+	dim              world.Dimension
+	spawnPos         cube.Pos
+	spawnDim         world.Dimension
+	loadedChunksMu   sync.Mutex
+	loadedChunks     map[world.ChunkPos]struct{}
+	chunksPerTick    atomic.Int32
+	chunkBatchPending atomic.Bool
+	blockUpdatesMu   sync.Mutex
+	blockUpdates     map[cube.Pos]int32
+	blockEntityUpdates map[cube.Pos]world.Block
+	blockAckSeq      atomic.Int32
+	keepAliveMu      sync.Mutex
+	keepAliveID      int64
+	keepAliveSent    time.Time
+	keepAlivePending bool
+	latency          atomic.Int64
+	respawnedChunkReset atomic.Bool
+	lastWorldSeed    int64
+	hasWorldSeed     bool
+	worldAge         atomic.Int64
+	dayTime          atomic.Int64
+	timePaused       atomic.Bool
+	knownWeatherRain    atomic.Bool
+	knownWeatherThunder atomic.Bool
 	blockStatesCachedOnce sync.Once
+	chunkBatch       atomic.Pointer[chunkBatchState]
 
 	// Entity, inventory, menu, HUD, and input state owned by gameplay modules.
 	entityMu         sync.RWMutex
@@ -205,6 +211,11 @@ type Session struct {
 	nextEntityID     atomic.Int32
 	hiddenEntities   map[uuid.UUID]struct{}
 	hidesEntities    atomic.Bool
+	trackedPosMu     sync.Mutex
+	trackedPos       map[int32]trackedEntityState
+
+	extrasOnce  sync.Once
+	extrasState sessionExtras
 
 	inv, offHand, enderChest, ui *inventory.Inventory
 	armour                       *inventory.Armour
@@ -246,9 +257,6 @@ type Session struct {
 	lastPos  mgl64.Vec3
 	lastRot  cube.Rotation
 	onGround bool
-
-	spawnPos cube.Pos
-	spawnDim world.Dimension
 }
 
 // New constructs a Session for conn once Configuration completes.
@@ -281,7 +289,7 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 	if wireCodec == nil {
 		wireCodec = codec.V777
 	}
-	data := proto.Data
+	data := proto.Table()
 	if data == nil {
 		data = javadata.Latest()
 	}
@@ -293,6 +301,7 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 		wireCodec:        wireCodec,
 		data:             data,
 		slotKey:          slotKeyFor(proto),
+		blockReg:         conf.BlockRegistry,
 		identity:         opts.Identity,
 		profile:          opts.Profile,
 		properties:       slices.Clone(opts.Properties),
@@ -336,6 +345,29 @@ func (s *Session) roster() *client.Roster {
 		s.conf.Roster = new(client.Roster)
 	}
 	return s.conf.Roster
+}
+
+func (s *Session) currentDim() world.Dimension {
+	if s == nil {
+		return nil
+	}
+	s.dimMu.RLock()
+	dim := s.dim
+	s.dimMu.RUnlock()
+	return dim
+}
+
+func (s *Session) blockRegistry() world.BlockRegistry {
+	if s == nil {
+		return nil
+	}
+	s.dimMu.RLock()
+	reg := s.blockReg
+	s.dimMu.RUnlock()
+	if reg != nil {
+		return reg
+	}
+	return s.conf.BlockRegistry
 }
 
 func (s *Session) entityID(h *world.EntityHandle) (int32, bool) {

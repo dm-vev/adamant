@@ -503,6 +503,7 @@ type crossMVJavaClient struct {
 	notify chan struct{}
 	done   chan struct{}
 
+	writeMu  sync.Mutex
 	mu       sync.Mutex
 	gotLogin bool
 	gotPos   bool
@@ -594,6 +595,7 @@ func dialCrossMVJava(t *testing.T, addr, name string, proto int32) *crossMVJavaC
 	}
 
 joined:
+	_ = nc.SetDeadline(time.Time{})
 	s2cRev := make(map[int32]int32)
 	for v777ID := int32(0); v777ID <= 0x8F; v777ID++ {
 		if wID, ok := wireCodec.WireID(codec.StatePlay, v777ID); ok {
@@ -630,6 +632,18 @@ func (c *crossMVJavaClient) close() {
 	<-c.done
 }
 
+func (c *crossMVJavaClient) writePacket(pk v777.Packet) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return v777.WritePacket(c.conn, pk)
+}
+
+func (c *crossMVJavaClient) writeRaw(id int32, b []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.conn.WritePacket(id, b)
+}
+
 func (c *crossMVJavaClient) signal() {
 	select {
 	case c.notify <- struct{}{}:
@@ -654,10 +668,10 @@ func (c *crossMVJavaClient) readLoop() {
 			var pk v777.PlayS2CKeepAlivePacket
 			r := java.NewReader(body)
 			pk.Decode(r)
-			_ = v777.WritePacket(c.conn, &v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
+			_ = c.writePacket(&v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
 			continue
 		case v777.PlayS2CChunkBatchFinished:
-			_ = v777.WritePacket(c.conn, &v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 20})
+			_ = c.writePacket(&v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 20})
 		case v777.PlayS2CLogin:
 			c.mu.Lock()
 			c.gotLogin = true
@@ -677,8 +691,8 @@ func (c *crossMVJavaClient) readLoop() {
 				} else {
 					w.VarInt(pk.TeleportID)
 				}
-				_ = c.conn.WritePacket(v777.PlayC2SAcceptTeleportation, w.B)
-				_ = v777.WritePacket(c.conn, &v777.PlayC2SPlayerLoadedPacket{})
+				_ = c.writeRaw(v777.PlayC2SAcceptTeleportation, w.B)
+				_ = c.writePacket(&v777.PlayC2SPlayerLoadedPacket{})
 				c.mu.Lock()
 				c.spawnPos = pk.Change.Pos
 				c.gotPos = true
@@ -759,7 +773,13 @@ func (c *crossMVJavaClient) waitUntil(desc string, cond func() bool) {
 		select {
 		case <-c.notify:
 		case <-deadline:
-			c.t.Fatalf("%s timed out waiting for %s", c.name, desc)
+			c.mu.Lock()
+			gotLogin, gotPos, hasChunk00 := c.gotLogin, c.gotPos, c.chunk00 != nil
+			peers, spawned := len(c.peers), len(c.spawned)
+			moved, chats := c.moved, c.chats
+			c.mu.Unlock()
+			c.t.Fatalf("%s timed out waiting for %s (login=%v pos=%v chunk00=%v peers=%d spawned=%d moved=%v chats=%q)",
+				c.name, desc, gotLogin, gotPos, hasChunk00, peers, spawned, moved, chats)
 		}
 	}
 }
@@ -861,6 +881,7 @@ func TestFourWayCrossPlayMultiVersion(t *testing.T) {
 	joinedNames := make(chan string, 8)
 	go func() {
 		for p := range srv.Accept() {
+			p.Teleport(mgl64.Vec3{0.5, -60, 0.5})
 			joinedNames <- p.Name()
 		}
 	}()
@@ -984,16 +1005,16 @@ func TestFourWayCrossPlayMultiVersion(t *testing.T) {
 		Tick:     1,
 	}
 	bConn.in <- &mc.PlayerAuthInputPacket{
-		Position: mgl32.Vec3{0.5, float32(-60 + 1.62), 1.0},
+		Position: mgl32.Vec3{0.5, float32(-60 + 1.62), 0.75},
 		Tick:     2,
 	}
 	c775.mu.Lock()
 	pos775 := c775.spawnPos
 	c775.mu.Unlock()
-	_ = v777.WritePacket(c775.conn, &v777.PlayC2SMovePlayerPosPacket{
+	_ = c775.writePacket(&v777.PlayC2SMovePlayerPosPacket{
 		X: pos775.X + 0.4, Y: pos775.Y, Z: pos775.Z, Flags: v777.MoveFlagOnGround,
 	})
-	_ = v777.WritePacket(c775.conn, &v777.PlayC2SChatPacket{
+	_ = c775.writePacket(&v777.PlayC2SChatPacket{
 		Message: "4way-java775-chat", Timestamp: time.Now().UnixMilli(), LastSeen: v777.LastSeenUpdate{Acknowledged: make([]byte, 3)},
 	})
 	bConn.in <- &mc.TextPacket{

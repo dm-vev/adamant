@@ -27,10 +27,11 @@ type blockMap struct {
 	waterSourceRID uint32
 	hasWater       bool
 
-	dry     []int32
-	wet     []int32
-	dryHM   []uint8
-	isWater []bool
+	dry      []int32
+	wet      []int32
+	dryHM    []uint8
+	isWater  []bool
+	isLiquid []bool
 
 	stateIDCache sync.Map // key: (uint64(stateID) << 1) | waterBit -> int32
 }
@@ -69,33 +70,47 @@ func metaFor(data *javadata.Table) *protoMeta {
 func buildProtoMeta(data *javadata.Table) *protoMeta {
 	bsCount := data.BlockStateCount()
 	hmFlags := make([]uint8, bsCount)
-	hasMotionTag := data.HasTag("block", "minecraft:blocks_motion_in_heightmap")
-	hasNoLeavesTag := data.HasTag("block", "minecraft:blocks_motion_in_heightmap_no_leaves")
+	blockCount := data.BlockCount()
+	airSet, _ := blockTagMembership(data, "minecraft:air", blockCount)
+	motionSet, hasMotionTag := blockTagMembership(data, "minecraft:blocks_motion_in_heightmap", blockCount)
+	noLeavesSet, hasNoLeavesTag := blockTagMembership(data, "minecraft:blocks_motion_in_heightmap_no_leaves", blockCount)
 	var latest *javadata.Table
+	var latestMotionSet, latestNoLeavesSet []bool
 	if !hasMotionTag || !hasNoLeavesTag {
 		latest = javadata.Latest()
+		if !hasMotionTag {
+			latestMotionSet, _ = blockTagMembership(latest, "minecraft:blocks_motion_in_heightmap", latest.BlockCount())
+		}
+		if !hasNoLeavesTag {
+			latestNoLeavesSet, _ = blockTagMembership(latest, "minecraft:blocks_motion_in_heightmap_no_leaves", latest.BlockCount())
+		}
 	}
-	for sid := int32(0); sid < int32(bsCount); sid++ {
-		name, _, ok := data.BlockStateByID(sid)
-		if !ok {
+	for bid := int32(0); bid < int32(blockCount); bid++ {
+		name, start, count, ok := data.BlockStateRange(bid)
+		if !ok || count <= 0 || start < 0 {
 			continue
 		}
-		bid, ok := data.BlockID(name)
-		if !ok {
-			continue
+		nonAir := !tagSetContains(airSet, bid)
+		var lbid int32 = -1
+		if latest != nil {
+			if id, lok := latest.BlockID(name); lok {
+				lbid = id
+			}
 		}
 		var flags uint8
-		nonAir := !data.TagContainsID("block", "minecraft:air", bid)
 		if nonAir {
 			flags |= hmWorldSurface
 		}
-		if blockHasHeightmapFlag(data, latest, name, bid, "minecraft:blocks_motion_in_heightmap", hasMotionTag, nonAir) {
+		if hasBlockHeightmapTag(bid, hasMotionTag, motionSet, lbid, latestMotionSet, nonAir) {
 			flags |= hmMotionBlocking
 		}
-		if blockHasHeightmapFlag(data, latest, name, bid, "minecraft:blocks_motion_in_heightmap_no_leaves", hasNoLeavesTag, nonAir) {
+		if hasBlockHeightmapTag(bid, hasNoLeavesTag, noLeavesSet, lbid, latestNoLeavesSet, nonAir) {
 			flags |= hmMotionBlockingNoLeaves
 		}
-		hmFlags[sid] = flags
+		end := min(int(start+count), len(hmFlags))
+		for sid := int(start); sid < end; sid++ {
+			hmFlags[sid] = flags
+		}
 	}
 	plainsID, _ := data.BiomeID("minecraft:plains")
 	return &protoMeta{
@@ -108,14 +123,33 @@ func buildProtoMeta(data *javadata.Table) *protoMeta {
 	}
 }
 
-func blockHasHeightmapFlag(data, latest *javadata.Table, name string, bid int32, tag string, hasTag, nonAir bool) bool {
-	if hasTag {
-		return data.TagContainsID("block", tag, bid)
+func blockTagMembership(data *javadata.Table, tag string, count int) ([]bool, bool) {
+	if data == nil || count <= 0 || !data.HasTag("block", tag) {
+		return nil, false
 	}
-	if latest != nil {
-		if lbid, ok := latest.BlockID(name); ok {
-			return latest.TagContainsID("block", tag, lbid)
+	ids, ok := data.VanillaTagIDs("block", tag)
+	if !ok || len(ids) == 0 {
+		return nil, false
+	}
+	set := make([]bool, count)
+	for _, id := range ids {
+		if id >= 0 && int(id) < len(set) {
+			set[id] = true
 		}
+	}
+	return set, true
+}
+
+func tagSetContains(set []bool, id int32) bool {
+	return id >= 0 && int(id) < len(set) && set[id]
+}
+
+func hasBlockHeightmapTag(bid int32, hasTag bool, set []bool, lbid int32, latestSet []bool, nonAir bool) bool {
+	if hasTag {
+		return tagSetContains(set, bid)
+	}
+	if lbid >= 0 && latestSet != nil {
+		return tagSetContains(latestSet, lbid)
 	}
 	return nonAir
 }
@@ -200,6 +234,7 @@ func buildBlockMap(pm *protoMeta, reg world.BlockRegistry) *blockMap {
 		hasWater:       hasWater,
 		dry:            make([]int32, count),
 		isWater:        make([]bool, count),
+		isLiquid:       make([]bool, count),
 	}
 	if hasWater {
 		m.wet = make([]int32, count)
@@ -213,6 +248,7 @@ func buildBlockMap(pm *protoMeta, reg world.BlockRegistry) *blockMap {
 		kind, _, _ := reg.LiquidInfo(rid)
 		isLiq := reg.LiquidBlock(rid)
 		m.isWater[i] = kind == 1
+		m.isLiquid[i] = isLiq
 		dryID := resolveNativeBlockState(pm.data, reg, world.NativeState{Block: rid, Liquid: airRID}, false)
 		m.dry[i] = dryID
 		m.dryHM[i] = heightmapFlagsForState(pm, dryID, isLiq)
@@ -248,7 +284,7 @@ func (m *blockMap) mapCell(rid, liquidRID, retainedStateID uint32) (int32, uint8
 		if wet {
 			return sid, hmWorldSurface | hmMotionBlocking | hmMotionBlockingNoLeaves
 		}
-		return sid, heightmapFlagsForState(m.meta, sid, int(rid) < len(m.dryHM) && m.reg.LiquidBlock(rid))
+		return sid, heightmapFlagsForState(m.meta, sid, int(rid) < len(m.dryHM) && m.liquidBlock(rid))
 	}
 	if int(rid) >= len(m.dry) {
 		return 0, 0
@@ -301,6 +337,16 @@ func (m *blockMap) liquidIsWater(rid uint32) bool {
 	}
 	kind, _, _ := m.reg.LiquidInfo(rid)
 	return kind == 1
+}
+
+func (m *blockMap) liquidBlock(rid uint32) bool {
+	if rid == m.airRID {
+		return false
+	}
+	if int(rid) < len(m.isLiquid) {
+		return m.isLiquid[rid]
+	}
+	return m.reg.LiquidBlock(rid)
 }
 
 func (m *blockMap) resolveRetained(rid, liquidRID, stateID uint32, wet bool) int32 {

@@ -313,7 +313,7 @@ func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 	}
 	if m == nil || m.Kind() == menu.Crafting {
 		offset, size := m.Grid()
-		_, _, preview, ok := matchCraftingGrid(s.ui, offset, size, s.conf.BlockRegistry)
+		_, _, preview, ok := matchCraftingGrid(s.ui, offset, size, s.blockRegistry())
 		return preview, ok
 	}
 	switch m.Kind() {
@@ -336,7 +336,7 @@ func (s *Session) sendCraftingPreviewForUISlot(m *menu.Menu, uiSlot int) {
 		return
 	}
 	if m == nil && uiSlot >= menu.UICraftingSmall && uiSlot < menu.UICraftingSmall+4 {
-		_, _, preview, _ := matchCraftingGrid(s.ui, menu.UICraftingSmall, 4, s.conf.BlockRegistry)
+		_, _, preview, _ := matchCraftingGrid(s.ui, menu.UICraftingSmall, 4, s.blockRegistry())
 		if res := slotItemOrEmpty(s.ui, menu.UIResult); !res.Empty() {
 			preview = res
 		}

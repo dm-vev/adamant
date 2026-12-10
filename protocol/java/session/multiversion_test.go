@@ -266,9 +266,11 @@ type mvJavaClient struct {
 	name   string
 	selfID int32
 
-	s2cRev map[int32]int32
-	inbox  chan rawMVWirePkt
-	done   chan struct{}
+	writeMu sync.Mutex
+	s2cRev  map[int32]int32
+	inbox   chan rawMVWirePkt
+	stop    chan struct{}
+	done    chan struct{}
 }
 
 func reverseS2CMap(c *codec.Codec) map[int32]int32 {
@@ -374,16 +376,18 @@ configLoop:
 	}
 
 playStart:
+	_ = raw.SetDeadline(time.Time{})
 	cl := &mvJavaClient{
 		t:      t,
 		proto:  proto,
 		codec:  p.Wire,
-		table:  p.Data,
+		table:  p.Table(),
 		conn:   jc,
 		raw:    raw,
 		name:   name,
 		s2cRev: reverseS2CMap(p.Wire),
-		inbox:  make(chan rawMVWirePkt, 256),
+		inbox:  make(chan rawMVWirePkt, 4096),
+		stop:   make(chan struct{}),
 		done:   make(chan struct{}),
 	}
 	go cl.readLoop()
@@ -398,7 +402,20 @@ playStart:
 	return cl
 }
 
+func (c *mvJavaClient) writePacket(v777ID int32, pk v777.Packet) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return writeC2SPacket(c.conn, c.proto, v777ID, pk)
+}
+
+func (c *mvJavaClient) writeRaw(id int32, b []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.conn.WritePacket(id, b)
+}
+
 func (c *mvJavaClient) close() {
+	close(c.stop)
 	_ = c.raw.Close()
 	<-c.done
 }
@@ -423,14 +440,15 @@ func (c *mvJavaClient) readLoop() {
 			var pk v777.PlayS2CKeepAlivePacket
 			r := java.NewReader(body)
 			pk.Decode(r)
-			_ = v777.WritePacket(c.conn, &v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
+			_ = c.writePacket(v777.PlayC2SKeepAlive, &v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
 			continue
 		case v777.PlayS2CChunkBatchFinished:
-			_ = v777.WritePacket(c.conn, &v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 20})
+			_ = c.writePacket(v777.PlayC2SChunkBatchReceived, &v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 20})
 		}
 		select {
 		case c.inbox <- rawMVWirePkt{v777ID: v777ID, wireID: wireID, body: body}:
-		default:
+		case <-c.stop:
+			return
 		}
 	}
 }
@@ -456,7 +474,7 @@ func (c *mvJavaClient) waitSpawn() {
 					c.t.Fatalf("decode PlayS2CPlayerPosition(%s): %v", c.name, r.Err())
 				}
 				c.sendAcceptTeleport(pk.TeleportID, pk.Change.Pos, pk.Change.Yaw, pk.Change.Pitch)
-				_ = writeC2SPacket(c.conn, c.proto, v777.PlayC2SPlayerLoaded, &v777.PlayC2SPlayerLoadedPacket{})
+				_ = c.writePacket(v777.PlayC2SPlayerLoaded, &v777.PlayC2SPlayerLoadedPacket{})
 				gotPos = true
 			}
 		case <-deadline:
@@ -520,7 +538,7 @@ func (c *mvJavaClient) sendAcceptTeleport(tpID int32, pos v777.Vec3, yaw, pitch 
 	} else {
 		w.VarInt(tpID)
 	}
-	_ = c.conn.WritePacket(v777.PlayC2SAcceptTeleportation, w.B)
+	_ = c.writeRaw(v777.PlayC2SAcceptTeleportation, w.B)
 }
 
 func (c *mvJavaClient) waitChunkBlockStates(chunkX, chunkZ int32) []v777.LevelChunkSection {
@@ -674,7 +692,7 @@ func TestMultiVersionChunksAndColumnCache(t *testing.T) {
 	waitBlockUpdate(c777, "minecraft:poplar_log")
 
 	// Verify mutual spawn/entities + chat across 775/776/777.
-	if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SChat, &v777.PlayC2SChatPacket{
+	if err := c775.writePacket(v777.PlayC2SChat, &v777.PlayC2SChatPacket{
 		Message:   "hello from 775",
 		Timestamp: time.Now().UnixMilli(),
 		LastSeen:  v777.LastSeenUpdate{Acknowledged: make([]byte, 3)},
@@ -832,7 +850,7 @@ func TestZeroItemBreakage775(t *testing.T) {
 
 	p777, _ := versions.ByNumber(777)
 	t775 := c775.table
-	t777 := p777.Data
+	t777 := p777.Table()
 
 	poplarPlanks := item.NewStack(block.Planks{Wood: block.PoplarWood()}, 16)
 	whiteCushion := item.NewStack(item.Cushion{Colour: item.ColourWhite()}, 4)
@@ -941,7 +959,7 @@ func TestZeroItemBreakage775(t *testing.T) {
 	}
 
 	// Exercise ContainerClick on 775: pick up white_cushion (container slot 37) and place into slot 9.
-	if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SContainerClick, &v777.PlayC2SContainerClickPacket{
+	if err := c775.writePacket(v777.PlayC2SContainerClick, &v777.PlayC2SContainerClickPacket{
 		ContainerID: 0,
 		StateID:     latestStateID,
 		SlotNum:     37,
@@ -951,7 +969,7 @@ func TestZeroItemBreakage775(t *testing.T) {
 		t.Fatalf("send 775 ContainerClick pickup: %v", err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SContainerClick, &v777.PlayC2SContainerClickPacket{
+	if err := c775.writePacket(v777.PlayC2SContainerClick, &v777.PlayC2SContainerClickPacket{
 		ContainerID: 0,
 		StateID:     latestStateID + 1,
 		SlotNum:     9,
@@ -1001,12 +1019,12 @@ func TestZeroItemBreakage775(t *testing.T) {
 	}
 
 	// Exercise drop (hotbar 2 = sulfur) and pickup via 775 wire:
-	if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SSetCarriedItem, &v777.PlayC2SSetCarriedItemPacket{Slot: 2}); err != nil {
+	if err := c775.writePacket(v777.PlayC2SSetCarriedItem, &v777.PlayC2SSetCarriedItemPacket{Slot: 2}); err != nil {
 		t.Fatalf("send 775 SetCarriedItem: %v", err)
 	}
 	time.Sleep(30 * time.Millisecond)
 	// On 775 wire, ActionDropItem = 4 (777 ActionDropItem is 5).
-	if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SPlayerAction, &v777.PlayC2SPlayerActionPacket{
+	if err := c775.writePacket(v777.PlayC2SPlayerAction, &v777.PlayC2SPlayerActionPacket{
 		Action:    4,
 		Direction: 0,
 		Sequence:  1,
@@ -1098,7 +1116,7 @@ func TestZeroItemBreakage775(t *testing.T) {
 			if dist := delta.Len(); dist > 0.4 {
 				next = playerPos.Add(delta.Mul(0.4 / dist))
 			}
-			if err := writeC2SPacket(c775.conn, 775, v777.PlayC2SMovePlayerPos, &v777.PlayC2SMovePlayerPosPacket{
+			if err := c775.writePacket(v777.PlayC2SMovePlayerPos, &v777.PlayC2SMovePlayerPosPacket{
 				X: next[0], Y: next[1], Z: next[2], Flags: v777.MoveFlagOnGround,
 			}); err != nil {
 				t.Fatalf("send 775 MovePlayerPos towards item: %v", err)

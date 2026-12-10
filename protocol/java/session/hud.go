@@ -441,27 +441,30 @@ func (s *Session) SendPermissions(c Controllable) {
 
 // SendRespawn respawns the player client-side and teleports them to pos.
 func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
-	dim := s.spawnDim
-	if dim == nil {
-		dim = s.dim
-	}
-	if dim == nil {
-		dim = world.Overworld
-	}
-	dimName, dimTypeID := javaDimensionInfo(s.table(), dim)
 	gm := v777.GameTypeSurvival
 	if c != nil {
 		gm = GameTypeFromMode(c.GameMode())
 		s.cachedGameMode.Store(gm)
 	}
+	cp := chunkPosFromVec(pos)
+
+	s.dimMu.Lock()
+	dim := s.dim
+	if dim == nil {
+		dim = s.spawnDim
+	}
+	if dim == nil {
+		dim = world.Overworld
+	}
 	var hashedSeed int64
 	if s.hasWorldSeed {
 		hashedSeed = hashedWorldSeed(s.lastWorldSeed)
 	}
+	dimName, dimTypeID := javaDimensionInfo(s.table(), dim)
 	s.dim = dim
+	s.lastChunkPos = cp
 	s.resetClientWorldState()
 	s.respawnedChunkReset.Store(true)
-
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: v777.CommonPlayerSpawnInfo{
 			DimensionTypeID:  dimTypeID,
@@ -474,17 +477,19 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 		DataToKeep: 0x01,
 	})
 	s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart})
-	cp := chunkPosFromVec(pos)
-	s.lastChunkPos = cp
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
+	s.dimMu.Unlock()
+
 	s.resyncPlayerAfterRespawn(pos, c)
 }
 
 func (s *Session) resetClientWorldState() {
+	s.loadedChunksMu.Lock()
 	clear(s.loadedChunks)
+	s.loadedChunksMu.Unlock()
 	s.chunkBatchPending.Store(false)
-	s.knownWeatherRain = false
-	s.knownWeatherThunder = false
+	s.knownWeatherRain.Store(false)
+	s.knownWeatherThunder.Store(false)
 	s.entityMu.Lock()
 	for h, id := range s.entityRuntimeIDs {
 		if h != s.ent {
@@ -515,7 +520,12 @@ func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
 
 // SendPlayerSpawn sends the world spawn / compass target position.
 func (s *Session) SendPlayerSpawn(pos mgl64.Vec3) {
+	s.dimMu.RLock()
 	dim := s.spawnDim
+	if dim == nil {
+		dim = s.dim
+	}
+	s.dimMu.RUnlock()
 	if dim == nil {
 		dim = world.Overworld
 	}
@@ -531,11 +541,17 @@ func (s *Session) SendPlayerSpawn(pos mgl64.Vec3) {
 
 // SetPlayerSpawn updates the player's personal respawn position and dimension.
 func (s *Session) SetPlayerSpawn(pos cube.Pos, dim world.Dimension) {
+	s.dimMu.Lock()
 	s.spawnPos = pos
 	if dim != nil {
 		s.spawnDim = dim
 	}
-	dimName, _ := javaDimensionInfo(s.table(), s.spawnDim)
+	targetDim := s.spawnDim
+	if targetDim == nil {
+		targetDim = s.dim
+	}
+	s.dimMu.Unlock()
+	dimName, _ := javaDimensionInfo(s.table(), targetDim)
 	s.writePacket(&v777.PlayS2CSetDefaultSpawnPositionPacket{
 		RespawnData: v777.GlobalPos{
 			Dimension: dimName,

@@ -305,6 +305,51 @@ func (sub *SubChunk) SkyLight(x, y, z byte) uint8 {
 	return (sub.skyLight[index>>1] >> ((index & 1) << 2)) & 0xf
 }
 
+// CopyLightYZX swizzles the sub-chunk's XZY nibble array into YZX order
+// indexed by (y<<7)|(z<<3)|(x>>1), reporting whether all nibbles are zero or 15.
+func (sub *SubChunk) CopyLightYZX(dst *[2048]byte, sky bool) (allZero, allFull bool) {
+	if sub == nil {
+		return true, false
+	}
+	src := sub.blockLight
+	if sky {
+		src = sub.skyLight
+	}
+	if len(src) == 0 || &src[0] == noLightPtr {
+		return true, false
+	}
+	if &src[0] == fullLightPtr {
+		return false, true
+	}
+	var anyNonZero byte
+	all15 := byte(0xff)
+	for x := 0; x < 16; x += 2 {
+		szBase0, szBase1 := x<<7, (x+1)<<7
+		dstCol := x >> 1
+		for z := range 16 {
+			sz0 := szBase0 | (z << 3)
+			sz1 := szBase1 | (z << 3)
+			dz := (z << 3) | dstCol
+			for yb := range 8 {
+				b0, b1 := src[sz0+yb], src[sz1+yb]
+				d0 := (b0 & 0x0f) | ((b1 & 0x0f) << 4)
+				d1 := (b0 >> 4) | (b1 & 0xf0)
+				dst[((yb<<1)<<7)|dz] = d0
+				dst[(((yb<<1)|1)<<7)|dz] = d1
+				anyNonZero |= d0 | d1
+				all15 &= d0 & d1
+			}
+		}
+	}
+	if anyNonZero == 0 {
+		return true, false
+	}
+	if all15 == 0xff {
+		return false, true
+	}
+	return false, false
+}
+
 // Compact cleans the garbage from all block storages that sub chunk contains, so that they may be
 // cleanly written to a database.
 func (sub *SubChunk) compact() {

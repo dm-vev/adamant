@@ -3,8 +3,8 @@
 //
 // The session compiles against canonical v777 packet types (the model). A
 // Protocol's Wire codec translates packets on the wire to/from that model, while
-// Data provides that protocol's block states, items, entities, registries,
-// tags, and known pack metadata.
+// Table() lazily provides that protocol's block states, items, entities,
+// registries, tags, and known pack metadata.
 package versions
 
 import (
@@ -18,14 +18,21 @@ import (
 )
 
 // Protocol is a protocol of Java Edition the adapter can speak: its wire
-// codec, static registry/fallback table, and the game versions that speak it.
+// codec, lazy registry/fallback table, and the game versions that speak it.
 type Protocol struct {
 	Number  int32
 	Version string
 	// Names lists the game releases that speak this protocol, oldest first.
 	Names []string
-	Data  *javadata.Table
 	Wire  *codec.Codec
+}
+
+// Table returns the lazily-loaded registry and fallback data table for p.
+func (p *Protocol) Table() *javadata.Table {
+	if p == nil {
+		return javadata.Latest()
+	}
+	return mustData(p.Number)
 }
 
 // String returns the primary version string of p.
@@ -55,21 +62,18 @@ var (
 		Number:  775,
 		Version: "26.1",
 		Names:   []string{"26.1", "26.1.1", "26.1.2"},
-		Data:    mustData(775),
 		Wire:    codec.V775,
 	}
 	p776 = &Protocol{
 		Number:  776,
 		Version: "26.2",
 		Names:   []string{"26.2"},
-		Data:    mustData(776),
 		Wire:    codec.V776,
 	}
 	p777 = &Protocol{
 		Number:  777,
 		Version: "26.3",
 		Names:   []string{"26.3"},
-		Data:    mustData(777),
 		Wire:    codec.V777,
 	}
 

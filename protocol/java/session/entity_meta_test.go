@@ -195,7 +195,7 @@ func TestEntityMetadata775SerializerClampAndEntityFallbacks(t *testing.T) {
 	p775, _ := versions.ByNumber(775)
 	s, _ := newCapturingSession(t)
 	s.proto = p775
-	s.data = p775.Data
+	s.data = p775.Table()
 	s.wireCodec = p775.Wire
 
 	h := newFakeHandle("minecraft:player", mgl64.Vec3{})
@@ -206,7 +206,7 @@ func TestEntityMetadata775SerializerClampAndEntityFallbacks(t *testing.T) {
 			t.Fatalf("emitted unsupported 775 serializer %d in %+v", entry.Serializer, entry)
 		}
 	}
-	filtered := filterEntitySerializers(p775.Data, []v777.EntityDataEntry{
+	filtered := filterEntitySerializers(p775.Table(), []v777.EntityDataEntry{
 		{Index: 0, Serializer: v777.SerByte, Value: byte(1)},
 		{Index: 21, Serializer: v777.SerDyeColor, Value: int32(0)},
 	})
@@ -233,7 +233,7 @@ func TestViewEntityActionAndWake(t *testing.T) {
 			Identity: client.Identity{Name: "Viewer", UUID: uuid.New()},
 		})
 		s.proto = p
-		s.data = p.Data
+		s.data = p.Table()
 		s.wireCodec = p.Wire
 
 		type rawPkt struct {
@@ -277,7 +277,6 @@ func TestViewEntityActionAndWake(t *testing.T) {
 		_ = cConn.Close()
 		<-done
 		s.clearTrackedPositions()
-		s.clearExtras()
 
 		if protoNum == 777 {
 			if got[0].id != v777.PlayS2CSwingAnimation {
