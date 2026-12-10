@@ -36,11 +36,11 @@ type Codec struct {
 
 var (
 	// V775 speaks Java Edition 26.1–26.1.2 (protocol 775).
-	V775 = &Codec{Number: 775, Version: "26.1.2"}
+	V775 = &Codec{Number: 775, Version: "26.1.2", encode: encode775, decode: decode775, wireID: wireID775776}
 	// V776 speaks Java Edition 26.2 (protocol 776).
-	V776 = &Codec{Number: 776, Version: "26.2"}
+	V776 = &Codec{Number: 776, Version: "26.2", encode: encode776, decode: decode776, wireID: wireID775776}
 	// V777 speaks Java Edition 26.3 (protocol 777), the canonical model protocol.
-	V777 = &Codec{Number: 777, Version: "26.3"}
+	V777 = &Codec{Number: 777, Version: "26.3", encode: encode777, decode: decode777, wireID: wireID777}
 
 	all = []*Codec{V775, V776, V777}
 )

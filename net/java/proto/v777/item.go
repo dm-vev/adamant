@@ -135,12 +135,19 @@ func decodeEnchantments(r *java.Reader) []EnchantmentEntry {
 	})
 }
 
-func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte) {
+func mapIDOrSelf(id int32, fn func(int32) int32) int32 {
+	if fn != nil {
+		return fn(id)
+	}
+	return id
+}
+
+func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp func(int32) int32) {
 	if raw != nil && val == nil {
 		w.Bytes(raw)
 		return
 	}
-	switch id {
+	switch mapIDOrSelf(id, mapComp) {
 	case ComponentMaxDamage, ComponentDamage, ComponentMapID:
 		w.VarInt(asInt32(w, val))
 	case ComponentUnbreakable:
@@ -182,8 +189,8 @@ func asInt32(w *java.Writer, v any) int32 {
 	}
 }
 
-func decodeKnownComponentValue(r *java.Reader, id int32) (any, bool) {
-	switch id {
+func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int32) (any, bool) {
+	switch mapIDOrSelf(id, mapComp) {
 	case ComponentMaxDamage, ComponentDamage, ComponentMapID:
 		return r.VarInt(), true
 	case ComponentUnbreakable:
@@ -205,9 +212,9 @@ func decodeKnownComponentValue(r *java.Reader, id int32) (any, bool) {
 	}
 }
 
-func decodeComponent(r *java.Reader, id int32, delimited bool) DataComponent {
+func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int32) int32) DataComponent {
 	if !delimited {
-		v, ok := decodeKnownComponentValue(r, id)
+		v, ok := decodeKnownComponentValue(r, id, mapComp)
 		if !ok {
 			r.Failf("v777: unknown non-delimited data component %d", id)
 			return DataComponent{TypeID: id}
@@ -219,7 +226,7 @@ func decodeComponent(r *java.Reader, id int32, delimited bool) DataComponent {
 		return DataComponent{TypeID: id}
 	}
 	sub := java.NewReader(raw)
-	if v, ok := decodeKnownComponentValue(sub, id); ok && sub.Err() == nil && sub.Len() == 0 {
+	if v, ok := decodeKnownComponentValue(sub, id, mapComp); ok && sub.Err() == nil && sub.Len() == 0 {
 		return DataComponent{TypeID: id, Value: v, Raw: raw}
 	}
 	return DataComponent{TypeID: id, Raw: raw}
@@ -232,20 +239,24 @@ type DataComponentPatch struct {
 }
 
 func (p DataComponentPatch) encode(w *java.Writer, delimited bool) {
+	p.encodeWith(w, delimited, nil)
+}
+
+func (p DataComponentPatch) encodeWith(w *java.Writer, delimited bool, mapComp func(int32) int32) {
 	w.VarInt(int32(len(p.Added)))
 	w.VarInt(int32(len(p.Removed)))
 	for _, c := range p.Added {
 		w.VarInt(c.TypeID)
 		if delimited {
 			var sub java.Writer
-			encodeComponentValue(&sub, c.TypeID, c.Value, c.Raw)
+			encodeComponentValue(&sub, c.TypeID, c.Value, c.Raw, mapComp)
 			if sub.Err() != nil {
 				w.Fail(sub.Err())
 				return
 			}
 			w.ByteArray(sub.B)
 		} else {
-			encodeComponentValue(w, c.TypeID, c.Value, c.Raw)
+			encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp)
 		}
 	}
 	for _, id := range p.Removed {
@@ -254,6 +265,10 @@ func (p DataComponentPatch) encode(w *java.Writer, delimited bool) {
 }
 
 func decodeDataComponentPatch(r *java.Reader, delimited bool) DataComponentPatch {
+	return decodeDataComponentPatchWith(r, delimited, nil)
+}
+
+func decodeDataComponentPatchWith(r *java.Reader, delimited bool, mapComp func(int32) int32) DataComponentPatch {
 	addedCount := r.Count(256)
 	removedCount := r.Count(256)
 	if r.Err() != nil {
@@ -263,7 +278,7 @@ func decodeDataComponentPatch(r *java.Reader, delimited bool) DataComponentPatch
 	if addedCount > 0 {
 		added = make([]DataComponent, addedCount)
 		for i := range added {
-			added[i] = decodeComponent(r, r.VarInt(), delimited)
+			added[i] = decodeComponent(r, r.VarInt(), delimited, mapComp)
 			if r.Err() != nil {
 				return DataComponentPatch{}
 			}
@@ -287,17 +302,20 @@ type ItemStack struct {
 	Patch  DataComponentPatch
 }
 
-func (s ItemStack) encode(w *java.Writer, delimited bool) {
+// EncodeItemStackWith encodes s using an optional component-ID mapper to
+// translate wire component IDs into canonical v777 component IDs for payload layout.
+func EncodeItemStackWith(w *java.Writer, s ItemStack, delimited bool, mapComp func(int32) int32) {
 	if s.Count <= 0 {
 		w.VarInt(0)
 		return
 	}
 	w.VarInt(s.Count)
 	w.VarInt(s.ItemID)
-	s.Patch.encode(w, delimited)
+	s.Patch.encodeWith(w, delimited, mapComp)
 }
 
-func decodeItemStack(r *java.Reader, delimited bool) ItemStack {
+// DecodeItemStackWith decodes an ItemStack using an optional component-ID mapper.
+func DecodeItemStackWith(r *java.Reader, delimited bool, mapComp func(int32) int32) ItemStack {
 	count := r.VarInt()
 	if r.Err() != nil || count <= 0 {
 		return ItemStack{Count: count}
@@ -305,8 +323,16 @@ func decodeItemStack(r *java.Reader, delimited bool) ItemStack {
 	return ItemStack{
 		Count:  count,
 		ItemID: r.VarInt(),
-		Patch:  decodeDataComponentPatch(r, delimited),
+		Patch:  decodeDataComponentPatchWith(r, delimited, mapComp),
 	}
+}
+
+func (s ItemStack) encode(w *java.Writer, delimited bool) {
+	EncodeItemStackWith(w, s, delimited, nil)
+}
+
+func decodeItemStack(r *java.Reader, delimited bool) ItemStack {
+	return DecodeItemStackWith(r, delimited, nil)
 }
 
 // HashedComponent is a single added component CRC32C digest inside HashedStack.
@@ -360,13 +386,18 @@ type ItemCost struct {
 	Components []DataComponent
 }
 
-func (c ItemCost) encode(w *java.Writer) {
+// EncodeItemCostWith encodes c using an optional component-ID mapper.
+func EncodeItemCostWith(w *java.Writer, c ItemCost, mapComp func(int32) int32) {
 	w.VarInt(c.ItemID)
 	w.VarInt(c.Count)
 	java.WriteSlice(w, c.Components, func(w *java.Writer, comp DataComponent) {
 		w.VarInt(comp.TypeID)
-		encodeComponentValue(w, comp.TypeID, comp.Value, comp.Raw)
+		encodeComponentValue(w, comp.TypeID, comp.Value, comp.Raw, mapComp)
 	})
+}
+
+func (c ItemCost) encode(w *java.Writer) {
+	EncodeItemCostWith(w, c, nil)
 }
 
 func decodeItemCost(r *java.Reader) ItemCost {
@@ -374,7 +405,7 @@ func decodeItemCost(r *java.Reader) ItemCost {
 		ItemID: r.VarInt(),
 		Count:  r.VarInt(),
 		Components: java.ReadSlice(r, 256, func(r *java.Reader) DataComponent {
-			return decodeComponent(r, r.VarInt(), false)
+			return decodeComponent(r, r.VarInt(), false, nil)
 		}),
 	}
 }
@@ -393,10 +424,11 @@ type MerchantOffer struct {
 	Demand           int32
 }
 
-func (m MerchantOffer) encode(w *java.Writer) {
-	m.CostA.encode(w)
-	m.Result.encode(w, false)
-	java.WriteOptional(w, m.CostB, func(w *java.Writer, c ItemCost) { c.encode(w) })
+// EncodeMerchantOfferWith encodes m using an optional component-ID mapper.
+func EncodeMerchantOfferWith(w *java.Writer, m MerchantOffer, mapComp func(int32) int32) {
+	EncodeItemCostWith(w, m.CostA, mapComp)
+	EncodeItemStackWith(w, m.Result, false, mapComp)
+	java.WriteOptional(w, m.CostB, func(w *java.Writer, c ItemCost) { EncodeItemCostWith(w, c, mapComp) })
 	w.Bool(m.OutOfStock)
 	w.Int32(m.Uses)
 	w.Int32(m.MaxUses)
@@ -404,6 +436,10 @@ func (m MerchantOffer) encode(w *java.Writer) {
 	w.Int32(m.SpecialPriceDiff)
 	w.Float32(m.PriceMultiplier)
 	w.Int32(m.Demand)
+}
+
+func (m MerchantOffer) encode(w *java.Writer) {
+	EncodeMerchantOfferWith(w, m, nil)
 }
 
 func decodeMerchantOffer(r *java.Reader) MerchantOffer {
@@ -443,9 +479,10 @@ type ParticleOptions struct {
 	Delay            int32
 }
 
-func (p ParticleOptions) encode(w *java.Writer) {
+// EncodeParticleOptionsWith encodes p using optional particle-type and component-ID mappers.
+func EncodeParticleOptionsWith(w *java.Writer, p ParticleOptions, mapParticle, mapComp func(int32) int32) {
 	w.VarInt(p.TypeID)
-	switch p.TypeID {
+	switch mapIDOrSelf(p.TypeID, mapParticle) {
 	case 1, 2, 36, 121, 125:
 		w.VarInt(p.BlockState)
 	case 7, 10:
@@ -472,7 +509,7 @@ func (p ParticleOptions) encode(w *java.Writer) {
 	case 57:
 		w.VarInt(p.Item.ItemID)
 		w.VarInt(p.Item.Count)
-		p.Item.Patch.encode(w, false)
+		p.Item.Patch.encodeWith(w, false, mapComp)
 	case 58:
 		w.VarInt(p.VibrationPosType)
 		if p.VibrationPosType == 0 {
@@ -491,12 +528,13 @@ func (p ParticleOptions) encode(w *java.Writer) {
 	}
 }
 
-func decodeParticleOptions(r *java.Reader) ParticleOptions {
+// DecodeParticleOptionsWith decodes ParticleOptions using optional particle-type and component-ID mappers.
+func DecodeParticleOptionsWith(r *java.Reader, mapParticle, mapComp func(int32) int32) ParticleOptions {
 	p := ParticleOptions{TypeID: r.VarInt()}
 	if r.Err() != nil {
 		return p
 	}
-	switch p.TypeID {
+	switch mapIDOrSelf(p.TypeID, mapParticle) {
 	case 1, 2, 36, 121, 125:
 		p.BlockState = r.VarInt()
 	case 7, 10:
@@ -519,7 +557,7 @@ func decodeParticleOptions(r *java.Reader) ParticleOptions {
 		p.Item = ItemStack{
 			ItemID: r.VarInt(),
 			Count:  r.VarInt(),
-			Patch:  decodeDataComponentPatch(r, false),
+			Patch:  decodeDataComponentPatchWith(r, false, mapComp),
 		}
 	case 58:
 		p.VibrationPosType = r.VarInt()
@@ -535,6 +573,14 @@ func decodeParticleOptions(r *java.Reader) ParticleOptions {
 		p.Delay = r.VarInt()
 	}
 	return p
+}
+
+func (p ParticleOptions) encode(w *java.Writer) {
+	EncodeParticleOptionsWith(w, p, nil, nil)
+}
+
+func decodeParticleOptions(r *java.Reader) ParticleOptions {
+	return DecodeParticleOptionsWith(r, nil, nil)
 }
 
 // Vec3f is a single-precision 3D vector (12 bytes on the wire).
@@ -700,7 +746,8 @@ func encodeEntityDataScalar(w *java.Writer, s int32, v any) bool {
 	return true
 }
 
-func (e EntityDataEntry) encode(w *java.Writer) {
+// EncodeEntityDataEntryWith writes e using optional particle-type and component-ID mappers.
+func EncodeEntityDataEntryWith(w *java.Writer, e EntityDataEntry, mapParticle, mapComp func(int32) int32) {
 	w.Byte(e.Index)
 	w.VarInt(e.Serializer)
 	if encodeEntityDataScalar(w, e.Serializer, e.Value) {
@@ -714,7 +761,7 @@ func (e EntityDataEntry) encode(w *java.Writer) {
 		java.WriteOptional(w, opt, func(w *java.Writer, nbt any) { _ = w.NetworkNBT(nbt) })
 	case SerItemStack:
 		st, _ := e.Value.(ItemStack)
-		st.encode(w, false)
+		EncodeItemStackWith(w, st, false, mapComp)
 	case SerRotations, SerVector3:
 		vec, _ := e.Value.(Vec3f)
 		w.Float32(vec.X)
@@ -731,10 +778,12 @@ func (e EntityDataEntry) encode(w *java.Writer) {
 		java.WriteOptional(w, opt, (*java.Writer).UUID)
 	case SerParticle:
 		p, _ := e.Value.(ParticleOptions)
-		p.encode(w)
+		EncodeParticleOptionsWith(w, p, mapParticle, mapComp)
 	case SerParticles:
 		list, _ := e.Value.([]ParticleOptions)
-		java.WriteSlice(w, list, func(w *java.Writer, p ParticleOptions) { p.encode(w) })
+		java.WriteSlice(w, list, func(w *java.Writer, p ParticleOptions) {
+			EncodeParticleOptionsWith(w, p, mapParticle, mapComp)
+		})
 	case SerVillagerData:
 		vd, _ := e.Value.(EntityVillagerData)
 		w.VarInt(vd.TypeID)
@@ -758,6 +807,10 @@ func (e EntityDataEntry) encode(w *java.Writer) {
 	default:
 		w.Fail(fmt.Errorf("v777: unknown entity data serializer %d", e.Serializer))
 	}
+}
+
+func (e EntityDataEntry) encode(w *java.Writer) {
+	EncodeEntityDataEntryWith(w, e, nil, nil)
 }
 
 func decodeEntityDataScalar(r *java.Reader, s int32) (any, bool) {

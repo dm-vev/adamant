@@ -781,6 +781,7 @@ type PlayS2CSwingAnimationPacket struct {
 	EntityID    int32
 	Hand        int32
 	SwingTypeID int32
+	Duration    int32
 }
 
 func (p *PlayS2CSwingAnimationPacket) ID() int32 { return PlayS2CSwingAnimation }
@@ -788,11 +789,13 @@ func (p *PlayS2CSwingAnimationPacket) Encode(w *java.Writer) {
 	w.VarInt(p.EntityID)
 	w.VarInt(p.Hand)
 	w.VarInt(p.SwingTypeID)
+	w.VarInt(p.Duration)
 }
 func (p *PlayS2CSwingAnimationPacket) Decode(r *java.Reader) {
 	p.EntityID = r.VarInt()
 	p.Hand = r.VarInt()
 	p.SwingTypeID = r.VarInt()
+	p.Duration = r.VarInt()
 }
 
 // PlayS2CTakeItemEntityPacket is Play S2C 0x7F.

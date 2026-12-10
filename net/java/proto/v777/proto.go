@@ -83,6 +83,12 @@ type GlobalPos struct {
 	Pos       java.Position
 }
 
+// EncodeGlobalPos writes a GlobalPos (dimension identifier + block position).
+func EncodeGlobalPos(w *java.Writer, g GlobalPos) { g.encode(w) }
+
+// DecodeGlobalPos reads a GlobalPos.
+func DecodeGlobalPos(r *java.Reader) GlobalPos { return decodeGlobalPos(r) }
+
 func (g GlobalPos) encode(w *java.Writer) {
 	w.String(g.Dimension)
 	w.Position(g.Pos)
@@ -96,6 +102,12 @@ func decodeGlobalPos(r *java.Reader) GlobalPos {
 type Vec3 struct {
 	X, Y, Z float64
 }
+
+// EncodeVec3 writes v as 3 big-endian float64 coordinates.
+func EncodeVec3(w *java.Writer, v Vec3) { v.encode(w) }
+
+// DecodeVec3 reads 3 big-endian float64 coordinates into a Vec3.
+func DecodeVec3(r *java.Reader) Vec3 { return decodeVec3(r) }
 
 func (v Vec3) encode(w *java.Writer) {
 	w.Float64(v.X)
@@ -113,6 +125,14 @@ type PositionMoveRotation struct {
 	Delta Vec3
 	Yaw   float32
 	Pitch float32
+}
+
+// EncodePositionMoveRotation writes p in standard Mojang PositionMoveRotation order.
+func EncodePositionMoveRotation(w *java.Writer, p PositionMoveRotation) { p.encode(w) }
+
+// DecodePositionMoveRotation reads a PositionMoveRotation.
+func DecodePositionMoveRotation(r *java.Reader) PositionMoveRotation {
+	return decodePositionMoveRotation(r)
 }
 
 func (p PositionMoveRotation) encode(w *java.Writer) {
@@ -136,6 +156,14 @@ type PositionAndRotation struct {
 	Pos   Vec3
 	Yaw   float32
 	Pitch float32
+}
+
+// EncodePositionAndRotation writes a PositionAndRotation.
+func EncodePositionAndRotation(w *java.Writer, p PositionAndRotation) { p.encode(w) }
+
+// DecodePositionAndRotation reads a PositionAndRotation.
+func DecodePositionAndRotation(r *java.Reader) PositionAndRotation {
+	return decodePositionAndRotation(r)
 }
 
 func (p PositionAndRotation) encode(w *java.Writer) {
@@ -311,6 +339,12 @@ func decodeProfileProperties(r *java.Reader) []ProfileProperty {
 	})
 }
 
+// EncodeGameProfile writes a GameProfile (UUID, Name, Properties).
+func EncodeGameProfile(w *java.Writer, g GameProfile) { g.encode(w) }
+
+// DecodeGameProfile reads a GameProfile.
+func DecodeGameProfile(r *java.Reader) GameProfile { return decodeGameProfile(r) }
+
 func (g GameProfile) encode(w *java.Writer) {
 	w.UUID(g.ID)
 	w.String(g.Name)
@@ -353,6 +387,12 @@ type SoundEventHolder struct {
 	Location  string
 	Range     java.Optional[float32]
 }
+
+// EncodeSoundEventHolder writes a Holder<SoundEvent>.
+func EncodeSoundEventHolder(w *java.Writer, s SoundEventHolder) { s.encode(w) }
+
+// DecodeSoundEventHolder reads a Holder<SoundEvent>.
+func DecodeSoundEventHolder(r *java.Reader) SoundEventHolder { return decodeSoundEventHolder(r) }
 
 func (s SoundEventHolder) encode(w *java.Writer) {
 	if s.HasDirect {

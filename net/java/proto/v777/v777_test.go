@@ -525,7 +525,7 @@ func TestPlayS2CAllFamilies(t *testing.T) {
 		&PlayS2CHurtAnimationPacket{EntityID: 77, Yaw: 120},
 		&PlayS2CDamageEventPacket{EntityID: 77, SourceTypeID: 3, SourceCauseID: java.Some[int32](500), SourceDirectID: java.None[int32](), SourcePosition: java.Some(Vec3{1, 2, 3})},
 		&PlayS2CAnimatePacket{EntityID: 77, Action: 0},
-		&PlayS2CSwingAnimationPacket{EntityID: 77, Hand: HandMain, SwingTypeID: 0},
+		&PlayS2CSwingAnimationPacket{EntityID: 77, Hand: HandMain, Duration: 6, SwingTypeID: 0},
 		&PlayS2CTakeItemEntityPacket{ItemID: 600, PlayerID: 77, Amount: 3},
 		&PlayS2CProjectilePowerPacket{EntityID: 601, AccelerationPower: 1.5},
 		&PlayS2CPlayerInfoUpdatePacket{
@@ -571,6 +571,7 @@ func TestPlayS2CAllFamilies(t *testing.T) {
 		&PlayS2CSetScorePacket{Owner: "Steve", ObjectiveName: "kills", Score: 12, Display: java.Some[any](comp), NumberFormat: java.Some(NumberFormat{Type: 0})},
 		&PlayS2CResetScorePacket{Owner: "Steve", ObjectiveName: java.None[string]()},
 		&PlayS2CSetPlayerTeamPacket{Name: "red", Method: 0, Parameters: java.Some(TeamParameters{DisplayName: comp, PlayerPrefix: "[R] ", PlayerSuffix: "", NameTagVisibility: 0, CollisionRule: 0, Color: 12, Options: 3}), Players: []string{"Steve"}},
+		&PlayS2CSetPlayerTeamPacket{Name: "none", Method: 2, Parameters: java.Some(TeamParameters{DisplayName: comp, PlayerPrefix: "", PlayerSuffix: "", NameTagVisibility: 0, CollisionRule: 0, Color: -1, Options: 0})},
 		&PlayS2CSoundPacket{Sound: SoundEventHolder{HasDirect: true, Location: "minecraft:custom.bell", Range: java.Some[float32](32)}, Source: SoundSourceBlocks, X: 8, Y: 512, Z: -16, Volume: 1, Pitch: 1.1, Seed: 777},
 		&PlayS2CSoundEntityPacket{Sound: SoundEventHolder{ID: 15}, Source: SoundSourcePlayers, EntityID: 77, Volume: 0.8, Pitch: 1.0, Seed: 888},
 		&PlayS2CStopSoundPacket{Source: java.Some(SoundSourceMusic), Name: java.Some("minecraft:music.menu")},

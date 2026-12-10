@@ -174,7 +174,7 @@ func (p *PlayS2COpenBookPacket) ID() int32             { return PlayS2COpenBook 
 func (p *PlayS2COpenBookPacket) Encode(w *java.Writer) { w.VarInt(p.Hand) }
 func (p *PlayS2COpenBookPacket) Decode(r *java.Reader) { p.Hand = r.VarInt() }
 
-// PlayS2COpenSignEditorPacket is Play S2C 0x3D.
+// PlayS2COpenSignEditorPacket is Play S2C 0x3D (uses SignTextSlot VarInt in 26.3).
 type PlayS2COpenSignEditorPacket struct {
 	Pos         java.Position
 	IsFrontText bool
@@ -183,11 +183,15 @@ type PlayS2COpenSignEditorPacket struct {
 func (p *PlayS2COpenSignEditorPacket) ID() int32 { return PlayS2COpenSignEditor }
 func (p *PlayS2COpenSignEditorPacket) Encode(w *java.Writer) {
 	w.Position(p.Pos)
-	w.Bool(p.IsFrontText)
+	if p.IsFrontText {
+		w.VarInt(SignSlotFront)
+		return
+	}
+	w.VarInt(SignSlotBack)
 }
 func (p *PlayS2COpenSignEditorPacket) Decode(r *java.Reader) {
 	p.Pos = r.Position()
-	p.IsFrontText = r.Bool()
+	p.IsFrontText = r.VarInt() != SignSlotBack
 }
 
 // PlayS2CCooldownPacket is Play S2C 0x16.
@@ -805,20 +809,30 @@ func (t TeamParameters) encode(w *java.Writer) {
 	_ = w.NetworkNBT(t.PlayerSuffix)
 	w.VarInt(t.NameTagVisibility)
 	w.VarInt(t.CollisionRule)
-	w.VarInt(t.Color)
+	if t.Color >= 0 && t.Color <= 15 {
+		w.Bool(true)
+		w.VarInt(t.Color)
+	} else {
+		w.Bool(false)
+	}
 	w.Byte(t.Options)
 }
 
 func decodeTeamParameters(r *java.Reader) TeamParameters {
-	return TeamParameters{
+	p := TeamParameters{
 		DisplayName:       r.NetworkNBT(),
 		PlayerPrefix:      r.NetworkNBT(),
 		PlayerSuffix:      r.NetworkNBT(),
 		NameTagVisibility: r.VarInt(),
 		CollisionRule:     r.VarInt(),
-		Color:             r.VarInt(),
-		Options:           r.Byte(),
 	}
+	if r.Bool() {
+		p.Color = r.VarInt()
+	} else {
+		p.Color = -1
+	}
+	p.Options = r.Byte()
+	return p
 }
 
 // PlayS2CSetPlayerTeamPacket is Play S2C 0x6F.
