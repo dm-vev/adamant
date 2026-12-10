@@ -286,6 +286,22 @@ func TestNetworkNBT(t *testing.T) {
 	if out.Text != "hi" || r2.VarInt() != 42 || r2.Err() != nil || r2.Len() != 0 {
 		t.Fatalf("DecodeNetworkNBT failed: out=%+v err=%v len=%d", out, r2.Err(), r2.Len())
 	}
+
+	// RawNetworkNBT copies pre-encoded nameless-root bytes verbatim; empty maps to TAG_End.
+	w3 := NewWriter()
+	if err := w3.NetworkNBT(RawNetworkNBT(wantCompoundBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(w3.B, wantCompoundBytes) {
+		t.Fatalf("RawNetworkNBT mismatch:\ngot:  %x\nwant: %x", w3.B, wantCompoundBytes)
+	}
+	w3.Reset()
+	if err := w3.NetworkNBT(RawNetworkNBT(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(w3.B, []byte{0x00}) {
+		t.Fatalf("empty RawNetworkNBT = %x, want 00", w3.B)
+	}
 }
 
 func TestOptionalAndSliceHelpers(t *testing.T) {

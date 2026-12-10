@@ -221,11 +221,23 @@ func (w *Writer) Position(p Position) { w.Int64(p.Pack()) }
 // Angle writes an angle in degrees packed as a single byte (1/256 turn).
 func (w *Writer) Angle(deg float32) { w.Byte(PackAngle(deg)) }
 
+// RawNetworkNBT holds pre-encoded Java Edition nameless-root network NBT bytes.
+// When passed to Writer.NetworkNBT, its bytes are appended verbatim without re-encoding.
+type RawNetworkNBT []byte
+
 // NetworkNBT encodes v using Java Edition's nameless-root network NBT format.
-// A nil value is encoded as TAG_End (0x00).
+// A nil value is encoded as TAG_End (0x00). RawNetworkNBT values are copied verbatim.
 func (w *Writer) NetworkNBT(v any) error {
 	if v == nil {
 		w.B = append(w.B, tagEnd)
+		return nil
+	}
+	if raw, ok := v.(RawNetworkNBT); ok {
+		if len(raw) == 0 {
+			w.B = append(w.B, tagEnd)
+			return nil
+		}
+		w.B = append(w.B, raw...)
 		return nil
 	}
 	b, err := nbt.MarshalEncoding(v, nbt.NetworkBigEndian)
