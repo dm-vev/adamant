@@ -188,10 +188,30 @@ func (s *Session) Disconnect(reason text.Text) {
 	if s == nil {
 		return
 	}
-	if s.conn != nil && !s.closing.Load() {
-		s.connWriteMu.Lock()
-		_ = s.codec().WritePacket(s.conn, codec.StatePlay, &v777.PlayS2CDisconnectPacket{Reason: javatext.NBT(reason)})
-		s.connWriteMu.Unlock()
+	s.inboxMu.Lock()
+	s.inboxClosed = true
+	s.inboxMu.Unlock()
+
+	if !s.closing.Swap(true) && s.conn != nil {
+		s.clearPacketQueue()
+		pkt := &v777.PlayS2CDisconnectPacket{Reason: javatext.NBT(reason)}
+		if s.connWriteMu.TryLock() {
+			_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+			_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
+			_ = s.conn.SetWriteDeadline(time.Time{})
+			s.connWriteMu.Unlock()
+		} else {
+			_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+			go func() {
+				s.connWriteMu.Lock()
+				_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+				_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
+				_ = s.conn.SetWriteDeadline(time.Time{})
+				s.connWriteMu.Unlock()
+				s.CloseConnection()
+			}()
+			return
+		}
 	}
 	s.CloseConnection()
 }

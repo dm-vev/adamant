@@ -112,6 +112,18 @@ func (t *Table) VanillaTagIDs(registry, tag string) ([]int32, bool) {
 }
 
 // TagContainsID reports whether id belongs to the given vanilla tag.
+// HasTag reports whether the table defines any entries for tag in registry.
+func (t *Table) HasTag(registry, tag string) bool {
+	if t == nil {
+		return false
+	}
+	m := t.tagIndex[normalizeID(registry)]
+	if m == nil {
+		return false
+	}
+	return len(m[normalizeID(strings.TrimPrefix(tag, "#"))]) > 0
+}
+
 func (t *Table) TagContainsID(registry, tag string, id int32) bool {
 	m := t.tagIndex[normalizeID(registry)]
 	if m == nil {

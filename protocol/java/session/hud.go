@@ -239,11 +239,14 @@ func (s *Session) SendCommandOutput(o client.CommandOutput) {
 }
 
 // SendHealth sends health/max-health and caches health for PlayS2CSetHealth.
-func (s *Session) SendHealth(health, maxHP, _ float64) {
+func (s *Session) SendHealth(health, maxHP, absorption float64) {
 	ex := s.extras()
 	ex.mu.Lock()
 	h := max(0, health)
+	ab := max(0, absorption)
 	ex.lastHealth = h
+	absChanged := ab != ex.lastAbsorption
+	ex.lastAbsorption = ab
 	food := ex.lastFood
 	sat := ex.lastSaturation
 	ex.mu.Unlock()
@@ -262,6 +265,16 @@ func (s *Session) SendHealth(health, maxHP, _ float64) {
 		Food:       int32(food),
 		Saturation: float32(sat),
 	})
+	if absChanged {
+		s.writePacket(&v777.PlayS2CSetEntityDataPacket{
+			EntityID: selfEntityID,
+			Items: filterEntitySerializers(s.table(), []v777.EntityDataEntry{{
+				Index:      17,
+				Serializer: v777.SerFloat,
+				Value:      float32(ab),
+			}}),
+		})
+	}
 }
 
 // SendFood sends food & saturation and preserves cached health in PlayS2CSetHealth.
@@ -403,9 +416,11 @@ func (s *Session) SendGameMode(c Controllable) {
 	if c == nil {
 		return
 	}
+	gm := GameTypeFromMode(c.GameMode())
+	s.cachedGameMode.Store(gm)
 	s.writePacket(&v777.PlayS2CGameEventPacket{
 		Event: v777.GameEventChangeGameMode,
-		Param: float32(GameTypeFromMode(c.GameMode())),
+		Param: float32(gm),
 	})
 	s.SendAbilities(c)
 }
@@ -437,25 +452,65 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 	gm := v777.GameTypeSurvival
 	if c != nil {
 		gm = GameTypeFromMode(c.GameMode())
+		s.cachedGameMode.Store(gm)
 	}
+	var hashedSeed int64
+	if s.hasWorldSeed {
+		hashedSeed = hashedWorldSeed(s.lastWorldSeed)
+	}
+	s.dim = dim
+	s.resetClientWorldState()
+	s.respawnedChunkReset.Store(true)
+
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: v777.CommonPlayerSpawnInfo{
 			DimensionTypeID:  dimTypeID,
 			Dimension:        dimName,
+			HashedSeed:       hashedSeed,
 			GameType:         gm,
 			PreviousGameType: java.None[int32](),
 			SeaLevel:         dimensionSeaLevel(dim),
 		},
 		DataToKeep: 0x01,
 	})
-	if c != nil {
-		rot := c.Rotation()
-		s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
-		s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
-		s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
-		s.SendAbilities(c)
-		s.ResyncInventory()
+	s.writePacket(&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart})
+	cp := chunkPosFromVec(pos)
+	s.lastChunkPos = cp
+	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
+	s.resyncPlayerAfterRespawn(pos, c)
+}
+
+func (s *Session) resetClientWorldState() {
+	clear(s.loadedChunks)
+	s.chunkBatchPending.Store(false)
+	s.knownWeatherRain = false
+	s.knownWeatherThunder = false
+	s.entityMu.Lock()
+	for h, id := range s.entityRuntimeIDs {
+		if h != s.ent {
+			delete(s.entityRuntimeIDs, h)
+			delete(s.entities, id)
+			delete(s.entityUUIDs, h)
+		}
 	}
+	s.entityMu.Unlock()
+	s.clearTrackedPositions()
+}
+
+func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
+	if c == nil {
+		return
+	}
+	rot := c.Rotation()
+	s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
+	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
+	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
+	s.SendAbilities(c)
+	for _, ef := range c.Effects() {
+		s.SendEffect(ef)
+	}
+	s.ViewEntityState(c)
+	s.ResyncInventory()
 }
 
 // SendPlayerSpawn sends the world spawn / compass target position.

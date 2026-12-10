@@ -126,6 +126,16 @@ func (l *Listener) Close() error {
 		l.cancel()
 		_ = l.jl.Close()
 		l.wg.Wait()
+		for {
+			select {
+			case c := <-l.ready:
+				if c != nil {
+					c.Reject(text.Literal("Server closed"))
+				}
+			default:
+				return
+			}
+		}
 	})
 	return nil
 }
@@ -614,15 +624,16 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 
 	loc, _ := language.Parse(strings.ReplaceAll(j.clientInfo.Language, "_", "-"))
 	opts := Options{
-		Identity:     j.id,
-		Profile:      j.profile,
-		Properties:   j.wireProfile.Properties,
-		Skin:         skin.Skin{},
-		Locale:       loc,
-		ViewDistance: int32(j.clientInfo.ViewDistance),
-		MainHand:     j.clientInfo.MainHand,
-		SkinParts:    j.clientInfo.ModelCustomisation,
-		Protocol:     j.proto,
+		Identity:      j.id,
+		Profile:       j.profile,
+		Properties:    j.wireProfile.Properties,
+		Skin:          skin.Skin{},
+		Locale:        loc,
+		ViewDistance:  int32(j.clientInfo.ViewDistance),
+		MainHand:      j.clientInfo.MainHand,
+		SkinParts:     j.clientInfo.ModelCustomisation,
+		HasClientInfo: true,
+		Protocol:      j.proto,
 	}
 	var reg world.BlockRegistry
 	if g.World != nil {
@@ -649,6 +660,7 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 	}
 
 	if err := j.sendInitialPlayState(s, g); err != nil {
+		s.CloseConnection()
 		return nil, err
 	}
 	return s, nil
@@ -695,6 +707,8 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 	s.dim = w.Dimension()
 	s.spawnPos = w.Spawn()
 	s.spawnDim = w.Dimension()
+	s.lastWorldSeed = w.Seed()
+	s.hasWorldSeed = true
 	s.lastChunkPos = chunkPosFromVec(g.Position)
 
 	maxPlayers := int32(j.l.conf.MaxPlayers)
@@ -702,6 +716,7 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 		maxPlayers = 20
 	}
 	gm := w.DefaultGameMode()
+	s.cachedGameMode.Store(GameTypeFromMode(gm))
 	diffID, _ := world.DifficultyID(w.Difficulty())
 	spawn := w.Spawn()
 	dimKey := dimensionIdentifier(w.Dimension())

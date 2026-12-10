@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
@@ -198,41 +199,49 @@ func cmdArgParserID(data *javadata.Table, name string) int32 {
 	return 5 // brigadier:string
 }
 
+func utf16Len(s string) int32 {
+	return int32(len(utf16.Encode([]rune(s))))
+}
+
 func (s *Session) handleCommandSuggestion(pk *v777.PlayC2SCommandSuggestionPacket, _ *world.Tx, c Controllable) {
 	if c == nil {
 		return
 	}
-	raw := pk.Command
+	rawFull := pk.Command
+	rest := rawFull
 	slashOffset := 0
-	if strings.HasPrefix(raw, "/") {
-		raw = raw[1:]
+	if strings.HasPrefix(rest, "/") {
+		rest = rest[1:]
 		slashOffset = 1
 	}
+	trimmed := strings.TrimLeft(rest, " \t")
+	cmdByteStart := slashOffset + (len(rest) - len(trimmed))
+	trailingSpace := len(trimmed) > 0 && strings.TrimRight(trimmed, " \t") != trimmed
 	commands := cmd.Commands()
-	trailingSpace := strings.HasSuffix(raw, " ")
-	tokens := strings.Fields(raw)
+	tokens := strings.Fields(trimmed)
 
 	var start, length int32
 	var candidates []string
 	if len(tokens) == 0 || (len(tokens) == 1 && !trailingSpace) {
-		prefix := ""
+		var token string
 		if len(tokens) == 1 {
-			prefix = strings.ToLower(tokens[0])
+			token = tokens[0]
 		}
-		start = int32(slashOffset)
-		length = int32(len(prefix))
-		candidates = completeCommandNames(commands, c, prefix)
+		start = utf16Len(rawFull[:cmdByteStart])
+		length = utf16Len(token)
+		candidates = completeCommandNames(commands, c, strings.ToLower(token))
 	} else {
 		cmdName := strings.ToLower(tokens[0])
 		argIdx := len(tokens) - 1
 		prefix := ""
 		if trailingSpace {
-			start = int32(len(pk.Command))
+			start = utf16Len(rawFull)
 		} else {
 			argIdx--
 			prefix = tokens[len(tokens)-1]
-			start = int32(len(pk.Command) - len(prefix))
-			length = int32(len(prefix))
+			byteStart := len(rawFull) - len(prefix)
+			start = utf16Len(rawFull[:byteStart])
+			length = utf16Len(prefix)
 		}
 		if cm, ok := commands[cmdName]; ok {
 			candidates = s.completeCommandArg(cm, c, tokens[1:], argIdx, prefix)

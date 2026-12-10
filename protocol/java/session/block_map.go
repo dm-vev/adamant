@@ -69,6 +69,12 @@ func metaFor(data *javadata.Table) *protoMeta {
 func buildProtoMeta(data *javadata.Table) *protoMeta {
 	bsCount := data.BlockStateCount()
 	hmFlags := make([]uint8, bsCount)
+	hasMotionTag := data.HasTag("block", "minecraft:blocks_motion_in_heightmap")
+	hasNoLeavesTag := data.HasTag("block", "minecraft:blocks_motion_in_heightmap_no_leaves")
+	var latest *javadata.Table
+	if !hasMotionTag || !hasNoLeavesTag {
+		latest = javadata.Latest()
+	}
 	for sid := int32(0); sid < int32(bsCount); sid++ {
 		name, _, ok := data.BlockStateByID(sid)
 		if !ok {
@@ -79,13 +85,14 @@ func buildProtoMeta(data *javadata.Table) *protoMeta {
 			continue
 		}
 		var flags uint8
-		if !data.TagContainsID("block", "minecraft:air", bid) {
+		nonAir := !data.TagContainsID("block", "minecraft:air", bid)
+		if nonAir {
 			flags |= hmWorldSurface
 		}
-		if data.TagContainsID("block", "minecraft:blocks_motion_in_heightmap", bid) {
+		if blockHasHeightmapFlag(data, latest, name, bid, "minecraft:blocks_motion_in_heightmap", hasMotionTag, nonAir) {
 			flags |= hmMotionBlocking
 		}
-		if data.TagContainsID("block", "minecraft:blocks_motion_in_heightmap_no_leaves", bid) {
+		if blockHasHeightmapFlag(data, latest, name, bid, "minecraft:blocks_motion_in_heightmap_no_leaves", hasNoLeavesTag, nonAir) {
 			flags |= hmMotionBlockingNoLeaves
 		}
 		hmFlags[sid] = flags
@@ -99,6 +106,18 @@ func buildProtoMeta(data *javadata.Table) *protoMeta {
 		directBiomeBits: max(4, bits.Len(uint(max(data.BiomeCount()-1, 1)))),
 		maps:            make(map[world.BlockRegistry]*blockMap),
 	}
+}
+
+func blockHasHeightmapFlag(data, latest *javadata.Table, name string, bid int32, tag string, hasTag, nonAir bool) bool {
+	if hasTag {
+		return data.TagContainsID("block", tag, bid)
+	}
+	if latest != nil {
+		if lbid, ok := latest.BlockID(name); ok {
+			return latest.TagContainsID("block", tag, lbid)
+		}
+	}
+	return nonAir
 }
 
 // warmBlockMapForProtocol pre-builds the runtime block state table for data+reg if available.

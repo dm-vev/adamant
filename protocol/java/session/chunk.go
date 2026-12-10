@@ -11,6 +11,7 @@ import (
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
@@ -731,14 +732,37 @@ func translateSignSideNBT(side map[string]any) map[string]any {
 		}
 		msgs[i] = javatext.NBT(text.Literal(line)).(map[string]any)
 	}
+	colorName := "black"
+	if rawColor, ok := side["SignTextColor"].(int32); ok && rawColor != 0 {
+		colorName = closestSignDyeColor(rawColor)
+	}
 	res := map[string]any{
 		"messages": msgs,
-		"color":    "black",
+		"color":    colorName,
 	}
 	if glowing, ok := side["IgnoreLighting"].(uint8); ok && glowing != 0 {
 		res["has_glowing_text"] = byte(1)
 	}
 	return res
+}
+
+func closestSignDyeColor(argb int32) string {
+	r := int(uint8(argb >> 16))
+	g := int(uint8(argb >> 8))
+	b := int(uint8(argb))
+	bestName := "black"
+	bestDist := math.MaxInt
+	for _, col := range item.Colours() {
+		rgba := col.SignRGBA()
+		dr := r - int(rgba.R)
+		dg := g - int(rgba.G)
+		db := b - int(rgba.B)
+		if dist := dr*dr + dg*dg + db*db; dist < bestDist {
+			bestDist = dist
+			bestName = col.String()
+		}
+	}
+	return bestName
 }
 
 var bedrockBannerPatterns = map[string]string{

@@ -256,7 +256,9 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 	}
 	prev, hasPrev := s.getTrackedPos(id)
 	delta := pos.Sub(prev.pos)
-	if !hasPrev || authoritative || math.Abs(delta[0]) >= 8 || math.Abs(delta[1]) >= 8 || math.Abs(delta[2]) >= 8 {
+	rx, ry, rz := math.Round(delta[0]*4096), math.Round(delta[1]*4096), math.Round(delta[2]*4096)
+	outOfRange := rx < math.MinInt16 || rx > math.MaxInt16 || ry < math.MinInt16 || ry > math.MaxInt16 || rz < math.MinInt16 || rz > math.MaxInt16
+	if !hasPrev || authoritative || outOfRange {
 		s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: headYaw, onGround: onGround})
 		s.writePacket(&v777.PlayS2CEntityPositionSyncPacket{
 			EntityID: id,
@@ -268,9 +270,9 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 		s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: hy})
 		return
 	}
-	dx := int16(math.Round(delta[0] * 4096))
-	dy := int16(math.Round(delta[1] * 4096))
-	dz := int16(math.Round(delta[2] * 4096))
+	dx := int16(rx)
+	dy := int16(ry)
+	dz := int16(rz)
 	posChanged := dx != 0 || dy != 0 || dz != 0
 	rotChanged := rot != prev.rot
 	if !posChanged && !rotChanged {
@@ -509,7 +511,7 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 
 // ViewEntityState sends the current Java metadata entries for e.
 func (s *Session) ViewEntityState(e world.Entity) {
-	if e == nil || (e.H() != s.ent && s.entityHidden(e)) {
+	if e == nil || e.H() == nil || (e.H() != s.ent && s.entityHidden(e)) {
 		return
 	}
 	s.writePacket(&v777.PlayS2CSetEntityDataPacket{

@@ -62,8 +62,13 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 	if c != nil {
 		ctrl := c
 		s.control.Store(&ctrl)
+		s.cachedGameMode.Store(GameTypeFromMode(c.GameMode()))
 		s.lastPos = c.Position()
 		s.lastRot = c.Rotation()
+	}
+	if tx != nil && tx.World() != nil {
+		s.lastWorldSeed = tx.World().Seed()
+		s.hasWorldSeed = true
 	}
 
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
@@ -178,9 +183,7 @@ func (s *Session) ListPlayer(p client.Listed) {
 	gm := v777.GameTypeSurvival
 	if js, ok := p.Client.(*Session); ok {
 		props = slices.Clone(js.properties)
-		if ctrl := js.controlled(); ctrl != nil {
-			gm = GameTypeFromMode(ctrl.GameMode())
-		}
+		gm = js.cachedGameMode.Load()
 	}
 	var latency int32
 	if p.Client != nil {

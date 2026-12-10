@@ -430,7 +430,7 @@ func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 	maxDmgID, hasMaxDmg := data.DataComponentTypeID("minecraft:max_damage")
 	for _, c := range st.Patch.Added {
 		if hasMaxDmg && c.TypeID == maxDmgID {
-			if n, ok := decodeInt32Component(c); ok && n > 0 {
+			if n, ok := decodeVarIntComponent(c); ok && n > 0 {
 				customMaxDur = int(n)
 			}
 		}
@@ -714,19 +714,19 @@ func nbtComponentToLegacy(v any) string {
 				b.WriteString(code)
 			}
 		}
-		if bold, _ := val["bold"].(bool); bold {
+		if nbtBool(val["bold"]) {
 			b.WriteString("§l")
 		}
-		if italic, _ := val["italic"].(bool); italic {
+		if nbtBool(val["italic"]) {
 			b.WriteString("§o")
 		}
-		if underlined, _ := val["underlined"].(bool); underlined {
+		if nbtBool(val["underlined"]) {
 			b.WriteString("§n")
 		}
-		if strikethrough, _ := val["strikethrough"].(bool); strikethrough {
+		if nbtBool(val["strikethrough"]) {
 			b.WriteString("§m")
 		}
-		if obfuscated, _ := val["obfuscated"].(bool); obfuscated {
+		if nbtBool(val["obfuscated"]) {
 			b.WriteString("§k")
 		}
 		if t, ok := val["text"].(string); ok {
@@ -738,6 +738,27 @@ func nbtComponentToLegacy(v any) string {
 		return b.String()
 	}
 	return ""
+}
+
+func nbtBool(v any) bool {
+	switch b := v.(type) {
+	case bool:
+		return b
+	case uint8:
+		return b != 0
+	case int8:
+		return b != 0
+	case int16:
+		return b != 0
+	case int32:
+		return b != 0
+	case int64:
+		return b != 0
+	case int:
+		return b != 0
+	default:
+		return false
+	}
 }
 
 func appendExtraLegacy(b *strings.Builder, raw any) {

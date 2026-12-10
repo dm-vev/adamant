@@ -23,10 +23,12 @@ type sessionExtras struct {
 	changingHeldSlot atomic.Bool
 	swingingArm      atomic.Bool
 	lastHealth       float64
+	lastAbsorption   float64
 	lastFood         int
 	lastSaturation   float64
 	lastXP           float32
 	lastLevel        int32
+	prevInputFlags   uint8
 	menuSlotCount    int
 	anvilName        string
 	selectedTrade    int

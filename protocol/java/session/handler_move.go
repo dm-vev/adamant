@@ -1,6 +1,9 @@
 package session
 
 import (
+	"fmt"
+	"math"
+
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
@@ -8,6 +11,19 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
+
+func validMovePos(x, y, z float64) bool {
+	return !math.IsNaN(x) && !math.IsNaN(y) && !math.IsNaN(z) &&
+		!math.IsInf(x, 0) && !math.IsInf(y, 0) && !math.IsInf(z, 0) &&
+		math.Abs(x) <= 3e7 && math.Abs(z) <= 3e7 && math.Abs(y) <= 2e7
+}
+
+func validMoveRot(yaw, pitch float32) bool {
+	y, p := float64(yaw), float64(pitch)
+	return !math.IsNaN(y) && !math.IsNaN(p) &&
+		!math.IsInf(y, 0) && !math.IsInf(p, 0) &&
+		math.Abs(p) <= 90.001
+}
 
 func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationPacket, _ *world.Tx, c Controllable) error {
 	pos := mgl64.Vec3{pk.PosRot.Pos.X, pk.PosRot.Pos.Y, pk.PosRot.Pos.Z}
@@ -21,6 +37,9 @@ func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationP
 		} else {
 			rot = s.lastRot
 		}
+	} else if !validMovePos(pos[0], pos[1], pos[2]) || !validMoveRot(pk.PosRot.Yaw, pk.PosRot.Pitch) {
+		s.teleportMu.Unlock()
+		return fmt.Errorf("invalid teleport confirmation position or rotation")
 	}
 	matched := s.awaitingTeleport && pk.IDField == s.teleportID
 	if matched {
@@ -45,14 +64,23 @@ func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationP
 }
 
 func (s *Session) handleMovePlayerPos(pk *v777.PlayC2SMovePlayerPosPacket, _ *world.Tx, c Controllable) error {
+	if !validMovePos(pk.X, pk.Y, pk.Z) {
+		return fmt.Errorf("invalid move position")
+	}
 	return s.applyPlayerMove(c, true, mgl64.Vec3{pk.X, pk.Y, pk.Z}, false, cube.Rotation{}, pk.Flags)
 }
 
 func (s *Session) handleMovePlayerPosRot(pk *v777.PlayC2SMovePlayerPosRotPacket, _ *world.Tx, c Controllable) error {
+	if !validMovePos(pk.X, pk.Y, pk.Z) || !validMoveRot(pk.YRot, pk.XRot) {
+		return fmt.Errorf("invalid move position or rotation")
+	}
 	return s.applyPlayerMove(c, true, mgl64.Vec3{pk.X, pk.Y, pk.Z}, true, cube.Rotation{float64(pk.YRot), float64(pk.XRot)}, pk.Flags)
 }
 
 func (s *Session) handleMovePlayerRot(pk *v777.PlayC2SMovePlayerRotPacket, _ *world.Tx, c Controllable) error {
+	if !validMoveRot(pk.YRot, pk.XRot) {
+		return fmt.Errorf("invalid move rotation")
+	}
 	return s.applyPlayerMove(c, false, mgl64.Vec3{}, true, cube.Rotation{float64(pk.YRot), float64(pk.XRot)}, pk.Flags)
 }
 
@@ -118,15 +146,23 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 		c.StopSneaking()
 	}
 
+	ex := s.extras()
+	ex.mu.Lock()
+	prev := ex.prevInputFlags
+	ex.prevInputFlags = pk.Flags
+	ex.mu.Unlock()
+
 	sprint := pk.Flags&v777.InputSprint != 0
-	if sprint && !c.Sprinting() {
-		c.StartSprinting()
-	} else if !sprint && c.Sprinting() {
-		c.StopSprinting()
+	if prevSprint := prev&v777.InputSprint != 0; sprint != prevSprint {
+		if sprint && !c.Sprinting() {
+			c.StartSprinting()
+		} else if !sprint && c.Sprinting() {
+			c.StopSprinting()
+		}
 	}
 
 	jump := pk.Flags&v777.InputJump != 0
-	if jump {
+	if jump && prev&v777.InputJump == 0 {
 		c.Jump()
 	}
 

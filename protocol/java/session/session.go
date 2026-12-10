@@ -109,15 +109,16 @@ type Config struct {
 
 // Options carries authenticated login and client settings into New.
 type Options struct {
-	Identity     client.Identity
-	Profile      client.Profile
-	Properties   []v777.ProfileProperty
-	Skin         skin.Skin
-	Locale       language.Tag
-	ViewDistance int32
-	MainHand     int32
-	SkinParts    uint8
-	Protocol     *versions.Protocol
+	Identity      client.Identity
+	Profile       client.Profile
+	Properties    []v777.ProfileProperty
+	Skin          skin.Skin
+	Locale        language.Tag
+	ViewDistance  int32
+	MainHand      int32
+	SkinParts     uint8
+	HasClientInfo bool
+	Protocol      *versions.Protocol
 }
 
 type receivedPacket struct {
@@ -141,9 +142,11 @@ type Session struct {
 	skin       skin.Skin
 	locale     language.Tag
 
-	viewDistance atomic.Int32
-	mainHand     atomic.Int32
-	skinParts    atomic.Uint32
+	viewDistance   atomic.Int32
+	mainHand       atomic.Int32
+	skinParts      atomic.Uint32
+	skinPartsSet   atomic.Bool
+	cachedGameMode atomic.Int32
 
 	teardownStarted atomic.Bool
 	connOnce        sync.Once
@@ -178,13 +181,16 @@ type Session struct {
 	chunkBatchPending     atomic.Bool
 	blockUpdatesMu        sync.Mutex
 	blockUpdates          map[cube.Pos]int32
+	blockEntityUpdates    map[cube.Pos]world.Block
 	blockAckSeq           atomic.Int32
 	keepAliveMu           sync.Mutex
 	keepAliveID           int64
 	keepAliveSent         time.Time
 	keepAlivePending      bool
 	latency               atomic.Int64
-	changingDimension     atomic.Bool
+	respawnedChunkReset   atomic.Bool
+	lastWorldSeed         int64
+	hasWorldSeed          bool
 	worldAge              atomic.Int64
 	dayTime               atomic.Int64
 	knownWeatherRain      bool
@@ -294,9 +300,10 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 		locale:           opts.Locale,
 		flushCh:          make(chan struct{}, 1),
 		maxChunkRadius:   maxR,
-		loadedChunks:     make(map[world.ChunkPos]struct{}),
-		blockUpdates:     make(map[cube.Pos]int32),
-		entityRuntimeIDs: make(map[*world.EntityHandle]int32),
+		loadedChunks:       make(map[world.ChunkPos]struct{}),
+		blockUpdates:       make(map[cube.Pos]int32),
+		blockEntityUpdates: make(map[cube.Pos]world.Block),
+		entityRuntimeIDs:   make(map[*world.EntityHandle]int32),
 		entities:         make(map[int32]*world.EntityHandle),
 		entityUUIDs:      make(map[*world.EntityHandle]uuid.UUID),
 		hiddenEntities:   make(map[uuid.UUID]struct{}),
@@ -306,6 +313,8 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 	s.viewDistance.Store(opts.ViewDistance)
 	s.mainHand.Store(opts.MainHand)
 	s.skinParts.Store(uint32(opts.SkinParts))
+	s.skinPartsSet.Store(opts.HasClientInfo || opts.SkinParts != 0)
+	s.cachedGameMode.Store(v777.GameTypeSurvival)
 	s.chunksPerTick.Store(10)
 	s.nextEntityID.Store(selfEntityID)
 	s.lastActivity.Store(time.Now().UnixNano())
@@ -376,6 +385,16 @@ func (s *Session) BeginBatch() {
 	s.packetsMu.Lock()
 	s.holdPackets++
 	s.packetsMu.Unlock()
+}
+
+func (s *Session) isBatching() bool {
+	if s == nil {
+		return false
+	}
+	s.packetsMu.Lock()
+	batching := s.holdPackets > 0
+	s.packetsMu.Unlock()
+	return batching
 }
 
 // EndBatch flushes packets accumulated since BeginBatch to the socket writer.
@@ -462,6 +481,8 @@ func (s *Session) writeBatch(batch []v777.Packet) {
 	wc := s.codec()
 	s.connWriteMu.Lock()
 	defer s.connWriteMu.Unlock()
+	_ = s.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = s.conn.SetWriteDeadline(time.Time{}) }()
 	for _, pk := range batch {
 		if s.closing.Load() {
 			return

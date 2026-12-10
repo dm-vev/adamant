@@ -42,12 +42,12 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 		switch e.H().Type() {
 		case entity.FallingBlockType:
 			if fb, ok := ent.Behaviour().(*entity.FallingBlockBehaviour); ok {
-				return blockToJavaStateID(s.table(), fb.Block())
+				return blockToJavaStateID(s.table(), s.conf.BlockRegistry, fb.Block())
 			}
 		case entity.ArrowType:
 			if owner := ent.ProjectileOwner(); owner != nil {
 				if id, ok := s.lookupEntityID(owner); ok {
-					return id + 1
+					return id
 				}
 			}
 		}
@@ -73,7 +73,7 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, st),
 		})
 	case "minecraft:tnt":
-		entries = appendTNTMetadata(data, entries, beh)
+		entries = appendTNTMetadata(data, s.conf.BlockRegistry, entries, beh)
 	case "minecraft:arrow":
 		entries = appendArrowMetadata(entries, beh)
 	case "minecraft:area_effect_cloud":
@@ -282,8 +282,8 @@ func (s *Session) appendPlayerMetadata(entries []v777.EntityDataEntry, e world.E
 	skinParts := byte(0x7F)
 	if e.H() == s.ent {
 		mainHand = s.mainHand.Load()
-		if sp := s.skinParts.Load(); sp != 0 {
-			skinParts = byte(sp)
+		if s.skinPartsSet.Load() {
+			skinParts = byte(s.skinParts.Load())
 		}
 	}
 	var absorption float32
@@ -300,6 +300,27 @@ func (s *Session) appendPlayerMetadata(entries []v777.EntityDataEntry, e world.E
 	)
 }
 
+var ageableMobIDs = map[string]struct{}{
+	"minecraft:armadillo": {}, "minecraft:axolotl": {}, "minecraft:bee": {},
+	"minecraft:camel": {}, "minecraft:camel_husk": {}, "minecraft:cat": {},
+	"minecraft:chicken": {}, "minecraft:cow": {}, "minecraft:dolphin": {},
+	"minecraft:donkey": {}, "minecraft:fox": {}, "minecraft:frog": {},
+	"minecraft:glow_squid": {}, "minecraft:goat": {}, "minecraft:happy_ghast": {},
+	"minecraft:hoglin": {}, "minecraft:horse": {}, "minecraft:llama": {},
+	"minecraft:mooshroom": {}, "minecraft:mule": {}, "minecraft:nautilus": {},
+	"minecraft:ocelot": {}, "minecraft:panda": {}, "minecraft:parrot": {},
+	"minecraft:pig": {}, "minecraft:polar_bear": {}, "minecraft:rabbit": {},
+	"minecraft:sheep": {}, "minecraft:skeleton_horse": {}, "minecraft:sniffer": {},
+	"minecraft:squid": {}, "minecraft:strider": {}, "minecraft:trader_llama": {},
+	"minecraft:turtle": {}, "minecraft:villager": {}, "minecraft:wandering_trader": {},
+	"minecraft:wolf": {}, "minecraft:zombie_horse": {}, "minecraft:zombie_nautilus": {},
+}
+
+var zombieLikeBabyIDs = map[string]struct{}{
+	"minecraft:zombie": {}, "minecraft:husk": {}, "minecraft:drowned": {},
+	"minecraft:zombie_villager": {}, "minecraft:zombified_piglin": {}, "minecraft:zoglin": {},
+}
+
 func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
 	var mobFlags byte
 	if entityNoGravity(e) {
@@ -307,10 +328,21 @@ func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.En
 	}
 	entries = append(entries, v777.EntityDataEntry{Index: 15, Serializer: v777.SerByte, Value: mobFlags})
 	if baby, ok := e.(interface{ Baby() bool }); ok {
-		entries = append(entries,
-			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
-			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
-		)
+		cid := world.CanonicalEntityID(e)
+		switch {
+		case cid == "minecraft:piglin":
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: false},
+				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: baby.Baby()},
+			)
+		case func() bool { _, ok := zombieLikeBabyIDs[cid]; return ok }():
+			entries = append(entries, v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()})
+		case func() bool { _, ok := ageableMobIDs[cid]; return ok }():
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
+				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
+			)
+		}
 	}
 	if sh, ok := e.(*entity.Sheep); ok {
 		wool := byte(sh.WoolColor() & 0x0F)
@@ -352,14 +384,14 @@ func livingEffectParticles(data *javadata.Table, effects []effect.Effect) ([]v77
 	return list, allAmbient
 }
 
-func appendTNTMetadata(data *javadata.Table, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+func appendTNTMetadata(data *javadata.Table, reg world.BlockRegistry, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
 	var fuseTicks int32 = 80
 	if tb, ok := beh.(interface{ Fuse() time.Duration }); ok {
 		fuseTicks = int32(tb.Fuse().Milliseconds() / 50)
 	}
 	return append(entries,
 		v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: fuseTicks},
-		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBlockState, Value: blockToJavaStateID(data, block.TNT{})},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBlockState, Value: blockToJavaStateID(data, reg, block.TNT{})},
 	)
 }
 
@@ -406,13 +438,16 @@ func appendCloudMetadata(data *javadata.Table, entries []v777.EntityDataEntry, b
 	)
 }
 
-func blockToJavaStateID(data *javadata.Table, b world.Block) int32 {
+func blockToJavaStateID(data *javadata.Table, reg world.BlockRegistry, b world.Block) int32 {
 	if data == nil {
 		data = javadata.Latest()
 	}
 	if b == nil {
 		id, _, _, _ := data.ResolveBlockState("minecraft:air", nil)
 		return id
+	}
+	if reg != nil {
+		return blockMapForProtocol(data, reg).mapBlock(b)
 	}
 	name, rawProps := b.EncodeBlock()
 	var strProps map[string]string

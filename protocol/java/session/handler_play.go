@@ -237,6 +237,9 @@ func (s *Session) dispatchPlayWorldAndMenuPacket(pk v777.Packet, tx *world.Tx, c
 }
 
 func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {
+	if c != nil {
+		s.cachedGameMode.Store(GameTypeFromMode(c.GameMode()))
+	}
 	if s.commandsDirty.CompareAndSwap(true, false) {
 		s.sendCommands(tx, c)
 	}
@@ -246,20 +249,26 @@ func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {
 	return nil
 }
 
-func (s *Session) handleClientInformation(pk *v777.PlayC2SClientInformationPacket, _ *world.Tx, c Controllable) error {
+func (s *Session) handleClientInformation(pk *v777.PlayC2SClientInformationPacket, tx *world.Tx, c Controllable) error {
 	if tag, err := language.Parse(pk.Language); err == nil && tag != language.Und {
 		s.locale = tag
 	}
 	if pk.ViewDistance > 0 {
-		vd := int32(pk.ViewDistance)
+		vd := max(2, int32(pk.ViewDistance))
 		if s.maxChunkRadius > 0 && vd > s.maxChunkRadius {
 			vd = s.maxChunkRadius
 		}
 		s.viewDistance.Store(vd)
-		s.chunkRadius.Store(vd)
+		if prev := s.chunkRadius.Swap(vd); vd != prev {
+			if tx != nil && s.chunkLoader != nil {
+				s.chunkLoader.ChangeRadius(tx, int(vd))
+			}
+			s.writePacket(&v777.PlayS2CSetChunkCacheRadiusPacket{Radius: vd})
+		}
 	}
 	s.mainHand.Store(pk.MainHand)
 	s.skinParts.Store(uint32(pk.ModelCustomisation))
+	s.skinPartsSet.Store(true)
 	if c != nil {
 		s.ViewEntityState(c)
 	}

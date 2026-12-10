@@ -2,6 +2,7 @@ package session
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block"
@@ -89,20 +90,20 @@ func (s *Session) handlePunch(_ *v777.PlayC2SPunchPacket, _ *world.Tx, c Control
 }
 
 func (s *Session) handleAttack(pk *v777.PlayC2SAttackPacket, tx *world.Tx, c Controllable) error {
-	if c == nil || tx == nil {
+	if c == nil || tx == nil || pk.EntityID == selfEntityID {
 		return nil
 	}
-	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok {
+	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok && ent.H() != c.H() {
 		c.AttackEntity(ent)
 	}
 	return nil
 }
 
 func (s *Session) handleInteract(pk *v777.PlayC2SInteractPacket, tx *world.Tx, c Controllable) error {
-	if c == nil || tx == nil || pk.Hand != v777.HandMain {
+	if c == nil || tx == nil || pk.Hand != v777.HandMain || pk.EntityID == selfEntityID {
 		return nil
 	}
-	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok {
+	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok && ent.H() != c.H() {
 		c.UseItemOnEntity(ent)
 	}
 	return nil
@@ -159,6 +160,22 @@ func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c 
 		return nil
 	}
 	slot := int(pk.Slot)
+	if slot == 40 {
+		s.editOffhandBook(pk, c)
+		return nil
+	}
+	if s.inv != nil {
+		if st, err := s.inv.Item(slot); err == nil {
+			if book, ok := st.Item().(item.BookAndQuill); ok {
+				for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
+					_ = c.EditBook(slot, item.BookEdit{
+						Action: item.BookDeletePage,
+						Page:   p,
+					})
+				}
+			}
+		}
+	}
 	for i, page := range pk.Pages {
 		_ = c.EditBook(slot, item.BookEdit{
 			Action: item.BookReplacePage,
@@ -175,7 +192,52 @@ func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c 
 	return nil
 }
 
+func (s *Session) editOffhandBook(pk *v777.PlayC2SEditBookPacket, c Controllable) {
+	mainSt, offSt := c.HeldItems()
+	book, ok := offSt.Item().(item.BookAndQuill)
+	if !ok || len(pk.Pages) > item.MaxBookPages {
+		return
+	}
+	for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
+		book = book.DeletePage(p)
+	}
+	for i, page := range pk.Pages {
+		if len(page) > item.MaxBookPageLength || !utf8.ValidString(page) {
+			return
+		}
+		book = book.SetPage(i, page)
+	}
+	if pk.Title.Set && pk.Title.Val != "" {
+		if !item.ValidText(pk.Title.Val, item.MaxBookTitleLength) {
+			return
+		}
+		offSt = offSt.WithItem(item.WrittenBook{
+			Title:      pk.Title.Val,
+			Author:     c.Name(),
+			Pages:      book.Pages,
+			Generation: item.OriginalGeneration(),
+		})
+	} else {
+		offSt = offSt.WithItem(book)
+	}
+	c.SetHeldItems(mainSt, offSt)
+}
+
 func (s *Session) ackBlockChange(seq int32) {
+	if seq <= 0 {
+		return
+	}
+	if s.isBatching() {
+		for {
+			cur := s.blockAckSeq.Load()
+			if seq <= cur {
+				return
+			}
+			if s.blockAckSeq.CompareAndSwap(cur, seq) {
+				return
+			}
+		}
+	}
 	s.writePacket(&v777.PlayS2CBlockChangedAckPacket{Sequence: seq})
 }
 

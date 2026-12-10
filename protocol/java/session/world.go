@@ -42,21 +42,33 @@ func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
 	}
 	s.worldAge.Add(1)
 
-	if w := tx.World(); w != nil && s.chunkLoader != nil && s.chunkLoader.World() != w {
-		s.switchWorldDimension(tx, w, c)
+	if w := tx.World(); w != nil && s.chunkLoader != nil {
+		if s.chunkLoader.World() != w {
+			s.respawnedChunkReset.Store(false)
+			s.switchWorldDimension(tx, w, c)
+		} else if s.respawnedChunkReset.Swap(false) {
+			s.chunkLoader.ChangeWorld(tx, w)
+			pos := c.Position()
+			cp := chunkPosFromVec(pos)
+			s.lastChunkPos = cp
+			s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
+			s.chunkLoader.Move(tx, pos)
+		}
 	}
 	s.tickChunks(tx, c)
 	return nil
 }
 
 func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controllable) {
-	s.changingDimension.Store(true)
 	s.dim = w.Dimension()
 	s.conf.BlockRegistry = w.BlockRegistry()
-	clear(s.loadedChunks)
-	s.chunkBatchPending.Store(false)
+	s.lastWorldSeed = w.Seed()
+	s.hasWorldSeed = true
+	s.resetClientWorldState()
 
-	spawnInfo := buildCommonSpawnInfo(s.table(), w, c.GameMode())
+	gm := c.GameMode()
+	s.cachedGameMode.Store(GameTypeFromMode(gm))
+	spawnInfo := buildCommonSpawnInfo(s.table(), w, gm)
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: spawnInfo,
 		DataToKeep:            0x03,
@@ -70,6 +82,15 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.lastChunkPos = chunkPosFromVec(pos)
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: s.lastChunkPos.X(), Z: s.lastChunkPos.Z()})
 	s.ViewEntityTeleport(c, pos)
+	if c != nil && c.H() != nil {
+		s.SendAbilities(c)
+		s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
+		s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
+		for _, ef := range c.Effects() {
+			s.SendEffect(ef)
+		}
+		s.ViewEntityState(c)
+	}
 }
 
 func buildCommonSpawnInfo(data *javadata.Table, w *world.World, gm world.GameMode) v777.CommonPlayerSpawnInfo {
@@ -126,16 +147,22 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 	bm := blockMapForProtocol(s.table(), s.conf.BlockRegistry)
 	sid := s.resolveLayeredBlockState(bm, pos, b, layer)
 
-	s.packetsMu.Lock()
-	batching := s.holdPackets > 0
-	s.packetsMu.Unlock()
-
-	if batching {
+	if s.isBatching() {
 		s.blockUpdatesMu.Lock()
 		if s.blockUpdates == nil {
 			s.blockUpdates = make(map[cube.Pos]int32)
 		}
+		if s.blockEntityUpdates == nil {
+			s.blockEntityUpdates = make(map[cube.Pos]world.Block)
+		}
 		s.blockUpdates[pos] = sid
+		if layer == 0 {
+			if _, ok := b.(world.NBTer); ok {
+				s.blockEntityUpdates[pos] = b
+			} else {
+				delete(s.blockEntityUpdates, pos)
+			}
+		}
 		s.blockUpdatesMu.Unlock()
 		return
 	}
@@ -208,13 +235,15 @@ func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 
 func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpdate) []v777.Packet {
 	states := make(map[cube.Pos]int32, len(updates))
-	var beUpdates []world.BlockUpdate
+	beByPos := make(map[cube.Pos]world.Block)
 
 	for _, u := range updates {
 		states[u.Pos] = s.resolveLayeredBlockState(bm, u.Pos, u.Block, u.Layer)
 		if u.Layer == 0 {
 			if _, ok := u.Block.(world.NBTer); ok {
-				beUpdates = append(beUpdates, u)
+				beByPos[u.Pos] = u.Block
+			} else {
+				delete(beByPos, u.Pos)
 			}
 		}
 	}
@@ -222,13 +251,14 @@ func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpd
 	s.blockUpdatesMu.Lock()
 	for pos := range states {
 		delete(s.blockUpdates, pos)
+		delete(s.blockEntityUpdates, pos)
 	}
 	s.blockUpdatesMu.Unlock()
 
 	packets := groupBlockUpdatePackets(states)
-	for _, u := range beUpdates {
-		if info, ok := toJavaBlockEntityInfo(s.table(), u.Pos, u.Block); ok {
-			packets = append(packets, blockEntityDataPacket(u.Pos, info))
+	for pos, b := range beByPos {
+		if info, ok := toJavaBlockEntityInfo(s.table(), pos, b); ok {
+			packets = append(packets, blockEntityDataPacket(pos, info))
 		}
 	}
 	return packets
@@ -239,19 +269,23 @@ func (s *Session) flushBlockUpdates() {
 		return
 	}
 	s.blockUpdatesMu.Lock()
-	if len(s.blockUpdates) == 0 {
-		s.blockUpdatesMu.Unlock()
-		if seq := s.blockAckSeq.Swap(0); seq > 0 {
-			s.writePacket(&v777.PlayS2CBlockChangedAckPacket{Sequence: seq})
-		}
-		return
-	}
 	pending := s.blockUpdates
-	s.blockUpdates = make(map[cube.Pos]int32)
+	pendingBE := s.blockEntityUpdates
+	if len(pending) > 0 {
+		s.blockUpdates = make(map[cube.Pos]int32)
+	}
+	if len(pendingBE) > 0 {
+		s.blockEntityUpdates = make(map[cube.Pos]world.Block)
+	}
 	s.blockUpdatesMu.Unlock()
 
-	for _, pk := range groupBlockUpdatePackets(pending) {
-		s.writePacket(pk)
+	if len(pending) > 0 {
+		for _, pk := range groupBlockUpdatePackets(pending) {
+			s.writePacket(pk)
+		}
+	}
+	for pos, b := range pendingBE {
+		s.sendBlockEntityIfPresent(pos, b)
 	}
 	if seq := s.blockAckSeq.Swap(0); seq > 0 {
 		s.writePacket(&v777.PlayS2CBlockChangedAckPacket{Sequence: seq})
@@ -518,7 +552,8 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		}
 		pk.Particle = v777.ParticleOptions{TypeID: id}
 		pk.Count = 0
-		pk.XMaxSpeed = float32(pa.Pitch) / 24.0
+		pk.XDist = float32(pa.Pitch) / 24.0
+		pk.XMaxSpeed = 1.0
 	default:
 		name, ok := mapSimpleParticleName(p)
 		if !ok {
