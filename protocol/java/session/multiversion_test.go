@@ -1187,3 +1187,186 @@ func TestZeroItemBreakage775(t *testing.T) {
 		}
 	}).Wait(t.Context())
 }
+
+func TestMultiVersionHeightmapsAndCreativeRoundTrip(t *testing.T) {
+	srv, addr := startMVTestServer(t, func(juc *javaadapter.UserConfig) {
+		juc.Java.CompressionThreshold = 256
+	})
+
+	t775, _ := versions.ByNumber(775)
+	t777, _ := versions.ByNumber(777)
+	tbl775, tbl777 := t775.Table(), t777.Table()
+
+	for _, proto := range []int32{775, 776, 777} {
+		cl := dialMVClient(t, addr, "HM_"+string(rune('0'+proto%10)), proto)
+		deadline := time.After(8 * time.Second)
+		var gotMB, gotMBNL bool
+		for !(gotMB && gotMBNL) {
+			select {
+			case pkt := <-cl.inbox:
+				if pkt.v777ID != v777.PlayS2CLevelChunkWithLight {
+					continue
+				}
+				var ck v777.PlayS2CLevelChunkWithLightPacket
+				r := java.NewReader(pkt.body)
+				ck.DecodeWith(r, proto >= 777)
+				if r.Err() != nil || r.Len() != 0 {
+					t.Fatalf("v%d chunk decode err=%v rem=%d", proto, r.Err(), r.Len())
+				}
+				if ck.X != 0 || ck.Z != 0 {
+					continue
+				}
+				for _, hm := range ck.ChunkData.Heightmaps {
+					var nonZero bool
+					for _, word := range hm.Data {
+						if word != 0 {
+							nonZero = true
+							break
+						}
+					}
+					switch hm.TypeID {
+					case v777.HeightmapMotionBlocking:
+						if !nonZero {
+							t.Fatalf("v%d MOTION_BLOCKING heightmap all zero", proto)
+						}
+						gotMB = true
+					case v777.HeightmapMotionBlockingNoLeaves:
+						if !nonZero {
+							t.Fatalf("v%d MOTION_BLOCKING_NO_LEAVES heightmap all zero", proto)
+						}
+						gotMBNL = true
+					}
+				}
+			case <-deadline:
+				cl.close()
+				t.Fatalf("v%d timed out waiting for non-zero heightmaps (mb=%v mbnl=%v)", proto, gotMB, gotMBNL)
+			}
+		}
+		cl.close()
+	}
+
+	// Creative lossless round-trip on 775 + Creative item creation on 777.
+	c775 := dialMVClient(t, addr, "Crea775", 775)
+	defer c775.close()
+	c777 := dialMVClient(t, addr, "Crea777", 777)
+	defer c777.close()
+
+	var h775, h777 *world.EntityHandle
+	deadline := time.After(5 * time.Second)
+	for h775 == nil || h777 == nil {
+		if h, ok := srv.PlayerByName("Crea775"); ok {
+			h775 = h
+		}
+		if h, ok := srv.PlayerByName("Crea777"); ok {
+			h777 = h
+		}
+		if h775 != nil && h777 != nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("missing creative handles h775=%v h777=%v", h775 != nil, h777 != nil)
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	<-player.Do(h775, func(_ *world.Tx, p *player.Player) {
+		p.SetGameMode(world.GameModeCreative)
+	}).Done()
+	<-player.Do(h777, func(_ *world.Tx, p *player.Player) {
+		p.SetGameMode(world.GameModeCreative)
+	}).Done()
+
+	// Drain initial setup packets before sending Creative clicks.
+	time.Sleep(50 * time.Millisecond)
+	for len(c775.inbox) > 0 {
+		<-c775.inbox
+	}
+
+	// Send diamond_sword on 775 with CustomName + Unbreakable (unmodeled on server; creativeMem must preserve it on wire echo).
+	swordID775, _, _, okSword := tbl775.ResolveItem("minecraft:diamond_sword")
+	unbreakID775, okUnbreak := tbl775.DataComponentTypeID("minecraft:unbreakable")
+	customNameID775, okName := tbl775.DataComponentTypeID("minecraft:custom_name")
+	if !okSword || !okUnbreak || !okName {
+		t.Fatalf("missing 775 IDs sword=%v unbreak=%v name=%v", okSword, okUnbreak, okName)
+	}
+	sword775Wire := v777.ItemStack{
+		ItemID: swordID775,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{
+				{TypeID: customNameID775, Value: "Creative775"},
+				{TypeID: unbreakID775, Raw: []byte{}},
+			},
+		},
+	}
+	var cw java.Writer
+	cw.Int16(37)
+	v777.EncodeItemStackWith(&cw, sword775Wire, true, nil)
+	if err := c775.writeRaw(v777.PlayC2SSetCreativeModeSlot-1, cw.B); err != nil {
+		t.Fatalf("write 775 SetCreativeModeSlot: %v", err)
+	}
+
+	// Verify 775 server inventory received DiamondSword("Creative775") AND wire resync echoes Unbreakable intact!
+	var echoedUnbreak bool
+	deadline = time.After(5 * time.Second)
+	for !echoedUnbreak {
+		select {
+		case pkt := <-c775.inbox:
+			switch pkt.v777ID {
+			case v777.PlayS2CContainerSetSlot:
+				cid, _, slot, st := decodeContainerSetSlot775(t, pkt.body, tbl775, tbl777)
+				if cid == 0 && slot == 37 && st.Count == 1 {
+					if _, hasU := findComponent(st, v777.ComponentUnbreakable); hasU {
+						echoedUnbreak = true
+					}
+				}
+			case v777.PlayS2CContainerSetContent:
+				cid, _, items, _ := decodeContainerSetContent775(t, pkt.body, tbl775, tbl777)
+				if cid == 0 && len(items) > 37 && items[37].Count == 1 {
+					if _, hasU := findComponent(items[37], v777.ComponentUnbreakable); hasU {
+						echoedUnbreak = true
+					}
+				}
+			}
+		case <-deadline:
+			t.Fatal("Crea775 timed out waiting for lossless Unbreakable creative echo on slot 37")
+		}
+	}
+
+	// Send white_cushion creation to slot 37 (inv slot 1) on 777 -> server CreateCreativeStack creates genuine Cushion.
+	cushionID777, _, _, _ := tbl777.ResolveItem("minecraft:white_cushion")
+	if err := c777.writePacket(v777.PlayC2SSetCreativeModeSlot, &v777.PlayC2SSetCreativeModeSlotPacket{
+		SlotNum: 37,
+		Item:    v777.ItemStack{ItemID: cushionID777, Count: 2},
+	}); err != nil {
+		t.Fatalf("write 777 SetCreativeModeSlot: %v", err)
+	}
+
+	deadline = time.After(5 * time.Second)
+	for {
+		var ok775, ok777 bool
+		<-player.Do(h775, func(_ *world.Tx, p *player.Player) {
+			st, _ := p.Inventory().Item(1)
+			if sw, ok := st.Item().(item.Sword); ok && sw.Tier == item.ToolTierDiamond && st.CustomName() == "Creative775" {
+				ok775 = true
+			}
+		}).Done()
+		<-player.Do(h777, func(_ *world.Tx, p *player.Player) {
+			st, _ := p.Inventory().Item(1)
+			if csh, ok := st.Item().(item.Cushion); ok && csh.Colour == item.ColourWhite() && st.Count() == 2 {
+				ok777 = true
+			}
+		}).Done()
+		if ok775 && ok777 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("creative round-trip timeout: ok775=%v ok777=%v", ok775, ok777)
+		default:
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+}

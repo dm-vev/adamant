@@ -688,3 +688,30 @@ func TestTargetedFallbackPropertiesAndUnknown(t *testing.T) {
 		t.Fatalf("v775 sulfur block fallback failed: (%q, %v, %v)", fb, used, ok)
 	}
 }
+
+func TestHasTagAcrossProtocols(t *testing.T) {
+	if (*Table)(nil).HasTag("minecraft:block", "minecraft:logs") {
+		t.Fatal("nil *Table.HasTag should return false")
+	}
+	for _, proto := range []int32{775, 776, 777} {
+		tbl, ok := ForProtocol(proto)
+		if !ok {
+			t.Fatalf("missing table for proto %d", proto)
+		}
+		if !tbl.HasTag("block", "logs") {
+			t.Fatalf("v%d HasTag(block, logs) = false, want true", proto)
+		}
+		if !tbl.HasTag("minecraft:block", "#minecraft:leaves") {
+			t.Fatalf("v%d HasTag(minecraft:block, #minecraft:leaves) = false, want true", proto)
+		}
+		if !tbl.HasTag("block", "mineable/pickaxe") {
+			t.Fatalf("v%d HasTag(block, mineable/pickaxe) = false, want true", proto)
+		}
+		if tbl.HasTag("block", "definitely_not_a_real_tag_xyz") {
+			t.Fatalf("v%d HasTag(unknown tag) = true, want false", proto)
+		}
+		if tbl.HasTag("unknown_registry", "logs") {
+			t.Fatalf("v%d HasTag(unknown registry) = true, want false", proto)
+		}
+	}
+}

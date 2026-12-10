@@ -2,11 +2,18 @@ package crossplay_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -46,6 +53,7 @@ type memBedrockConn struct {
 	closed    chan struct{}
 
 	mu       sync.Mutex
+	auth     bool
 	gameData *netconn.GameData
 }
 
@@ -84,6 +92,7 @@ func (c *memBedrockConn) ClientData() login.ClientData {
 }
 
 func (*memBedrockConn) ClientCacheEnabled() bool { return false }
+func (c *memBedrockConn) Authenticated() bool    { return c.auth }
 func (*memBedrockConn) ChunkRadius() int         { return 2 }
 func (*memBedrockConn) Latency() time.Duration   { return 0 }
 func (*memBedrockConn) Flush() error             { return nil }
@@ -1069,4 +1078,274 @@ func TestFourWayCrossPlayMultiVersion(t *testing.T) {
 	checkPeerObs(c775, peers775)
 	checkPeerObs(c776, peers776)
 	checkPeerObs(c777, peers777)
+}
+
+func dialJavaCrossOnlineTCP(t *testing.T, addr, name string, uid uuid.UUID, tokens map[string]string, mu *sync.Mutex) (*java.Conn, net.Conn, error) {
+	t.Helper()
+	nc, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+	_ = nc.SetDeadline(time.Now().Add(10 * time.Second))
+	c := java.NewConn(nc)
+	if err := v777.WritePacket(c, &v777.HandshakeIntentionPacket{
+		ProtocolVersion: v777.ProtocolVersion, HostName: "127.0.0.1", Port: 25565, Intention: v777.IntentionLogin,
+	}); err != nil {
+		_ = nc.Close()
+		return nil, nil, err
+	}
+	if err := v777.WritePacket(c, &v777.LoginHelloC2SPacket{Name: name, ProfileID: uid}); err != nil {
+		_ = nc.Close()
+		return nil, nil, err
+	}
+	for {
+		id, body, err := c.ReadPacket()
+		if err != nil {
+			_ = nc.Close()
+			return nil, nil, err
+		}
+		switch id {
+		case v777.LoginS2CHello:
+			var hello v777.LoginHelloS2CPacket
+			hello.Decode(java.NewReader(body))
+			pubAny, err := x509.ParsePKIXPublicKey(hello.PublicKey)
+			if err != nil {
+				_ = nc.Close()
+				return nil, nil, err
+			}
+			secret := make([]byte, 16)
+			_, _ = rand.Read(secret)
+			encSecret, _ := rsa.EncryptPKCS1v15(rand.Reader, pubAny.(*rsa.PublicKey), secret)
+			encChal, _ := rsa.EncryptPKCS1v15(rand.Reader, pubAny.(*rsa.PublicKey), hello.Challenge)
+			srvHash := java.ServerHash(hello.ServerID, secret, hello.PublicKey)
+			mu.Lock()
+			tokens[name+":"+srvHash] = hex.EncodeToString(uid[:])
+			mu.Unlock()
+			if err := v777.WritePacket(c, &v777.LoginKeyPacket{KeyBytes: encSecret, EncryptedChallenge: encChal}); err != nil {
+				_ = nc.Close()
+				return nil, nil, err
+			}
+			if err := c.EnableEncryption(secret); err != nil {
+				_ = nc.Close()
+				return nil, nil, err
+			}
+		case v777.LoginS2CCompression:
+			var comp v777.LoginCompressionPacket
+			comp.Decode(java.NewReader(body))
+			c.SetCompression(int(comp.Threshold))
+		case v777.LoginS2CFinished:
+			if err := v777.WritePacket(c, &v777.LoginAcknowledgedPacket{}); err != nil {
+				_ = nc.Close()
+				return nil, nil, err
+			}
+			if err := v777.WritePacket(c, &v777.ConfigClientInformationPacket{
+				Language: "en_us", ViewDistance: 3, MainHand: v777.ArmRight,
+			}); err != nil {
+				_ = nc.Close()
+				return nil, nil, err
+			}
+			for {
+				pid, pbody, err := c.ReadPacket()
+				if err != nil {
+					_ = nc.Close()
+					return nil, nil, err
+				}
+				switch pid {
+				case v777.ConfigS2CSelectKnownPacks:
+					var pk v777.ConfigSelectKnownPacksS2CPacket
+					pk.Decode(java.NewReader(pbody))
+					_ = v777.WritePacket(c, &v777.ConfigSelectKnownPacksC2SPacket{Packs: pk.Packs})
+				case v777.ConfigS2CDisconnect:
+					var dp v777.ConfigDisconnectPacket
+					dp.Decode(java.NewReader(pbody))
+					_ = nc.Close()
+					return nil, nil, fmt.Errorf("config disconnect: %s", crossStringifyNBT(dp.Reason))
+				case v777.ConfigS2CFinishConfiguration:
+					if err := v777.WritePacket(c, &v777.ConfigFinishAckPacket{}); err != nil {
+						_ = nc.Close()
+						return nil, nil, err
+					}
+					return c, nc, nil
+				}
+			}
+		}
+	}
+}
+
+func TestCrossPlayNameCollisionAndClearViewLayer(t *testing.T) {
+	var authMu sync.Mutex
+	tokens := make(map[string]string)
+	mockSession := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/session/minecraft/hasJoined" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		user, sid := q.Get("username"), q.Get("serverId")
+		authMu.Lock()
+		uidHex, ok := tokens[user+":"+sid]
+		authMu.Unlock()
+		if !ok {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": uidHex, "name": user, "properties": []any{}})
+	}))
+	defer mockSession.Close()
+
+	uc := server.DefaultConfig()
+	uc.World.SaveData, uc.Players.SaveData = false, false
+	uc.Server.IdentityKey = "xuid"
+	uc.Whitelist.File = filepath.Join(t.TempDir(), "white-list.toml")
+	conf, err := uc.Config(slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("server config: %v", err)
+	}
+	conf.Generator = func(world.Dimension, int64) world.Generator {
+		return generator.NewFlat(biome.Plains{}, []world.Block{block.Grass{}, block.Dirt{}, block.Dirt{}, block.Bedrock{}})
+	}
+
+	bLn := &memBedrockConnListener{ch: make(chan bedrocksession.Conn, 4), closed: make(chan struct{})}
+	var jLn *javasession.Listener
+	conf.Listeners = []func(server.Config, server.Host) (server.Listener, error){
+		func(c server.Config, _ server.Host) (server.Listener, error) {
+			return bedrocksession.Listen(bLn, bedrocksession.ListenConfig{Log: c.Log, Blocks: c.Blocks}), nil
+		},
+		func(c server.Config, _ server.Host) (server.Listener, error) {
+			l, err := javasession.Listen("127.0.0.1:0", javasession.ListenConfig{
+				Log: c.Log, AuthEnabled: true, SessionServerURL: mockSession.URL, CompressionThreshold: -1,
+				MaxPlayers: c.MaxPlayers, MaxChunkRadius: c.MaxChunkRadius,
+				Allower: c.Allower, Blocks: c.Blocks,
+			})
+			if err != nil {
+				return nil, err
+			}
+			jLn = l
+			return l, nil
+		},
+	}
+
+	srv := conf.New()
+	srv.Listen()
+	defer func() { _ = srv.Close() }()
+
+	joinedNames := make(chan string, 8)
+	go func() {
+		for p := range srv.Accept() {
+			p.Teleport(mgl64.Vec3{0.5, -60, 0.5})
+			joinedNames <- p.Name()
+		}
+	}()
+
+	javaAddr := jLn.Addr().String()
+	bedrockUID := uuid.MustParse("00000000-0000-4000-8000-00000000c011")
+	bConn := newMemBedrockConn("CollisionName", "2535400000009001", bedrockUID)
+	bConn.auth = true
+	bLn.ch <- bConn
+	if got := <-joinedNames; got != "CollisionName" {
+		t.Fatalf("first join = %q, want CollisionName", got)
+	}
+	bConn.in <- &mc.RequestChunkRadiusPacket{ChunkRadius: 2}
+
+	// Authenticated Java client with same username ("CollisionName") but different UUID
+	// must be rejected on XUID identity mode.
+	_, _, colErr := dialJavaCrossOnlineTCP(t, javaAddr, "CollisionName", uuid.New(), tokens, &authMu)
+	if colErr == nil || !strings.Contains(strings.ToLower(colErr.Error()), "already online") {
+		t.Fatalf("colliding Java join err = %v, want already online disconnect", colErr)
+	}
+	if _, ok := srv.PlayerByName("CollisionName"); !ok {
+		t.Fatal("existing Bedrock player CollisionName should remain online after collision reject")
+	}
+
+	// Distinct Java player connects and sees Bedrock CollisionName; when Bedrock disconnects,
+	// ClearViewLayer removes CollisionName from Java view layer (RemoveEntities + PlayerInfoRemove).
+	jcPeer, ncPeer, err := dialJavaCrossOnlineTCP(t, javaAddr, "JavaPeerVis", uuid.New(), tokens, &authMu)
+	if err != nil {
+		t.Fatalf("dial JavaPeerVis: %v", err)
+	}
+	defer func() { _ = ncPeer.Close() }()
+	if got := <-joinedNames; got != "JavaPeerVis" {
+		t.Fatalf("second join = %q, want JavaPeerVis", got)
+	}
+
+	var bedrockEID int32 = -1
+	var jSawAdd, jSawInfo bool
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) && !(jSawAdd && jSawInfo) {
+		id, body, err := jcPeer.ReadPacket()
+		if err != nil {
+			t.Fatalf("JavaPeerVis initial read err: %v", err)
+		}
+		r := java.NewReader(body)
+		switch id {
+		case v777.PlayS2CPlayerInfoUpdate:
+			var pi v777.PlayS2CPlayerInfoUpdatePacket
+			pi.Decode(r)
+			for _, e := range pi.Entries {
+				if e.ProfileID == [16]byte(bedrockUID) {
+					jSawInfo = true
+				}
+			}
+		case v777.PlayS2CAddEntity:
+			var ae v777.PlayS2CAddEntityPacket
+			ae.Decode(r)
+			if ae.UUID == [16]byte(bedrockUID) {
+				bedrockEID = ae.EntityID
+				jSawAdd = true
+			}
+		case v777.PlayS2CPlayerPosition:
+			var pp v777.PlayS2CPlayerPositionPacket
+			pp.Decode(r)
+			_ = v777.WritePacket(jcPeer, &v777.PlayC2SAcceptTeleportationPacket{
+				IDField: pp.TeleportID,
+				PosRot:  v777.PositionAndRotation{Pos: pp.Change.Pos, Yaw: pp.Change.Yaw, Pitch: pp.Change.Pitch},
+			})
+		case v777.PlayS2CChunkBatchFinished:
+			_ = v777.WritePacket(jcPeer, &v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 16})
+		case v777.PlayS2CKeepAlive:
+			var ka v777.PlayS2CKeepAlivePacket
+			ka.Decode(r)
+			_ = v777.WritePacket(jcPeer, &v777.PlayC2SKeepAlivePacket{KeepAliveID: ka.KeepAliveID})
+		}
+	}
+	if !jSawAdd || !jSawInfo || bedrockEID == -1 {
+		t.Fatalf("JavaPeerVis missing Bedrock visibility: add=%v info=%v eid=%d", jSawAdd, jSawInfo, bedrockEID)
+	}
+
+	_ = bConn.Close()
+	var jSawRemoveEntity, jSawRemoveInfo bool
+	deadline = time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) && !(jSawRemoveEntity && jSawRemoveInfo) {
+		id, body, err := jcPeer.ReadPacket()
+		if err != nil {
+			t.Fatalf("JavaPeerVis disconnect read err: %v", err)
+		}
+		r := java.NewReader(body)
+		switch id {
+		case v777.PlayS2CRemoveEntities:
+			var re v777.PlayS2CRemoveEntitiesPacket
+			re.Decode(r)
+			for _, eid := range re.EntityIDs {
+				if eid == bedrockEID {
+					jSawRemoveEntity = true
+				}
+			}
+		case v777.PlayS2CPlayerInfoRemove:
+			var pr v777.PlayS2CPlayerInfoRemovePacket
+			pr.Decode(r)
+			for _, uid := range pr.ProfileIDs {
+				if uid == [16]byte(bedrockUID) {
+					jSawRemoveInfo = true
+				}
+			}
+		case v777.PlayS2CKeepAlive:
+			var ka v777.PlayS2CKeepAlivePacket
+			ka.Decode(r)
+			_ = v777.WritePacket(jcPeer, &v777.PlayC2SKeepAlivePacket{KeepAliveID: ka.KeepAliveID})
+		}
+	}
+	if !jSawRemoveEntity || !jSawRemoveInfo {
+		t.Fatalf("JavaPeerVis missed Bedrock disconnect cleanup: removeEnt=%v removeInfo=%v", jSawRemoveEntity, jSawRemoveInfo)
+	}
 }
