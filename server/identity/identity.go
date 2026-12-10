@@ -1,6 +1,6 @@
 // Package identity says how the server keys its players: by the Xbox
-// account of a player that signed in with Xbox Live, or by its name on a
-// server that lets players join without signing in.
+// account or Java Edition account of a player that signed in, or by its
+// name on a server that lets players join without signing in.
 package identity
 
 import (
@@ -54,26 +54,26 @@ func ParseMode(s string) (Mode, error) {
 	return Auto, fmt.Errorf("unknown IdentityKey %q: use \"auto\", \"xuid\" or \"name\"", s)
 }
 
-// Key is what a list of the server holds a player by: an XUID, or a name.
-// The zero Key is no key. Keys are comparable.
+// Key is what a list of the server holds a player by: an XUID, a Java
+// Edition UUID, or a name. The zero Key is no key. Keys are comparable.
 type Key struct {
-	xuid string // decimal, no leading zeros; empty for a name
-	name string // Normalize(name); empty for an XUID
+	xuid string    // decimal, no leading zeros; empty for a name or Java UUID
+	java uuid.UUID // non-nil for a Java Edition account; uuid.Nil otherwise
+	name string    // Normalize(name); empty for an XUID or Java UUID
 }
 
-// xuidPrefix starts the text of a key of an XUID; javaPrefix is kept for
-// the keys of Java Edition accounts.
+// xuidPrefix and reservedKeyPrefix start the text of account keys.
 const (
-	xuidPrefix = "xuid:"
+	xuidPrefix        = "xuid:"
 	reservedKeyPrefix = "java:"
 )
 
 var (
 	// ErrEmptyName is returned for a name that normalises to "".
 	ErrEmptyName = errors.New("player name must not be empty")
-	// ErrJavaKey is returned for a key of a Java Edition account, which no
-	// adapter makes yet.
-	ErrReservedKey = errors.New("java: keys are not supported: no Java Edition account can join")
+	// ErrReservedKey is returned for a key starting with "java:" that does
+	// not hold a valid non-nil UUID.
+	ErrReservedKey = errors.New("invalid Java UUID: want java:<uuid>")
 )
 
 // OfXUID returns the key of an XUID, given in decimal: 1 to 20 digits of a
@@ -89,6 +89,15 @@ func OfXUID(xuid string) (Key, error) {
 	return Key{xuid: strconv.FormatUint(n, 10)}, nil
 }
 
+// OfJavaUUID returns the key of a Java Edition account UUID. It fails if id
+// is uuid.Nil.
+func OfJavaUUID(id uuid.UUID) (Key, error) {
+	if id == uuid.Nil {
+		return Key{}, errors.New("invalid Java UUID: must not be nil")
+	}
+	return Key{java: id}, nil
+}
+
 // OfName returns the key of a name. It fails for a name that normalises
 // to "".
 func OfName(name string) (Key, error) {
@@ -100,9 +109,9 @@ func OfName(name string) (Key, error) {
 }
 
 // Parse reads a key as an admin writes it: "xuid:" and the XUID in decimal,
-// or a name. A text that begins with "xuid:" but has no valid XUID after it
-// is a name; one that begins with "java:" is refused, as those keys are
-// kept for Java Edition accounts.
+// "java:" and a valid non-nil UUID, or a name. A text that begins with
+// "xuid:" but has no valid XUID after it is a name; one that begins with
+// "java:" without a valid non-nil UUID returns ErrReservedKey.
 func Parse(s string) (Key, error) {
 	t := strings.TrimSpace(s)
 	if len(t) > len(xuidPrefix) && strings.EqualFold(t[:len(xuidPrefix)], xuidPrefix) {
@@ -111,22 +120,34 @@ func Parse(s string) (Key, error) {
 		}
 	}
 	if len(t) >= len(reservedKeyPrefix) && strings.EqualFold(t[:len(reservedKeyPrefix)], reservedKeyPrefix) {
+		if id, err := uuid.Parse(t[len(reservedKeyPrefix):]); err == nil {
+			if k, err := OfJavaUUID(id); err == nil {
+				return k, nil
+			}
+		}
 		return Key{}, ErrReservedKey
 	}
 	return OfName(t)
 }
 
-// String returns "xuid:<XUID>" or the normalised name: the form Parse
-// reads. The zero Key returns "".
+// String returns "xuid:<XUID>", "java:<uuid>" (lowercase hyphenated
+// canonical), or the normalised name: the form Parse reads. The zero Key
+// returns "".
 func (k Key) String() string {
 	if k.xuid != "" {
 		return xuidPrefix + k.xuid
+	}
+	if k.java != uuid.Nil {
+		return reservedKeyPrefix + k.java.String()
 	}
 	return k.name
 }
 
 // XUID returns the XUID of a key of an XUID.
 func (k Key) XUID() (string, bool) { return k.xuid, k.xuid != "" }
+
+// JavaUUID returns the UUID of a key of a Java Edition account.
+func (k Key) JavaUUID() (uuid.UUID, bool) { return k.java, k.java != uuid.Nil }
 
 // Name returns the normalised name of a key of a name.
 func (k Key) Name() (string, bool) { return k.name, k.name != "" }

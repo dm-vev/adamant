@@ -276,7 +276,7 @@ func readConfigFile(path string) (fileConfig, error) {
 		}
 	}
 	if decoded[&f.Server] && decoded[&f.Bedrock] {
-		f.check(&problems)
+		f.check(&problems, decoded[&f.Java])
 	}
 	problems.Locate(func(key string) int { return keys.lines[key] })
 	strict := decoded[&f.Program] && f.Program.Server.StrictConfig
@@ -293,8 +293,12 @@ func readConfigFile(path string) (fileConfig, error) {
 }
 
 // check adds the problems of keys of the parts that depend on each other.
-func (f fileConfig) check(p *config.Problems) {
-	if mode, err := identity.ParseMode(f.Server.Server.IdentityKey); err == nil && mode == identity.XUID && !f.Bedrock.Server.AuthEnabled {
+// IdentityKey = "xuid" requires at least one active authenticated listener
+// (Bedrock Xbox Live sign-in or an active Java listener with AuthEnabled = true).
+func (f fileConfig) check(p *config.Problems, javaDecoded bool) {
+	bedrockAuth := f.Bedrock.Server.AuthEnabled
+	javaAuth := javaDecoded && f.Java.Java.Address != "" && f.Java.Java.AuthEnabled
+	if mode, err := identity.ParseMode(f.Server.Server.IdentityKey); err == nil && mode == identity.XUID && !bedrockAuth && !javaAuth {
 		p.Errorf("Server.IdentityKey", "%v", errIdentityXUIDOffline)
 	}
 	f.checkTokenFile(p)
@@ -347,7 +351,7 @@ func (f fileConfig) compose(log *slog.Logger) (server.Config, bedrockadapter.Con
 		return server.Config{}, bc, javaadapter.Config{}, err
 	}
 	jc := f.Java.Config()
-	key, err := identityKey(f.Server.Server.IdentityKey, !bc.AuthDisabled, serverLog)
+	key, err := identityKey(f.Server.Server.IdentityKey, !bc.AuthDisabled, jc.Address != "" && jc.AuthEnabled, jc.Address != "", serverLog)
 	if err != nil {
 		return server.Config{}, bc, jc, err
 	}
@@ -368,12 +372,21 @@ func (f fileConfig) compose(log *slog.Logger) (server.Config, bedrockadapter.Con
 // Live sign-in.
 var errIdentityXUIDOffline = errors.New(`IdentityKey "xuid" needs AuthEnabled = true: without Xbox Live sign-in, the XUID of a player is what its client claims`)
 
-// identityKey resolves the IdentityKey of the [Server] table with the
-// AuthEnabled key the Bedrock adapter owns beside it: "auto" keys players by
-// XUID if Xbox Live vouches for them and by name otherwise, and "xuid" needs
-// Xbox Live sign-in, as offline the XUID of a player is a claim. It logs
-// the mode chosen, with a warning in name mode.
-func identityKey(value string, authEnabled bool, log *slog.Logger) (identity.Mode, error) {
+// identityKey resolves the IdentityKey of the [Server] table against the
+// active authentication providers (bedrockAuth for Bedrock Xbox Live sign-in,
+// javaAuth for an active Java listener with Java.AuthEnabled = true):
+//   - "auto" resolves to identity.XUID (verified accounts: xuid:<XUID> and
+//     java:<uuid>) whenever either Bedrock or Java authentication is active,
+//     and to identity.Name when neither is active.
+//   - "xuid" requires at least one active authenticated provider; if both
+//     Bedrock and Java authentication are off (or Java is not listening while
+//     Bedrock auth is off), it returns errIdentityXUIDOffline.
+//   - "name" always resolves to identity.Name.
+//
+// It logs the mode chosen, with warnings when sign-in is off or when an
+// active listener runs without auth in account mode.
+func identityKey(value string, bedrockAuth, javaAuth, javaListening bool, log *slog.Logger) (identity.Mode, error) {
+	anyAuth := bedrockAuth || javaAuth
 	mode := identity.Auto
 	if strings.TrimSpace(value) != "" {
 		var err error
@@ -384,18 +397,23 @@ func identityKey(value string, authEnabled bool, log *slog.Logger) (identity.Mod
 	switch mode {
 	case identity.Auto:
 		mode = identity.Name
-		if authEnabled {
+		if anyAuth {
 			mode = identity.XUID
 		}
 	case identity.XUID:
-		if !authEnabled {
+		if !anyAuth {
 			return mode, errIdentityXUIDOffline
 		}
 	}
 	switch {
-	case mode == identity.XUID:
+	case mode == identity.XUID && bedrockAuth:
 		log.Info("Players are keyed by their Xbox accounts (IdentityKey = \"xuid\").")
-	case !authEnabled:
+		if javaListening && !javaAuth {
+			log.Warn("Java Edition sign-in is off (Java.AuthEnabled = false) while IdentityKey = \"xuid\": unauthenticated Java clients will be refused.")
+		}
+	case mode == identity.XUID:
+		log.Info("Players are keyed by their verified accounts (IdentityKey = \"xuid\"); Java Edition sign-in is on, while unauthenticated Bedrock clients are refused.")
+	case !anyAuth:
 		log.Warn("Xbox Live sign-in is off (AuthEnabled = false): players are keyed by name, and anyone can join as any name, an operator's included. Use this only on a network you trust.")
 	default:
 		log.Warn("IdentityKey = \"name\": a player who renames their Xbox account loses operator status, leaves the whitelist and escapes a ban by name.")

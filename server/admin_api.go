@@ -210,11 +210,11 @@ func (srv *Server) bansNow() time.Time {
 }
 
 // playerOf returns the handle of the player online an entry is of: the
-// player of its account on a server keyed by XUID, the player of its name,
-// in any case, otherwise.
+// player of its account on a server keyed by verified accounts, the player of
+// its name, in any case, otherwise.
 func (srv *Server) playerOf(en entry) (*world.EntityHandle, bool) {
-	if x, ok := en.key.XUID(); ok && srv.IdentityKey() == identity.XUID {
-		return srv.players.byXUID(x)
+	if isAccount(en.key) && srv.IdentityKey() == identity.XUID {
+		return srv.players.byAccount(en.key)
 	}
 	if p, ok := srv.players.named(en.name); ok {
 		return p.handle, true

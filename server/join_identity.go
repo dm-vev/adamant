@@ -36,8 +36,7 @@ func (srv *Server) online(id client.Identity) (*world.EntityHandle, bool) {
 	}
 	if srv.IdentityKey() == identity.XUID {
 		if k, ok := accountKey(id); ok {
-			x, _ := k.XUID()
-			return srv.players.byXUID(x)
+			return srv.players.byAccount(k)
 		}
 		return nil, false
 	}

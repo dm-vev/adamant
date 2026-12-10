@@ -294,6 +294,9 @@ func TestConfigBounds(t *testing.T) {
 		{table: "Java", key: "Address", values: []value{
 			{`":25565"`, ""}, {`"::25565"`, `Java.Address = "::25565": want a host and a port of 0 to 65535, such as ":19132" or "127.0.0.1:19132"`},
 		}},
+		{table: "Java", key: "CompressionThreshold", values: []value{
+			{"-2", "Java.CompressionThreshold = -2: want -1 or more"}, {"-1", ""}, {"0", ""}, {"256", ""},
+		}},
 		{table: "Network", key: "ACMEChallengeAddress", values: []value{
 			{`":80"`, ""}, {`"80"`, `Network.ACMEChallengeAddress = "80": want a host and a port of 0 to 65535, such as ":19132" or "127.0.0.1:19132"`},
 		}},
@@ -482,7 +485,7 @@ func TestConfigChecksNameKnownKeys(t *testing.T) {
 	b.Xbox.Enabled, b.Xbox.TokenFile = true, "."
 	b.Proxy.Address, b.Proxy.Secret = ":1", "x"
 	b.Server.NameCheck, b.Resources.Folder = "x", "file.txt"
-	j.Java.Address = "x"
+	j.Java.Address, j.Java.CompressionThreshold = "x", -2
 
 	var p config.Problems
 	for _, part := range f.parts() {
@@ -497,8 +500,8 @@ func TestConfigChecksNameKnownKeys(t *testing.T) {
 			t.Errorf("%s names the key %q, which the file has not", pr.Message, pr.Key)
 		}
 	}
-	if len(keys) != 24 {
-		t.Errorf("%d problems of keys %q, want 24", len(keys), keys)
+	if len(keys) != 25 {
+		t.Errorf("%d problems of keys %q, want 25", len(keys), keys)
 	}
 }
 

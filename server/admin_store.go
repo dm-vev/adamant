@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/server/identity"
+	"github.com/google/uuid"
 )
 
 type banEntry struct {
-	// XUID is that of the Xbox account of a ban a server keyed by XUID
-	// wrote, Name then the name the player last had.
+	// XUID is that of the Xbox account, or UUID that of the Java Edition
+	// account, of a ban a server keyed by verified accounts wrote; Name is
+	// then the name the player last had.
 	XUID   string `json:"xuid,omitempty"`
+	UUID   string `json:"uuid,omitempty"`
 	Name   string `json:"name,omitempty"`
 	IP     string `json:"ip,omitempty"`
 	Reason string `json:"reason,omitempty"`
@@ -85,12 +88,11 @@ func loadBans(path string) (*banList, error) {
 	}
 	b.players = newEntries(len(data.Players))
 	for _, e := range data.Players {
-		var en entry
-		if e.XUID != "" {
-			if en, err = xuidEntry(e.XUID, e.Name); err != nil {
-				return nil, fmt.Errorf("decode bans: player %q: %w", e.Name, err)
-			}
-		} else if en, err = nameEntry(e.Name); err != nil {
+		en, ok, err := decodeBanEntry(e)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			continue
 		}
 		// A ban of a name written twice keeps its place and the fields of
@@ -113,12 +115,38 @@ func loadBans(path string) (*banList, error) {
 	return b, nil
 }
 
+func decodeBanEntry(e banEntry) (entry, bool, error) {
+	switch {
+	case e.XUID != "":
+		en, err := xuidEntry(e.XUID, e.Name)
+		if err != nil {
+			return entry{}, false, fmt.Errorf("decode bans: player %q: %w", e.Name, err)
+		}
+		return en, true, nil
+	case e.UUID != "":
+		id, err := uuid.Parse(e.UUID)
+		if err != nil {
+			return entry{}, false, fmt.Errorf("decode bans: player %q: invalid UUID %q: %w", e.Name, e.UUID, err)
+		}
+		en, err := javaEntry(id, e.Name)
+		if err != nil {
+			return entry{}, false, fmt.Errorf("decode bans: player %q: %w", e.Name, err)
+		}
+		return en, true, nil
+	default:
+		en, err := nameEntry(e.Name)
+		return en, err == nil, nil
+	}
+}
+
 func (b *banList) writeLocked() error {
 	data := banFile{Players: make([]banEntry, 0, len(b.players.order)), IPs: make([]banEntry, 0, len(b.ipOrder))}
 	for _, en := range b.players.order {
 		e := banEntry{Name: en.key.String(), IP: en.ip, Reason: en.reason}.withFields(en.ban)
 		if x, ok := en.key.XUID(); ok {
 			e.XUID, e.Name = x, en.name
+		} else if id, ok := en.key.JavaUUID(); ok {
+			e.UUID, e.Name = id.String(), en.name
 		}
 		data.Players = append(data.Players, e)
 	}

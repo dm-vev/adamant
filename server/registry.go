@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/identity"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/google/uuid"
 )
@@ -91,6 +92,25 @@ func (r *players) byXUID(xuid string) (*world.EntityHandle, bool) {
 	defer r.mu.RUnlock()
 	for _, p := range r.online {
 		if p.id.XUID == xuid {
+			return p.handle, true
+		}
+	}
+	return nil, false
+}
+
+// byAccount returns the handle of a player online with the verified account key
+// passed (an Xbox Live XUID or a Java Edition UUID).
+func (r *players) byAccount(k identity.Key) (*world.EntityHandle, bool) {
+	if x, ok := k.XUID(); ok {
+		return r.byXUID(x)
+	}
+	if _, ok := k.JavaUUID(); !ok {
+		return nil, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, p := range r.online {
+		if acc, ok := accountKey(p.id); ok && acc == k {
 			return p.handle, true
 		}
 	}

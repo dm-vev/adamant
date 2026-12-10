@@ -57,10 +57,10 @@ type Target struct {
 }
 
 // String returns the player as the commands show it: "Steve
-// (xuid:2535412345678901)", "xuid:2535412345678901" if no name is known,
-// or the name.
+// (xuid:2535412345678901)" / "Steve (java:<uuid>)", "xuid:..." / "java:..."
+// if no name is known, or the name.
 func (t Target) String() string {
-	if _, ok := t.Key.XUID(); ok {
+	if isAccount(t.Key) {
 		if t.Name == "" {
 			return t.Key.String()
 		}
@@ -70,9 +70,9 @@ func (t Target) String() string {
 }
 
 // Arg returns the target as the methods of the Server that take a player
-// read it: "xuid:<XUID>" for an account, the name otherwise.
+// read it: "xuid:<XUID>" or "java:<uuid>" for an account, the name otherwise.
 func (t Target) Arg() string {
-	if _, ok := t.Key.XUID(); ok {
+	if isAccount(t.Key) {
 		return t.Key.String()
 	}
 	return t.Name
@@ -97,11 +97,11 @@ func (srv *Server) ResolvePlayer(s string) (Target, error) {
 	}
 	name := strings.TrimSpace(s)
 	byXUID := srv.IdentityKey() == identity.XUID
-	if x, ok := k.XUID(); ok {
+	if isAccount(k) {
 		if !byXUID {
 			return Target{}, errKeyedByName
 		}
-		return Target{Key: k, Name: srv.accountName(x), Found: FoundByXUID}, nil
+		return Target{Key: k, Name: srv.accountName(k), Found: FoundByXUID}, nil
 	}
 	if !byXUID {
 		return Target{Key: k, Name: name, Found: FoundByName}, nil
@@ -112,8 +112,7 @@ func (srv *Server) ResolvePlayer(s string) (Target, error) {
 		}
 	}
 	if p, ok := srv.known.named(s); ok {
-		acc, _ := identity.OfXUID(p.XUID)
-		return Target{Key: acc, Name: p.Name, Found: FoundKnown}, nil
+		return Target{Key: p.key(), Name: p.Name, Found: FoundKnown}, nil
 	}
 	return Target{Key: k, Name: name, Found: FoundPending, Pending: true}, nil
 }
@@ -138,8 +137,8 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 		return Target{}, errAdminUnavailable
 	}
 	name := strings.TrimSpace(s)
-	if x, ok := k.XUID(); ok {
-		t := Target{Key: k, Name: srv.accountName(x), Found: FoundByXUID}
+	if isAccount(k) {
+		t := Target{Key: k, Name: srv.accountName(k), Found: FoundByXUID}
 		view(func(e *entries) {
 			if en, ok := e.get(k); ok && en.name != "" {
 				t.Name = en.name
@@ -152,7 +151,7 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 		view(func(e *entries) {
 			if en, ok := e.match(s); ok {
 				t.Key = en.key
-				if _, ok := en.key.XUID(); ok {
+				if isAccount(en.key) {
 					t.Name, t.Found = en.name, FoundOnList
 				}
 			}
@@ -169,7 +168,7 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 				case e.has(acc):
 				case len(accounts) > 0:
 					// No silent fall-through to another account.
-					err = fmt.Errorf("%s is not %s; %s: name one with xuid:<XUID>", t, listWhat(list), srv.describeAccounts("the list has", accounts))
+					err = fmt.Errorf("%s is not %s; %s: name one with %s", t, listWhat(list), srv.describeAccounts("the list has", accounts), accountKeyHint(&t, accounts))
 				case e.has(k):
 					// The name is held for the next account that joins with
 					// it: the admin means that entry.
@@ -182,11 +181,11 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 		case len(accounts) == 1:
 			t = Target{Key: accounts[0].key, Name: accounts[0].name, Found: FoundOnList}
 		case len(accounts) > 1:
-			err = fmt.Errorf("%s: name one with xuid:<XUID>", srv.describeAccounts("several entries of the list had the name "+name+":", accounts))
+			err = fmt.Errorf("%s: name one with %s", srv.describeAccounts("several entries of the list had the name "+name+":", accounts), accountKeyHint(nil, accounts))
 		default:
 			t = Target{Key: k, Name: name, Found: FoundPending, Pending: true}
 			if p, ok := srv.known.named(s); ok {
-				if acc, _ := identity.OfXUID(p.XUID); e.has(acc) {
+				if acc := p.key(); !acc.IsZero() && e.has(acc) {
 					t = Target{Key: acc, Name: p.Name, Found: FoundKnown}
 				}
 			}
@@ -198,14 +197,30 @@ func (srv *Server) ResolveEntry(list List, s string) (Target, error) {
 	return t, nil
 }
 
+// accountKeyHint returns the disambiguation hint naming xuid:<XUID> (and
+// java:<uuid> when any involved account is a Java UUID).
+func accountKeyHint(t *Target, accounts []entry) string {
+	if t != nil {
+		if _, ok := t.Key.JavaUUID(); ok {
+			return "xuid:<XUID> or java:<uuid>"
+		}
+	}
+	for _, en := range accounts {
+		if _, ok := en.key.JavaUUID(); ok {
+			return "xuid:<XUID> or java:<uuid>"
+		}
+	}
+	return "xuid:<XUID>"
+}
+
 // describeAccounts returns the entries passed after the heading, each as a
 // command shows it, with when the account was last seen, if known.
 func (srv *Server) describeAccounts(heading string, accounts []entry) string {
 	parts := make([]string, 0, len(accounts))
 	for _, en := range accounts {
 		desc := Target{Key: en.key, Name: en.name}.String()
-		if x, _ := en.key.XUID(); x != "" {
-			if p, ok := srv.known.account(x); ok && !p.LastSeen.IsZero() {
+		if isAccount(en.key) {
+			if p, ok := srv.known.accountKey(en.key); ok && !p.LastSeen.IsZero() {
 				desc += ", last seen " + p.LastSeen.Format(time.DateOnly)
 			}
 		}
@@ -252,10 +267,10 @@ func (srv *Server) listView(list List) (func(func(*entries)), bool) {
 	return nil, false
 }
 
-// accountName returns the name the account of the XUID passed has online,
-// or last joined with, "" if none is known.
-func (srv *Server) accountName(xuid string) string {
-	if h, ok := srv.players.byXUID(xuid); ok {
+// accountName returns the name the account of k has online, or last joined
+// with, "" if none is known.
+func (srv *Server) accountName(k identity.Key) string {
+	if h, ok := srv.players.byAccount(k); ok {
 		srv.players.mu.RLock()
 		defer srv.players.mu.RUnlock()
 		for _, p := range srv.players.online {
@@ -264,7 +279,7 @@ func (srv *Server) accountName(xuid string) string {
 			}
 		}
 	}
-	if p, ok := srv.known.account(xuid); ok {
+	if p, ok := srv.known.accountKey(k); ok {
 		return p.Name
 	}
 	return ""
@@ -281,7 +296,7 @@ func (srv *Server) entryStrings(view func(func(*entries))) []string {
 		out = make([]string, 0, len(e.order))
 		for _, en := range e.order {
 			s := Target{Key: en.key, Name: en.name}.String()
-			if _, ok := en.key.XUID(); !ok && byXUID {
+			if !isAccount(en.key) && byXUID {
 				s += " (held by name)"
 			}
 			out = append(out, s)

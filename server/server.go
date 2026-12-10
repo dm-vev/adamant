@@ -705,8 +705,7 @@ func (srv *Server) join(ctx context.Context, j client.Join) {
 		}
 		previous := ""
 		if srv.known != nil {
-			x, _ := k.XUID()
-			previous = srv.known.seen(x, login.Identity.Name, login.Identity.UUID)
+			previous = srv.known.seenKey(k, login.Identity.Name, login.Identity.UUID)
 		}
 		srv.followRename(k, login.Identity.Name, previous)
 	}

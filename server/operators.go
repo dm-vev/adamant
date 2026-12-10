@@ -10,6 +10,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/identity"
+	"github.com/google/uuid"
 )
 
 // operatorsList tracks operator names persisted as a JSON array.
@@ -149,11 +150,13 @@ func (o *operatorsList) reloadFromDisk() error {
 }
 
 // opsAccount is an operator of ops.json written as an object: an Xbox
-// account by its XUID and the name its player last had, or a name, with a
-// level of its own and bypassesPlayerLimit, as Java writes them, if set.
-// An account with neither writes as it always has: "xuid", then "name".
+// account by its XUID or a Java account by its UUID and the name its player
+// last had, or a name, with a level of its own and bypassesPlayerLimit, as
+// Java writes them, if set. An account with neither writes as it always has:
+// "xuid" (or "uuid"), then "name".
 type opsAccount struct {
 	XUID                string `json:"xuid,omitempty"`
+	UUID                string `json:"uuid,omitempty"`
 	Name                string `json:"name"`
 	Level               *int   `json:"level,omitempty"`
 	BypassesPlayerLimit bool   `json:"bypassesPlayerLimit,omitempty"`
@@ -163,9 +166,16 @@ type opsAccount struct {
 func (o opsAccount) entry() (entry, error) {
 	var en entry
 	var err error
-	if o.XUID != "" {
+	switch {
+	case o.XUID != "":
 		en, err = xuidEntry(o.XUID, o.Name)
-	} else {
+	case o.UUID != "":
+		var id uuid.UUID
+		id, err = uuid.Parse(o.UUID)
+		if err == nil {
+			en, err = javaEntry(id, o.Name)
+		}
+	default:
 		en, err = nameEntry(o.Name)
 	}
 	if err != nil {
@@ -186,6 +196,8 @@ func opsAccountOf(en entry) opsAccount {
 	o := opsAccount{Name: en.key.String(), BypassesPlayerLimit: en.op.bypass}
 	if x, ok := en.key.XUID(); ok {
 		o.XUID, o.Name = x, en.name
+	} else if id, ok := en.key.JavaUUID(); ok {
+		o.UUID, o.Name = id.String(), en.name
 	}
 	if en.op.hasLevel {
 		l := int(en.op.level)
@@ -251,7 +263,7 @@ func (o *operatorsList) writeLocked() error {
 	} else {
 		all := make([]any, 0, len(o.players.order))
 		for _, en := range o.players.order {
-			if _, ok := en.key.XUID(); ok || en.op.set() {
+			if isAccount(en.key) || en.op.set() {
 				all = append(all, opsAccountOf(en))
 			} else {
 				all = append(all, en.key.String())

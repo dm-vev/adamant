@@ -224,7 +224,10 @@
 
 [Java]
   Address = ""
+  AuthEnabled = true
+  CompressionThreshold = 256
   Message = ""
+  StatusOnly = false
 
 [Log]
   Format = "text"

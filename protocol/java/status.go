@@ -10,53 +10,8 @@ import (
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/client"
-	"github.com/dm-vev/adamant/server/config"
 	"github.com/dm-vev/adamant/server/logging"
 )
-
-// UserConfig is the part of config.toml the adapter owns: the [Java] table.
-// It may be serialised and is converted to a Config by UserConfig.Config.
-type UserConfig struct {
-	// Java holds what clients of Java Edition see of the server, which they
-	// cannot join yet: the server shows in their server list as one of
-	// Bedrock Edition, with its name and players, and a client that joins
-	// anyway is told where to join instead.
-	Java struct {
-		// Address is the TCP address clients of Java Edition find the server
-		// at, such as ":25565". An empty value leaves them out.
-		Address string
-		// Message is what a client of Java Edition that joins is told. An
-		// empty value tells it the server is one of Bedrock Edition.
-		Message string
-	}
-}
-
-// DefaultConfig returns the default part of config.toml of the adapter: no
-// address, so that clients of Java Edition are left out.
-func DefaultConfig() UserConfig {
-	return UserConfig{}
-}
-
-// Check adds the problems of the values of uc to p, as package
-// server/config describes.
-func (uc UserConfig) Check(p *config.Problems) {
-	config.Address(p, "Java.Address", "tcp", uc.Java.Address)
-}
-
-// Config converts the UserConfig to a Config.
-func (uc UserConfig) Config() Config {
-	return Config{Address: uc.Java.Address, Message: uc.Java.Message}
-}
-
-// Config is the configuration of the listener of the adapter.
-type Config struct {
-	// Address is the TCP address the listener listens on. An empty Address
-	// is not to be listened on: the server leaves the listener out.
-	Address string
-	// Message is what a client that joins is told. If empty, it is told
-	// that the server is one of Bedrock Edition and of which version.
-	Message string
-}
 
 // maxVersionName bounds the version name of the status in bytes. Java
 // clients limit the whole status to 32767 characters and show the name in a

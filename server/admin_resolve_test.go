@@ -50,7 +50,7 @@ xuid "xuid:2535412345678909": "Bob (xuid:2535412345678909)" found 0 pending fals
 xuid "Alex": "Alex" found 4 pending true, <nil>
 xuid "xuid:12": "xuid:12" found 0 pending false, <nil>
 xuid " ": "" found 0 pending false, player name must not be empty
-xuid "java:x": "" found 0 pending false, java: keys are not supported: no Java Edition account can join
+xuid "java:x": "" found 0 pending false, invalid Java UUID: want java:<uuid>
 name "steve": "steve" found 5 pending false, <nil>
 name "xuid:2535412345678901": "" found 0 pending false, This server keys players by name (IdentityKey = "name"): name the player.
 name "Alex": "Alex" found 5 pending false, <nil>

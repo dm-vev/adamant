@@ -8,23 +8,28 @@ import (
 )
 
 func TestParseAndString(t *testing.T) {
+	notchUUID := uuid.MustParse("069a79f4-44e9-4726-a5be-fca90e38aaf5")
 	for _, tc := range []struct {
 		in, want string
 		xuid     bool
+		java     bool
 	}{
-		{"xuid:2535412345678901", "xuid:2535412345678901", true},
-		{"  XUID:2535412345678901 ", "xuid:2535412345678901", true},
-		{"xuid:0002535412345678901", "xuid:2535412345678901", true},
-		{"xuid:18446744073709551615", "xuid:18446744073709551615", true},
-		{"xuid:18446744073709551616", "xuid:18446744073709551616", false},
-		{"xuid:123456789012345678901", "xuid:123456789012345678901", false},
-		{"xuid:", "xuid:", false},
-		{"xuid:12a", "xuid:12a", false},
-		{"xuid:-1", "xuid:-1", false},
-		{"xuid:1 Steve", "xuid:1 steve", false},
-		{"Steve", "steve", false},
-		{"  Alex Two  ", "alex two", false},
-		{"STEVE", "steve", false},
+		{"xuid:2535412345678901", "xuid:2535412345678901", true, false},
+		{"  XUID:2535412345678901 ", "xuid:2535412345678901", true, false},
+		{"xuid:0002535412345678901", "xuid:2535412345678901", true, false},
+		{"xuid:18446744073709551615", "xuid:18446744073709551615", true, false},
+		{"xuid:18446744073709551616", "xuid:18446744073709551616", false, false},
+		{"xuid:123456789012345678901", "xuid:123456789012345678901", false, false},
+		{"xuid:", "xuid:", false, false},
+		{"xuid:12a", "xuid:12a", false, false},
+		{"xuid:-1", "xuid:-1", false, false},
+		{"xuid:1 Steve", "xuid:1 steve", false, false},
+		{"java:069a79f4-44e9-4726-a5be-fca90e38aaf5", "java:069a79f4-44e9-4726-a5be-fca90e38aaf5", false, true},
+		{"  JAVA:069A79F4-44E9-4726-A5BE-FCA90E38AAF5 ", "java:069a79f4-44e9-4726-a5be-fca90e38aaf5", false, true},
+		{"java:069a79f444e94726a5befca90e38aaf5", "java:069a79f4-44e9-4726-a5be-fca90e38aaf5", false, true},
+		{"Steve", "steve", false, false},
+		{"  Alex Two  ", "alex two", false, false},
+		{"STEVE", "steve", false, false},
 	} {
 		k, err := Parse(tc.in)
 		if err != nil {
@@ -37,8 +42,11 @@ func TestParseAndString(t *testing.T) {
 		if _, ok := k.XUID(); ok != tc.xuid {
 			t.Errorf("Parse(%q) is a key of an XUID: %t, want %t", tc.in, ok, tc.xuid)
 		}
-		if _, ok := k.Name(); ok == tc.xuid {
-			t.Errorf("Parse(%q) is a key of a name: %t, want %t", tc.in, ok, !tc.xuid)
+		if id, ok := k.JavaUUID(); ok != tc.java || (tc.java && id != notchUUID) {
+			t.Errorf("Parse(%q).JavaUUID() = %v, %t; want %v, %t", tc.in, id, ok, notchUUID, tc.java)
+		}
+		if _, ok := k.Name(); ok == (tc.xuid || tc.java) {
+			t.Errorf("Parse(%q) is a key of a name: %t, want %t", tc.in, ok, !(tc.xuid || tc.java))
 		}
 		if again, err := Parse(k.String()); err != nil || again != k {
 			t.Errorf("Parse(%q) = %v, %v; want the key %v again", k.String(), again, err, k)
@@ -49,13 +57,43 @@ func TestParseAndString(t *testing.T) {
 			t.Errorf("Parse(%q) = %v, %v; want %v", in, k, err, ErrEmptyName)
 		}
 	}
-	for _, in := range []string{"java:069a79f4-44e9-4726-a5be-fca90e38aaf5", "JAVA:x", "java:"} {
+	for _, in := range []string{"java:00000000-0000-0000-0000-000000000000", "JAVA:x", "java:", "java: 069a79f4-44e9-4726-a5be-fca90e38aaf5"} {
 		if _, err := Parse(in); !errors.Is(err, ErrReservedKey) {
 			t.Errorf("Parse(%q): %v, want %v", in, err, ErrReservedKey)
 		}
 	}
 	if (Key{}).String() != "" || !(Key{}).IsZero() {
 		t.Error("the zero Key is not empty")
+	}
+}
+
+func TestOfJavaUUID(t *testing.T) {
+	id := uuid.MustParse("069a79f4-44e9-4726-a5be-fca90e38aaf5")
+	k, err := OfJavaUUID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := Parse("java:" + id.String())
+	if err != nil || parsed != k {
+		t.Fatalf("Parse = %v, %v; want %v", parsed, err, k)
+	}
+	if got, ok := k.JavaUUID(); !ok || got != id {
+		t.Errorf("JavaUUID() = %v, %t; want %v, true", got, ok, id)
+	}
+	if _, ok := k.XUID(); ok {
+		t.Error("JavaUUID key has XUID")
+	}
+	if _, ok := k.Name(); ok {
+		t.Error("JavaUUID key has Name")
+	}
+	if k.String() != "java:069a79f4-44e9-4726-a5be-fca90e38aaf5" {
+		t.Errorf("String() = %q", k.String())
+	}
+	if _, err := OfJavaUUID(uuid.Nil); err == nil {
+		t.Error("OfJavaUUID(uuid.Nil) did not fail")
+	}
+	if n, _ := OfName("java:069a79f4-44e9-4726-a5be-fca90e38aaf5"); n == k {
+		t.Error("OfName made a key of a Java UUID")
 	}
 }
 

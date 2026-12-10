@@ -14,6 +14,7 @@ import (
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/identity"
+	"github.com/google/uuid"
 )
 
 // entry is a player on one of the server's lists: the whitelist, the
@@ -131,9 +132,17 @@ func (e *entries) clone() entries {
 	return c
 }
 
+// isAccount reports whether k keys an authenticated account (Xbox Live XUID or
+// Java Edition UUID) rather than a player name.
+func isAccount(k identity.Key) bool {
+	_, x := k.XUID()
+	_, j := k.JavaUUID()
+	return x || j
+}
+
 // match returns the entry of the player of the name passed in a list of
 // a server that keys its players by name: the entry of the name, or else
-// the first entry of an Xbox account whose player last had the name, which
+// the first entry of an account whose player last had the name, which
 // a server keyed by XUID wrote.
 func (e *entries) match(name string) (entry, bool) {
 	k, err := identity.OfName(name)
@@ -145,20 +154,20 @@ func (e *entries) match(name string) (entry, bool) {
 	}
 	n, _ := k.Name()
 	for _, en := range e.order {
-		if _, ok := en.key.XUID(); ok && identity.Normalize(en.name) == n {
+		if isAccount(en.key) && identity.Normalize(en.name) == n {
 			return en, true
 		}
 	}
 	return entry{}, false
 }
 
-// byName returns the entries of Xbox accounts whose players last had the
+// byName returns the entries of accounts whose players last had the
 // name passed, in order.
 func (e *entries) byName(name string) []entry {
 	n := identity.Normalize(name)
 	var out []entry
 	for _, en := range e.order {
-		if _, ok := en.key.XUID(); ok && n != "" && identity.Normalize(en.name) == n {
+		if isAccount(en.key) && n != "" && identity.Normalize(en.name) == n {
 			out = append(out, en)
 		}
 	}
@@ -204,11 +213,11 @@ func (e *entries) pending() []string {
 	return out
 }
 
-// accounts returns the number of entries of Xbox accounts of the list.
+// accounts returns the number of entries of accounts of the list.
 func (e *entries) accounts() int {
 	n := 0
 	for _, en := range e.order {
-		if _, ok := en.key.XUID(); ok {
+		if isAccount(en.key) {
 			n++
 		}
 	}
@@ -225,9 +234,20 @@ func xuidEntry(xuid, name string) (entry, error) {
 	return entry{key: k, name: strings.TrimSpace(name)}, nil
 }
 
+// javaEntry returns the entry of the Java Edition account of the UUID passed,
+// which last had the name passed.
+func javaEntry(id uuid.UUID, name string) (entry, error) {
+	k, err := identity.OfJavaUUID(id)
+	if err != nil {
+		return entry{}, err
+	}
+	return entry{key: k, name: strings.TrimSpace(name)}, nil
+}
+
 // parseEntryText reads an entry as the whitelist writes it, one a line:
-// "xuid:<XUID>", then a space and the name the player last had if known,
-// for an Xbox account, or a name. It reports false for a blank text.
+// "xuid:<XUID>" or "java:<uuid>", then a space and the name the player last
+// had if known, for an account, or a name. It reports false for a blank text
+// or a malformed "java:" line.
 func parseEntryText(text string) (entry, bool) {
 	t := strings.TrimSpace(text)
 	if len(t) > len(xuidTextPrefix) && strings.EqualFold(t[:len(xuidTextPrefix)], xuidTextPrefix) {
@@ -236,20 +256,32 @@ func parseEntryText(text string) (entry, bool) {
 			return en, true
 		}
 	}
+	if len(t) >= len(javaTextPrefix) && strings.EqualFold(t[:len(javaTextPrefix)], javaTextPrefix) {
+		rawUUID, name, _ := strings.Cut(t[len(javaTextPrefix):], " ")
+		if id, err := uuid.Parse(rawUUID); err == nil {
+			if en, err := javaEntry(id, name); err == nil {
+				return en, true
+			}
+		}
+		return entry{}, false
+	}
 	en, err := nameEntry(t)
 	return en, err == nil
 }
 
 // entryText writes an entry as parseEntryText reads it.
 func entryText(en entry) string {
-	if _, ok := en.key.XUID(); ok && en.name != "" {
+	if isAccount(en.key) && en.name != "" {
 		return en.key.String() + " " + en.name
 	}
 	return en.key.String()
 }
 
-// xuidTextPrefix starts the text of an entry of an Xbox account.
-const xuidTextPrefix = "xuid:"
+// xuidTextPrefix and javaTextPrefix start the text of an entry of an account.
+const (
+	xuidTextPrefix = "xuid:"
+	javaTextPrefix = "java:"
+)
 
 // newEntries returns an empty list read from a file, which writes as an
 // empty list rather than as one never read.
@@ -348,14 +380,22 @@ type admission struct {
 const errNoAccount = "This server needs an Xbox Live account."
 
 // accountKey returns the key of the account of an identity, as a server
-// keyed by XUID takes it: none if Xbox Live did not vouch for the
-// identity, which may name any XUID.
+// keyed by verified accounts takes it: none if the identity was not
+// authenticated; XUID if present (taking precedence), or Java UUID if XUID is
+// empty and UUID is non-nil.
 func accountKey(id client.Identity) (identity.Key, bool) {
 	if !id.Authenticated {
 		return identity.Key{}, false
 	}
-	k, err := identity.OfXUID(id.XUID)
-	return k, err == nil
+	if id.XUID != "" {
+		k, err := identity.OfXUID(id.XUID)
+		return k, err == nil
+	}
+	if id.UUID != uuid.Nil {
+		k, err := identity.OfJavaUUID(id.UUID)
+		return k, err == nil
+	}
+	return identity.Key{}, false
 }
 
 // Allow refuses a banned player with the reason of the ban, allows an

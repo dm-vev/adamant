@@ -189,7 +189,7 @@ func TestConfigFileKeepsItsMeaning(t *testing.T) {
 			"Network.MaxPendingLogins": 64, "Network.MaxConnectionsPerIP": 8,
 			"Xbox.Enabled": false, "Xbox.TokenFile": "xbox-token.json", "Xbox.AcceptFriends": true, "Xbox.LegacySignaling": false,
 			"Proxy.Address": "", "Proxy.Secret": "",
-			"Java.Address": "", "Java.Message": "",
+			"Java.Address": "", "Java.AuthEnabled": true, "Java.CompressionThreshold": 256, "Java.StatusOnly": false, "Java.Message": "",
 			"RemoteAdmin": "enabled=false addr=localhost:19140 plaintext=false hosts=[] tls=, timeout=10s failures=5 tokens=admin-tokens.txt proxies=[]",
 			"Permissions": "default=0 op=4 blocks=2 roles=3 role=member console=true remote=true commands=map[]",
 			"Audit":       "file=audit.log size=67108864 keep=10 min=2 addresses=true",
@@ -225,7 +225,7 @@ func TestConfigFileKeepsItsMeaning(t *testing.T) {
 			"Network.MaxPendingLogins": 10, "Network.MaxConnectionsPerIP": 3,
 			"Xbox.Enabled": true, "Xbox.TokenFile": "token.json", "Xbox.AcceptFriends": false, "Xbox.LegacySignaling": true,
 			"Proxy.Address": "127.0.0.1:19133", "Proxy.Secret": "0123456789abcdef0123456789abcdef",
-			"Java.Address": ":25565", "Java.Message": "Use Bedrock.",
+			"Java.Address": ":25565", "Java.AuthEnabled": false, "Java.CompressionThreshold": 512, "Java.StatusOnly": true, "Java.Message": "Use Bedrock.",
 			"RemoteAdmin": "enabled=true addr=0.0.0.0:19141 plaintext=true hosts=[admin.example.invalid] tls=cert.pem,key.pem timeout=30s " +
 				"failures=3 tokens=remote-tokens.txt proxies=[10.0.0.0/8 192.0.2.1]",
 			"Permissions": "default=1 op=3 blocks=0 roles=4 role=visitor console=false remote=false commands=map[kick:2 teleport:3]",
@@ -325,6 +325,10 @@ func TestIdentityKeyResolves(t *testing.T) {
 		{"[Server]\nIdentityKey = \"XUID\"\n", "xuid", "keyed by their Xbox accounts"},
 		{"[Server]\nIdentityKey = \"\"\n", "xuid", "keyed by their Xbox accounts"},
 		{"[Server]\nAuthEnabled = true\nIdentityKey = \"name\"\n", "name", `level=WARN msg="IdentityKey = \"name\": a player who renames their Xbox account loses operator status, leaves the whitelist and escapes a ban by name."`},
+		{"[Server]\nAuthEnabled = false\n[Java]\nAddress = \":25565\"\nAuthEnabled = false\n", "name", "sign-in is off"},
+		{"[Server]\nAuthEnabled = false\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\n", "xuid", "Java Edition sign-in is on"},
+		{"[Server]\nAuthEnabled = false\nIdentityKey = \"xuid\"\n[Java]\nAddress = \":25565\"\nAuthEnabled = true\n", "xuid", "Java Edition sign-in is on"},
+		{"[Server]\nAuthEnabled = true\n[Java]\nAddress = \":25565\"\nAuthEnabled = false\n", "xuid", "Java Edition sign-in is off"},
 	} {
 		t.Chdir(t.TempDir())
 		if err := os.WriteFile("config.toml", []byte(tc.file), 0644); err != nil {
@@ -565,7 +569,10 @@ const everyKeyChanged = `
 
 [Java]
   Address = ":25565"
+  AuthEnabled = false
+  CompressionThreshold = 512
   Message = "Use Bedrock."
+  StatusOnly = true
 
 [Log]
   Format = " JSON "
@@ -972,7 +979,7 @@ func loadMeaning(t *testing.T, data []byte) (configMeaning, error) {
 	m["Network.MaxConnectionsPerIP"] = n.MaxConnectionsPerIP
 	m["Xbox.Enabled"], m["Xbox.TokenFile"], m["Xbox.AcceptFriends"], m["Xbox.LegacySignaling"] = x.Enabled, x.TokenFile, x.AcceptFriends, x.LegacySignaling
 	m["Proxy.Address"], m["Proxy.Secret"] = p.Address, p.Secret
-	m["Java.Address"], m["Java.Message"] = j.Address, j.Message
+	m["Java.Address"], m["Java.AuthEnabled"], m["Java.CompressionThreshold"], m["Java.StatusOnly"], m["Java.Message"] = j.Address, j.AuthEnabled, j.CompressionThreshold, j.StatusOnly, j.Message
 	return m, nil
 }
 

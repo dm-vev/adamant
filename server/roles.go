@@ -37,6 +37,7 @@ type roleList struct {
 type roleEntry struct {
 	Permission string   `json:"permission"`
 	XUID       string   `json:"xuid,omitempty"`
+	UUID       string   `json:"uuid,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	Abilities  []string `json:"abilities,omitempty"`
 }
@@ -81,9 +82,16 @@ func (e roleEntry) entry() (entry, error) {
 		return entry{}, err
 	}
 	var en entry
-	if e.XUID != "" {
+	switch {
+	case e.XUID != "":
 		en, err = xuidEntry(e.XUID, e.Name)
-	} else {
+	case e.UUID != "":
+		var id uuid.UUID
+		id, err = uuid.Parse(e.UUID)
+		if err == nil {
+			en, err = javaEntry(id, e.Name)
+		}
+	default:
 		en, err = nameEntry(e.Name)
 	}
 	if err != nil {
@@ -103,6 +111,8 @@ func roleEntryOf(en entry) roleEntry {
 	e := roleEntry{Permission: en.role.role.String(), Name: en.key.String()}
 	if x, ok := en.key.XUID(); ok {
 		e.XUID, e.Name = x, en.name
+	} else if id, ok := en.key.JavaUUID(); ok {
+		e.UUID, e.Name = id.String(), en.name
 	}
 	if en.role.role == client.RoleCustom {
 		e.Abilities = en.role.abilities.Names()
@@ -377,7 +387,7 @@ func (srv *Server) RoleEntries() ([]string, error) {
 		out = make([]string, 0, len(e.order))
 		for _, en := range e.order {
 			s := Target{Key: en.key, Name: en.name}.String()
-			if _, ok := en.key.XUID(); !ok && byXUID {
+			if !isAccount(en.key) && byXUID {
 				s += " (held by name)"
 			}
 			s += ": " + en.role.role.String()
