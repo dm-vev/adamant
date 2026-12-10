@@ -1,0 +1,106 @@
+// Package codec translates canonical Java 26.3 (protocol 777) packets to and
+// from older Java Edition wire protocols (775 for 26.1–26.1.2, 776 for 26.2).
+package codec
+
+import (
+	"fmt"
+
+	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/v777"
+)
+
+// State identifies the protocol phase of a Java Edition connection.
+type State uint8
+
+const (
+	// StateLogin covers login S2C/C2S packets after Handshake.
+	StateLogin State = iota
+	// StateConfig covers configuration S2C/C2S packets between LoginAcknowledged and FinishConfiguration.
+	StateConfig
+	// StatePlay covers gameplay S2C/C2S packets after FinishConfiguration.
+	StatePlay
+)
+
+// Codec encodes canonical v777 packets onto one Java protocol's wire format
+// and decodes incoming packets from that wire format into v777 equivalents.
+type Codec struct {
+	// Number is the protocol version exchanged during Handshake (775, 776, 777).
+	Number int32
+	// Version is the primary release string for this protocol ("26.1.2", "26.2", "26.3").
+	Version string
+
+	encode func(state State, pk v777.Packet) (wireID int32, body []byte, send bool, err error)
+	decode func(state State, wireID int32, body []byte) (v777.Packet, error)
+	wireID func(state State, v777ID int32) (int32, bool)
+}
+
+var (
+	// V775 speaks Java Edition 26.1–26.1.2 (protocol 775).
+	V775 = &Codec{Number: 775, Version: "26.1.2"}
+	// V776 speaks Java Edition 26.2 (protocol 776).
+	V776 = &Codec{Number: 776, Version: "26.2"}
+	// V777 speaks Java Edition 26.3 (protocol 777), the canonical model protocol.
+	V777 = &Codec{Number: 777, Version: "26.3"}
+
+	all = []*Codec{V775, V776, V777}
+)
+
+// All returns all registered Java wire codecs, oldest first.
+func All() []*Codec {
+	return append([]*Codec(nil), all...)
+}
+
+// ByNumber looks up the Codec for a Java protocol number.
+func ByNumber(protocol int32) (*Codec, bool) {
+	for _, c := range all {
+		if c.Number == protocol {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
+// WireID maps a canonical v777 packet ID in state to this protocol's wire ID,
+// returning false if the packet does not exist on this protocol.
+func (c *Codec) WireID(state State, v777ID int32) (int32, bool) {
+	if c != nil && c.wireID != nil {
+		return c.wireID(state, v777ID)
+	}
+	return v777ID, true
+}
+
+// EncodePacket encodes pk (in canonical v777 model form) for state, returning
+// the protocol-specific wire ID, encoded payload bytes, and whether the packet
+// exists on this protocol (send == false skips writing safely).
+func (c *Codec) EncodePacket(state State, pk v777.Packet) (wireID int32, body []byte, send bool, err error) {
+	if pk == nil {
+		return 0, nil, false, nil
+	}
+	if c != nil && c.encode != nil {
+		return c.encode(state, pk)
+	}
+	var w java.Writer
+	pk.Encode(&w)
+	if err := w.Err(); err != nil {
+		return 0, nil, false, fmt.Errorf("encode %T: %w", pk, err)
+	}
+	return pk.ID(), w.B, true, nil
+}
+
+// WritePacket encodes pk in state for this protocol and writes it to conn.
+func (c *Codec) WritePacket(conn *java.Conn, state State, pk v777.Packet) error {
+	id, body, send, err := c.EncodePacket(state, pk)
+	if err != nil || !send {
+		return err
+	}
+	return conn.WritePacket(id, body)
+}
+
+// DecodePacket decodes an incoming packet from state into a canonical v777
+// packet. A nil packet with nil error indicates an ignored/no-op client packet.
+func (c *Codec) DecodePacket(state State, wireID int32, body []byte) (v777.Packet, error) {
+	if c != nil && c.decode != nil {
+		return c.decode(state, wireID, body)
+	}
+	return nil, nil
+}

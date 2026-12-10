@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -29,6 +30,10 @@ type Status struct {
 	// with its own, so that every version lists the server as one it may
 	// join.
 	Protocol int32
+	// SupportedProtocols lists protocol numbers Accepted by the server; when
+	// a client's handshake protocol is in SupportedProtocols and Protocol != 0,
+	// serveStatus replies with the client's protocol instead of Protocol.
+	SupportedProtocols []int32
 	// Description is the message of the day.
 	Description string
 	// Online and Max count the players.
@@ -195,7 +200,7 @@ func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 		switch id {
 		case 0x00:
 			st := l.status()
-			if st.Protocol != 0 {
+			if st.Protocol != 0 && !slices.Contains(st.SupportedProtocols, protocol) {
 				protocol = st.Protocol
 			}
 			players := map[string]any{"max": st.Max, "online": st.Online}
