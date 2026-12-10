@@ -12,14 +12,12 @@ import (
 	"compress/zlib"
 	"crypto/aes"
 	"crypto/cipher"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 )
 
 // Limits of a connection.
@@ -338,106 +336,6 @@ func appendVarInt(b []byte, v int32) []byte {
 	}
 	return append(b, byte(u))
 }
-
-// Reader reads the fields of a packet, failing softly: the first error
-// sticks and later reads return zero values.
-type Reader struct {
-	b   []byte
-	err error
-}
-
-// NewReader returns a Reader of the fields of a packet.
-func NewReader(b []byte) *Reader { return &Reader{b: b} }
-
-// Err returns the first error of the reads.
-func (r *Reader) Err() error { return r.err }
-
-// Len returns the bytes left.
-func (r *Reader) Len() int { return len(r.b) }
-
-func (r *Reader) fail() {
-	if r.err == nil {
-		r.err = errFrame
-	}
-	r.b = nil
-}
-
-// VarInt reads a VarInt.
-func (r *Reader) VarInt() int32 {
-	var v uint32
-	for i := 0; i < 5; i++ {
-		if len(r.b) == 0 {
-			r.fail()
-			return 0
-		}
-		c := r.b[0]
-		r.b = r.b[1:]
-		v |= uint32(c&0x7f) << (7 * i)
-		if c&0x80 == 0 {
-			return int32(v)
-		}
-	}
-	r.fail()
-	return 0
-}
-
-// String reads a string: a VarInt length in bytes, then UTF-8.
-func (r *Reader) String() string {
-	n := r.VarInt()
-	if n < 0 || n > maxString || int(n) > len(r.b) {
-		r.fail()
-		return ""
-	}
-	s := string(r.b[:n])
-	r.b = r.b[n:]
-	if !utf8.ValidString(s) {
-		r.fail()
-		return ""
-	}
-	return s
-}
-
-// Uint16 reads a big-endian unsigned short.
-func (r *Reader) Uint16() uint16 {
-	if len(r.b) < 2 {
-		r.fail()
-		return 0
-	}
-	v := binary.BigEndian.Uint16(r.b)
-	r.b = r.b[2:]
-	return v
-}
-
-// Int64 reads a big-endian long.
-func (r *Reader) Int64() int64 {
-	if len(r.b) < 8 {
-		r.fail()
-		return 0
-	}
-	v := int64(binary.BigEndian.Uint64(r.b))
-	r.b = r.b[8:]
-	return v
-}
-
-// UUID reads a UUID: two big-endian longs.
-func (r *Reader) UUID() [16]byte {
-	var u [16]byte
-	if len(r.b) < 16 {
-		r.fail()
-		return u
-	}
-	copy(u[:], r.b)
-	r.b = r.b[16:]
-	return u
-}
-
-// AppendString appends a string with its VarInt length.
-func AppendString(b []byte, s string) []byte {
-	return append(appendVarInt(b, int32(len(s))), s...)
-}
-
-// AppendVarInt appends a VarInt.
-func AppendVarInt(b []byte, v int32) []byte { return appendVarInt(b, v) }
 
 // cfb8 is AES in CFB mode of 8-bit segments, as the protocol encrypts:
 // each byte goes through the block cipher alone. buf holds a 32-byte sliding

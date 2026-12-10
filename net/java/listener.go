@@ -15,6 +15,12 @@ const (
 	stateTransfer = 3
 )
 
+// StatusPlayer is a player entry shown in the hover list of a server status.
+type StatusPlayer struct {
+	Name string `json:"name"`
+	ID   string `json:"id"`
+}
+
 // Status is what a server list shows of a server.
 type Status struct {
 	// Name is the version of the game the server names, as "Adamant".
@@ -27,14 +33,19 @@ type Status struct {
 	Description string
 	// Online and Max count the players.
 	Online, Max int
+	// Sample optionally lists online players shown when hovering the player count.
+	Sample []StatusPlayer
 }
 
 // Login is a client that started to log in: its name and UUID as it named
-// them, and its connection, at the start of the login.
+// them, the handshake target it dialled, and its connection at the start of login.
 type Login struct {
 	Name     string
 	UUID     [16]byte
 	Protocol int32
+	Host     string
+	Port     uint16
+	Transfer bool
 	Conn     *Conn
 }
 
@@ -128,8 +139,8 @@ func (l *Listener) handle(nc net.Conn) {
 	}
 	r := NewReader(fields)
 	protocol := r.VarInt()
-	_ = r.String() // the address the client dialled
-	_ = r.Uint16()
+	host := r.String()
+	port := r.Uint16()
 	next := r.VarInt()
 	if r.Err() != nil || r.Len() != 0 {
 		_ = c.Close()
@@ -148,13 +159,22 @@ func (l *Listener) handle(nc net.Conn) {
 		r := NewReader(fields)
 		name := r.String()
 		uuid := r.UUID()
-		if r.Err() != nil || name == "" || len(name) > 16 {
+		if r.Err() != nil || r.Len() != 0 || name == "" || len(name) > 16 {
 			_ = c.Close()
 			return
 		}
 		_ = nc.SetDeadline(time.Time{})
+		login := &Login{
+			Name:     name,
+			UUID:     uuid,
+			Protocol: protocol,
+			Host:     host,
+			Port:     port,
+			Transfer: next == stateTransfer,
+			Conn:     c,
+		}
 		select {
-		case l.logins <- &Login{Name: name, UUID: uuid, Protocol: protocol, Conn: c}:
+		case l.logins <- login:
 		case <-l.done:
 			_ = c.Close()
 		default:
@@ -178,9 +198,13 @@ func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 			if st.Protocol != 0 {
 				protocol = st.Protocol
 			}
+			players := map[string]any{"max": st.Max, "online": st.Online}
+			if len(st.Sample) > 0 {
+				players["sample"] = st.Sample
+			}
 			b, err := json.Marshal(map[string]any{
 				"version":     map[string]any{"name": st.Name, "protocol": protocol},
-				"players":     map[string]any{"max": st.Max, "online": st.Online},
+				"players":     players,
 				"description": map[string]any{"text": st.Description},
 			})
 			if err != nil {

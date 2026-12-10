@@ -1,0 +1,837 @@
+package v777
+
+import (
+	"fmt"
+
+	"github.com/dm-vev/adamant/net/java"
+)
+
+// EnchantmentEntry represents an enchantment registry ID and level.
+type EnchantmentEntry struct {
+	ID    int32
+	Level int32
+}
+
+// MobEffectDetails holds potion effect parameters and optional hidden fallback effect.
+type MobEffectDetails struct {
+	Amplifier     int32
+	Duration      int32
+	Ambient       bool
+	ShowParticles bool
+	ShowIcon      bool
+	Hidden        *MobEffectDetails
+}
+
+func (d MobEffectDetails) encode(w *java.Writer) {
+	w.VarInt(d.Amplifier)
+	w.VarInt(d.Duration)
+	w.Bool(d.Ambient)
+	w.Bool(d.ShowParticles)
+	w.Bool(d.ShowIcon)
+	w.Bool(d.Hidden != nil)
+	if d.Hidden != nil {
+		d.Hidden.encode(w)
+	}
+}
+
+func decodeMobEffectDetails(r *java.Reader, depth int) MobEffectDetails {
+	if depth > 16 {
+		r.Failf("v777: mob effect hidden recursion depth exceeded")
+		return MobEffectDetails{}
+	}
+	d := MobEffectDetails{
+		Amplifier:     r.VarInt(),
+		Duration:      r.VarInt(),
+		Ambient:       r.Bool(),
+		ShowParticles: r.Bool(),
+		ShowIcon:      r.Bool(),
+	}
+	if r.Bool() && r.Err() == nil {
+		sub := decodeMobEffectDetails(r, depth+1)
+		d.Hidden = &sub
+	}
+	return d
+}
+
+// MobEffectInstance holds a MobEffect holder ID and its details.
+type MobEffectInstance struct {
+	EffectID int32
+	Details  MobEffectDetails
+}
+
+func (m MobEffectInstance) encode(w *java.Writer) {
+	w.VarInt(m.EffectID)
+	m.Details.encode(w)
+}
+
+func decodeMobEffectInstance(r *java.Reader) MobEffectInstance {
+	return MobEffectInstance{
+		EffectID: r.VarInt(),
+		Details:  decodeMobEffectDetails(r, 0),
+	}
+}
+
+// PotionContents is the payload of DataComponents.POTION_CONTENTS (53).
+type PotionContents struct {
+	Potion        java.Optional[int32]
+	CustomColor   java.Optional[int32]
+	CustomEffects []MobEffectInstance
+	CustomName    java.Optional[string]
+}
+
+func (p PotionContents) encode(w *java.Writer) {
+	java.WriteOptional(w, p.Potion, (*java.Writer).VarInt)
+	java.WriteOptional(w, p.CustomColor, (*java.Writer).Int32)
+	java.WriteSlice(w, p.CustomEffects, func(w *java.Writer, e MobEffectInstance) {
+		e.encode(w)
+	})
+	java.WriteOptional(w, p.CustomName, (*java.Writer).String)
+}
+
+func decodePotionContents(r *java.Reader) PotionContents {
+	return PotionContents{
+		Potion:        java.ReadOptional(r, (*java.Reader).VarInt),
+		CustomColor:   java.ReadOptional(r, (*java.Reader).Int32),
+		CustomEffects: java.ReadSlice(r, 256, decodeMobEffectInstance),
+		CustomName:    java.ReadOptional(r, (*java.Reader).String),
+	}
+}
+
+// TooltipDisplay is the payload of DataComponents.TOOLTIP_DISPLAY (18).
+type TooltipDisplay struct {
+	HideTooltip      bool
+	HiddenComponents []int32
+}
+
+func (t TooltipDisplay) encode(w *java.Writer) {
+	w.Bool(t.HideTooltip)
+	java.WriteSlice(w, t.HiddenComponents, (*java.Writer).VarInt)
+}
+
+func decodeTooltipDisplay(r *java.Reader) TooltipDisplay {
+	return TooltipDisplay{
+		HideTooltip:      r.Bool(),
+		HiddenComponents: java.ReadSlice(r, 256, (*java.Reader).VarInt),
+	}
+}
+
+// DataComponent holds a single typed or delimited DataComponentPatch entry.
+type DataComponent struct {
+	TypeID int32
+	Value  any
+	Raw    []byte
+}
+
+func encodeEnchantments(w *java.Writer, entries []EnchantmentEntry) {
+	java.WriteSlice(w, entries, func(w *java.Writer, e EnchantmentEntry) {
+		w.VarInt(e.ID)
+		w.VarInt(e.Level)
+	})
+}
+
+func decodeEnchantments(r *java.Reader) []EnchantmentEntry {
+	return java.ReadSlice(r, 256, func(r *java.Reader) EnchantmentEntry {
+		return EnchantmentEntry{ID: r.VarInt(), Level: r.VarInt()}
+	})
+}
+
+func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte) {
+	if raw != nil && val == nil {
+		w.Bytes(raw)
+		return
+	}
+	switch id {
+	case ComponentMaxDamage, ComponentDamage, ComponentMapID:
+		w.VarInt(asInt32(w, val))
+	case ComponentUnbreakable:
+		// Empty unit payload.
+	case ComponentCustomName, ComponentItemName:
+		_ = w.NetworkNBT(val)
+	case ComponentLore:
+		lore, _ := val.([]any)
+		java.WriteSlice(w, lore, func(w *java.Writer, line any) { _ = w.NetworkNBT(line) })
+	case ComponentEnchantments, ComponentStoredEnchantments:
+		list, _ := val.([]EnchantmentEntry)
+		encodeEnchantments(w, list)
+	case ComponentTooltipDisplay:
+		td, _ := val.(TooltipDisplay)
+		td.encode(w)
+	case ComponentDyedColor:
+		w.Int32(asInt32(w, val))
+	case ComponentPotionContents:
+		pc, _ := val.(PotionContents)
+		pc.encode(w)
+	default:
+		if raw != nil {
+			w.Bytes(raw)
+			return
+		}
+		w.Fail(fmt.Errorf("v777: unsupported data component %d without raw payload", id))
+	}
+}
+
+func asInt32(w *java.Writer, v any) int32 {
+	switch n := v.(type) {
+	case int32:
+		return n
+	case int:
+		return int32(n)
+	default:
+		w.Fail(fmt.Errorf("v777: expected int32 component value, got %T", v))
+		return 0
+	}
+}
+
+func decodeKnownComponentValue(r *java.Reader, id int32) (any, bool) {
+	switch id {
+	case ComponentMaxDamage, ComponentDamage, ComponentMapID:
+		return r.VarInt(), true
+	case ComponentUnbreakable:
+		return struct{}{}, true
+	case ComponentCustomName, ComponentItemName:
+		return r.NetworkNBT(), true
+	case ComponentLore:
+		return java.ReadSlice(r, 256, func(r *java.Reader) any { return r.NetworkNBT() }), true
+	case ComponentEnchantments, ComponentStoredEnchantments:
+		return decodeEnchantments(r), true
+	case ComponentTooltipDisplay:
+		return decodeTooltipDisplay(r), true
+	case ComponentDyedColor:
+		return r.Int32(), true
+	case ComponentPotionContents:
+		return decodePotionContents(r), true
+	default:
+		return nil, false
+	}
+}
+
+func decodeComponent(r *java.Reader, id int32, delimited bool) DataComponent {
+	if !delimited {
+		v, ok := decodeKnownComponentValue(r, id)
+		if !ok {
+			r.Failf("v777: unknown non-delimited data component %d", id)
+			return DataComponent{TypeID: id}
+		}
+		return DataComponent{TypeID: id, Value: v}
+	}
+	raw := r.ByteArray()
+	if r.Err() != nil {
+		return DataComponent{TypeID: id}
+	}
+	sub := java.NewReader(raw)
+	if v, ok := decodeKnownComponentValue(sub, id); ok && sub.Err() == nil && sub.Len() == 0 {
+		return DataComponent{TypeID: id, Value: v, Raw: raw}
+	}
+	return DataComponent{TypeID: id, Raw: raw}
+}
+
+// DataComponentPatch encodes added and removed item data components.
+type DataComponentPatch struct {
+	Added   []DataComponent
+	Removed []int32
+}
+
+func (p DataComponentPatch) encode(w *java.Writer, delimited bool) {
+	w.VarInt(int32(len(p.Added)))
+	w.VarInt(int32(len(p.Removed)))
+	for _, c := range p.Added {
+		w.VarInt(c.TypeID)
+		if delimited {
+			var sub java.Writer
+			encodeComponentValue(&sub, c.TypeID, c.Value, c.Raw)
+			if sub.Err() != nil {
+				w.Fail(sub.Err())
+				return
+			}
+			w.ByteArray(sub.B)
+		} else {
+			encodeComponentValue(w, c.TypeID, c.Value, c.Raw)
+		}
+	}
+	for _, id := range p.Removed {
+		w.VarInt(id)
+	}
+}
+
+func decodeDataComponentPatch(r *java.Reader, delimited bool) DataComponentPatch {
+	addedCount := r.Count(256)
+	removedCount := r.Count(256)
+	if r.Err() != nil {
+		return DataComponentPatch{}
+	}
+	var added []DataComponent
+	if addedCount > 0 {
+		added = make([]DataComponent, addedCount)
+		for i := range added {
+			added[i] = decodeComponent(r, r.VarInt(), delimited)
+			if r.Err() != nil {
+				return DataComponentPatch{}
+			}
+		}
+	}
+	var removed []int32
+	if removedCount > 0 {
+		removed = make([]int32, removedCount)
+		for i := range removed {
+			removed[i] = r.VarInt()
+		}
+	}
+	return DataComponentPatch{Added: added, Removed: removed}
+}
+
+// ItemStack represents an item stack in containers, equipment, entity metadata, and items.
+// Count <= 0 represents an empty slot (encoded as single VarInt(0)).
+type ItemStack struct {
+	Count  int32
+	ItemID int32
+	Patch  DataComponentPatch
+}
+
+func (s ItemStack) encode(w *java.Writer, delimited bool) {
+	if s.Count <= 0 {
+		w.VarInt(0)
+		return
+	}
+	w.VarInt(s.Count)
+	w.VarInt(s.ItemID)
+	s.Patch.encode(w, delimited)
+}
+
+func decodeItemStack(r *java.Reader, delimited bool) ItemStack {
+	count := r.VarInt()
+	if r.Err() != nil || count <= 0 {
+		return ItemStack{Count: count}
+	}
+	return ItemStack{
+		Count:  count,
+		ItemID: r.VarInt(),
+		Patch:  decodeDataComponentPatch(r, delimited),
+	}
+}
+
+// HashedComponent is a single added component CRC32C digest inside HashedStack.
+type HashedComponent struct {
+	TypeID int32
+	CRC32C int32
+}
+
+// HashedStack is used in PlayC2SContainerClick (0x12) for slot validation.
+type HashedStack struct {
+	Present bool
+	ItemID  int32
+	Count   int32
+	Added   []HashedComponent
+	Removed []int32
+}
+
+func (h HashedStack) encode(w *java.Writer) {
+	w.Bool(h.Present)
+	if !h.Present {
+		return
+	}
+	w.VarInt(h.ItemID)
+	w.VarInt(h.Count)
+	java.WriteSlice(w, h.Added, func(w *java.Writer, c HashedComponent) {
+		w.VarInt(c.TypeID)
+		w.Int32(c.CRC32C)
+	})
+	java.WriteSlice(w, h.Removed, (*java.Writer).VarInt)
+}
+
+func decodeHashedStack(r *java.Reader) HashedStack {
+	if !r.Bool() || r.Err() != nil {
+		return HashedStack{}
+	}
+	return HashedStack{
+		Present: true,
+		ItemID:  r.VarInt(),
+		Count:   r.VarInt(),
+		Added: java.ReadSlice(r, 256, func(r *java.Reader) HashedComponent {
+			return HashedComponent{TypeID: r.VarInt(), CRC32C: r.Int32()}
+		}),
+		Removed: java.ReadSlice(r, 256, (*java.Reader).VarInt),
+	}
+}
+
+// ItemCost encodes ItemCost.STREAM_CODEC used by MerchantOffer.
+type ItemCost struct {
+	ItemID     int32
+	Count      int32
+	Components []DataComponent
+}
+
+func (c ItemCost) encode(w *java.Writer) {
+	w.VarInt(c.ItemID)
+	w.VarInt(c.Count)
+	java.WriteSlice(w, c.Components, func(w *java.Writer, comp DataComponent) {
+		w.VarInt(comp.TypeID)
+		encodeComponentValue(w, comp.TypeID, comp.Value, comp.Raw)
+	})
+}
+
+func decodeItemCost(r *java.Reader) ItemCost {
+	return ItemCost{
+		ItemID: r.VarInt(),
+		Count:  r.VarInt(),
+		Components: java.ReadSlice(r, 256, func(r *java.Reader) DataComponent {
+			return decodeComponent(r, r.VarInt(), false)
+		}),
+	}
+}
+
+// MerchantOffer encodes MerchantOffer.STREAM_CODEC in PlayS2CMerchantOffers (0x35).
+type MerchantOffer struct {
+	CostA            ItemCost
+	Result           ItemStack
+	CostB            java.Optional[ItemCost]
+	OutOfStock       bool
+	Uses             int32
+	MaxUses          int32
+	XP               int32
+	SpecialPriceDiff int32
+	PriceMultiplier  float32
+	Demand           int32
+}
+
+func (m MerchantOffer) encode(w *java.Writer) {
+	m.CostA.encode(w)
+	m.Result.encode(w, false)
+	java.WriteOptional(w, m.CostB, func(w *java.Writer, c ItemCost) { c.encode(w) })
+	w.Bool(m.OutOfStock)
+	w.Int32(m.Uses)
+	w.Int32(m.MaxUses)
+	w.Int32(m.XP)
+	w.Int32(m.SpecialPriceDiff)
+	w.Float32(m.PriceMultiplier)
+	w.Int32(m.Demand)
+}
+
+func decodeMerchantOffer(r *java.Reader) MerchantOffer {
+	return MerchantOffer{
+		CostA:            decodeItemCost(r),
+		Result:           decodeItemStack(r, false),
+		CostB:            java.ReadOptional(r, decodeItemCost),
+		OutOfStock:       r.Bool(),
+		Uses:             r.Int32(),
+		MaxUses:          r.Int32(),
+		XP:               r.Int32(),
+		SpecialPriceDiff: r.Int32(),
+		PriceMultiplier:  r.Float32(),
+		Demand:           r.Int32(),
+	}
+}
+
+// ParticleOptions encodes ParticleTypes.STREAM_CODEC for all 26.3 particle types (0..127).
+type ParticleOptions struct {
+	TypeID           int32
+	BlockState       int32
+	WaterBlocks      int32
+	BurstImpulseBase float32
+	Power            float32
+	Color            int32
+	ToColor          int32
+	Scale            float32
+	Roll             float32
+	Item             ItemStack
+	VibrationPosType int32
+	VibrationPos     java.Position
+	VibrationEntity  int32
+	VibrationYOffset float32
+	ArrivalInTicks   int32
+	TrailTarget      Vec3
+	TrailDuration    int32
+	Delay            int32
+}
+
+func (p ParticleOptions) encode(w *java.Writer) {
+	w.VarInt(p.TypeID)
+	switch p.TypeID {
+	case 1, 2, 36, 121, 125:
+		w.VarInt(p.BlockState)
+	case 7, 10:
+		w.Int32(p.WaterBlocks)
+	case 8, 9:
+		w.Int32(p.WaterBlocks)
+		w.Float32(p.BurstImpulseBase)
+	case 15:
+		w.Float32(p.Power)
+	case 21:
+		w.Int32(p.Color)
+		w.Float32(p.Scale)
+	case 22:
+		w.Int32(p.Color)
+		w.Int32(p.ToColor)
+		w.Float32(p.Scale)
+	case 23, 56:
+		w.Int32(p.Color)
+		w.Float32(p.Power)
+	case 28, 46, 52:
+		w.Int32(p.Color)
+	case 48:
+		w.Float32(p.Roll)
+	case 57:
+		w.VarInt(p.Item.ItemID)
+		w.VarInt(p.Item.Count)
+		p.Item.Patch.encode(w, false)
+	case 58:
+		w.VarInt(p.VibrationPosType)
+		if p.VibrationPosType == 0 {
+			w.Position(p.VibrationPos)
+		} else {
+			w.VarInt(p.VibrationEntity)
+			w.Float32(p.VibrationYOffset)
+		}
+		w.VarInt(p.ArrivalInTicks)
+	case 59:
+		p.TrailTarget.encode(w)
+		w.Int32(p.Color)
+		w.VarInt(p.TrailDuration)
+	case 115:
+		w.VarInt(p.Delay)
+	}
+}
+
+func decodeParticleOptions(r *java.Reader) ParticleOptions {
+	p := ParticleOptions{TypeID: r.VarInt()}
+	if r.Err() != nil {
+		return p
+	}
+	switch p.TypeID {
+	case 1, 2, 36, 121, 125:
+		p.BlockState = r.VarInt()
+	case 7, 10:
+		p.WaterBlocks = r.Int32()
+	case 8, 9:
+		p.WaterBlocks, p.BurstImpulseBase = r.Int32(), r.Float32()
+	case 15:
+		p.Power = r.Float32()
+	case 21:
+		p.Color, p.Scale = r.Int32(), r.Float32()
+	case 22:
+		p.Color, p.ToColor, p.Scale = r.Int32(), r.Int32(), r.Float32()
+	case 23, 56:
+		p.Color, p.Power = r.Int32(), r.Float32()
+	case 28, 46, 52:
+		p.Color = r.Int32()
+	case 48:
+		p.Roll = r.Float32()
+	case 57:
+		p.Item = ItemStack{
+			ItemID: r.VarInt(),
+			Count:  r.VarInt(),
+			Patch:  decodeDataComponentPatch(r, false),
+		}
+	case 58:
+		p.VibrationPosType = r.VarInt()
+		if p.VibrationPosType == 0 {
+			p.VibrationPos = r.Position()
+		} else {
+			p.VibrationEntity, p.VibrationYOffset = r.VarInt(), r.Float32()
+		}
+		p.ArrivalInTicks = r.VarInt()
+	case 59:
+		p.TrailTarget, p.Color, p.TrailDuration = decodeVec3(r), r.Int32(), r.VarInt()
+	case 115:
+		p.Delay = r.VarInt()
+	}
+	return p
+}
+
+// Vec3f is a single-precision 3D vector (12 bytes on the wire).
+type Vec3f struct{ X, Y, Z float32 }
+
+// Quaternion is a float32 xyzw orientation (16 bytes on the wire).
+type Quaternion struct{ X, Y, Z, W float32 }
+
+// EntityVillagerData holds VillagerData (Type, Profession, Level).
+type EntityVillagerData struct {
+	TypeID       int32
+	ProfessionID int32
+	Level        int32
+}
+
+// PaintingVariant is an inline PaintingVariant when Holder ID == 0.
+type PaintingVariant struct {
+	Width   int32
+	Height  int32
+	AssetID string
+	Title   java.Optional[any]
+	Author  java.Optional[any]
+}
+
+// PaintingVariantHolder encodes Holder<PaintingVariant> (0 = inline, >0 = id+1).
+type PaintingVariantHolder struct {
+	HasDirect bool
+	ID        int32
+	Direct    PaintingVariant
+}
+
+func (h PaintingVariantHolder) encode(w *java.Writer) {
+	if h.HasDirect {
+		w.VarInt(0)
+		w.VarInt(h.Direct.Width)
+		w.VarInt(h.Direct.Height)
+		w.String(h.Direct.AssetID)
+		java.WriteOptional(w, h.Direct.Title, func(w *java.Writer, v any) { _ = w.NetworkNBT(v) })
+		java.WriteOptional(w, h.Direct.Author, func(w *java.Writer, v any) { _ = w.NetworkNBT(v) })
+		return
+	}
+	w.VarInt(h.ID + 1)
+}
+
+func decodePaintingVariantHolder(r *java.Reader) PaintingVariantHolder {
+	v := r.VarInt()
+	if r.Err() != nil {
+		return PaintingVariantHolder{}
+	}
+	if v == 0 {
+		return PaintingVariantHolder{
+			HasDirect: true,
+			Direct: PaintingVariant{
+				Width:   r.VarInt(),
+				Height:  r.VarInt(),
+				AssetID: r.String(),
+				Title:   java.ReadOptional(r, (*java.Reader).NetworkNBT),
+				Author:  java.ReadOptional(r, (*java.Reader).NetworkNBT),
+			},
+		}
+	}
+	return PaintingVariantHolder{ID: v - 1}
+}
+
+// PlayerSkinPatch encodes PlayerSkin.Patch.STREAM_CODEC inside ResolvableProfile.
+type PlayerSkinPatch struct {
+	Body   java.Optional[string]
+	Cape   java.Optional[string]
+	Elytra java.Optional[string]
+	Slim   java.Optional[bool]
+}
+
+// ResolvableProfile encodes ResolvableProfile.STREAM_CODEC (EntityDataSerializer 41).
+type ResolvableProfile struct {
+	HasStatic    bool
+	Static       GameProfile
+	DynamicID    java.Optional[[16]byte]
+	DynamicName  java.Optional[string]
+	DynamicProps []ProfileProperty
+	SkinPatch    PlayerSkinPatch
+}
+
+func (p ResolvableProfile) encode(w *java.Writer) {
+	w.Bool(p.HasStatic)
+	if p.HasStatic {
+		p.Static.encode(w)
+	} else {
+		java.WriteOptional(w, p.DynamicName, (*java.Writer).String)
+		java.WriteOptional(w, p.DynamicID, (*java.Writer).UUID)
+		encodeProfileProperties(w, p.DynamicProps)
+	}
+	java.WriteOptional(w, p.SkinPatch.Body, (*java.Writer).String)
+	java.WriteOptional(w, p.SkinPatch.Cape, (*java.Writer).String)
+	java.WriteOptional(w, p.SkinPatch.Elytra, (*java.Writer).String)
+	java.WriteOptional(w, p.SkinPatch.Slim, (*java.Writer).Bool)
+}
+
+func decodeResolvableProfile(r *java.Reader) ResolvableProfile {
+	var out ResolvableProfile
+	out.HasStatic = r.Bool()
+	if out.HasStatic {
+		out.Static = decodeGameProfile(r)
+	} else {
+		out.DynamicName = java.ReadOptional(r, (*java.Reader).String)
+		out.DynamicID = java.ReadOptional(r, (*java.Reader).UUID)
+		out.DynamicProps = decodeProfileProperties(r)
+	}
+	out.SkinPatch = PlayerSkinPatch{
+		Body:   java.ReadOptional(r, (*java.Reader).String),
+		Cape:   java.ReadOptional(r, (*java.Reader).String),
+		Elytra: java.ReadOptional(r, (*java.Reader).String),
+		Slim:   java.ReadOptional(r, (*java.Reader).Bool),
+	}
+	return out
+}
+
+// EntityDataEntry represents a single synched entity metadata item.
+type EntityDataEntry struct {
+	Index      uint8
+	Serializer int32
+	Value      any
+}
+
+func encodeEntityDataScalar(w *java.Writer, s int32, v any) bool {
+	switch s {
+	case SerByte:
+		b, _ := v.(byte)
+		w.Byte(b)
+	case SerInt, SerDirection, SerBlockState, SerOptionalUnsignedInt,
+		SerPose, SerCatVariant, SerCatSoundVariant, SerCowVariant,
+		SerCowSoundVariant, SerWolfVariant, SerWolfSoundVariant, SerFrogVariant,
+		SerPigVariant, SerPigSoundVariant, SerChickenVariant, SerChickenSoundVariant,
+		SerZombieNautilusVariant, SerSnifferState, SerArmadilloState,
+		SerCopperGolemState, SerWeatheringCopperState, SerHumanoidArm, SerDyeColor:
+		if s == SerOptionalUnsignedInt {
+			opt, _ := v.(java.Optional[int32])
+			WriteOptionalVarInt(w, opt)
+		} else {
+			w.VarInt(asInt32(w, v))
+		}
+	case SerOptionalBlockState:
+		opt, _ := v.(java.Optional[int32])
+		if opt.Set {
+			w.VarInt(opt.Val)
+		} else {
+			w.VarInt(0)
+		}
+	case SerLong:
+		n, _ := v.(int64)
+		w.VarLong(n)
+	case SerFloat:
+		f, _ := v.(float32)
+		w.Float32(f)
+	case SerString:
+		str, _ := v.(string)
+		w.String(str)
+	case SerBoolean:
+		b, _ := v.(bool)
+		w.Bool(b)
+	default:
+		return false
+	}
+	return true
+}
+
+func (e EntityDataEntry) encode(w *java.Writer) {
+	w.Byte(e.Index)
+	w.VarInt(e.Serializer)
+	if encodeEntityDataScalar(w, e.Serializer, e.Value) {
+		return
+	}
+	switch e.Serializer {
+	case SerComponent:
+		_ = w.NetworkNBT(e.Value)
+	case SerOptionalComponent:
+		opt, _ := e.Value.(java.Optional[any])
+		java.WriteOptional(w, opt, func(w *java.Writer, nbt any) { _ = w.NetworkNBT(nbt) })
+	case SerItemStack:
+		st, _ := e.Value.(ItemStack)
+		st.encode(w, false)
+	case SerRotations, SerVector3:
+		vec, _ := e.Value.(Vec3f)
+		w.Float32(vec.X)
+		w.Float32(vec.Y)
+		w.Float32(vec.Z)
+	case SerBlockPos:
+		pos, _ := e.Value.(java.Position)
+		w.Position(pos)
+	case SerOptionalBlockPos:
+		opt, _ := e.Value.(java.Optional[java.Position])
+		java.WriteOptional(w, opt, (*java.Writer).Position)
+	case SerOptionalLivingEntityRef:
+		opt, _ := e.Value.(java.Optional[[16]byte])
+		java.WriteOptional(w, opt, (*java.Writer).UUID)
+	case SerParticle:
+		p, _ := e.Value.(ParticleOptions)
+		p.encode(w)
+	case SerParticles:
+		list, _ := e.Value.([]ParticleOptions)
+		java.WriteSlice(w, list, func(w *java.Writer, p ParticleOptions) { p.encode(w) })
+	case SerVillagerData:
+		vd, _ := e.Value.(EntityVillagerData)
+		w.VarInt(vd.TypeID)
+		w.VarInt(vd.ProfessionID)
+		w.VarInt(vd.Level)
+	case SerOptionalGlobalPos:
+		opt, _ := e.Value.(java.Optional[GlobalPos])
+		java.WriteOptional(w, opt, func(w *java.Writer, g GlobalPos) { g.encode(w) })
+	case SerPaintingVariant:
+		pv, _ := e.Value.(PaintingVariantHolder)
+		pv.encode(w)
+	case SerQuaternion:
+		q, _ := e.Value.(Quaternion)
+		w.Float32(q.X)
+		w.Float32(q.Y)
+		w.Float32(q.Z)
+		w.Float32(q.W)
+	case SerResolvableProfile:
+		rp, _ := e.Value.(ResolvableProfile)
+		rp.encode(w)
+	default:
+		w.Fail(fmt.Errorf("v777: unknown entity data serializer %d", e.Serializer))
+	}
+}
+
+func decodeEntityDataScalar(r *java.Reader, s int32) (any, bool) {
+	switch s {
+	case SerByte:
+		return r.Byte(), true
+	case SerOptionalUnsignedInt:
+		return ReadOptionalVarInt(r), true
+	case SerOptionalBlockState:
+		v := r.VarInt()
+		if v == 0 {
+			return java.None[int32](), true
+		}
+		return java.Some(v), true
+	case SerInt, SerDirection, SerBlockState, SerPose,
+		SerCatVariant, SerCatSoundVariant, SerCowVariant, SerCowSoundVariant,
+		SerWolfVariant, SerWolfSoundVariant, SerFrogVariant, SerPigVariant,
+		SerPigSoundVariant, SerChickenVariant, SerChickenSoundVariant,
+		SerZombieNautilusVariant, SerSnifferState, SerArmadilloState,
+		SerCopperGolemState, SerWeatheringCopperState, SerHumanoidArm, SerDyeColor:
+		return r.VarInt(), true
+	case SerLong:
+		return r.VarLong(), true
+	case SerFloat:
+		return r.Float32(), true
+	case SerString:
+		return r.String(), true
+	case SerBoolean:
+		return r.Bool(), true
+	default:
+		return nil, false
+	}
+}
+
+func decodeEntityDataEntry(r *java.Reader, idx uint8) EntityDataEntry {
+	s := r.VarInt()
+	if r.Err() != nil {
+		return EntityDataEntry{}
+	}
+	if v, ok := decodeEntityDataScalar(r, s); ok {
+		return EntityDataEntry{Index: idx, Serializer: s, Value: v}
+	}
+	var v any
+	switch s {
+	case SerComponent:
+		v = r.NetworkNBT()
+	case SerOptionalComponent:
+		v = java.ReadOptional(r, (*java.Reader).NetworkNBT)
+	case SerItemStack:
+		v = decodeItemStack(r, false)
+	case SerRotations, SerVector3:
+		v = Vec3f{X: r.Float32(), Y: r.Float32(), Z: r.Float32()}
+	case SerBlockPos:
+		v = r.Position()
+	case SerOptionalBlockPos:
+		v = java.ReadOptional(r, (*java.Reader).Position)
+	case SerOptionalLivingEntityRef:
+		v = java.ReadOptional(r, (*java.Reader).UUID)
+	case SerParticle:
+		v = decodeParticleOptions(r)
+	case SerParticles:
+		v = java.ReadSlice(r, 256, decodeParticleOptions)
+	case SerVillagerData:
+		v = EntityVillagerData{TypeID: r.VarInt(), ProfessionID: r.VarInt(), Level: r.VarInt()}
+	case SerOptionalGlobalPos:
+		v = java.ReadOptional(r, decodeGlobalPos)
+	case SerPaintingVariant:
+		v = decodePaintingVariantHolder(r)
+	case SerQuaternion:
+		v = Quaternion{X: r.Float32(), Y: r.Float32(), Z: r.Float32(), W: r.Float32()}
+	case SerResolvableProfile:
+		v = decodeResolvableProfile(r)
+	default:
+		r.Failf("v777: unknown entity data serializer %d", s)
+	}
+	return EntityDataEntry{Index: idx, Serializer: s, Value: v}
+}
