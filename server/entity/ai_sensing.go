@@ -97,11 +97,13 @@ func clipMissFluids(tx *world.Tx, from, to mgl64.Vec3) bool {
 // targeting are the conditions an entity must meet for a mob to target it,
 // ported from Java's TargetingConditions.
 type targeting struct {
-	combat      bool
-	rangeLimit  float64
-	ignoreSight bool
-	ignoreInvis bool
-	selector    func(m *Mob, target world.Entity) bool
+	combat          bool
+	rangeLimit      float64
+	ignoreSight     bool
+	ignoreInvis     bool
+	excludeCreative bool
+	pred            func(target world.Entity) bool
+	selector        func(m *Mob, target world.Entity) bool
 }
 
 // forCombat returns conditions for a mob attacking a target.
@@ -116,6 +118,12 @@ func (c targeting) test(m *Mob, target world.Entity) bool {
 		return false
 	}
 	if !entityAlive(target) || spectator(target) {
+		return false
+	}
+	if c.excludeCreative && creativeOrSpectator(target) {
+		return false
+	}
+	if c.pred != nil && !c.pred(target) {
 		return false
 	}
 	if c.selector != nil && !c.selector(m, target) {

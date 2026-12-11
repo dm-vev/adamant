@@ -2,9 +2,40 @@ package chunk
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"sync"
+	"unsafe"
 )
+
+var isLittleEndian = func() bool {
+	var v uint16 = 1
+	return *(*byte)(unsafe.Pointer(&v)) == 1
+}()
+
+func writeUint32sLE(buf *bytes.Buffer, indices []uint32) {
+	if len(indices) == 0 {
+		return
+	}
+	if isLittleEndian {
+		b := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(indices))), len(indices)*4)
+		_, _ = buf.Write(b)
+		return
+	}
+	buf.Grow(len(indices) * 4)
+	var chunkBuf [512]byte
+	for len(indices) != 0 {
+		n := min(len(indices), len(chunkBuf)/4)
+		for i, v := range indices[:n] {
+			chunkBuf[i*4] = byte(v)
+			chunkBuf[i*4+1] = byte(v >> 8)
+			chunkBuf[i*4+2] = byte(v >> 16)
+			chunkBuf[i*4+3] = byte(v >> 24)
+		}
+		_, _ = buf.Write(chunkBuf[:n*4])
+		indices = indices[n:]
+	}
+}
 
 const (
 	// SubChunkVersion is the current version of the written sub chunks, specifying the format they are
@@ -19,10 +50,24 @@ var (
 	// pool is used to pool byte buffers used for encoding chunks.
 	pool = sync.Pool{
 		New: func() any {
-			return bytes.NewBuffer(make([]byte, 0, 1024))
+			return bytes.NewBuffer(make([]byte, 0, 16<<10))
 		},
 	}
+	emptySubChunkPayloads [256][3]byte
 )
+
+func init() {
+	for i := range emptySubChunkPayloads {
+		emptySubChunkPayloads[i] = [3]byte{SubChunkVersion, 0, uint8(i)}
+	}
+}
+
+func putEncodeBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= 128<<10 {
+		buf.Reset()
+		pool.Put(buf)
+	}
+}
 
 type (
 	// SerialisedData holds the serialised data of a chunk. It consists of the chunk's block data itself, a height
@@ -45,58 +90,113 @@ type (
 // Encode encodes Chunk to an intermediate representation SerialisedData, in the Encoding passed.
 func Encode(c *Chunk, e Encoding) SerialisedData {
 	d := SerialisedData{SubChunks: make([][]byte, len(c.sub))}
-	for i := range c.sub {
-		d.SubChunks[i] = EncodeSubChunk(c, e, i)
+	buf := pool.Get().(*bytes.Buffer)
+	defer putEncodeBuf(buf)
+
+	var offsetsBuf [32][2]int
+	offsets := offsetsBuf[:0]
+	if len(c.sub) > len(offsetsBuf) {
+		offsets = make([][2]int, 0, len(c.sub))
 	}
-	d.Biomes = EncodeBiomes(c, e)
+	var cache *diskCodecCache
+	if e.network() == 0 {
+		cache = diskCodecCacheFor(c.br)
+	}
+	for i, s := range c.sub {
+		y := uint8(i + (c.r[0] >> 4))
+		if len(s.storages) == 0 {
+			d.SubChunks[i] = emptySubChunkPayloads[y][:]
+			offsets = append(offsets, [2]int{-1, -1})
+			continue
+		}
+		start := buf.Len()
+		encodeSubChunkTo(buf, c, s, y, e, cache)
+		offsets = append(offsets, [2]int{start, buf.Len()})
+	}
+	if buf.Len() > 0 {
+		blob := slices.Clone(buf.Bytes())
+		for i, off := range offsets {
+			if off[0] >= 0 {
+				d.SubChunks[i] = blob[off[0]:off[1]:off[1]]
+			}
+		}
+	}
+
+	buf.Reset()
+	encodeBiomesTo(buf, c, e)
+	d.Biomes = slices.Clone(buf.Bytes())
 	return d
 }
 
 // EncodeSubChunk encodes a sub-chunk from a chunk into bytes, in the Encoding passed.
 func EncodeSubChunk(c *Chunk, e Encoding, ind int) []byte {
 	s := c.sub[ind]
+	y := uint8(ind + (c.r[0] >> 4))
 	if len(s.storages) == 0 {
-		return []byte{SubChunkVersion, 0, uint8(ind + (c.r[0] >> 4))}
+		return emptySubChunkPayloads[y][:]
 	}
 	buf := pool.Get().(*bytes.Buffer)
-	defer func() {
-		buf.Reset()
-		pool.Put(buf)
-	}()
+	defer putEncodeBuf(buf)
 
+	var cache *diskCodecCache
+	if e.network() == 0 {
+		cache = diskCodecCacheFor(c.br)
+	}
+	encodeSubChunkTo(buf, c, s, y, e, cache)
+	return slices.Clone(buf.Bytes())
+}
+
+func encodeSubChunkTo(buf *bytes.Buffer, c *Chunk, s *SubChunk, y uint8, e Encoding, cache *diskCodecCache) {
 	_ = buf.WriteByte(SubChunkVersion)
 	_ = buf.WriteByte(byte(len(s.storages)))
-	_ = buf.WriteByte(uint8(ind + (c.r[0] >> 4)))
+	_ = buf.WriteByte(y)
+	_, isDisk := e.(diskEncoding)
 	for _, storage := range s.storages {
+		if isDisk && len(storage.missingStateEntries) == 0 && len(storage.stateIDs) == 0 {
+			encodeDiskBlockStorage(buf, storage, c.br, cache)
+			continue
+		}
 		pe := paletteEncoding(BlockPaletteEncoding{Blocks: c.br})
 		if e.network() == 0 && (len(storage.missingStateEntries) != 0 || len(storage.stateIDs) != 0) {
 			pe = blockPaletteMigrationEncoding{
 				BlockPaletteEncoding: BlockPaletteEncoding{Blocks: c.br},
-				migration:            &paletteStateMigration{entries: storage.missingStateEntries, cache: diskCodecCacheFor(c.br)},
-				stateIDs:              storage.stateIDs,
+				migration:            &paletteStateMigration{entries: storage.missingStateEntries, cache: cache},
+				stateIDs:             storage.stateIDs,
 			}
 		}
 		encodePalettedStorage(buf, storage, nil, e, pe)
 	}
-	return slices.Clone(buf.Bytes())
+}
+
+func encodeDiskBlockStorage(buf *bytes.Buffer, storage *PalettedStorage, br BlockRegistry, cache *diskCodecCache) {
+	_ = buf.WriteByte(byte(storage.bitsPerIndex << 1))
+	writeUint32sLE(buf, storage.indices)
+	p := storage.palette
+	if p.size != 0 {
+		var b [4]byte
+		binary.LittleEndian.PutUint32(b[:], uint32(len(p.values)))
+		_, _ = buf.Write(b[:])
+	}
+	for _, v := range p.values {
+		writeCachedBlockEntry(buf, br, cache, v)
+	}
 }
 
 // EncodeBiomes encodes the biomes of a chunk into bytes, in the Encoding passed.
 func EncodeBiomes(c *Chunk, e Encoding) []byte {
 	buf := pool.Get().(*bytes.Buffer)
-	defer func() {
-		buf.Reset()
-		pool.Put(buf)
-	}()
+	defer putEncodeBuf(buf)
 
+	encodeBiomesTo(buf, c, e)
+	return slices.Clone(buf.Bytes())
+}
+
+func encodeBiomesTo(buf *bytes.Buffer, c *Chunk, e Encoding) {
 	var previous *PalettedStorage
 	for _, b := range c.biomes {
 		encodePalettedStorage(buf, b, previous, e, BiomePaletteEncoding)
 		previous = b
 	}
-	biomes := make([]byte, buf.Len())
-	_, _ = buf.Read(biomes)
-	return biomes
 }
 
 // encodePalettedStorage encodes a PalettedStorage into a bytes.Buffer. The Encoding passed is used to write the Palette
@@ -107,22 +207,7 @@ func encodePalettedStorage(buf *bytes.Buffer, storage, previous *PalettedStorage
 		return
 	}
 	_ = buf.WriteByte(byte(storage.bitsPerIndex<<1) | e.network())
-	if len(storage.indices) != 0 {
-		buf.Grow(len(storage.indices) * 4)
-		var chunkBuf [512]byte
-		indices := storage.indices
-		for len(indices) != 0 {
-			n := min(len(indices), len(chunkBuf)/4)
-			for i, v := range indices[:n] {
-				chunkBuf[i*4] = byte(v)
-				chunkBuf[i*4+1] = byte(v >> 8)
-				chunkBuf[i*4+2] = byte(v >> 16)
-				chunkBuf[i*4+3] = byte(v >> 24)
-			}
-			_, _ = buf.Write(chunkBuf[:n*4])
-			indices = indices[n:]
-		}
-	}
+	writeUint32sLE(buf, storage.indices)
 
 	e.encodePalette(buf, storage.palette, pe)
 }

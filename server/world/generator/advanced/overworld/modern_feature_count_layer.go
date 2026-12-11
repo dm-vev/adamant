@@ -69,8 +69,14 @@ func (r *featureRegion) columnTop(x, z int32, frozen bool) int32 {
 	switch {
 	case !frozen && r.inTarget(featurePos{x, r.MinY(), z}):
 		top = NativeColumnTop(r.c, uint8(x&15), uint8(z&15))
-	case r.base != nil:
-		top = NativeColumnTop(r.baseChunk(world.ChunkPos{x >> 4, z >> 4}), uint8(x&15), uint8(z&15))
+	case r.base != nil || r.baseChunksSrc != nil:
+		if bc := r.baseChunk(world.ChunkPos{x >> 4, z >> 4}); bc != nil {
+			top = NativeColumnTop(bc, uint8(x&15), uint8(z&15))
+		} else if source, ok := r.f.source.(baseTopSource); ok {
+			top = source.BaseTop(x, z)
+		} else {
+			return r.MaxY()
+		}
 	default:
 		source, ok := r.f.source.(baseTopSource)
 		if !ok {

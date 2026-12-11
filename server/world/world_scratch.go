@@ -17,6 +17,7 @@ type scratch struct {
 	scratchPostProcessingColumns  []columnRef
 	scratchBlockAreaSet           blockAreaSet
 	scratchEligibleColumns        map[ChunkPos]*Column
+	scratchEligibleGrid           []*Column
 	scratchSeenChunks             map[ChunkPos]struct{}
 	scratchVisitedAreas           map[blockAreaKey]struct{}
 	scratchForcedColumns          []columnRef

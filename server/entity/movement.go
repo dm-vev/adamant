@@ -32,6 +32,7 @@ type MovementComputer struct {
 	nativeBox            cube.BBox32
 	nativeBoxPosition    mgl64.Vec3
 	nativeBoxSet         bool
+	lastMovement         Movement
 }
 
 // Movement represents the movement of a world.Entity as a result of a call to MovementComputer.TickMovement. The
@@ -103,12 +104,13 @@ func (m *Movement) sendTracked(t *world.MoveTracker, interval int) {
 	move, teleport := t.Move(m.pos, m.rot, head, m.vel, m.onGround, moving, interval)
 	switch {
 	case teleport:
-		move = &world.EntityMove{Pos: m.pos, Rot: m.rot, HeadYaw: head, OnGround: m.onGround, Absolute: true}
+		move = t.Absolute(m.pos, m.rot, head, m.onGround)
 		fallthrough
 	case move != nil:
 		for _, v := range m.v {
 			v.ViewEntityMove(m.e, move)
 		}
+		move.Shared = nil
 	}
 }
 
@@ -148,8 +150,9 @@ func (c *MovementComputer) TickMovement(e world.Entity, pos, vel mgl64.Vec3, rot
 			} else if positioner, ok := vehicle.(passengerPositioner); ok {
 				passenger, _ := e.H().Entity(tx)
 				next := positioner.PassengerPosition(passenger)
-				return &Movement{v: viewers, releaseTx: tx, e: e,
+				c.lastMovement = Movement{v: viewers, releaseTx: tx, e: e,
 					pos: next, dpos: next.Sub(pos), dvel: vel.Mul(-1), rot: rot, rotChanged: rotationChanged(rot, prevRot)}
+				return &c.lastMovement
 			}
 		} else {
 			rider.SetRiding(nil)
@@ -163,8 +166,9 @@ func (c *MovementComputer) TickMovement(e world.Entity, pos, vel mgl64.Vec3, rot
 		}
 	}
 	if c.skipMovement {
-		return &Movement{v: viewers, releaseTx: tx, e: e,
+		c.lastMovement = Movement{v: viewers, releaseTx: tx, e: e,
 			pos: pos, vel: vel, rot: rot, onGround: c.onGround, rotChanged: rotationChanged(rot, prevRot)}
+		return &c.lastMovement
 	}
 	var mobFriction float32
 	if c.nativeMobMovement {
@@ -215,10 +219,11 @@ func (c *MovementComputer) TickMovement(e world.Entity, pos, vel mgl64.Vec3, rot
 		c.nativeLastDelta = dPos
 	}
 
-	return &Movement{v: viewers, releaseTx: tx, e: e,
+	c.lastMovement = Movement{v: viewers, releaseTx: tx, e: e,
 		pos: next, vel: vel, dpos: dPos, dvel: vel.Sub(velBefore),
 		rot: rot, onGround: c.onGround, rotChanged: rotationChanged(rot, prevRot),
 	}
+	return &c.lastMovement
 }
 
 // OnGround checks if the entity that this computer calculates is currently on the ground.

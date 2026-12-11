@@ -17,13 +17,14 @@ func CheckEntityInsiders(tx *world.Tx, box cube.BBox, e world.Entity) {
 func checkEntityInsidersFiltered(tx *world.Tx, box cube.BBox, e world.Entity, include func(world.Block) bool) {
 	low, high := cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())
 	reg := tx.World().BlockRegistry()
+	airRID := reg.AirRuntimeID()
 
 	for y := low[1]; y <= high[1]; y++ {
 		for x := low[0]; x <= high[0]; x++ {
 			for z := low[2]; z <= high[2]; z++ {
 				blockPos := cube.Pos{x, y, z}
 				rid, loaded := tx.BlockRID(blockPos)
-				if !loaded {
+				if !loaded || rid == airRID {
 					continue
 				}
 				flags := reg.BlockFlags(rid)
@@ -37,7 +38,7 @@ func checkEntityInsidersFiltered(tx *world.Tx, box cube.BBox, e world.Entity, in
 						}
 					}
 				}
-				if flags.IsLiquid() {
+				if flags.IsLiquid() || !flags.LiquidDisplacing() {
 					continue
 				}
 				if lrid, ok := tx.LiquidRID(blockPos); ok && reg.BlockFlags(lrid).HasEntityInsider() {

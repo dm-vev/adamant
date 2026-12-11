@@ -15,7 +15,8 @@ func SpawnerRandom(seed int64) *vanilla.Random {
 
 // PhantomSpawnTick runs the phantom spawner at once, over every player.
 func PhantomSpawnTick(tx *world.Tx, random *vanilla.Random) {
-	phantomNextTicks.Store(tx.World(), 0)
+	v, _ := phantomNextTicks.LoadOrStore(tx.World(), new(int))
+	*v.(*int) = 0
 	var players []world.Entity
 	for p := range tx.Players() {
 		players = append(players, p)

@@ -175,6 +175,7 @@ type featureRegion struct {
 	// base is the source of the region when it is the generated terrain,
 	// whose immutable chunks baseGrid and baseChunks keep once read.
 	base            *modernTerrainSource
+	baseChunksSrc   BaseChunkSource
 	baseGridOriginX int32
 	baseGridOriginZ int32
 	baseGridValid   bool
@@ -203,6 +204,13 @@ type featureRegion struct {
 	blockActorData          map[cube.Pos]map[string]any
 	nativeProjections       map[cube.Pos]struct{}
 	treeDecorationPositions *treePositionSet
+}
+
+// BaseChunkSource is optionally implemented by a FeatureSource to expose
+// immutable base-terrain chunks so featureRegion caches 5x5 chunk pointers
+// locally instead of querying BaseState per block.
+type BaseChunkSource interface {
+	BaseChunk(pos world.ChunkPos) *chunk.Chunk
 }
 
 var featureRegionPool = sync.Pool{New: func() any {
@@ -240,8 +248,11 @@ func newFeatureRegion(f *ModernFeatures, c *chunk.Chunk, target world.ChunkPos, 
 		panic("overworld: invalid feature region")
 	}
 	var base *modernTerrainSource
+	var baseChunksSrc BaseChunkSource
 	if source, ok := f.source.(modernTerrainSource); ok && source.generator != nil {
 		base = &source
+	} else if src, ok := f.source.(BaseChunkSource); ok {
+		baseChunksSrc = src
 	}
 	reg := c.BlockRegistry()
 	cr := c.Range()
@@ -261,6 +272,7 @@ func newFeatureRegion(f *ModernFeatures, c *chunk.Chunk, target world.ChunkPos, 
 	r.structureRecording = nil
 	r.result = result
 	r.base = base
+	r.baseChunksSrc = baseChunksSrc
 	r.baseGridOriginX, r.baseGridOriginZ = target[0]-2, target[1]-2
 	r.baseGridValid = true
 	r.lastBasePos, r.lastBase = world.ChunkPos{}, nil
@@ -308,6 +320,7 @@ func (r *featureRegion) release() {
 	r.structureRecording = nil
 	r.result = nil
 	r.base = nil
+	r.baseChunksSrc = nil
 	r.lastBase = nil
 	r.lastHeights = nil
 	r.currentOreName = ""
@@ -463,7 +476,7 @@ func (r *featureRegion) nativeState(p featurePos) world.NativeState {
 
 // baseState returns the state of the base terrain at p.
 func (r *featureRegion) baseState(p featurePos) world.NativeState {
-	if r.base == nil {
+	if r.base == nil && r.baseChunksSrc == nil {
 		return r.f.source.BaseState(p.x, p.y, p.z)
 	}
 	pos := world.ChunkPos{p.x >> 4, p.z >> 4}
@@ -471,11 +484,21 @@ func (r *featureRegion) baseState(p featurePos) world.NativeState {
 	if c == nil || r.lastBasePos != pos {
 		c = r.baseChunkSlow(pos)
 	}
-	if p.y < r.lastBaseMinY || p.y > r.lastBaseMaxY {
+	if c == nil || p.y < r.lastBaseMinY || p.y > r.lastBaseMaxY {
 		return r.f.source.BaseState(p.x, p.y, p.z)
 	}
 	b, l, id := c.Native(uint8(p.x&15), int16(p.y), uint8(p.z&15))
 	return world.NativeState{Block: b, Liquid: l, StateID: id}
+}
+
+func (r *featureRegion) fetchBaseChunk(pos world.ChunkPos) *chunk.Chunk {
+	if r.base != nil {
+		return r.base.baseChunk(pos)
+	}
+	if r.baseChunksSrc != nil {
+		return r.baseChunksSrc.BaseChunk(pos)
+	}
+	return nil
 }
 
 // baseChunk returns the base chunk at pos, looking it up in the source once
@@ -495,7 +518,10 @@ func (r *featureRegion) baseChunkSlow(pos world.ChunkPos) *chunk.Chunk {
 			idx := gx*5 + gz
 			c = r.baseGrid[idx]
 			if c == nil {
-				c = r.base.BaseChunk(pos)
+				c = r.fetchBaseChunk(pos)
+				if c == nil {
+					return nil
+				}
 				r.baseGrid[idx] = c
 			}
 			cr := c.Range()
@@ -506,7 +532,10 @@ func (r *featureRegion) baseChunkSlow(pos world.ChunkPos) *chunk.Chunk {
 	var ok bool
 	c, ok = r.baseChunks[pos]
 	if !ok {
-		c = r.base.BaseChunk(pos)
+		c = r.fetchBaseChunk(pos)
+		if c == nil {
+			return nil
+		}
 		if r.baseChunks == nil {
 			r.baseChunks = make(map[world.ChunkPos]*chunk.Chunk)
 		}
@@ -609,20 +638,20 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 	inTarget := r.hasTarget && p.x>>4 == r.target[0] && p.z>>4 == r.target[1]
 	recording := r.recordingAt(p)
 	recordStruct := recording == nil && r.structureRecording != nil && p.x>>4 == r.writeOriginX && p.z>>4 == r.writeOriginZ
+	pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
 	if len(r.nativeProjections) != 0 {
-		pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
 		if _, projected := r.nativeProjections[pos]; projected {
 			delete(r.nativeProjections, pos)
 			r.removeBlockEntityPayloads(pos)
 		}
 	}
-	hasActors := len(r.blockActorRecords) != 0 || len(r.blockActorData) != 0 || len(r.result.BlockEntities) != 0 || (recording != nil && len(recording.actors) != 0)
+	hasActorAtPos := r.hasBlockActorAt(pos, recording)
 	previous := prev
-	if !hasPrev && (recording != nil || recordStruct || hasActors) {
+	if !hasPrev && (recording != nil || recordStruct || hasActorAtPos) {
 		previous = r.nativeState(p)
 	}
 	changedBlock := true
-	if hasActors {
+	if hasActorAtPos {
 		oldID, newID := previous.CanonicalID(r.registry), state.CanonicalID(r.registry)
 		oldName, _ := gamedata.BlockStateName(oldID)
 		newName, _ := gamedata.BlockStateName(newID)
@@ -631,7 +660,7 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 			changedBlock = previous.Block != state.Block
 		}
 		if changedBlock {
-			r.removeBlockEntityPayloads(cube.Pos{int(p.x), int(p.y), int(p.z)})
+			r.removeBlockEntityPayloads(pos)
 		}
 	}
 	r.overlay.set(p, state)
@@ -647,8 +676,7 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 	if (inTarget || recording != nil) && flags&16 == 0 {
 		r.markBlockPostProcessing(p, state)
 	}
-	if hasActors && !changedBlock {
-		pos := cube.Pos{int(p.x), int(p.y), int(p.z)}
+	if hasActorAtPos && !changedBlock {
 		if _, exists := r.blockActorRecords[pos]; exists {
 			canonicalState, err := world.CanonicalState(r.registry, state)
 			if err != nil {
@@ -658,6 +686,30 @@ func (r *featureRegion) setWithFlagsPrev(p featurePos, state, prev world.NativeS
 		}
 	}
 	return true
+}
+
+func (r *featureRegion) hasBlockActorAt(pos cube.Pos, recording *originStep) bool {
+	if len(r.blockActorRecords) != 0 {
+		if _, ok := r.blockActorRecords[pos]; ok {
+			return true
+		}
+	}
+	if len(r.blockActorData) != 0 {
+		if _, ok := r.blockActorData[pos]; ok {
+			return true
+		}
+	}
+	if recording != nil && len(recording.actors) != 0 {
+		if _, ok := recording.actors[pos]; ok {
+			return true
+		}
+	}
+	for _, actor := range r.result.BlockEntities {
+		if actor.Pos == pos {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *featureRegion) removeBlockEntityPayloads(pos cube.Pos) {

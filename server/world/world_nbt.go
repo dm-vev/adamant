@@ -20,9 +20,9 @@ func (w *World) columnTo(col *Column, pos ChunkPos) *chunk.Column {
 // columnWith converts a Column to a chunk.Column as columnTo does, with the
 // entities passed, encoded already.
 func (w *World) columnWith(col *Column, pos ChunkPos, entities []chunk.Entity) *chunk.Column {
-	scheduled := make([]chunk.SavedScheduledTick, 0, 8)
-	scheduled = append(scheduled, w.scheduledBlockTicks.fromChunk(pos)...)
-	scheduled = append(scheduled, w.scheduledFluidTicks.fromChunk(pos)...)
+	var scheduled []chunk.SavedScheduledTick
+	scheduled = w.scheduledBlockTicks.appendFromChunk(scheduled, pos)
+	scheduled = w.scheduledFluidTicks.appendFromChunk(scheduled, pos)
 	for i := range scheduled {
 		scheduled[i].NativeBlock = w.nativeScheduledTickState(col, scheduled[i].ScheduledTick)
 	}

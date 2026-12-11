@@ -85,16 +85,24 @@ func flyAdd0(out []*pathNodeData, count *int, n *pathNodeData) *pathNodeData {
 	return n
 }
 
-func flyAdd2(out []*pathNodeData, count *int, n, a, b *pathNodeData) *pathNodeData {
-	if n != nil && !n.closed && flyPassable(a) && flyPassable(b) {
+func (w flyNodeEvaluator) flyAdd2(out []*pathNodeData, count *int, x, y, z int, a, b *pathNodeData) *pathNodeData {
+	if !flyPassable(a) || !flyPassable(b) {
+		return nil
+	}
+	n := w.flyAcceptedNode(x, y, z)
+	if n != nil && !n.closed {
 		out[*count] = n
 		*count++
 	}
 	return n
 }
 
-func flyAdd6(out []*pathNodeData, count *int, n, a, b, c, d, e, f *pathNodeData) {
-	if n != nil && !n.closed && flyPassable(a) && flyPassable(b) && flyPassable(c) && flyPassable(d) && flyPassable(e) && flyPassable(f) {
+func (w flyNodeEvaluator) flyAdd6(out []*pathNodeData, count *int, x, y, z int, a, b, c, d, e, f *pathNodeData) {
+	if !flyPassable(a) || !flyPassable(b) || !flyPassable(c) || !flyPassable(d) || !flyPassable(e) || !flyPassable(f) {
+		return
+	}
+	n := w.flyAcceptedNode(x, y, z)
+	if n != nil && !n.closed {
 		out[*count] = n
 		*count++
 	}
@@ -112,32 +120,35 @@ func (w flyNodeEvaluator) neighbours(out []*pathNodeData, pos *pathNodeData) int
 	north := flyAdd0(out, &count, w.flyAcceptedNode(x, y, z-1))
 	up := flyAdd0(out, &count, w.flyAcceptedNode(x, y+1, z))
 	down := flyAdd0(out, &count, w.flyAcceptedNode(x, y-1, z))
-	southUp := flyAdd2(out, &count, w.flyAcceptedNode(x, y+1, z+1), south, up)
-	westUp := flyAdd2(out, &count, w.flyAcceptedNode(x-1, y+1, z), west, up)
-	eastUp := flyAdd2(out, &count, w.flyAcceptedNode(x+1, y+1, z), east, up)
-	northUp := flyAdd2(out, &count, w.flyAcceptedNode(x, y+1, z-1), north, up)
-	southDown := flyAdd2(out, &count, w.flyAcceptedNode(x, y-1, z+1), south, down)
-	westDown := flyAdd2(out, &count, w.flyAcceptedNode(x-1, y-1, z), west, down)
-	eastDown := flyAdd2(out, &count, w.flyAcceptedNode(x+1, y-1, z), east, down)
-	northDown := flyAdd2(out, &count, w.flyAcceptedNode(x, y-1, z-1), north, down)
-	northEast := flyAdd2(out, &count, w.flyAcceptedNode(x+1, y, z-1), north, east)
-	southEast := flyAdd2(out, &count, w.flyAcceptedNode(x+1, y, z+1), south, east)
-	northWest := flyAdd2(out, &count, w.flyAcceptedNode(x-1, y, z-1), north, west)
-	southWest := flyAdd2(out, &count, w.flyAcceptedNode(x-1, y, z+1), south, west)
-	flyAdd6(out, &count, w.flyAcceptedNode(x+1, y+1, z-1), northEast, north, east, up, northUp, eastUp)
-	flyAdd6(out, &count, w.flyAcceptedNode(x+1, y+1, z+1), southEast, south, east, up, southUp, eastUp)
-	flyAdd6(out, &count, w.flyAcceptedNode(x-1, y+1, z-1), northWest, north, west, up, northUp, westUp)
-	flyAdd6(out, &count, w.flyAcceptedNode(x-1, y+1, z+1), southWest, south, west, up, southUp, westUp)
-	flyAdd6(out, &count, w.flyAcceptedNode(x+1, y-1, z-1), northEast, north, east, down, northDown, eastDown)
-	flyAdd6(out, &count, w.flyAcceptedNode(x+1, y-1, z+1), southEast, south, east, down, southDown, eastDown)
-	flyAdd6(out, &count, w.flyAcceptedNode(x-1, y-1, z-1), northWest, north, west, down, northDown, westDown)
-	flyAdd6(out, &count, w.flyAcceptedNode(x-1, y-1, z+1), southWest, south, west, down, southDown, westDown)
+	southUp := w.flyAdd2(out, &count, x, y+1, z+1, south, up)
+	westUp := w.flyAdd2(out, &count, x-1, y+1, z, west, up)
+	eastUp := w.flyAdd2(out, &count, x+1, y+1, z, east, up)
+	northUp := w.flyAdd2(out, &count, x, y+1, z-1, north, up)
+	southDown := w.flyAdd2(out, &count, x, y-1, z+1, south, down)
+	westDown := w.flyAdd2(out, &count, x-1, y-1, z, west, down)
+	eastDown := w.flyAdd2(out, &count, x+1, y-1, z, east, down)
+	northDown := w.flyAdd2(out, &count, x, y-1, z-1, north, down)
+	northEast := w.flyAdd2(out, &count, x+1, y, z-1, north, east)
+	southEast := w.flyAdd2(out, &count, x+1, y, z+1, south, east)
+	northWest := w.flyAdd2(out, &count, x-1, y, z-1, north, west)
+	southWest := w.flyAdd2(out, &count, x-1, y, z+1, south, west)
+	w.flyAdd6(out, &count, x+1, y+1, z-1, northEast, north, east, up, northUp, eastUp)
+	w.flyAdd6(out, &count, x+1, y+1, z+1, southEast, south, east, up, southUp, eastUp)
+	w.flyAdd6(out, &count, x-1, y+1, z-1, northWest, north, west, up, northUp, westUp)
+	w.flyAdd6(out, &count, x-1, y+1, z+1, southWest, south, west, up, southUp, westUp)
+	w.flyAdd6(out, &count, x+1, y-1, z-1, northEast, north, east, down, northDown, eastDown)
+	w.flyAdd6(out, &count, x+1, y-1, z+1, southEast, south, east, down, southDown, eastDown)
+	w.flyAdd6(out, &count, x-1, y-1, z-1, northWest, north, west, down, northDown, westDown)
+	w.flyAdd6(out, &count, x-1, y-1, z+1, southWest, south, west, down, southDown, westDown)
 	return count
 }
 
 // flyAcceptedNode ports FlyNodeEvaluator.findAcceptedNode: a block the mob
 // may fly through, where flying right above the ground costs a little more.
 func (w flyNodeEvaluator) flyAcceptedNode(x, y, z int) *pathNodeData {
+	if n := w.scratch.nodes.get(pathNodeKey(x, y, z)); n != nil && n.evaluated {
+		return n
+	}
 	t := w.cachedPathType(x, y, z)
 	cost := w.scratch.malus[t]
 	if cost < 0 {
@@ -149,6 +160,7 @@ func (w flyNodeEvaluator) flyAcceptedNode(x, y, z int) *pathNodeData {
 	if t == PathWalkable {
 		n.costMalus++
 	}
+	n.evaluated = true
 	return n
 }
 

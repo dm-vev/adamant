@@ -157,3 +157,78 @@ func TestLingeringCloudParity(t *testing.T) {
 		}
 	})
 }
+
+func TestAreaEffectCloudDurationEdgeCases(t *testing.T) {
+	t.Parallel()
+	if got := effect.New(effect.Speed, 1, 12500*time.Microsecond).TickDuration().Duration(); got != 0 {
+		t.Fatalf("TickDuration() on sub-tick duration = %v, want 0", got)
+	}
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		// Sub-tick lasting effect on a creeper that explodes on the tick the effect runs out
+		// previously went negative (-37.5ms) and panicked when the cloud applied 0.25x (-9.375ms).
+		creeper := tx.AddEntity(NewCreeper(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 100, 0.5}})).(*creeper)
+		creeper.AddEffect(effect.New(effect.Speed, 1, 12500*time.Microsecond))
+		creeper.s().ignited = true
+		creeper.s().swell = creeper.s().fuse - 1
+		creeper.Tick(tx, 1)
+
+		cow := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 100, 0.5}})).(*Cow)
+		for e := range tx.Entities() {
+			if e.H().Type() == entityAreaEffectCloudType {
+				cloud := e.(*Ent)
+				for tick := int64(0); tick <= 15; tick++ {
+					cloud.Tick(tx, tick)
+				}
+				_ = tx.RemoveEntity(cloud)
+			}
+		}
+
+		// Negative scale, negative duration, overflowing scale, and infinite effects must never panic.
+		badCloud := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 100, 0.5}}.New(entityAreaEffectCloudType, AreaEffectCloudBehaviourConfig{
+			Radius:        3,
+			Duration:      5 * time.Second,
+			DurationScale: -0.25,
+			Effects: []effect.Effect{
+				effect.New(effect.Slowness, 1, time.Second),
+				effect.New(effect.Weakness, 1, -time.Second),
+			},
+		})).(*Ent)
+		for tick := int64(0); tick <= 5; tick++ {
+			badCloud.Tick(tx, tick)
+		}
+		_ = tx.RemoveEntity(badCloud)
+
+		infCloud := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 100, 0.5}}.New(entityAreaEffectCloudType, AreaEffectCloudBehaviourConfig{
+			Radius:        3,
+			Duration:      5 * time.Second,
+			DurationScale: 1e30,
+			Effects: []effect.Effect{
+				effect.NewInfinite(effect.Invisibility, 1),
+				effect.New(effect.Speed, 1, time.Hour),
+			},
+		})).(*Ent)
+		for tick := int64(0); tick <= 5; tick++ {
+			infCloud.Tick(tx, tick)
+		}
+		var gotInf, gotSpd bool
+		for _, eff := range cow.Effects() {
+			switch eff.Type() {
+			case effect.Invisibility:
+				if !eff.Infinite() {
+					t.Fatalf("invisibility effect from cloud = %v, want infinite", eff)
+				}
+				gotInf = true
+			case effect.Speed:
+				if eff.Duration() <= 0 {
+					t.Fatalf("overflow-scaled speed effect from cloud = %v, want positive clamped duration", eff)
+				}
+				gotSpd = true
+			}
+		}
+		if !gotInf || !gotSpd {
+			t.Fatalf("cow effects = %v, want infinite Invisibility and positive Speed", cow.Effects())
+		}
+	})
+}

@@ -95,6 +95,10 @@ type MoveTracker struct {
 	// was then rather than where the moves left it: the next move shows all
 	// its parts.
 	full bool
+	// lastMove backs the *EntityMove returned by Move/Absolute so callers on
+	// the world goroutine do not allocate a fresh EntityMove on the heap every
+	// tick when passing it through the world.Viewer interface.
+	lastMove EntityMove
 }
 
 // Move returns the move the viewers of an entity are to be shown on this
@@ -102,7 +106,8 @@ type MoveTracker struct {
 // ticks between its moves, which clients carry them out over: MoveInterval
 // for a mob, zero for an entity shown at once on every tick it changes. It
 // returns nil if no move is due, or teleport for a movement too far for a
-// move, which the viewers are to be shown as it is.
+// move, which the viewers are to be shown as it is. The returned pointer is
+// reused on subsequent calls to Move or Absolute.
 func (t *MoveTracker) Move(pos mgl64.Vec3, rot cube.Rotation, headYaw float64, vel mgl64.Vec3, onGround, moving bool, interval int) (move *EntityMove, teleport bool) {
 	t.since++
 	stopped := t.moving && !moving
@@ -168,7 +173,15 @@ func (t *MoveTracker) Move(pos mgl64.Vec3, rot cube.Rotation, headYaw float64, v
 	if changed == 0 {
 		return nil, false
 	}
-	return &EntityMove{Pos: pos, Rot: rot, HeadYaw: headYaw, Vel: vel, OnGround: onGround, Changed: changed, Ticks: ticks}, false
+	t.lastMove = EntityMove{Pos: pos, Rot: rot, HeadYaw: headYaw, Vel: vel, OnGround: onGround, Changed: changed, Ticks: ticks}
+	return &t.lastMove, false
+}
+
+// Absolute populates and returns the tracker's reusable EntityMove as an
+// absolute move without allocating on the heap.
+func (t *MoveTracker) Absolute(pos mgl64.Vec3, rot cube.Rotation, headYaw float64, onGround bool) *EntityMove {
+	t.lastMove = EntityMove{Pos: pos, Rot: rot, HeadYaw: headYaw, OnGround: onGround, Absolute: true}
+	return &t.lastMove
 }
 
 // Shown notes a position the viewers of the entity were shown other than

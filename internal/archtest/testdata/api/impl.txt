@@ -3301,11 +3301,11 @@ server/block.comparatorCircuitState	server/world.RedstoneCircuitAnalogInput	valu
 server/block.comparatorCircuitState	server/world.RedstoneCircuitDirection	value
 server/block.comparatorCircuitState	server/world.RedstoneCircuitState	value
 server/block.comparatorCircuitState	server/world.redstoneCircuitPublicationRefresher	value
-server/block.containerCircuit	server/world.RedstoneCircuitActorOutput	value
-server/block.containerCircuit	server/world.RedstoneCircuitInputChange	value
-server/block.containerCircuit	server/world.RedstoneCircuitLateInput	value
-server/block.containerCircuit	server/world.RedstoneCircuitPostPublisher	value
-server/block.containerCircuit	server/world.RedstoneCircuitState	value
+server/block.containerCircuit	server/world.RedstoneCircuitActorOutput	*
+server/block.containerCircuit	server/world.RedstoneCircuitInputChange	*
+server/block.containerCircuit	server/world.RedstoneCircuitLateInput	*
+server/block.containerCircuit	server/world.RedstoneCircuitPostPublisher	*
+server/block.containerCircuit	server/world.RedstoneCircuitState	*
 server/block.copper	server/cmd/builtin.namedSource	value
 server/block.coral	server/cmd/builtin.namedSource	value
 server/block.crop	server/block.LightDiffuser	value
@@ -3481,6 +3481,7 @@ server/client/clienttest.Recorder	server/player/hud.Renderer	*
 server/client/clienttest.Recorder	server/player/input.Restricter	*
 server/client/clienttest.Recorder	server/world.Viewer	*
 server/client/clienttest.Recorder	server/world.viewLayerViewer	*
+server/cmd.BlockSource	server/cmd.Deferrer	*
 server/cmd.BlockSource	server/cmd.Leveled	*
 server/cmd.BlockSource	server/cmd.NamedTarget	*
 server/cmd.BlockSource	server/cmd.Source	*
@@ -11278,6 +11279,7 @@ server/world/generator/advanced/nether.netherBridgeStairs	server/world/generator
 server/world/generator/advanced/nether.netherBridgeStraight	server/world/generator/advanced/nether.bridgePiece	*
 server/world/generator/advanced/nether.netherBridgeThrone	server/world/generator/advanced/nether.bridgePiece	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world.BiomeAtProvider	*
+server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.BaseChunkSource	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.ModernFeatureSource	*
 server/world/generator/advanced/nether.netherFeatureSource	server/world/generator/advanced/overworld.baseTopSource	*
 server/world/generator/advanced/overworld.Overworld	server/world.BiomeAtProvider	*

@@ -355,6 +355,10 @@ func (r *Recorder) ViewEntityVelocity(a0 world.Entity, a1 mgl64.Vec3) {
 	r.record("ViewEntityVelocity", a0, a1)
 }
 func (r *Recorder) ViewEntityMove(a0 world.Entity, a1 *world.EntityMove) {
+	if a1 != nil {
+		cp := *a1
+		a1 = &cp
+	}
 	r.record("ViewEntityMove", a0, a1)
 }
 func (r *Recorder) ViewEntityTeleport(a0 world.Entity, a1 mgl64.Vec3) {

@@ -9,6 +9,13 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+var spawnPlayersPool = sync.Pool{
+	New: func() any {
+		s := make([]world.Entity, 0, 16)
+		return &s
+	},
+}
+
 // NaturalSpawnTick is invoked on the world owner every game tick. It uses the
 // Java legacy random stream independently of terrain and decoration generation.
 func naturalSpawnTick(tx *world.Tx) {
@@ -16,16 +23,25 @@ func naturalSpawnTick(tx *world.Tx) {
 	// WanderingTraderSpawner owns its own random and ticks without players.
 	traderRandom := vanilla.NewLegacyRandom(w.Seed() ^ int64(uint64(tx.CurrentTick())*0x632be59bd9b4e019))
 	wanderingTraderSpawnTick(tx, &traderRandom)
-	players := make([]world.Entity, 0, 4)
+	// Java skips every spawning category and custom spawner without
+	// spawn_mobs, but still despawns.
+	if !w.SpawnMobsEnabled() {
+		return
+	}
+	bufPtr := spawnPlayersPool.Get().(*[]world.Entity)
+	players := (*bufPtr)[:0]
 	for p := range tx.Players() {
 		mode, ok := p.(interface{ GameMode() world.GameMode })
 		if !ok || mode.GameMode() != world.GameModeSpectator {
 			players = append(players, p)
 		}
 	}
-	// Java skips every spawning category and custom spawner without
-	// spawn_mobs, but still despawns.
-	if len(players) == 0 || !w.SpawnMobsEnabled() {
+	defer func() {
+		clear(players)
+		*bufPtr = players[:0]
+		spawnPlayersPool.Put(bufPtr)
+	}()
+	if len(players) == 0 {
 		return
 	}
 	random := levelRandom(w)
@@ -72,16 +88,19 @@ func phantomSpawnTick(tx *world.Tx, players []world.Entity, random *vanilla.Rand
 	if w.Difficulty() == world.DifficultyPeaceful || !w.MonsterSpawningEnabled() || !w.GameRuleBool("spawn_phantoms") {
 		return
 	}
-	next := 0
+	var nextPtr *int
 	if v, ok := phantomNextTicks.Load(w); ok {
-		next = v.(int)
+		nextPtr = v.(*int)
+	} else {
+		n := 0
+		actual, _ := phantomNextTicks.LoadOrStore(w, &n)
+		nextPtr = actual.(*int)
 	}
-	next--
-	defer func() { phantomNextTicks.Store(w, next) }()
-	if next > 0 {
+	*nextPtr--
+	if *nextPtr > 0 {
 		return
 	}
-	next += (60 + int(random.NextInt(60))) * 20
+	*nextPtr += (60 + int(random.NextInt(60))) * 20
 	skyLight := w.Dimension() == world.Overworld
 	if tx.SkyDarken() < 5 && skyLight {
 		return

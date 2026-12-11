@@ -735,6 +735,18 @@ func (db *DB) StoreColumnActors(pos world.ChunkPos, dim world.Dimension, col *ch
 	return nil
 }
 
+var (
+	chunkVersionValueBytes     [256][1]byte
+	finalisationPopulatedBytes = [4]byte{finalisationPopulated, 0, 0, 0}
+	zeroInhabitedTimeBytes     [8]byte
+)
+
+func init() {
+	for i := range chunkVersionValueBytes {
+		chunkVersionValueBytes[i][0] = uint8(i)
+	}
+}
+
 // storeColumn stores col in s. The entities it no longer holds are deleted
 // unless another column stored them since, as s reads back: within a
 // commit, a column stored before in the same commit.
@@ -745,14 +757,16 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 	}
 	data := chunk.Encode(col.Chunk, chunk.DiskEncoding)
 
-	db.storeVersion(s, k, chunkVersion)
-	db.storeBiomes(s, k, data.Biomes)
-	db.storeSubChunks(s, k, data.SubChunks, col.Chunk.Range())
-	db.storeFinalisation(s, k, finalisationPopulated)
+	var keyBuf [64]byte
+	db.storeVersion(s, k, chunkVersion, keyBuf[:0])
+	db.storeBiomes(s, k, data.Biomes, keyBuf[:0])
+	db.storeSubChunks(s, k, data.SubChunks, col.Chunk.Range(), keyBuf[:0])
+	db.storeFinalisation(s, k, finalisationPopulated, keyBuf[:0])
+	ppKey := k.appendStr(keyBuf[:0], keyAdamantPostProcessing)
 	if len(postProcessing) == 0 {
-		s.delete(k.Sum([]byte(keyAdamantPostProcessing)...))
+		s.delete(ppKey)
 	} else {
-		s.put(k.Sum([]byte(keyAdamantPostProcessing)...), postProcessing)
+		s.put(ppKey, postProcessing)
 	}
 	db.storeActors(s, k, col)
 	return nil
@@ -761,19 +775,25 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 // storeActors stores the entities, block entities, scheduled ticks and
 // inhabited time of col in s.
 func (db *DB) storeActors(s store, k dbKey, col *chunk.Column) {
+	var keyBuf [64]byte
 	db.emu.Lock()
 	db.storeEntities(s, k, col.Entities)
 	db.emu.Unlock()
-	db.storeBlockEntities(s, k, col.BlockEntities)
-	db.storeScheduledUpdates(s, k, col.ScheduledTicks)
-	inhabitedTime := make([]byte, 8)
-	binary.LittleEndian.PutUint64(inhabitedTime, col.InhabitedTime)
-	s.put(k.Sum([]byte(keyAdamantInhabitedTime)...), inhabitedTime)
-	db.storeChunkComponents(s, k, col.Components)
+	db.storeBlockEntities(s, k, col.BlockEntities, keyBuf[:0])
+	db.storeScheduledUpdates(s, k, col.ScheduledTicks, keyBuf[:0])
+	var inhabitedTime []byte
+	if col.InhabitedTime == 0 {
+		inhabitedTime = zeroInhabitedTimeBytes[:]
+	} else {
+		inhabitedTime = make([]byte, 8)
+		binary.LittleEndian.PutUint64(inhabitedTime, col.InhabitedTime)
+	}
+	s.put(k.appendStr(keyBuf[:0], keyAdamantInhabitedTime), inhabitedTime)
+	db.storeChunkComponents(s, k, col.Components, keyBuf[:0])
 }
 
-func (db *DB) storeChunkComponents(s store, k dbKey, components map[string]any) {
-	key := k.Sum([]byte(keyAdamantChunkComponents)...)
+func (db *DB) storeChunkComponents(s store, k dbKey, components map[string]any, keyBuf []byte) {
+	key := k.appendStr(keyBuf[:0], keyAdamantChunkComponents)
 	if len(components) == 0 {
 		s.delete(key)
 		return
@@ -786,33 +806,45 @@ func (db *DB) storeChunkComponents(s store, k dbKey, components map[string]any) 
 	s.put(key, b)
 }
 
-func (db *DB) storeVersion(s store, k dbKey, ver uint8) {
-	s.put(k.Sum(keyVersion), []byte{ver})
+func (db *DB) storeVersion(s store, k dbKey, ver uint8, keyBuf []byte) {
+	s.put(k.appendTo(keyBuf[:0], keyVersion), chunkVersionValueBytes[ver][:])
 }
 
-func (db *DB) storeBiomes(s store, k dbKey, biomes []byte) {
+func (db *DB) storeBiomes(s store, k dbKey, biomes []byte, keyBuf []byte) {
 	b := make([]byte, 512+len(biomes))
 	copy(b[512:], biomes)
-	s.put(k.Sum(key3DData), b)
+	s.put(k.appendTo(keyBuf[:0], key3DData), b)
 }
 
-func (db *DB) storeSubChunks(s store, k dbKey, subChunks [][]byte, r cube.Range) {
+func (db *DB) storeSubChunks(s store, k dbKey, subChunks [][]byte, r cube.Range, keyBuf []byte) {
+	base := k.appendTo(keyBuf[:0], keySubChunkData)
+	base = append(base, 0)
+	yIdx := len(base) - 1
 	for i, sub := range subChunks {
-		s.put(k.Sum(keySubChunkData, byte(i+(r[0]>>4))), sub)
+		base[yIdx] = byte(i + (r[0] >> 4))
+		s.put(base, sub)
 	}
 }
 
-func (db *DB) storeFinalisation(s store, k dbKey, finalisation uint32) {
-	p := make([]byte, 4)
-	binary.LittleEndian.PutUint32(p, finalisation)
-	s.put(k.Sum(keyFinalisation), p)
+func (db *DB) storeFinalisation(s store, k dbKey, finalisation uint32, keyBuf []byte) {
+	var p []byte
+	if finalisation == finalisationPopulated {
+		p = finalisationPopulatedBytes[:]
+	} else {
+		p = make([]byte, 4)
+		binary.LittleEndian.PutUint32(p, finalisation)
+	}
+	s.put(k.appendTo(keyBuf[:0], keyFinalisation), p)
 }
 
 func (db *DB) storeEntities(s store, k dbKey, entities []chunk.Entity) {
-	idsKey := append([]byte(keyEntityIdentifiers), index(k.pos, k.dim)...)
+	var keyBuf [64]byte
+	idsKey := append(keyBuf[:0], keyEntityIdentifiers...)
+	idsKey = appendIndex(idsKey, k.pos, k.dim)
 
 	// load the ids of the previous entities
-	var previousIDs []int64
+	var prevBuf [8]int64
+	previousIDs := prevBuf[:0]
 	digpPrev, err := s.get(idsKey)
 	if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
 		db.conf.Log.Error("store entities: read chunk entity IDs: " + err.Error())
@@ -823,25 +855,29 @@ func (db *DB) storeEntities(s store, k dbKey, entities []chunk.Entity) {
 		}
 	}
 
-	owner := entityOwner(k)
-	newIDs := make([]int64, 0, len(entities))
-	for _, e := range entities {
-		e.Data["UniqueID"] = e.ID
-		e.Data[entityOwnerKey] = owner
-		b, err := nbt.MarshalEncoding(e.Data, nbt.LittleEndian)
-		if err != nil {
-			db.conf.Log.Error("store entities: encode NBT: " + err.Error())
-			continue
+	var newBuf [8]int64
+	newIDs := newBuf[:0]
+	var entKeyBuf [32]byte
+	if len(entities) > 0 {
+		owner := entityOwner(k)
+		for _, e := range entities {
+			e.Data["UniqueID"] = e.ID
+			e.Data[entityOwnerKey] = owner
+			b, err := nbt.MarshalEncoding(e.Data, nbt.LittleEndian)
+			if err != nil {
+				db.conf.Log.Error("store entities: encode NBT: " + err.Error())
+				continue
+			}
+			s.put(appendEntityIndex(entKeyBuf[:0], e.ID), b)
+			newIDs = append(newIDs, e.ID)
 		}
-		s.put(entityIndex(e.ID), b)
-		newIDs = append(newIDs, e.ID)
 	}
 
 	// Remove entities that left the chunk, unless another chunk already
 	// stored them after they moved there.
 	for _, uniqueID := range previousIDs {
 		if !slices.Contains(newIDs, uniqueID) && db.ownsEntity(s, k, uniqueID) {
-			s.delete(entityIndex(uniqueID))
+			s.delete(appendEntityIndex(entKeyBuf[:0], uniqueID))
 		}
 	}
 	if len(entities) == 0 {
@@ -856,7 +892,7 @@ func (db *DB) storeEntities(s store, k dbKey, entities []chunk.Entity) {
 	}
 
 	// Remove old entity data for this chunk.
-	s.delete(k.Sum(keyEntitiesOld))
+	s.delete(k.appendTo(keyBuf[:0], keyEntitiesOld))
 }
 
 // entityOwnerKey is the entity record field naming the chunk whose entity
@@ -873,7 +909,8 @@ func entityOwner(k dbKey) map[string]any {
 // chunk k. Records without an owner field, written before it existed, belong
 // to the chunk holding their position.
 func (db *DB) ownsEntity(s store, k dbKey, id int64) bool {
-	data, err := s.get(entityIndex(id))
+	var entKeyBuf [32]byte
+	data, err := s.get(appendEntityIndex(entKeyBuf[:0], id))
 	if err != nil {
 		return false
 	}
@@ -898,12 +935,18 @@ func (db *DB) ownsEntity(s store, k dbKey, id int64) bool {
 }
 
 func entityIndex(id int64) []byte {
-	return binary.LittleEndian.AppendUint64([]byte(keyEntity), uint64(id))
+	return appendEntityIndex(make([]byte, 0, len(keyEntity)+8), id)
 }
 
-func (db *DB) storeBlockEntities(s store, k dbKey, blockEntities []chunk.BlockEntity) {
+func appendEntityIndex(dst []byte, id int64) []byte {
+	dst = append(dst, keyEntity...)
+	return binary.LittleEndian.AppendUint64(dst, uint64(id))
+}
+
+func (db *DB) storeBlockEntities(s store, k dbKey, blockEntities []chunk.BlockEntity, keyBuf []byte) {
+	key := k.appendTo(keyBuf[:0], keyBlockEntities)
 	if len(blockEntities) == 0 {
-		s.delete(k.Sum(keyBlockEntities))
+		s.delete(key)
 		return
 	}
 
@@ -919,12 +962,13 @@ func (db *DB) storeBlockEntities(s store, k dbKey, blockEntities []chunk.BlockEn
 			db.conf.Log.Error("store block entities: encode nbt: " + err.Error())
 		}
 	}
-	s.put(k.Sum(keyBlockEntities), buf.Bytes())
+	s.put(key, buf.Bytes())
 }
 
-func (db *DB) storeScheduledUpdates(s store, k dbKey, updates []chunk.SavedScheduledTick) {
+func (db *DB) storeScheduledUpdates(s store, k dbKey, updates []chunk.SavedScheduledTick, keyBuf []byte) {
+	key := k.appendTo(keyBuf[:0], keyPendingScheduledTicks)
 	if len(updates) == 0 {
-		s.delete(k.Sum(keyPendingScheduledTicks))
+		s.delete(key)
 		return
 	}
 	entries := make([]scheduledTickNBT, len(updates))
@@ -953,7 +997,7 @@ func (db *DB) storeScheduledUpdates(s store, k dbKey, updates []chunk.SavedSched
 		db.conf.Log.Error("store scheduled updates: encode nbt: " + err.Error())
 		return
 	}
-	s.put(k.Sum(keyPendingScheduledTicks), data)
+	s.put(key, data)
 }
 
 type scheduledTickNBT struct {
@@ -1080,20 +1124,30 @@ func (k dbKey) Sum(p ...byte) []byte {
 	return b
 }
 
+func (k dbKey) appendTo(dst []byte, p ...byte) []byte {
+	dst = appendIndex(dst, k.pos, k.dim)
+	return append(dst, p...)
+}
+
+func (k dbKey) appendStr(dst []byte, s string) []byte {
+	dst = appendIndex(dst, k.pos, k.dim)
+	return append(dst, s...)
+}
+
 // index returns a byte buffer holding the written index of the chunk position passed. If the dimension passed
 // is not world.Overworld, the length of the index returned is 12. It is 8 otherwise.
 func index(position world.ChunkPos, d world.Dimension) []byte {
-	dim, _ := world.DimensionID(d)
-	x, z := uint32(position[0]), uint32(position[1])
-	b := make([]byte, 12)
+	return appendIndex(make([]byte, 0, 12), position, d)
+}
 
-	binary.LittleEndian.PutUint32(b, x)
-	binary.LittleEndian.PutUint32(b[4:], z)
-	if dim == 0 {
-		return b[:8]
+func appendIndex(dst []byte, position world.ChunkPos, d world.Dimension) []byte {
+	dim, _ := world.DimensionID(d)
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(position[0]))
+	dst = binary.LittleEndian.AppendUint32(dst, uint32(position[1]))
+	if dim != 0 {
+		dst = binary.LittleEndian.AppendUint32(dst, uint32(dim))
 	}
-	binary.LittleEndian.PutUint32(b[8:], uint32(dim))
-	return b
+	return dst
 }
 
 // blockPosFromNBT returns a position from the X, Y and Z components stored in the NBT data map passed. The

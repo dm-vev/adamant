@@ -13,11 +13,11 @@ import (
 // encoded using NBT: the name, metadata value, count and block of its item,
 // with the compound of WriteTag under "tag" when it is not empty.
 func WriteNBT(s Stack) map[string]any {
-	data := make(map[string]any)
 	if s.Empty() {
-		return data
+		return make(map[string]any)
 	}
-	writeItemStack(data, WriteTag(s), s)
+	data := make(map[string]any, 5)
+	writeItemStack(data, writeTagIfAny(s), s)
 	return data
 }
 
@@ -25,11 +25,23 @@ func WriteNBT(s Stack) map[string]any {
 // of its item, its damage, name and lore, enchantments, lock, anvil cost,
 // unbreakable tag and dragonfly data.
 func WriteTag(s Stack) map[string]any {
-	tag := make(map[string]any)
-	if s.Empty() {
+	if tag := writeTagIfAny(s); tag != nil {
 		return tag
 	}
-	if nbt, ok := s.Item().(world.NBTer); ok {
+	return make(map[string]any)
+}
+
+func writeTagIfAny(s Stack) map[string]any {
+	if s.Empty() {
+		return nil
+	}
+	nbt, isNBTer := s.item.(world.NBTer)
+	_, isDurable := s.item.(Durable)
+	if !isNBTer && !isDurable && s.anvilCost <= 0 && s.customName == "" && len(s.lore) == 0 && len(s.data) == 0 && len(s.enchantments) == 0 && s.lockMode == NotLocked && !s.unbreakable {
+		return nil
+	}
+	tag := make(map[string]any, 4)
+	if isNBTer {
 		for k, v := range nbt.EncodeNBT() {
 			tag[k] = v
 		}
@@ -41,6 +53,9 @@ func WriteTag(s Stack) map[string]any {
 	writeEnchantments(tag, s)
 	writeItemLock(tag, s)
 	writeUnbreakable(tag, s)
+	if len(tag) == 0 {
+		return nil
+	}
 	return tag
 }
 
@@ -84,7 +99,7 @@ func MapNBT(x map[string]any, k string, registries ...world.BlockRegistry) Stack
 func writeItemStack(m, t map[string]any, s Stack) {
 	m["Name"], m["Damage"] = s.Item().EncodeItem()
 	if b, ok := s.Item().(world.Block); ok {
-		v := map[string]any{}
+		v := make(map[string]any, 3)
 		writeBlock(v, b)
 		m["Block"] = v
 	}
@@ -102,6 +117,9 @@ func writeBlock(m map[string]any, b world.Block) {
 
 // writeDragonflyData writes additional data associated with a Stack to a map for NBT encoding.
 func writeDragonflyData(m map[string]any, s Stack) {
+	if len(s.data) == 0 {
+		return
+	}
 	if v := s.Values(); len(v) != 0 {
 		buf := new(bytes.Buffer)
 		if err := gob.NewEncoder(buf).Encode(mapToSlice(v)); err != nil {
@@ -148,6 +166,9 @@ const serverOnlyEnchantmentsKey = "adamant:ench"
 // that is not Java-only, empty if none of them has an ID; a stack of
 // Java-only enchantments alone has none.
 func writeEnchantments(m map[string]any, s Stack) {
+	if len(s.enchantments) == 0 {
+		return
+	}
 	var enchantments, serverOnly []map[string]any
 	other := false
 	for _, e := range s.Enchantments() {
@@ -175,17 +196,21 @@ func writeEnchantments(m map[string]any, s Stack) {
 
 // writeDisplay writes the display name and lore of an item to a map for NBT encoding.
 func writeDisplay(m map[string]any, s Stack) {
+	if s.customName == "" && len(s.lore) == 0 {
+		return
+	}
 	name, lore := s.CustomName(), s.Lore()
-	v := map[string]any{}
+	if name == "" && len(lore) == 0 {
+		return
+	}
+	v := make(map[string]any, 2)
 	if name != "" {
 		v["Name"] = name
 	}
 	if len(lore) != 0 {
 		v["Lore"] = lore
 	}
-	if len(v) != 0 {
-		m["display"] = v
-	}
+	m["display"] = v
 }
 
 // writeDamage writes the damage of a durable Stack as an int16 to a map for NBT

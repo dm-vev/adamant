@@ -584,6 +584,7 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	clear(w.pendingBlockTickChunks)
 	areaSet := &w.scratchBlockAreaSet
 	eligible := w.scratchEligibleColumns
+	var eligibleGrid []*Column
 	if w.conf.Synchronous {
 		for _, ref := range columns {
 			if w.blockTickingReady(ref.pos, ref.col) {
@@ -593,8 +594,13 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	} else {
 		areaSet.reset(areas)
 		areaSet.expand()
-		eligible, columns = w.prepareAsyncBlockTickEligible(areaSet)
-		defer clear(eligible)
+		if areaSet.usesGrid && len(areaSet.large) == 0 {
+			eligibleGrid = w.prepareAsyncBlockTickGrid(areaSet)
+			defer clear(eligibleGrid)
+		} else {
+			eligible, columns = w.prepareAsyncBlockTickEligible(areaSet)
+			defer clear(eligible)
+		}
 	}
 	w.blockTickingPass = true
 	defer func() { w.blockTickingPass = false }()
@@ -607,50 +613,11 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 			}
 			return
 		}
-		if w.scratchSeenChunks == nil {
-			w.scratchSeenChunks = make(map[ChunkPos]struct{}, len(eligible))
+		if eligibleGrid != nil {
+			w.visitAsyncColumnsGrid(tick, areas[:len(loaders)], areaSet, eligibleGrid, visit)
+			return
 		}
-		seen := w.scratchSeenChunks
-		clear(seen)
-		if w.scratchVisitedAreas == nil {
-			w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaders))
-		}
-		visitedAreas := w.scratchVisitedAreas
-		clear(visitedAreas)
-		anyLargeUnvisited := false
-		for index, area := range areas[:len(loaders)] {
-			key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
-			shuffled := randomizeChunkArea(tick, uint64(index))
-			if _, done := visitedAreas[key]; done {
-				// An identical rectangle was already traversed against the
-				// frozen eligible snapshot; only its shuffled RNG draws remain.
-				if shuffled {
-					w.randomIntN(255)
-					w.randomIntN(255)
-				}
-				continue
-			}
-			minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
-			if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
-				if _, done := seen[pos]; done {
-					return
-				}
-				col := eligible[pos]
-				if col == nil || !blockColumnWithinArea(pos, area) {
-					return
-				}
-				seen[pos] = struct{}{}
-				visit(columnRef{pos: pos, col: col})
-			}) {
-				visitedAreas[key] = struct{}{}
-			} else if area.radius >= 0 {
-				anyLargeUnvisited = true
-			}
-		}
-		// Explicit per-chunk force tickets and unusually large custom loader
-		// areas keep their existing coverage. Native standalone area grouping
-		// and persistence are separate from this player-area traversal.
-		w.visitAsyncBlockAreaFallback(anyLargeUnvisited, columns, eligible, seen, areaSet, visit)
+		w.visitAsyncColumnsMap(tick, areas[:len(loaders)], columns, eligible, areaSet, visit)
 	}
 
 	blockEntities := w.scratchBlockEntities[:0]
@@ -726,6 +693,136 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	w.scratchLoaderAreas = areas[:0]
 	w.scratchRandom = randomBlocks[:0]
 	w.scratchBlockEntities = blockEntities[:0]
+}
+
+func (w *World) prepareAsyncBlockTickGrid(areaSet *blockAreaSet) []*Column {
+	size := int(areaSet.width) * int(areaSet.height)
+	grid := w.scratchEligibleGrid
+	if cap(grid) < size {
+		grid = make([]*Column, size)
+		w.scratchEligibleGrid = grid
+	} else {
+		grid = grid[:size]
+		clear(grid)
+	}
+	areaSet.forEachGrid(func(idx int, pos ChunkPos) {
+		col := w.activeOrForcedColumn(pos)
+		if col == nil {
+			return
+		}
+		grid[idx] = col
+		if w.blockTickingReady(pos, col) {
+			w.pendingBlockTickChunks[pos] = struct{}{}
+		}
+	})
+	return grid
+}
+
+func (w *World) visitAsyncColumnsGrid(tick int64, loaderAreas []loaderActiveArea, areaSet *blockAreaSet, eligibleGrid []*Column, visit func(columnRef)) {
+	if w.scratchVisitedAreas == nil {
+		w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaderAreas))
+	}
+	visitedAreas := w.scratchVisitedAreas
+	clear(visitedAreas)
+	minX, minZ := areaSet.minX, areaSet.minZ
+	width, height := areaSet.width, areaSet.height
+	wInt := int(width)
+	for index, area := range loaderAreas {
+		key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
+		shuffled := randomizeChunkArea(tick, uint64(index))
+		if _, done := visitedAreas[key]; done {
+			if shuffled {
+				w.randomIntN(255)
+				w.randomIntN(255)
+			}
+			continue
+		}
+		minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
+		if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
+			if !blockColumnWithinArea(pos, area) {
+				return
+			}
+			dx, dz := pos[0]-minX, pos[1]-minZ
+			if uint32(dx) >= uint32(width) || uint32(dz) >= uint32(height) {
+				return
+			}
+			idx := int(dz)*wInt + int(dx)
+			col := eligibleGrid[idx]
+			if col == nil {
+				return
+			}
+			eligibleGrid[idx] = nil
+			visit(columnRef{pos: pos, col: col})
+		}) {
+			visitedAreas[key] = struct{}{}
+		}
+	}
+	if len(w.forcedChunks) == 0 {
+		return
+	}
+	forced := w.scratchForcedColumns[:0]
+	for pos := range w.forcedChunks {
+		dx, dz := pos[0]-minX, pos[1]-minZ
+		if uint32(dx) >= uint32(width) || uint32(dz) >= uint32(height) {
+			continue
+		}
+		idx := int(dz)*wInt + int(dx)
+		if col := eligibleGrid[idx]; col != nil {
+			eligibleGrid[idx] = nil
+			forced = append(forced, columnRef{pos: pos, col: col})
+		}
+	}
+	sortColumnRefs(forced)
+	for _, ref := range forced {
+		visit(ref)
+	}
+	clear(forced)
+	w.scratchForcedColumns = forced[:0]
+}
+
+func (w *World) visitAsyncColumnsMap(tick int64, loaderAreas []loaderActiveArea, columns []columnRef, eligible map[ChunkPos]*Column, areaSet *blockAreaSet, visit func(columnRef)) {
+	if w.scratchSeenChunks == nil {
+		w.scratchSeenChunks = make(map[ChunkPos]struct{}, len(eligible))
+	}
+	seen := w.scratchSeenChunks
+	clear(seen)
+	if w.scratchVisitedAreas == nil {
+		w.scratchVisitedAreas = make(map[blockAreaKey]struct{}, len(loaderAreas))
+	}
+	visitedAreas := w.scratchVisitedAreas
+	clear(visitedAreas)
+	anyLargeUnvisited := false
+	for index, area := range loaderAreas {
+		key := blockAreaKey{pos: area.pos, radius: area.radius, square: area.square}
+		shuffled := randomizeChunkArea(tick, uint64(index))
+		if _, done := visitedAreas[key]; done {
+			if shuffled {
+				w.randomIntN(255)
+				w.randomIntN(255)
+			}
+			continue
+		}
+		minimum, maximum := ChunkPos{area.pos[0] - area.radius, area.pos[1] - area.radius}, ChunkPos{area.pos[0] + area.radius, area.pos[1] + area.radius}
+		if visitChunkRectangle(minimum, maximum, shuffled, w.randomIntN, func(pos ChunkPos) {
+			if !blockColumnWithinArea(pos, area) {
+				return
+			}
+			if _, done := seen[pos]; done {
+				return
+			}
+			col := eligible[pos]
+			if col == nil {
+				return
+			}
+			seen[pos] = struct{}{}
+			visit(columnRef{pos: pos, col: col})
+		}) {
+			visitedAreas[key] = struct{}{}
+		} else if area.radius >= 0 {
+			anyLargeUnvisited = true
+		}
+	}
+	w.visitAsyncBlockAreaFallback(anyLargeUnvisited, columns, eligible, seen, areaSet, visit)
 }
 
 func (w *World) prepareAsyncBlockTickEligible(areaSet *blockAreaSet) (map[ChunkPos]*Column, []columnRef) {
@@ -1089,17 +1186,8 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 		active := w.scratchRegionRefs[:0]
 		for _, ref := range w.entityColumns {
 			if col := ref.col; col != nil && len(col.Entities) > 0 && col.Ready() && w.entitiesTick(col) {
-				if afterBlocks {
-					needed := false
-					for _, handle := range col.Entities {
-						if s := handle.state; (s != nil && (s.tickAfterBlocks || s.postBlockTicker != nil)) || (s == nil && entityTickAfterBlocks(handle.Type())) {
-							needed = true
-							break
-						}
-					}
-					if !needed {
-						continue
-					}
+				if afterBlocks && !col.needsAfterBlocksPhase() {
+					continue
 				}
 				active = append(active, ref)
 			}
@@ -1111,6 +1199,9 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 			if lazyMaintenance {
 				for _, ref := range slices.Clone(w.entityColumns) {
 					if col := ref.col; col != nil && len(col.Entities) > 0 && col.Ready() && !w.entitiesTick(col) {
+						if afterBlocks && !col.needsAfterBlocksPhase() {
+							continue
+						}
 						t.tickEntityColumn(tx, tick, ref.pos, col, false, afterBlocks)
 					}
 				}
@@ -1125,6 +1216,9 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 	for _, ref := range w.entityColumns {
 		col := ref.col
 		if col == nil || len(col.Entities) == 0 || !col.Ready() {
+			continue
+		}
+		if afterBlocks && !col.needsAfterBlocksPhase() {
 			continue
 		}
 		if w.entitiesTick(col) {
@@ -1358,6 +1452,16 @@ func (t ticker) entityPanicked(tx *Tx, tick int64, col *Column, index int, handl
 	return index
 }
 
+// chunkPosOrSame returns cur when pos still lies inside cur, avoiding
+// math.Floor on the common in-chunk path.
+func chunkPosOrSame(pos mgl64.Vec3, cur ChunkPos) ChunkPos {
+	minX, minZ := float64(cur[0]<<4), float64(cur[1]<<4)
+	if pos[0] >= minX && pos[0] < minX+16 && pos[2] >= minZ && pos[2] < minZ+16 {
+		return cur
+	}
+	return chunkPosFromVec3(pos)
+}
+
 func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref entityChunkRef, active bool) {
 	w := tx.World()
 	state := handle.state
@@ -1386,7 +1490,7 @@ func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref e
 		}
 	}
 
-	chunkPos := chunkPosFromVec3(handle.data.Pos)
+	chunkPos := chunkPosOrSame(handle.data.Pos, state.pos)
 	var entity Entity
 
 	if state.lastTick == 0 {
@@ -2253,54 +2357,72 @@ func normalizeScheduledTickPriority(priority int32) int32 {
 // fromChunk returns the ticks owned by the chunk containing each scheduled
 // position, retaining insertion order for native saved-tick list order.
 func (queue *scheduledTickQueue) fromChunk(pos ChunkPos) []chunk.SavedScheduledTick {
-	ticks := make([]chunk.SavedScheduledTick, 0, 8)
-	kind := chunk.BlockTick
-	if queue.fluid {
-		kind = chunk.FluidTick
-	}
-	ordered := queue.saveTicks[:0]
+	return queue.appendFromChunk(nil, pos)
+}
+
+// appendFromChunk appends the ticks owned by the chunk containing each
+// scheduled position to dst, retaining insertion order for native saved-tick
+// list order.
+func (queue *scheduledTickQueue) appendFromChunk(dst []chunk.SavedScheduledTick, pos ChunkPos) []chunk.SavedScheduledTick {
 	var listed []scheduledTick
 	if list := queue.chunks[pos]; list != nil {
 		listed = list.ticks
 	}
-	for _, pending := range [2][]scheduledTick{listed, queue.pendingTicks} {
-		for _, t := range pending {
-			if pos == chunkPosFromBlockPos(t.pos) {
-				ordered = append(ordered, t)
-			}
+	if len(listed) == 0 && len(queue.pendingTicks) == 0 {
+		return dst
+	}
+	ordered := queue.saveTicks[:0]
+	for _, t := range listed {
+		if pos == chunkPosFromBlockPos(t.pos) {
+			ordered = append(ordered, t)
 		}
 	}
-	slices.SortStableFunc(ordered, func(a, b scheduledTick) int {
-		if a.deferred != b.deferred {
+	for _, t := range queue.pendingTicks {
+		if pos == chunkPosFromBlockPos(t.pos) {
+			ordered = append(ordered, t)
+		}
+	}
+	if len(ordered) == 0 {
+		return dst
+	}
+	if len(ordered) > 1 {
+		slices.SortStableFunc(ordered, func(a, b scheduledTick) int {
+			if a.deferred != b.deferred {
+				if a.deferred {
+					return -1
+				}
+				return 1
+			}
 			if a.deferred {
+				return 0
+			}
+			if a.order < b.order {
 				return -1
 			}
-			return 1
-		}
-		if a.deferred {
+			if a.order > b.order {
+				return 1
+			}
 			return 0
-		}
-		if a.order < b.order {
-			return -1
-		}
-		if a.order > b.order {
-			return 1
-		}
-		return 0
-	})
+		})
+	}
+	kind := chunk.BlockTick
+	if queue.fluid {
+		kind = chunk.FluidTick
+	}
+	dst = slices.Grow(dst, len(ordered))
 	for _, t := range ordered {
 		delay := t.t
 		if !t.deferred {
 			delay -= queue.currentTick
 		}
-		ticks = append(ticks, chunk.SavedScheduledTick{
+		dst = append(dst, chunk.SavedScheduledTick{
 			ScheduledTick: chunk.ScheduledTick{Pos: t.pos, Kind: kind, Type: t.btype, Priority: t.priority},
 			Delay:         int32(delay),
 		})
 	}
 	clear(ordered)
 	queue.saveTicks = ordered[:0]
-	return ticks
+	return dst
 }
 
 // removeChunk removes all scheduled ticks positioned within a ChunkPos.

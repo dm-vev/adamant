@@ -22,20 +22,6 @@ func onlinePlayers(tx *world.Tx) iter.Seq[*player.Player] {
 	}
 }
 
-// singleTarget enforces Java's single-entity selector arguments on the
-// framework's multi-target parameter type.
-func singleTarget(targets []cmd.Target, o *cmd.Output) (cmd.Target, bool) {
-	if len(targets) != 1 {
-		if len(targets) == 0 {
-			o.Errort(cmd.MessageNoTargets)
-		} else {
-			o.Errorf("Only one entity is allowed, but the provided selector allows more than one")
-		}
-		return nil, false
-	}
-	return targets[0], true
-}
-
 type namedSource interface {
 	Name() string
 }
@@ -81,6 +67,48 @@ func joinNames(players []*player.Player) string {
 	}
 	slices.Sort(names)
 	return strings.Join(names, ", ")
+}
+
+// joinNonZeroNames joins the display names of results with a non-zero integer
+// value into a sorted, comma-separated list.
+func joinNonZeroNames(results []cmd.Result[int]) string {
+	names := make([]string, 0, len(results))
+	for _, r := range results {
+		if r.Value != 0 {
+			names = append(names, r.Name)
+		}
+	}
+	return joinSortedStrings(names)
+}
+
+// joinSortedStrings joins names in sorted order.
+func joinSortedStrings(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+// optionalPlayers returns opt when set, or a @s player selector otherwise.
+func optionalPlayers(opt cmd.Optional[cmd.Players], src cmd.Source) cmd.Players {
+	if sel, ok := opt.Load(); ok {
+		return sel
+	}
+	sel, _ := cmd.ParsePlayers("@s", src)
+	return sel
+}
+
+// optionalEntities returns opt when set, or a @s entity selector otherwise.
+func optionalEntities(opt cmd.Optional[cmd.Entities], src cmd.Source) cmd.Entities {
+	if sel, ok := opt.Load(); ok {
+		return sel
+	}
+	sel, _ := cmd.ParseEntities("@s", src)
+	return sel
 }
 
 // gameModeValue exposes the vanilla GameMode enum so the client can show rich command hints.

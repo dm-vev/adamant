@@ -19,6 +19,7 @@ type endFeatureRegion struct {
 	chunks               [endFeatureChunkCount]*chunk.Chunk
 	terrains             [endFeatureChunkCount]*endTerrainChunk
 	overlays             [endFeatureChunkCount]map[uint32]world.NativeState
+	overlayMinY          [endFeatureChunkCount]int
 	overlayMaxY          [endFeatureChunkCount]int
 	dirtyOverlays        uint32
 	sourceBiomes         [endFeatureChunkCount]endGenerationBiomes
@@ -156,7 +157,7 @@ func (r *endFeatureRegion) block(worldX, worldY, worldZ int) uint32 {
 	}
 	i := r.index(chunkX, chunkZ)
 	localX, localZ := worldX&15, worldZ&15
-	if r.dirtyOverlays&(1<<uint(i)) != 0 || (r.terrains[i] == nil && len(r.overlays[i]) != 0) {
+	if (r.dirtyOverlays&(1<<uint(i)) != 0 && worldY >= r.overlayMinY[i] && worldY <= r.overlayMaxY[i]) || (r.terrains[i] == nil && len(r.overlays[i]) != 0) {
 		key := uint32(worldY-r.minY)<<8 | uint32(localZ)<<4 | uint32(localX)
 		if state, ok := r.overlays[i][key]; ok {
 			return state.Block
@@ -186,7 +187,7 @@ func (r *endFeatureRegion) nativeState(worldX, worldY, worldZ int) world.NativeS
 	}
 	i := r.index(chunkX, chunkZ)
 	localX, localZ := worldX&15, worldZ&15
-	if r.dirtyOverlays&(1<<uint(i)) != 0 || (r.terrains[i] == nil && len(r.overlays[i]) != 0) {
+	if (r.dirtyOverlays&(1<<uint(i)) != 0 && worldY >= r.overlayMinY[i] && worldY <= r.overlayMaxY[i]) || (r.terrains[i] == nil && len(r.overlays[i]) != 0) {
 		key := uint32(worldY-r.minY)<<8 | uint32(localZ)<<4 | uint32(localX)
 		if state, ok := r.overlays[i][key]; ok {
 			return state
@@ -220,9 +221,15 @@ func (r *endFeatureRegion) setLayers(worldX, worldY, worldZ int, state world.Nat
 	}
 	if r.dirtyOverlays&bit == 0 {
 		r.dirtyOverlays |= bit
+		r.overlayMinY[i] = worldY
 		r.overlayMaxY[i] = worldY
-	} else if worldY > r.overlayMaxY[i] {
-		r.overlayMaxY[i] = worldY
+	} else {
+		if worldY < r.overlayMinY[i] {
+			r.overlayMinY[i] = worldY
+		}
+		if worldY > r.overlayMaxY[i] {
+			r.overlayMaxY[i] = worldY
+		}
 	}
 	key := uint32(worldY-r.minY)<<8 | uint32(worldZ&15)<<4 | uint32(worldX&15)
 	r.overlays[i][key] = state

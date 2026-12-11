@@ -22,7 +22,7 @@ type poweredContainer interface {
 }
 
 func (d Dispenser) RedstoneCircuit() world.RedstoneCircuitState {
-	return containerCircuit{block: d, activationDelay: 4}
+	return &containerCircuit{block: d, activationDelay: 4}
 }
 func (d Dispenser) circuitPowered() bool { return d.Triggered }
 func (d Dispenser) withCircuitPowered(powered bool) poweredContainer {
@@ -33,7 +33,7 @@ func (d Dispenser) withCircuitPowered(powered bool) poweredContainer {
 // DropperBlock registers DispenserBlock::_onRedstoneUpdate in the native
 // constructor (0x9791b62). Both blocks share the consumer and queue cadence.
 func (d Dropper) RedstoneCircuit() world.RedstoneCircuitState {
-	return containerCircuit{block: d, activationDelay: 4}
+	return &containerCircuit{block: d, activationDelay: 4}
 }
 func (d Dropper) circuitPowered() bool { return d.Triggered }
 func (d Dropper) withCircuitPowered(powered bool) poweredContainer {
@@ -60,7 +60,7 @@ func (d Dispenser) RedstoneCircuitOutput(output world.Block) world.Block {
 // continues independently. Merge into the live actor so an evaluated circuit
 // cannot overwrite inventory, disabled slots or crafting progress.
 func (c Crafter) RedstoneCircuit() world.RedstoneCircuitState {
-	return containerCircuit{block: c, activationDelay: 4}
+	return &containerCircuit{block: c, activationDelay: 4}
 }
 func (c Crafter) circuitPowered() bool { return c.Triggered }
 func (c Crafter) withCircuitPowered(powered bool) poweredContainer {
@@ -78,7 +78,7 @@ func (c Crafter) RedstoneCircuitOutput(output world.Block) world.Block {
 // NoteBlock::_onRedstoneUpdate uses the same native consumer clock, storing
 // power in its actor rather than a permutation. Keep the live pitch when
 // publishing an evaluated edge.
-func (n Note) RedstoneCircuit() world.RedstoneCircuitState { return containerCircuit{block: n} }
+func (n Note) RedstoneCircuit() world.RedstoneCircuitState { return &containerCircuit{block: n} }
 func (n Note) circuitPowered() bool                        { return n.Powered }
 func (n Note) withCircuitPowered(powered bool) poweredContainer {
 	n.Powered = powered
@@ -96,7 +96,7 @@ func (n Note) RedstoneCircuitOutput(output world.Block) world.Block {
 // a scheduled dispense action. Keep the inventory and cooldowns from the live
 // actor when applying that flag.
 func (h Hopper) RedstoneCircuit() world.RedstoneCircuitState {
-	return containerCircuit{block: h}
+	return &containerCircuit{block: h}
 }
 func (h Hopper) circuitPowered() bool { return h.Powered }
 func (h Hopper) withCircuitPowered(powered bool) poweredContainer {
@@ -130,32 +130,74 @@ func containerStrongConductor(pos cube.Pos, b world.Block, tx *world.Tx, face cu
 // containerFacePower returns the redstone power reaching a poweredContainer at
 // pos through face, avoiding tx.Redstone().PowerFrom when neither the neighbour
 // nor any block powering a conductive neighbour can emit power.
-func containerFacePower(pos cube.Pos, tx *world.Tx, face cube.Face) int {
+func containerFacePower(pos cube.Pos, tx *world.Tx, reg world.BlockRegistry, airRID uint32, face cube.Face) int {
 	neighbourPos := pos.Side(face)
-	nb, loaded := tx.BlockLoaded(neighbourPos)
-	if !loaded {
+	rid, loaded := tx.BlockRID(neighbourPos)
+	if !loaded || rid == airRID {
 		return 0
 	}
-	if _, ok := nb.(world.RedstonePowerSource); ok {
-		return tx.Redstone().PowerFrom(pos, face)
-	}
-	if _, ok := nb.(world.RedstonePowerRelayer); ok {
-		return tx.Redstone().PowerFrom(pos, face)
-	}
-	if _, ok := nb.(world.RedstoneCircuitProducer); ok {
-		return tx.Redstone().PowerFrom(pos, face)
-	}
+	flags := reg.BlockFlags(rid)
 	back := face.Opposite()
-	if !containerStrongConductor(neighbourPos, nb, tx, back) {
-		return 0
+	if flags.IsRedstoneRelevant() {
+		var nb world.Block
+		if flags.IsNBT() {
+			nb, loaded = tx.BlockLoaded(neighbourPos)
+			if !loaded {
+				return 0
+			}
+		} else {
+			nb = reg.BlockByRuntimeIDOrAir(rid)
+		}
+		if _, ok := nb.(world.RedstonePowerSource); ok {
+			return tx.Redstone().PowerFrom(pos, face)
+		}
+		if _, ok := nb.(world.RedstonePowerRelayer); ok {
+			return tx.Redstone().PowerFrom(pos, face)
+		}
+		if _, ok := nb.(world.RedstoneCircuitProducer); ok {
+			return tx.Redstone().PowerFrom(pos, face)
+		}
+		if !containerStrongConductor(neighbourPos, nb, tx, back) {
+			return 0
+		}
+	} else {
+		if flags.EmptyCollision() || reg.FilteringBlock(rid) == 0 {
+			return 0
+		}
+		var nb world.Block
+		if flags.IsNBT() {
+			nb, loaded = tx.BlockLoaded(neighbourPos)
+			if !loaded {
+				return 0
+			}
+		} else {
+			nb = reg.BlockByRuntimeIDOrAir(rid)
+		}
+		if !containerStrongConductor(neighbourPos, nb, tx, back) {
+			return 0
+		}
 	}
 	for _, srcFace := range cube.Faces() {
 		if srcFace == back {
 			continue
 		}
-		src, ok := tx.BlockLoaded(neighbourPos.Side(srcFace))
-		if !ok {
+		srcPos := neighbourPos.Side(srcFace)
+		srcRID, ok := tx.BlockRID(srcPos)
+		if !ok || srcRID == airRID {
 			continue
+		}
+		srcFlags := reg.BlockFlags(srcRID)
+		if !srcFlags.IsRedstoneRelevant() {
+			continue
+		}
+		var src world.Block
+		if srcFlags.IsNBT() {
+			src, ok = tx.BlockLoaded(srcPos)
+			if !ok {
+				continue
+			}
+		} else {
+			src = reg.BlockByRuntimeIDOrAir(srcRID)
 		}
 		if _, ok := src.(world.RedstoneStrongPowerSource); ok {
 			return tx.Redstone().PowerFrom(pos, face)
@@ -172,12 +214,14 @@ func containerFacePower(pos cube.Pos, tx *world.Tx, face cube.Face) int {
 	return 0
 }
 
-func (s containerCircuit) Cache(cube.Pos, *world.Tx) world.RedstoneCircuitState { return s }
-func (s containerCircuit) CacheAfterSources(pos cube.Pos, tx *world.Tx) world.RedstoneCircuitState {
+func (s *containerCircuit) Cache(cube.Pos, *world.Tx) world.RedstoneCircuitState { return s }
+func (s *containerCircuit) CacheAfterSources(pos cube.Pos, tx *world.Tx) world.RedstoneCircuitState {
 	s.block = tx.Block(pos).(poweredContainer)
 	s.previousInput, s.input = s.input, 0
+	reg := tx.World().BlockRegistry()
+	airRID := reg.AirRuntimeID()
 	for _, face := range cube.Faces() {
-		if p := containerFacePower(pos, tx, face); p > s.input {
+		if p := containerFacePower(pos, tx, reg, airRID, face); p > s.input {
 			s.input = p
 			if s.input == 15 {
 				break
@@ -186,7 +230,7 @@ func (s containerCircuit) CacheAfterSources(pos cube.Pos, tx *world.Tx) world.Re
 	}
 	return s
 }
-func (s containerCircuit) Evaluate() (world.RedstoneCircuitState, world.Block) {
+func (s *containerCircuit) Evaluate() (world.RedstoneCircuitState, world.Block) {
 	first := !s.evaluated
 	s.evaluated = true
 	if _, note := s.block.(Note); note {
@@ -207,12 +251,12 @@ func (s containerCircuit) Evaluate() (world.RedstoneCircuitState, world.Block) {
 	s.block = s.block.withCircuitPowered(s.input > 0)
 	return s, s.block
 }
-func (s containerCircuit) CircuitInputChange() (int, int) { return s.previousInput, s.input }
-func (s containerCircuit) CircuitActorOutput() bool {
+func (s *containerCircuit) CircuitInputChange() (int, int) { return s.previousInput, s.input }
+func (s *containerCircuit) CircuitActorOutput() bool {
 	_, note := s.block.(Note)
 	return note
 }
-func (s containerCircuit) CircuitPublished(pos cube.Pos, tx *world.Tx, before, after world.Block) {
+func (s *containerCircuit) CircuitPublished(pos cube.Pos, tx *world.Tx, before, after world.Block) {
 	if c, ok := after.(Crafter); ok {
 		c.NotifyTriggered()
 	}
@@ -228,7 +272,7 @@ func (s containerCircuit) CircuitPublished(pos cube.Pos, tx *world.Tx, before, a
 		}
 	}
 }
-func (s containerCircuit) Refresh(_, after world.Block) world.RedstoneCircuitState {
+func (s *containerCircuit) Refresh(_, after world.Block) world.RedstoneCircuitState {
 	d, ok := after.(poweredContainer)
 	if !ok {
 		return nil

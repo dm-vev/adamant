@@ -38,9 +38,8 @@ var freeIndexPages struct {
 	pages []*indexPage
 }
 
-// maxFreeIndexPages bounds the pages kept for reuse to 64 MiB, about what
-// fifteen workers decorating at once hold.
-const maxFreeIndexPages = 4096
+// maxFreeIndexPages bounds the pages kept for reuse to 8 MiB (512 * 16 KiB).
+const maxFreeIndexPages = 512
 
 func newIndexPage() *indexPage {
 	freeIndexPages.Lock()
@@ -149,7 +148,7 @@ type featureOverlay struct {
 
 const (
 	overlayStatesInitCap      = 2048
-	maxFreeOverlayStates      = 32
+	maxFreeOverlayStates      = 8
 	maxPooledOverlayStatesCap = 262144
 )
 

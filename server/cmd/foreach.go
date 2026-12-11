@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dm-vev/adamant/server/world"
@@ -62,6 +63,40 @@ func ForEach[R any](
 	}
 }
 
+// InWorld runs fn in a transaction of target. If tx already belongs to target
+// (or target is nil), fn runs synchronously before InWorld returns. Otherwise
+// InWorld holds o, schedules fn on target's owner without waiting, and
+// delivers o once fn and any nested ForEach/InWorld calls it started complete.
+func InWorld(src Source, o *Output, tx *world.Tx, target *world.World, fn func(src Source, o *Output, tx *world.Tx)) {
+	if target == nil || (tx != nil && tx.World() == target) {
+		fn(src, o, tx)
+		return
+	}
+	ref := captureSource(src)
+	o.acquire(src)
+	var released atomic.Bool
+	task := target.Do(func(rtx *world.Tx) {
+		resolved := ref.resolve(rtx)
+		fn(resolved, o, rtx)
+		if released.CompareAndSwap(false, true) {
+			o.release(rtx, resolved)
+		}
+	})
+	task.OnDone(func(err error) {
+		if !released.CompareAndSwap(false, true) {
+			return
+		}
+		if errors.Is(err, world.ErrWorldClosed) {
+			o.abort()
+			return
+		}
+		if errors.Is(err, world.ErrTaskPanicked) {
+			o.Error(errUnexpectedCommand)
+		}
+		o.release(nil, ref.resolve(nil))
+	})
+}
+
 // contextWorld returns the execution world of src, falling back to tx's world.
 func contextWorld(src Source, tx *world.Tx) *world.World {
 	if ec, ok := ExecutionContextOf(src); ok && ec.World != nil {
@@ -102,6 +137,27 @@ func forEachSelf[R any](
 	each func(*world.Tx, Target) R,
 	then func(Source, *Output, *world.Tx, []Result[R]),
 ) {
+	if ec, ok := ExecutionContextOf(src); ok {
+		h := ec.EntityHandle()
+		if h == nil {
+			if then != nil {
+				then(src, o, tx, nil)
+			}
+			return
+		}
+		if live, ok := handleEntityInTx(h, tx); ok {
+			var results []Result[R]
+			if s.matchesTarget(tx, live) {
+				results = []Result[R]{evalTarget(tx, live, each)}
+			}
+			if then != nil {
+				then(src, o, tx, results)
+			}
+			return
+		}
+		forEachSingleHandle(src, o, ctxWorld, h, s, each, then)
+		return
+	}
 	self, ok := executor(src)
 	if !ok || self == nil {
 		if then != nil {
@@ -1009,10 +1065,9 @@ func captureSource(src Source) sourceRef {
 	ref.pos = src.Position()
 	ref.level = SourceLevel(src)
 	if ec, ok := ExecutionContextOf(src); ok {
-		if ec.Executor != nil {
-			ref.execHandle = ec.Executor.H()
-			ec.Executor = nil
-		}
+		ref.execHandle = ec.EntityHandle()
+		ec.Executor = nil
+		ec.ExecutorHandle = ref.execHandle
 		ref.ctx = &ec
 	}
 	inner := src
@@ -1067,8 +1122,11 @@ func (r sourceRef) resolve(tx *world.Tx) Source {
 		return base
 	}
 	ec := *r.ctx
+	ec.ExecutorHandle = r.execHandle
 	if e, ok := handleEntityInTx(r.execHandle, tx); ok {
 		ec.Executor = e
+	} else {
+		ec.Executor = nil
 	}
 	return WithContext(base, ec)
 }
