@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	bedrocktext "github.com/dm-vev/adamant/protocol/bedrock/text"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/cmd"

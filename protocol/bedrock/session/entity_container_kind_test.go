@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/entity"
 )
 

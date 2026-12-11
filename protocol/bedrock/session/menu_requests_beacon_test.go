@@ -3,7 +3,7 @@ package session_test
 import (
 	"fmt"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"

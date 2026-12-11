@@ -22,7 +22,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"

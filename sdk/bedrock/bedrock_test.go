@@ -16,7 +16,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	bedrockadapter "github.com/dm-vev/adamant/protocol/bedrock"
 	"github.com/dm-vev/adamant/protocol/bedrock/netconn"
 	"github.com/dm-vev/adamant/protocol/bedrock/session"
@@ -349,7 +349,7 @@ func TestPacketInterceptionScopedMultiProtocolAndVirtualMenu(t *testing.T) {
 	}, protoNum))
 	remRange := bedrock.InterceptSession(sess, bedrock.ForProtocolRange(bedrock.FuncInterceptor{
 		OnOut: func(_ *session.Session, pk proto.Packet) (proto.Packet, bool) { rangeHits.Add(1); return pk, true },
-	}, 2168, 2225))
+	}, 2168, 2259))
 	defer remWrong()
 	defer remRight()
 	defer remRange()

@@ -1,13 +1,14 @@
 # Bedrock protocols
 
-Adamant speaks four protocols of Bedrock Edition (the full NetherNet-capable 26.40–26.66 range):
+Adamant speaks five protocols of Bedrock Edition (the full NetherNet-capable 26.40–26.70 range):
 
 | Protocol | Versions of the game | Notes |
 |---|---|---|
-| 2168 | 1.26.40, 1.26.41, 1.26.42, 1.26.43, 1.26.44 | reaches the session through `c2169` → `c2193` → `c2225` |
-| 2169 | 1.26.45 | reaches the session through `c2193` → `c2225` |
-| 2193 | 1.26.50, 1.26.51, 1.26.52 | reaches the session through `c2225` |
-| 2225 | 1.26.60, 1.26.61, 1.26.62, 1.26.63, 1.26.64, 1.26.65, 1.26.66 | the model: the session is compiled against its packets |
+| 2168 | 1.26.40, 1.26.41, 1.26.42, 1.26.43, 1.26.44 | reaches the session through `c2169` → `c2193` → `c2225` → `c2259` |
+| 2169 | 1.26.45 | reaches the session through `c2193` → `c2225` → `c2259` |
+| 2193 | 1.26.50, 1.26.51, 1.26.52 | reaches the session through `c2225` → `c2259` |
+| 2225 | 1.26.60, 1.26.61, 1.26.62, 1.26.63, 1.26.64, 1.26.65, 1.26.66 | reaches the session through `c2259` |
+| 2259 | 1.26.70 | the model: the session is compiled against its packets |
 
 Two keys of `[Network]` in `config.toml` choose what a server does with them:
 
@@ -16,7 +17,7 @@ Two keys of `[Network]` in `config.toml` choose what a server does with them:
 
 ## The newest protocol is the primary
 
-The defaults, `Protocols = ["all"]` and `PrimaryProtocol = "latest"`, follow the build. A build that adds a newer protocol allows it and speaks it, with no change to `config.toml`. So 1.26.60 is the primary today and 1.26.50 clients join through conversion.
+The defaults, `Protocols = ["all"]` and `PrimaryProtocol = "latest"`, follow the build. A build that adds a newer protocol allows it and speaks it, with no change to `config.toml`. So 1.26.70 is the primary today and older clients join through conversion.
 
 A config written before that names versions. `Protocols = ["1.26.50"]` keeps allowing 1.26.50 alone, and `PrimaryProtocol = "1.26.50"` keeps speaking it, but the clients of newer protocols are refused. The server says so once as it starts: an info line with the protocols allowed and the primary, and a warning for each of
 
@@ -42,7 +43,7 @@ A client that cannot join is refused with a `PlayStatus`: `LoginFailedClient` (o
 
 `version.Minecraft` (`server/version`), the release the server calls itself in `/about`, the start log, the admin API, queries, crash reports, backups and level.dat, is the version of `versions.NewestPrimary()`, and `leveldat.NetworkVersion` is its number. A build that moves `NewestPrimary()` fails `TestBuildVersionIsNewestPrimary` (`protocol/bedrock`) until both are bumped, with the SHA-256 pin of the default level.dat (`server/world/mcdb/leveldat`), whose fields are those a fresh world of BDS of that release writes (`scripts/bds-run.sh`). `/about`, the start log and the admin API show what the listeners report instead: the primary and the clients that may join (`Server.GameVersions`).
 
-A build that adds a protocol adds it to `versions.All()` and, once its content is served, to `versions.Configurable()` (`protocol/bedrock/internal/versions`). If the session is compiled against it, `versions.Model()` and `versions.NewestPrimary()` move to it; until the session speaks it as its primary, `"latest"` stays on the newest protocol the session does speak. The goldens of `protocol/bedrock/session/testdata/golden` are recorded for a primary and a client protocol each: the top directory is primary 2193 and clients of 2193, and `primary2225/` holds primary 2225 with clients of 2193 and 2225, the setup of the default config.
+A build that adds a protocol adds it to `versions.All()` and, once its content is served, to `versions.Configurable()` (`protocol/bedrock/internal/versions`). If the session is compiled against it, `versions.Model()` and `versions.NewestPrimary()` move to it; until the session speaks it as its primary, `"latest"` stays on the newest protocol the session does speak. The goldens of `protocol/bedrock/session/testdata/golden` are recorded for a primary and a client protocol each: the top directory is primary 2193 and clients of 2193, `primary2225/` holds primary 2225 with clients of 2193 and 2225, and `primary2259/` holds primary 2259 with clients of 2193, 2225 and 2259, the setup of the default config.
 
 # Java Edition
 

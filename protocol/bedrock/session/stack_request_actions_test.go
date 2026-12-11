@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/session"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
@@ -161,8 +161,8 @@ func stackScenarios() []stackScenario {
 			single("an action the session does not handle: not implemented", -19, func(sc *session.StackScene) mc.StackRequestAction {
 				return &mc.CraftNonImplementedStackRequestAction{}
 			}),
-			single("an action the session does not handle: reserved", -20, func(sc *session.StackScene) mc.StackRequestAction {
-				return &mc.CraftReservedStackRequestAction{}
+			single("an action the session does not handle: disc press", -20, func(sc *session.StackScene) mc.StackRequestAction {
+				return &mc.CraftDiscPressStackRequestAction{}
 			}),
 			single("an action the session does not handle: lab table", -21, func(sc *session.StackScene) mc.StackRequestAction {
 				return &mc.LabTableCombineStackRequestAction{}

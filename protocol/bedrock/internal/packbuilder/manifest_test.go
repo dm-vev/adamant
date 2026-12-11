@@ -12,7 +12,7 @@ import (
 // TestManifestNeedsTheOldestGame checks the manifest of the pack needs the
 // version of the game it is built for, the oldest clients may join with.
 func TestManifestNeedsTheOldestGame(t *testing.T) {
-	for version, want := range map[string][3]int{"1.26.50": {1, 26, 50}, "1.26.60": {1, 26, 60}} {
+	for version, want := range map[string][3]int{"1.26.50": {1, 26, 50}, "1.26.60": {1, 26, 60}, "1.26.70": {1, 26, 70}} {
 		dir := t.TempDir()
 		if err := buildManifest(dir, uuid.New(), uuid.New(), version); err != nil {
 			t.Fatal(err)

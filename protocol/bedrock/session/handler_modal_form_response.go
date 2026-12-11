@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/player/form"
 	"github.com/dm-vev/adamant/server/world"
 )

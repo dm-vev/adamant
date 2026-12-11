@@ -91,7 +91,7 @@ func SendPlayer(p *player.Player, pk proto.Packet) bool {
 }
 
 // SessionProtocol returns the negotiated Bedrock protocol number of s (e.g.
-// 2168, 2169, 2193, 2225), or 0 when s is nil.
+// 2168, 2169, 2193, 2225, 2259), or 0 when s is nil.
 func SessionProtocol(s *session.Session) int32 {
 	if s == nil {
 		return 0
@@ -100,7 +100,7 @@ func SessionProtocol(s *session.Session) int32 {
 }
 
 // SessionGameVersion returns the Bedrock game version string of s's negotiated
-// protocol (e.g. "1.26.60"), or "" when s is nil.
+// protocol (e.g. "1.26.70"), or "" when s is nil.
 func SessionGameVersion(s *session.Session) string {
 	if s == nil {
 		return ""

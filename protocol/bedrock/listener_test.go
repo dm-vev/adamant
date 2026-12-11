@@ -32,7 +32,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/client"
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	"github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/nethernet"
 	"github.com/dm-vev/adamant/net/nethernet/lan"
@@ -210,7 +210,7 @@ func TestNetherNetListenerOnLAN(t *testing.T) {
 	for _, tc := range []struct {
 		primary *versions.Protocol
 		want    int32
-	}{{versions.Model(), v2225.Protocol}, {oldProtocol(), v2193.Protocol}} {
+	}{{versions.Model(), v2259.Protocol}, {oldProtocol(), v2193.Protocol}} {
 		t.Run(tc.primary.Version, func(t *testing.T) { testNetherNetOnLAN(t, tc.primary, tc.want) })
 	}
 }

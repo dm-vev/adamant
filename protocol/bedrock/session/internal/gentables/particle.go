@@ -37,7 +37,7 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/go-gl/mathgl/mgl64"
 )
 

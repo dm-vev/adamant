@@ -16,7 +16,8 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/proxy"
 	"github.com/dm-vev/adamant/protocol/bedrock"
@@ -204,7 +205,15 @@ func (c *proxiedClient) read() proto.Packet {
 			slices.SortFunc(pk.Items, func(a, b v2193.ItemEntry) int { return strings.Compare(a.Name, b.Name) })
 			mark = true
 		}
-	// The packets a client of 2225 decodes are those of the model.
+	case *v2225.StartGamePacket:
+		slices.SortFunc(pk.GameRules, func(a, b v2225.GameRule) int { return strings.Compare(a.Name, b.Name) })
+		mark = true
+	case *v2225.ItemRegistryPacket:
+		if len(pk.Items) > 1 {
+			slices.SortFunc(pk.Items, func(a, b v2225.ItemEntry) int { return strings.Compare(a.Name, b.Name) })
+			mark = true
+		}
+	// The packets a client of 2259 decodes are those of the model.
 	case *mc.StartGamePacket:
 		slices.SortFunc(pk.GameRules, func(a, b mc.GameRule) int { return strings.Compare(a.Name, b.Name) })
 		mark = true

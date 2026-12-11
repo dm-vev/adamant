@@ -35,8 +35,8 @@ func TestDefaultVersionsRoundTrip(t *testing.T) {
 	if err := read.Unmarshal(&got); err != nil {
 		t.Fatal(err)
 	}
-	numbers := []int32{1, 26, 60, 0, 0}
-	if got.InventoryVersion != "1.26.60" || got.NetworkVersion != 2225 || got.StorageVersion != 10 ||
+	numbers := []int32{1, 26, 70, 0, 0}
+	if got.InventoryVersion != "1.26.70" || got.NetworkVersion != 2259 || got.StorageVersion != 10 ||
 		!slices.Equal(got.MinimumCompatibleClientVersion, numbers) || !slices.Equal(got.LastOpenedWithVersion, numbers) {
 		t.Errorf("read back InventoryVersion %q, NetworkVersion %d, MinimumCompatibleClientVersion %v, LastOpenedWithVersion %v",
 			got.InventoryVersion, got.NetworkVersion, got.MinimumCompatibleClientVersion, got.LastOpenedWithVersion)
@@ -45,7 +45,7 @@ func TestDefaultVersionsRoundTrip(t *testing.T) {
 
 // defaultLevelDatSHA256 is the SHA-256 of the level.dat written for the data of
 // FillDefault.
-const defaultLevelDatSHA256 = "3b21ef25d176e7b3c2c97ca1cca608ebeacf8851c97df8add56242144fd7540f"
+const defaultLevelDatSHA256 = "7025a8936e17f500f05c1fcf9e0c48dace18a26332d2555fa4eeb40ecdf42f5c"
 
 func TestLegacyExtraStateFallsBackAndMigrates(t *testing.T) {
 	t.Parallel()

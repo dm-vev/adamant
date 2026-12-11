@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 )
 
 // The session knows of the windows of its client only what it sent and what

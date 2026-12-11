@@ -25,7 +25,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	"github.com/dm-vev/adamant/net/bedrock/proto/codec"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/nethernet"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
@@ -422,9 +422,16 @@ func converting() *versions.Protocol {
 	p.Keeps = func(pk proto.Packet) bool { return pk.ID() != mc.IDText && base.Keeps(pk) }
 	p.In = func(pk proto.Packet) []proto.Packet {
 		if text, ok := pk.(*v2193.TextPacket); ok {
-			up := mc.TextPacket(*text)
-			up.Message = strings.ToUpper(text.Message)
-			return []proto.Packet{&up}
+			return []proto.Packet{&mc.TextPacket{
+				TextType:         text.TextType,
+				NeedsTranslation: text.NeedsTranslation,
+				SourceName:       text.SourceName,
+				Message:          strings.ToUpper(text.Message),
+				Parameters:       text.Parameters,
+				XUID:             text.XUID,
+				PlatformChatID:   text.PlatformChatID,
+				FilteredMessage:  text.FilteredMessage,
+			}}
 		}
 		return base.In(pk)
 	}
@@ -433,7 +440,16 @@ func converting() *versions.Protocol {
 			if text.Message == "none" {
 				return nil
 			}
-			down := v2193.TextPacket(*text)
+			down := v2193.TextPacket{
+				TextType:         text.TextType,
+				NeedsTranslation: text.NeedsTranslation,
+				SourceName:       text.SourceName,
+				Message:          text.Message,
+				Parameters:       text.Parameters,
+				XUID:             text.XUID,
+				PlatformChatID:   text.PlatformChatID,
+				FilteredMessage:  text.FilteredMessage,
+			}
 			again := down
 			again.Message += " again"
 			return []proto.Packet{&down, &again}

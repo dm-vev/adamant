@@ -2,12 +2,12 @@
 // built to speak, and ties each to its codecs.
 //
 // The session and netconn are compiled against one generated codec
-// package, the model: that of the newest protocol, 2225, as only the
+// package, the model: that of the newest protocol, 2259, as only the
 // newest can hold every field. A Protocol that is not the model reaches it
 // through a chain of steps between adjacent protocols, which its codec,
 // from package codec of the net module, walks: 2193 through
-// convert/c2225. The chain of the model to itself is empty: its packets go
-// as they are.
+// convert/c2225 and c2259. The chain of the model to itself is empty: its
+// packets go as they are.
 package versions
 
 import (
@@ -54,7 +54,7 @@ func (p *Protocol) Range() string {
 }
 
 // p2168 is protocol 2168, of 1.26.40 to 1.26.44, reaching the model
-// through c2169, c2193 and c2225.
+// through c2169, c2193, c2225 and c2259.
 var p2168 = &Protocol{
 	Codec: *codec.V2168,
 	Names: []string{
@@ -63,21 +63,22 @@ var p2168 = &Protocol{
 	},
 }
 
-// p2169 is protocol 2169, of 1.26.45, reaching the model through c2193
-// and c2225.
+// p2169 is protocol 2169, of 1.26.45, reaching the model through c2193,
+// c2225 and c2259.
 var p2169 = &Protocol{
 	Codec: *codec.V2169,
 	Names: []string{"1.26.45", "26.45"},
 }
 
-// p2193 is protocol 2193, of 1.26.50, 1.26.51 and 1.26.52, a step before
-// the model: c2225 converts its packets.
+// p2193 is protocol 2193, of 1.26.50, 1.26.51 and 1.26.52, reaching the
+// model through c2225 and c2259.
 var p2193 = &Protocol{
 	Codec: *codec.V2193,
 	Names: []string{"1.26.50", "26.50", "1.26.51", "26.51", "1.26.52", "26.52"},
 }
 
-// p2225 is protocol 2225, of 1.26.60 to 1.26.66, the model.
+// p2225 is protocol 2225, of 1.26.60 to 1.26.66, a step before the model:
+// c2259 converts its packets.
 var p2225 = &Protocol{
 	Codec: *codec.V2225,
 	Names: []string{
@@ -87,17 +88,23 @@ var p2225 = &Protocol{
 	},
 }
 
+// p2259 is protocol 2259, of 1.26.70, the model.
+var p2259 = &Protocol{
+	Codec: *codec.V2259,
+	Names: []string{"1.26.70", "26.70"},
+}
+
 // all holds the protocols, oldest first.
-var all = []*Protocol{p2168, p2169, p2193, p2225}
+var all = []*Protocol{p2168, p2169, p2193, p2225, p2259}
 
 // configurable holds the protocols a config may name, oldest first: those
 // whose content the adapter serves.
-var configurable = []*Protocol{p2168, p2169, p2193, p2225}
+var configurable = []*Protocol{p2168, p2169, p2193, p2225, p2259}
 
 // newestPrimary is the newest protocol a config may name as the primary:
-// the model, 2225, whose features the session uses behind its gates once
+// the model, 2259, whose features the session uses behind its gates once
 // it is the primary.
-var newestPrimary = p2225
+var newestPrimary = p2259
 
 // All returns the protocols the adapter was built with, oldest first.
 func All() []*Protocol { return slices.Clone(all) }
@@ -107,7 +114,7 @@ func Configurable() []*Protocol { return slices.Clone(configurable) }
 
 // Model returns the protocol of the codec package the session and netconn
 // are compiled against.
-func Model() *Protocol { return p2225 }
+func Model() *Protocol { return p2259 }
 
 // NewestPrimary returns the newest protocol a config may name as the
 // primary, the protocol the session speaks: no newer than the model.

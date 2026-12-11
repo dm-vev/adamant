@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2259"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	"github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 )
 
 func TestParse(t *testing.T) {
@@ -31,20 +32,25 @@ func TestParse(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"1.26.60", "26.60", "1.26.61", "26.61", "1.26.62", "26.62", "1.26.65", "26.65", "1.26.66", "26.66", "2225"} {
-		if p, err := Parse(name); err != nil || p != Model() {
+		if p, err := Parse(name); err != nil || p.Number != 2225 {
 			t.Errorf("Parse(%q) = %v, %v, want 2225", name, p, err)
+		}
+	}
+	for _, name := range []string{"1.26.70", "26.70", "2259"} {
+		if p, err := Parse(name); err != nil || p != Model() {
+			t.Errorf("Parse(%q) = %v, %v, want 2259", name, p, err)
 		}
 	}
 	if NewestPrimary() != Model() {
 		t.Errorf("the session speaks up to %v as its primary", NewestPrimary())
 	}
-	for _, name := range []string{"", "1.26.30", "26.4", "1.26", "26.70", "1.26.70", "2250", "2192", "v1.26.50", "1.26.50.5", "0x891"} {
+	for _, name := range []string{"", "1.26.30", "26.4", "1.26", "26.80", "1.26.80", "2250", "2192", "v1.26.50", "1.26.50.5", "0x891"} {
 		p, err := Parse(name)
 		if err == nil {
 			t.Errorf("Parse(%q) = %d, want an error", name, p.Number)
 			continue
 		}
-		if want := "this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66)"; !strings.Contains(err.Error(), want) {
+		if want := "this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66), 1.26.70 (26.70)"; !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q): %q does not name the protocols supported (%q)", name, err, want)
 		}
 	}
@@ -52,13 +58,13 @@ func TestParse(t *testing.T) {
 
 // TestByNumber finds every protocol the adapter was built with.
 func TestByNumber(t *testing.T) {
-	for _, n := range []int32{2168, 2169, 2193} {
+	for _, n := range []int32{2168, 2169, 2193, 2225} {
 		if p, ok := ByNumber(n); !ok || p.Number != n {
 			t.Fatalf("ByNumber(%d) = %v, %v", n, p, ok)
 		}
 	}
-	if p, ok := ByNumber(2225); !ok || p != Model() {
-		t.Fatalf("ByNumber(2225) = %v, %v", p, ok)
+	if p, ok := ByNumber(2259); !ok || p != Model() {
+		t.Fatalf("ByNumber(2259) = %v, %v", p, ok)
 	}
 	if p, ok := ByNumber(2250); ok {
 		t.Fatalf("ByNumber(2250) = %v", p)
@@ -105,14 +111,14 @@ func TestAll(t *testing.T) {
 	}
 }
 
-// TestModelIsV2225 checks the session is compiled against the codecs of
-// 2225, and that 2193, the default, reaches it through c2225.
-func TestModelIsV2225(t *testing.T) {
+// TestModelIsV2259 checks the session is compiled against the codecs of
+// 2259, and that 2193 reaches it through c2225 and c2259.
+func TestModelIsV2259(t *testing.T) {
 	m := Model()
-	if m.Number != v2225.Protocol || m.Version != v2225.Version || m.Range() != "26.60–26.66" {
+	if m.Number != v2259.Protocol || m.Version != v2259.Version || m.Range() != "26.70" {
 		t.Fatalf("model %d %s %s", m.Number, m.Version, m.Range())
 	}
-	if pk := m.New(v2225.IDLogin); pk == nil || pk.ID() != v2225.IDLogin || !m.FromClient(v2225.IDLogin) {
+	if pk := m.New(v2259.IDLogin); pk == nil || pk.ID() != v2259.IDLogin || !m.FromClient(v2259.IDLogin) {
 		t.Fatal("the model does not decode a Login")
 	}
 	d, _ := ByNumber(2193)
@@ -122,9 +128,10 @@ func TestModelIsV2225(t *testing.T) {
 	if _, ok := d.New(v2193.IDStartGame).(*v2193.StartGamePacket); !ok {
 		t.Fatal("2193 does not decode with its own codecs")
 	}
-	for _, id := range []uint32{v2193.IDText, v2193.IDMoveActorDelta, v2193.IDLevelChunk, v2193.IDStartGame} {
-		if d.SameLayout(id) != c2225.Same(id) {
-			t.Errorf("packet %d: SameLayout %v, c2225 %v", id, d.SameLayout(id), c2225.Same(id))
+	for _, id := range []uint32{v2193.IDSetTime, v2193.IDText, v2193.IDMoveActorDelta, v2193.IDLevelChunk, v2193.IDStartGame} {
+		wantSame := c2225.Same(id) && c2259.Same(id)
+		if d.SameLayout(id) != wantSame {
+			t.Errorf("packet %d: SameLayout %v, want %v", id, d.SameLayout(id), wantSame)
 		}
 		if !m.SameLayout(id) {
 			t.Errorf("packet %d is not of the layout of the model in the model", id)
@@ -132,14 +139,14 @@ func TestModelIsV2225(t *testing.T) {
 	}
 	// A packet of the same layout goes as it is; one that changed is
 	// converted.
-	text := &v2225.TextPacket{Message: "hi"}
-	if out := d.Out(text); len(out) != 1 || out[0] != text || !d.Keeps(text) {
-		t.Fatalf("Out(Text) = %v", out)
+	st := &v2259.SetTimePacket{Time: 100}
+	if out := d.Out(st); len(out) != 1 || out[0] != st || !d.Keeps(st) {
+		t.Fatalf("Out(SetTime) = %v", out)
 	}
-	if d.Keeps(&v2225.AnimatePacket{}) {
+	if d.Keeps(&v2259.AnimatePacket{}) {
 		t.Fatal("2193 keeps an Animate of the model as it is")
 	}
-	if out := d.Out(&v2225.AnimatePacket{ActionType: 1}); len(out) != 1 {
+	if out := d.Out(&v2259.AnimatePacket{ActionType: 1}); len(out) != 1 {
 		t.Fatalf("Out(Animate) = %v", out)
 	} else if _, ok := out[0].(*v2193.AnimatePacket); !ok {
 		t.Fatalf("Out(Animate) = %T", out[0])

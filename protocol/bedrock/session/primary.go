@@ -1,7 +1,7 @@
 package session
 
 import (
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 )
 
@@ -33,12 +33,25 @@ import (
 //   - The PlayFab ID of a player list entry is no feature: 2225 moved it out
 //     of the skin, and the session fills both for every primary.
 //
+// Those of 2259 (1.26.70):
+//
+//   - Chat, ServerboundRequestOnlineMusicPlayback,
+//     PlayerToggleArmorVisibilityRequest and VirtualContainerClose from a
+//     client: a primary of 2259 ignores them until those features are
+//     modeled; an older one logs them as unhandled packets as it does every
+//     unknown client packet.
+//
 // The skins the session writes tell the version of the primary as the
 // engine version of their geometry.
 
-// protocol2225 is the number of protocol 2225, whose features the session
-// uses once its primary is 2225 or newer.
-const protocol2225 = 2225
+const (
+	// protocol2225 is the number of protocol 2225, whose features the session
+	// uses once its primary is 2225 or newer.
+	protocol2225 = 2225
+	// protocol2259 is the number of protocol 2259, whose features the session
+	// uses once its primary is 2259 or newer.
+	protocol2259 = 2259
+)
 
 // primary returns the protocol the session speaks.
 func (s *Session) primary() *versions.Protocol {
@@ -64,6 +77,17 @@ func (s *Session) registerPrimaryHandlers() {
 		mc.IDServerboundMatchmakingCancel,
 		mc.IDServerboundRegisterAudioContent,
 		mc.IDSetPassengerOfBlock,
+	} {
+		s.handlers[id] = nil
+	}
+	if !s.speaks(protocol2259) {
+		return
+	}
+	for _, id := range []uint32{
+		mc.IDChat,
+		mc.IDServerboundRequestOnlineMusicPlayback,
+		mc.IDPlayerToggleArmorVisibilityRequest,
+		mc.IDVirtualContainerClose,
 	} {
 		s.handlers[id] = nil
 	}

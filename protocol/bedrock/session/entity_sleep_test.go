@@ -5,9 +5,8 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2225"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
@@ -37,13 +36,13 @@ func actorFlag(m mc.Metadata, flag uint8) bool {
 }
 
 // for2193 returns the one packet a client of 2193 is sent for a packet of
-// 2225, which the converter makes of it, as a packet of 2193: into, which
-// holds what a client of 2193 decodes of it. The converter returns a packet
-// of an ID that both protocols code the same as it is, a packet of 2225, which
-// the client reads as its own.
+// the model, which its protocol's Out makes of it, as a packet of 2193: into,
+// which holds what a client of 2193 decodes of it. The converter returns a
+// packet of an ID that both protocols code the same as it is, a packet of the
+// model, which the client reads as its own.
 func for2193[T proto.Packet](t *testing.T, pk proto.Packet, into T) T {
 	t.Helper()
-	out := c2225.Down(pk)
+	out := oldProtocol().Out(pk)
 	if len(out) != 1 {
 		t.Fatalf("%T converts to %d packets for clients of 2193, want 1", pk, len(out))
 	}
@@ -71,7 +70,7 @@ func for2193[T proto.Packet](t *testing.T, pk proto.Packet, into T) T {
 func TestSleepingVillagerIsViewedAsBDSViews(t *testing.T) {
 	t.Parallel()
 	if mc.EntityDataFlagSleeping != 76 || v2193.EntityDataFlagSleeping != 76 {
-		t.Fatalf("Sleeping flag = %d of 2225 and %d of 2193, want 76", mc.EntityDataFlagSleeping, v2193.EntityDataFlagSleeping)
+		t.Fatalf("Sleeping flag = %d of 2259 and %d of 2193, want 76", mc.EntityDataFlagSleeping, v2193.EntityDataFlagSleeping)
 	}
 	// The head blocks of the beds BDS had villagers sleep in, and what it
 	// sent for each: the position of the villager and its yaw. The beds face

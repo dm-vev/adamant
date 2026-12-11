@@ -26,7 +26,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock"
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/nethernet"
 	"github.com/dm-vev/adamant/net/sctp"
@@ -429,14 +429,14 @@ func (c *Conn) ReadPacket() (pk proto.Packet, err error) {
 		_ = c.Close()
 		return nil, err
 	}
-	if d, ok := pk.(*mc.DisconnectPacket); ok {
-		_ = c.Close()
-		return nil, DisconnectError(d.Message)
-	}
 	if c.converts(pk) {
 		if pk = c.convertIn(pk); pk == nil {
 			return c.ReadPacket()
 		}
+	}
+	if d, ok := pk.(*mc.DisconnectPacket); ok {
+		_ = c.Close()
+		return nil, DisconnectError(d.Message)
 	}
 	return pk, nil
 }
@@ -514,19 +514,24 @@ func (c *Conn) deliver(raw []byte, handle func(pk proto.Packet, cost int), end f
 		end(err)
 		return errStopped
 	}
-	if d, ok := pk.(*mc.DisconnectPacket); ok {
-		_ = c.Close()
-		end(DisconnectError(d.Message))
-		return errStopped
-	}
 	if c.converts(pk) {
 		// The memory of the packet is charged to the first packet of the
 		// model that carries it.
 		for _, pk := range c.proto.In(pk) {
+			if d, ok := pk.(*mc.DisconnectPacket); ok {
+				_ = c.Close()
+				end(DisconnectError(d.Message))
+				return errStopped
+			}
 			handle(pk, cost)
 			cost = 0
 		}
 		return nil
+	}
+	if d, ok := pk.(*mc.DisconnectPacket); ok {
+		_ = c.Close()
+		end(DisconnectError(d.Message))
+		return errStopped
 	}
 	handle(pk, cost)
 	return nil
@@ -710,6 +715,13 @@ func (c *Conn) read(ids ...uint32) (pk proto.Packet, err error) {
 			pk, _, err := c.decode(raw)
 			if err != nil {
 				return nil, err
+			}
+			if c.converts(pk) {
+				pks := c.proto.In(pk)
+				if len(pks) != 1 {
+					return nil, fmt.Errorf("netconn: disconnect of protocol %d is %d packets of the model", c.proto.Number, len(pks))
+				}
+				pk = pks[0]
 			}
 			return nil, DisconnectError(pk.(*mc.DisconnectPacket).Message)
 		}

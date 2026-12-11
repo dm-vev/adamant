@@ -1,12 +1,13 @@
 package session
 
 import (
-	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 	"image"
 	"math"
 	"testing"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
+	"github.com/dm-vev/adamant/protocol/bedrock/internal/bedrockdata"
+	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 	"github.com/dm-vev/adamant/server/block/customblock"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/category"
@@ -109,8 +110,15 @@ func TestBlockEntriesDefineBlocksOfData(t *testing.T) {
 }
 
 // TestBlocksOfDataAreBlocksOfTheServer checks that the server has a block
-// for each vanilla block it defines to the clients of each protocol.
+// for each vanilla block it defines to the clients of protocols up to
+// GameBlocks, and that protocols newer than GameBlocks define every block of
+// GameBlocks that they know.
 func TestBlocksOfDataAreBlocksOfTheServer(t *testing.T) {
+	gameVanilla, ok := bedrockdata.VanillaOf(bedrockdata.GameBlocks)
+	if !ok {
+		t.Fatalf("no vanilla data for GameBlocks %d", bedrockdata.GameBlocks)
+	}
+	gameBlocks := gameVanilla.Blocks()
 	for _, p := range versions.All() {
 		vanillaBlocks := tablesOf(p, world.DefaultBlockRegistry).vanilla.Blocks()
 		// Data-driven vanilla block definitions (concrete/wool slabs & stairs,
@@ -118,6 +126,16 @@ func TestBlocksOfDataAreBlocksOfTheServer(t *testing.T) {
 		// 2168 and 2169 BDS send 0 entries.
 		if p.Number >= 2193 && len(vanillaBlocks) == 0 {
 			t.Fatalf("no vanilla blocks are defined to clients of %d", p.Number)
+		}
+		if p.Number > bedrockdata.GameBlocks {
+			for name := range gameBlocks {
+				if bedrockdata.KnowsBlock(p.Number, name) {
+					if _, ok := vanillaBlocks[name]; !ok {
+						t.Errorf("%s of GameBlocks is missing from vanilla blocks of %d", name, p.Number)
+					}
+				}
+			}
+			continue
 		}
 		for name := range vanillaBlocks {
 			if _, ok := world.DefaultBlockRegistry.StateToRuntimeID(name, nil); !ok {

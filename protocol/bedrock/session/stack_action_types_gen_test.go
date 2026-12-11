@@ -2,9 +2,9 @@
 
 package session_test
 
-import mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+import mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 
-// stackActionTypes holds a zero value of every type of the package v2225 that
+// stackActionTypes holds a zero value of every type of the package v2259 that
 // is a StackRequestAction, for the tests that compare how the actions of an item
 // stack request are handled.
 var stackActionTypes = []mc.StackRequestAction{
@@ -12,12 +12,12 @@ var stackActionTypes = []mc.StackRequestAction{
 	&mc.BeaconPaymentStackRequestAction{},
 	&mc.ConsumeStackRequestAction{},
 	&mc.CraftCreativeStackRequestAction{},
+	&mc.CraftDiscPressStackRequestAction{},
 	&mc.CraftGrindstoneRecipeStackRequestAction{},
 	&mc.CraftLoomRecipeStackRequestAction{},
 	&mc.CraftNonImplementedStackRequestAction{},
 	&mc.CraftRecipeOptionalStackRequestAction{},
 	&mc.CraftRecipeStackRequestAction{},
-	&mc.CraftReservedStackRequestAction{},
 	&mc.CraftResultsDeprecatedStackRequestAction{},
 	&mc.CreateStackRequestAction{},
 	&mc.DestroyStackRequestAction{},

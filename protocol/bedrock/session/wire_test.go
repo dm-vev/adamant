@@ -7,7 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	"github.com/dm-vev/adamant/net/bedrock/proto/codec"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
@@ -22,9 +22,9 @@ var otherProtocol = &versions.Protocol{Codec: codec.Codec{Number: 2300, Version:
 
 // TestTablesArePerProtocolAndRegistry checks the tables of a protocol and a
 // registry are built once and those of a protocol without data are its own:
-// its item IDs, and block hashes of its own, as 2193 names some blocks
-// otherwise than the game, which holds the blocks of 2225. The model and a
-// protocol without data name the blocks as the game does.
+// its item IDs, and block hashes of its own, as 2193 and 2259 name some
+// blocks otherwise than the game, which holds the blocks of 2225. That
+// protocol and a protocol without data name the blocks as the game does.
 func TestTablesArePerProtocolAndRegistry(t *testing.T) {
 	br := world.DefaultBlockRegistry
 	model := tablesOf(nil, br)
@@ -35,11 +35,12 @@ func TestTablesArePerProtocolAndRegistry(t *testing.T) {
 	if other == model || other != tablesOf(otherProtocol, br) {
 		t.Fatal("the tables of another protocol are not its own, built once")
 	}
-	if tablesOf(versions.Model(), br).hashes() != hashesOf(br) || other.hashes() != hashesOf(br) {
+	p2225, _ := versions.ByNumber(2225)
+	if tablesOf(p2225, br).hashes() != hashesOf(br) || other.hashes() != hashesOf(br) {
 		t.Fatal("a protocol does not name the blocks as the game does")
 	}
-	if tablesOf(oldProtocol(), br).hashes() == hashesOf(br) {
-		t.Fatal("2193 names the blocks as the game does")
+	if tablesOf(versions.Model(), br).hashes() == hashesOf(br) || tablesOf(oldProtocol(), br).hashes() == hashesOf(br) {
+		t.Fatal("2193 or 2259 names the blocks as the game does")
 	}
 	if a, b := model.recipeData(), other.recipeData(); a == b || a.packet == b.packet {
 		t.Fatal("two protocols share the recipes encoded for one")

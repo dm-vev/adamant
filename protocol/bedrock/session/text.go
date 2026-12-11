@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	bedrocktext "github.com/dm-vev/adamant/protocol/bedrock/text"
 	"github.com/dm-vev/adamant/server/player/bossbar"
 	"github.com/dm-vev/adamant/server/player/scoreboard"

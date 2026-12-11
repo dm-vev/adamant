@@ -4,7 +4,7 @@
 
 **High-performance Minecraft: Bedrock Edition server in Go — drop-in BDS alternative with Java 26.3 parity and clean extensibility.**
 
-<p align="center"><a href=".github/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dm-vev/adamant/ci.yml?branch=main&label=CI" alt="CI" height="20"></a> <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.27+" height="20"></a> <a href="docs/protocols.md"><img src="https://img.shields.io/badge/Bedrock-1.26.40%E2%80%931.26.66-62B47A" alt="Bedrock 1.26.40-1.26.66" height="20"></a> <a href="docs/protocols.md"><img src="https://img.shields.io/badge/protocols-2168%E2%80%932225-0284C7" alt="Protocols 2168-2225" height="20"></a> <a href="vanilla-reference.json"><img src="https://img.shields.io/badge/Java-26.3-E76F00" alt="Java 26.3" height="20"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B" alt="License: MIT" height="20"></a></p>
+<p align="center"><a href=".github/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/dm-vev/adamant/ci.yml?branch=main&label=CI" alt="CI" height="20"></a> <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white" alt="Go 1.27+" height="20"></a> <a href="docs/protocols.md"><img src="https://img.shields.io/badge/Bedrock-1.26.40%E2%80%931.26.70-62B47A" alt="Bedrock 1.26.40-1.26.70" height="20"></a> <a href="docs/protocols.md"><img src="https://img.shields.io/badge/protocols-2168%E2%80%932259-0284C7" alt="Protocols 2168-2259" height="20"></a> <a href="vanilla-reference.json"><img src="https://img.shields.io/badge/Java-26.3-E76F00" alt="Java 26.3" height="20"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B" alt="License: MIT" height="20"></a></p>
 
 [**Quick Start**](#quick-start) ·
 [**Why Adamant?**](#why-adamant) ·
@@ -17,7 +17,7 @@
 
 ---
 
-**Adamant** is an open-source, high-performance **Minecraft: Bedrock Edition server written in Go** — designed as a fast, extensible drop-in alternative to **Bedrock Dedicated Server (BDS)**. Clients across **1.26.40 – 1.26.66** connect over native **NetherNet (WebRTC)**, while world generation, structures, mob AI (`MobAI` & `Brain`), redstone, and survival mechanics are ported directly from vanilla **Java Edition 26.3** and official **BDS 1.26.44 – 1.26.66** references ([`vanilla-reference.json`](vanilla-reference.json)).
+**Adamant** is an open-source, high-performance **Minecraft: Bedrock Edition server written in Go** — designed as a fast, extensible drop-in alternative to **Bedrock Dedicated Server (BDS)**. Clients across **1.26.40 – 1.26.70** connect over native **NetherNet (WebRTC)**, while world generation, structures, mob AI (`MobAI` & `Brain`), redstone, and survival mechanics are ported directly from vanilla **Java Edition 26.3** and official **BDS 1.26.44 – 1.26.70** references ([`vanilla-reference.json`](vanilla-reference.json)).
 
 ## Why Adamant?
 
@@ -27,7 +27,7 @@
 | **Full Vanilla Mob AI (`MobAI` + `Brain`, Raids, Villagers)** | ✅ | ✅ | ❌ | ❌ |
 | **Redstone, Crafting, Loot & Survival Parity** | ✅ | ✅ | ⚠️ Partial | ⚠️ Partial |
 | **Multi-Core Regions, Parallel AI & Crowd Batching** | ✅ | ⚠️ Limited | ❌ Single-tick bottlenecks | ⚠️ Single-world loop |
-| **Multi-Version Bedrock Protocol (`2168` – `2225`)** | ✅ Built-in | ❌ Single version | ⚠️ Via plugins | ❌ Single version |
+| **Multi-Version Bedrock Protocol (`2168` – `2259`)** | ✅ Built-in | ❌ Single version | ⚠️ Via plugins | ❌ Single version |
 | **Typed Zero-Allocation Plugin SDK** | ✅ Go (`sdk/*`) | ❌ Closed C++ | PHP / Java | Go (core-coupled) |
 | **Single Static Binary (`MIT`, Linux / Windows / macOS)** | ✅ | ❌ Proprietary | ❌ Runtime required | ✅ |
 
@@ -66,14 +66,15 @@ go run .
 ```
 
 - Generates default [`config.toml`](config.toml) on first launch and listens on `:19132` (NetherNet).
-- Accepts Bedrock **1.26.40 – 1.26.66** clients simultaneously out of the box (`Protocols = ["all"]`, `PrimaryProtocol = "latest"`):
+- Accepts Bedrock **1.26.40 – 1.26.70** clients simultaneously out of the box (`Protocols = ["all"]`, `PrimaryProtocol = "latest"`):
 
 | Protocol | Bedrock versions | Pipeline |
 |---|---|---|
-| `2225` | `1.26.60` – `1.26.66` | Primary model (zero-conversion wire fast path) |
-| `2193` | `1.26.50` – `1.26.52` | Wire & block/item translation (`c2225`) |
-| `2169` | `1.26.45` | Multi-step wire, biome & block/item translation (`c2193` → `c2225`) |
-| `2168` | `1.26.40` – `1.26.44` | Multi-step wire, biome & block/item translation (`c2169` → `c2193` → `c2225`) |
+| `2259` | `1.26.70` | Primary model (zero-conversion wire fast path) |
+| `2225` | `1.26.60` – `1.26.66` | Wire & block/item translation (`c2259`) |
+| `2193` | `1.26.50` – `1.26.52` | Multi-step wire & block/item translation (`c2225` → `c2259`) |
+| `2169` | `1.26.45` | Multi-step wire, biome & block/item translation (`c2193` → `c2225` → `c2259`) |
+| `2168` | `1.26.40` – `1.26.44` | Multi-step wire, biome & block/item translation (`c2169` → `c2193` → `c2225` → `c2259`) |
 
 - Pass `-headless` for non-interactive systemd/Docker deployments; stop cleanly with `Ctrl+C` or `stop`.
 
@@ -81,8 +82,8 @@ go run .
 
 | Subsystem | State | Highlights |
 |---|:---:|---|
-| Protocol & networking | ✅ | Multiprotocol `2168`–`2225` (`1.26.40`–`1.26.66`), native NetherNet (WebRTC), `Flate` & `Snappy` crowd batching |
-| Registries & persistence | ✅ | Per-protocol BDS registries (up to 2,080 items, 23,900+ block states, 138 entities, 89 biomes), LevelDB (`mcdb`) |
+| Protocol & networking | ✅ | Multiprotocol `2168`–`2259` (`1.26.40`–`1.26.70`), native NetherNet (WebRTC), `Flate` & `Snappy` crowd batching |
+| Registries & persistence | ✅ | Per-protocol BDS registries (up to 2,109 items, 23,900+ block states, 139 entities, 90 biomes), LevelDB (`mcdb`) |
 | World generation | 🟢 | Java 26.3 Overworld, Nether & End, structures, single-pass 4-color DAG decoration |
 | Mob AI & spawning | 🟢 | Java `MobAI` + `Brain` for all species, riding, raids, villagers, `NaturalSpawner` |
 | Blocks, items & redstone | 🟢 | All vanilla blocks (except 5 Education blocks), BDS crafting, Java smelting/loot, [redstone](docs/redstone-audit.md) |
@@ -119,7 +120,7 @@ defer app.Disable() // auto-unsubscribes events & cancels scheduled tasks
 Runtime settings are documented in [`config.toml`](config.toml). Deep-dive guides live in [`docs/`](docs):
 
 - [`docs/sdk.md`](docs/sdk.md) — modular plugin SDK (`sdk/*`) architecture, lifecycle, async bridges, UI, worldgen, Bedrock Camera/Fog/Packs, and testing
-- [`docs/protocols.md`](docs/protocols.md) — Bedrock multiprotocol (`2168`–`2225`), version selection, and wire translation
+- [`docs/protocols.md`](docs/protocols.md) — Bedrock multiprotocol (`2168`–`2259`), version selection, and wire translation
 - [`docs/anticheat.md`](docs/anticheat.md) — movement, combat, interaction, and timer checks (`[AntiCheat]`)
 - [`docs/admin.md`](docs/admin.md) — RBAC permissions, bans, online backups, audit log, and HTTPS Remote Admin API
 - [`docs/identity.md`](docs/identity.md) — Xbox Live authentication, `IdentityKey`, and `server-key.pem`

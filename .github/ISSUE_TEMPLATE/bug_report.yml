@@ -15,7 +15,7 @@ body:
       label: Steps to reproduce
       placeholder: |
         1. Start server with default config.toml
-        2. Connect with Bedrock 1.26.60
+        2. Connect with Bedrock 1.26.70
         3. ...
     validations:
       required: true
@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Commit / Release & Client version
-      placeholder: "main (commit hash) / Bedrock 1.26.60 on Windows"
+      placeholder: "main (commit hash) / Bedrock 1.26.70 on Windows"
   - type: textarea
     id: logs
     attributes:

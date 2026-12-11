@@ -7,7 +7,8 @@ import (
 	"math"
 
 	"github.com/dm-vev/adamant/net/bedrock/login"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/netconn"
 	"github.com/dm-vev/adamant/server/player/skin"
 	"github.com/google/uuid"
@@ -151,7 +152,7 @@ func skinToProtocol(s skin.Skin, engine string) mc.Skin {
 		CapeID:                    uuid.New().String(),
 		FullID:                    fullID,
 		Animations:                animations,
-		Trusted:                   true,
+		Trusted:                   proto.Some(true),
 		OverrideAppearance:        true,
 		GeometryDataEngineVersion: []byte(engine),
 	}

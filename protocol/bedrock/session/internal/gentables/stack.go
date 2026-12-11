@@ -12,8 +12,8 @@ import (
 // for one, as its interface is one that any type with an Encode and a Decode
 // implements.
 var stackKind = kindSpec{
-	pkg:      "github.com/dm-vev/adamant/net/bedrock/proto/v2225",
-	worldPkg: "github.com/dm-vev/adamant/net/bedrock/proto/v2225",
+	pkg:      "github.com/dm-vev/adamant/net/bedrock/proto/v2259",
+	worldPkg: "github.com/dm-vev/adamant/net/bedrock/proto/v2259",
 	iface:    "StackRequestAction",
 	pointers: true,
 	suffix:   "StackRequestAction",
@@ -29,9 +29,9 @@ func generateStackTypes(names []string) []byte {
 	b.WriteString(header)
 	b.WriteString(`package session_test
 
-import mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+import mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 
-// stackActionTypes holds a zero value of every type of the package v2225 that
+// stackActionTypes holds a zero value of every type of the package v2259 that
 // is a StackRequestAction, for the tests that compare how the actions of an item
 // stack request are handled.
 var stackActionTypes = []mc.StackRequestAction{

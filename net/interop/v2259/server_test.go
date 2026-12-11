@@ -18,7 +18,7 @@ import (
 	ourclient "github.com/dm-vev/adamant/net/bedrock/client"
 	ourlogin "github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto/codec"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/nethernet"
 	bedrockadapter "github.com/dm-vev/adamant/protocol/bedrock"
 	"github.com/dm-vev/adamant/server"
@@ -65,8 +65,7 @@ func (p boundProtocol) ConvertFromLatest(pk packet.Packet, conn *minecraft.Conn)
 	return []packet.Packet{pk}
 }
 
-// gtDial joins a server as a gophertunnel client of master, of protocol
-// 2225, and spawns.
+// gtDial joins a server as a gophertunnel client of protocol 2259, and spawns.
 func gtDial(ctx context.Context, t *testing.T, addr, name string) *minecraft.Conn {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -103,14 +102,14 @@ func freeAddr(t *testing.T) string {
 }
 
 // startServer starts a server of a flat world on addr whose config allows
-// 1.26.50 and 1.26.60, with the primary protocol named, and returns the
+// 1.26.60 and 1.26.70, with the primary protocol named, and returns the
 // players it accepts.
 func startServer(t *testing.T, addr, primary string) (*server.Server, <-chan *player.Player) {
 	t.Helper()
 	uc := bedrockadapter.DefaultConfig()
 	uc.Network.Address = addr
 	uc.Network.IdentityFile = filepath.Join(t.TempDir(), "identity.pem")
-	uc.Network.Protocols = []string{"1.26.50", "1.26.60"}
+	uc.Network.Protocols = []string{"1.26.60", "1.26.70"}
 	uc.Network.PrimaryProtocol = primary
 	uc.Server.AuthEnabled = false
 	bc, err := uc.Config(slog.New(slog.DiscardHandler))
@@ -145,15 +144,15 @@ func startServer(t *testing.T, addr, primary string) (*server.Server, <-chan *pl
 	return srv, players
 }
 
-// TestClientsOfTwoProtocolsPlayTogether joins one server, which allows 1.26.50
-// and 1.26.60, with a client of 2193 (the client of the net module) and a
-// client of 2225 (gophertunnel master): each sees the other, hears the
-// other's chat, and the client of 2225 opens a chest and strikes the player
-// of the client of 2193, who is shown it hurt. They do under either
-// primary: 1.26.50, which a config of before 1.26.60 pins, and "latest", as
-// config.toml has it, which is 1.26.60.
+// TestClientsOfTwoProtocolsPlayTogether joins one server, which allows 1.26.60
+// and 1.26.70, with a client of 2225 (the client of the net module) and a
+// client of 2259 (gophertunnel): each sees the other, hears the other's chat,
+// and the client of 2259 opens a chest and strikes the player of the client of
+// 2225, who is shown it hurt. They do under either primary: 1.26.60, which a
+// config of before 1.26.70 pins, and "latest", as config.toml has it, which is
+// 1.26.70.
 func TestClientsOfTwoProtocolsPlayTogether(t *testing.T) {
-	for _, primary := range []string{"1.26.50", "latest"} {
+	for _, primary := range []string{"1.26.60", "latest"} {
 		t.Run("primary "+primary, func(t *testing.T) { playTogether(t, primary) })
 	}
 }
@@ -165,7 +164,7 @@ func playTogether(t *testing.T, primary string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	old, err := ourclient.Dial(ctx, "http://"+addr, ourclient.Config{Identity: ourlogin.Identity{DisplayName: "Older"}, Protocol: codec.V2193, ChunkRadius: 2})
+	old, err := ourclient.Dial(ctx, "http://"+addr, ourclient.Config{Identity: ourlogin.Identity{DisplayName: "Older"}, Protocol: codec.V2225, ChunkRadius: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,11 +175,11 @@ func playTogether(t *testing.T, primary string) {
 	newer := gtDial(ctx, t, addr, "Newer")
 	defer newer.Close()
 	newPlayer := <-players
-	if g := newer.GameData(); g.BaseGameVersion != "1.26.60" {
-		t.Errorf("the client of 2225 is told the version %s", g.BaseGameVersion)
+	if g := newer.GameData(); g.BaseGameVersion != "1.26.70" {
+		t.Errorf("the client of 2259 is told the version %s", g.BaseGameVersion)
 	}
 
-	// A chest by the player of 2225, set by the game.
+	// A chest by the player of 2259, set by the game.
 	var chest cube.Pos
 	h := newPlayer.H()
 	<-h.World().Exec(func(tx *world.Tx) {
@@ -189,7 +188,7 @@ func playTogether(t *testing.T, primary string) {
 		tx.SetBlock(chest, block.NewChest(), nil)
 	})
 
-	// The client of 2225 waits to see the player of 2193 and then talks,
+	// The client of 2259 waits to see the player of 2225 and then talks,
 	// opens the chest and strikes.
 	newerSaw, newerHeard, opened := make(chan uint64, 1), make(chan struct{}), make(chan struct{})
 	go func() {
@@ -205,7 +204,7 @@ func playTogether(t *testing.T, primary string) {
 					newerSaw <- pk.EntityRuntimeID
 				}
 			case *packet.Text:
-				if !heard && strings.Contains(pk.Message+strings.Join(pk.Parameters, " "), "from 1.26.50") {
+				if !heard && strings.Contains(pk.Message+strings.Join(pk.Parameters, " "), "from 1.26.60") {
 					heard = true
 					close(newerHeard)
 				}
@@ -224,14 +223,14 @@ func playTogether(t *testing.T, primary string) {
 	for (!oldSawNewer || !oldHeard || !hurt) && time.Now().Before(deadline) {
 		select {
 		case target = <-newerSaw:
-			_ = old.WritePacket(&mc.TextPacket{TextType: mc.TextTypeChat, SourceName: "Older", Message: "hello from 1.26.50"})
+			_ = old.WritePacket(&mc.TextPacket{TextType: mc.TextTypeChat, SourceName: "Older", Message: "hello from 1.26.60"})
 			_ = old.Flush()
 			go play(newer, target, chest)
 		default:
 		}
 		pk, err := old.ReadPacket()
 		if errors.As(err, new(*ourclient.DecodeError)) {
-			t.Fatalf("a packet to the client of 2193 does not decode: %v", err)
+			t.Fatalf("a packet to the client of 2225 does not decode: %v", err)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -240,7 +239,7 @@ func playTogether(t *testing.T, primary string) {
 		case *mc.AddPlayerPacket:
 			oldSawNewer = oldSawNewer || pk.Username == "Newer"
 		case *mc.TextPacket:
-			oldHeard = oldHeard || strings.Contains(pk.Message+strings.Join(pk.Parameters, " "), "from 1.26.60")
+			oldHeard = oldHeard || strings.Contains(pk.Message+strings.Join(pk.Parameters, " "), "from 1.26.70")
 		case *mc.ActorEventPacket:
 			hurt = hurt || pk.EventType == mc.ActorEventHurt && pk.EntityRuntimeID == old.StartGame().EntityRuntimeID
 		case *mc.UpdateAttributesPacket:
@@ -250,27 +249,27 @@ func playTogether(t *testing.T, primary string) {
 		}
 	}
 	if !oldSawNewer || !oldHeard || !hurt {
-		t.Fatalf("the client of 2193 saw the other %v, heard it %v, was struck %v", oldSawNewer, oldHeard, hurt)
+		t.Fatalf("the client of 2225 saw the other %v, heard it %v, was struck %v", oldSawNewer, oldHeard, hurt)
 	}
-	for name, ch := range map[string]chan struct{}{"heard the client of 2193": newerHeard, "opened the chest": opened} {
+	for name, ch := range map[string]chan struct{}{"heard the client of 2225": newerHeard, "opened the chest": opened} {
 		select {
 		case <-ch:
 		case <-time.After(10 * time.Second):
-			t.Errorf("the client of 2225 never %s", name)
+			t.Errorf("the client of 2259 never %s", name)
 		}
 	}
 	oh := oldPlayer.H()
 	<-oh.World().Exec(func(tx *world.Tx) {
 		if e, ok := oh.Entity(tx); ok {
 			if p := e.(*player.Player); p.Health() >= p.MaxHealth() {
-				t.Error("the player of 2193 was not hurt")
+				t.Error("the player of 2225 was not hurt")
 			}
 		}
 	})
 }
 
-// play has the client of 2225 step two blocks south of the spawn they
-// share, facing back north to the player of 2193 a runtime ID names, talk,
+// play has the client of 2259 step two blocks south of the spawn they
+// share, facing back north to the player of 2225 a runtime ID names, talk,
 // open the chest and strike that player a few times.
 func play(c *minecraft.Conn, target uint64, chest cube.Pos) {
 	pos := c.GameData().PlayerPosition
@@ -283,7 +282,7 @@ func play(c *minecraft.Conn, target uint64, chest cube.Pos) {
 		_ = c.Flush()
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = c.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Newer", Message: "hello from 1.26.60"})
+	_ = c.WritePacket(&packet.Text{TextType: packet.TextTypeChat, SourceName: "Newer", Message: "hello from 1.26.70"})
 	_ = c.WritePacket(&packet.InventoryTransaction{TransactionData: &protocol.UseItemTransactionData{
 		ActionType: protocol.UseItemActionClickBlock, TriggerType: protocol.TriggerTypePlayerInput,
 		BlockPosition: protocol.BlockPos{int32(chest[0]), int32(chest[1]), int32(chest[2])}, BlockFace: int32(cube.FaceWest),

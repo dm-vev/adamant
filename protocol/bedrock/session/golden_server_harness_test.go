@@ -18,7 +18,7 @@ import (
 	"github.com/dm-vev/adamant/internal/testfixture"
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock"
 	"github.com/dm-vev/adamant/protocol/bedrock/netconn"
 	"github.com/dm-vev/adamant/protocol/bedrock/session"
@@ -311,6 +311,8 @@ func newServerScenario(t *testing.T, name string, conf serverConfig) *serverScen
 	// and speaks the newest.
 	if goldenPrimary == oldProtocol() {
 		bu.Network.Protocols, bu.Network.PrimaryProtocol = []string{"1.26.50"}, "1.26.50"
+	} else if goldenPrimary.Number == 2225 {
+		bu.Network.Protocols, bu.Network.PrimaryProtocol = []string{"all"}, "1.26.60"
 	}
 	uc.World.SaveData = false
 	uc.World.Seed = goldenSeed

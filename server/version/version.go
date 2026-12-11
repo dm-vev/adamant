@@ -21,7 +21,7 @@ import (
 // such as 1.26.61 speak the protocol of the release they fix). It is the
 // version of the primary protocol a config that names none gets, which
 // protocol/bedrock checks.
-const Minecraft = "1.26.60"
+const Minecraft = "1.26.70"
 
 // Java is the release of Minecraft: Java Edition whose behaviour the game
 // ports, as major and minor numbers separated by a dot. Where the game ports a

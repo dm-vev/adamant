@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	nettext "github.com/dm-vev/adamant/net/bedrock/text"
 	bedrocktext "github.com/dm-vev/adamant/protocol/bedrock/text"
 	"github.com/dm-vev/adamant/server/client"

@@ -124,7 +124,7 @@ func TestDefaultProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(ps, versions.Configurable()) || primary != versions.NewestPrimary() || primary.Number != 2225 {
+	if !slices.Equal(ps, versions.Configurable()) || primary != versions.NewestPrimary() || primary.Number != 2259 {
 		t.Fatalf("protocols %v, primary %v", ps, primary)
 	}
 	if notes := protocolNotes(ps, primary, n.PrimaryProtocol, versions.Configurable(), versions.NewestPrimary()); len(notes) != 0 {
@@ -145,11 +145,11 @@ func TestProtocolNotes(t *testing.T) {
 	}{
 		{[]string{"all"}, "latest", nil},
 		{nil, "", nil},
-		{[]string{"1.26.60"}, "1.26.60", nil},
-		{[]string{"1.26.50"}, "1.26.50", []string{`[Network] Protocols leaves out 1.26.60, newer than every protocol it lists: their clients are refused. Set Protocols = ["all"] to allow every supported protocol.`}},
-		{nil, "1.26.50", []string{`[Network] Protocols leaves out 1.26.60, newer than every protocol it lists: their clients are refused. Set Protocols = ["all"] to allow every supported protocol.`}},
-		{[]string{"all"}, "1.26.50", []string{`[Network] PrimaryProtocol pins 1.26.50, older than 1.26.60, the newest allowed that this build speaks: the server shows the older version and converts the packets for newer clients. Set PrimaryProtocol = "latest" to follow the build.`}},
-		{[]string{"1.26.50", "1.26.60"}, "1.26.50", []string{`[Network] PrimaryProtocol pins 1.26.50, older than 1.26.60, the newest allowed that this build speaks: the server shows the older version and converts the packets for newer clients. Set PrimaryProtocol = "latest" to follow the build.`}},
+		{[]string{"1.26.70"}, "1.26.70", nil},
+		{[]string{"1.26.50"}, "1.26.50", []string{`[Network] Protocols leaves out 1.26.70, newer than every protocol it lists: their clients are refused. Set Protocols = ["all"] to allow every supported protocol.`}},
+		{nil, "1.26.50", []string{`[Network] Protocols leaves out 1.26.70, newer than every protocol it lists: their clients are refused. Set Protocols = ["all"] to allow every supported protocol.`}},
+		{[]string{"all"}, "1.26.50", []string{`[Network] PrimaryProtocol pins 1.26.50, older than 1.26.70, the newest allowed that this build speaks: the server shows the older version and converts the packets for newer clients. Set PrimaryProtocol = "latest" to follow the build.`}},
+		{[]string{"1.26.50", "1.26.70"}, "1.26.50", []string{`[Network] PrimaryProtocol pins 1.26.50, older than 1.26.70, the newest allowed that this build speaks: the server shows the older version and converts the packets for newer clients. Set PrimaryProtocol = "latest" to follow the build.`}},
 	} {
 		ps, primary, err := parseProtocols(tc.names, tc.primary, versions.Parse, configurable, now)
 		if err != nil {
@@ -170,7 +170,7 @@ func TestLogProtocols(t *testing.T) {
 		want    []string
 		not     []string
 	}{
-		{[]string{"all"}, "latest", []string{"level=INFO", `allowed="1.26.40, 1.26.45, 1.26.50, 1.26.60"`, "primary=1.26.60"}, []string{"WARN"}},
+		{[]string{"all"}, "latest", []string{"level=INFO", `allowed="1.26.40, 1.26.45, 1.26.50, 1.26.60, 1.26.70"`, "primary=1.26.70"}, []string{"WARN"}},
 		{[]string{"1.26.50"}, "1.26.50", []string{"level=INFO", `allowed=1.26.50`, "primary=1.26.50", "level=WARN", `Protocols = [\"all\"]`}, []string{`PrimaryProtocol = \"latest\"`}},
 		{[]string{"all"}, "1.26.50", []string{"level=INFO", "primary=1.26.50", "level=WARN", `PrimaryProtocol = \"latest\"`}, []string{`Protocols = [\"all`}},
 	} {

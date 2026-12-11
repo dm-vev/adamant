@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -22,13 +22,15 @@ import (
 // fallbacks, read back as those; every other state hashes as the game's;
 // the items take 2193's runtime IDs; the entities and biomes are those of
 // 2193. Their payloads of columns are kept in the cache of the key of 2193,
-// and those of 2225, the model, in the column's own.
+// as are 2225's in its key's, while those of 2259, the model, are kept in
+// the column's own.
 func TestTablesOf2193(t *testing.T) {
 	br := world.DefaultBlockRegistry
-	old, now := tablesOf(oldProtocol(), br), tablesOf(versions.Model(), br)
-	game, h := now.hashes(), old.hashes()
-	if game != hashesOf(br) || h == game || old.slot.Load() == nil || now.slot.Load() != nil {
-		t.Fatal("the tables of 2193 are the game's, or 2193's keep the column's own cache")
+	p2225, _ := versions.ByNumber(2225)
+	old, mid, now := tablesOf(oldProtocol(), br), tablesOf(p2225, br), tablesOf(versions.Model(), br)
+	game, h := mid.hashes(), old.hashes()
+	if game != hashesOf(br) || h == game || old.slot.Load() == nil || mid.slot.Load() == nil || now.slot.Load() != nil {
+		t.Fatal("the tables of 2193 are the game's, or 2259's do not keep the column's own cache")
 	}
 	changed := map[string]int{}
 	scratch := []byte(nil)
@@ -84,23 +86,27 @@ func TestTablesOf2193(t *testing.T) {
 	}
 	for _, it := range []world.Item{item.Apple{}, item.Bundle{}, block.Stone{}} {
 		a, _, okA := old.itemRuntimeID(it)
-		b, _, okB := now.itemRuntimeID(it)
+		b, _, okB := mid.itemRuntimeID(it)
 		_, isBlock := it.(world.Block)
 		if !okA || !okB || isBlock && a != b || !isBlock && b != a+1 {
 			t.Errorf("%T is %d in 2193, %d in 2225", it, a, b)
 		}
 	}
-	ids := []string{"minecraft:zombie", "minecraft:pig", "adamant:custom"}
-	if got := now.entities(ids); !slices.Equal(got, ids) {
+	ids := []string{"minecraft:zombie", "minecraft:pig", "minecraft:frostbite", "adamant:custom"}
+	if got := mid.entities(ids); !slices.Equal(got, []string{"minecraft:zombie", "minecraft:pig", "adamant:custom"}) {
 		t.Errorf("entities of 2225 %v", got)
 	}
+	if got := now.entities(ids); !slices.Equal(got, ids) {
+		t.Errorf("entities of 2259 %v", got)
+	}
 	if got := now.entities([]string{"minecraft:not_an_entity", "minecraft:pig"}); !slices.Equal(got, []string{"minecraft:pig"}) {
-		t.Errorf("a vanilla entity 2225 does not know is told: %v", got)
+		t.Errorf("a vanilla entity 2259 does not know is told: %v", got)
 	}
 	a, _ := old.biomes()
-	b, _ := now.biomes()
-	if len(a) == 0 || len(a) != len(b) {
-		t.Errorf("%d biomes of 2193, %d of 2225", len(a), len(b))
+	b, _ := mid.biomes()
+	c, _ := now.biomes()
+	if len(a) == 0 || len(a) != len(b) || len(c) < len(b) {
+		t.Errorf("%d biomes of 2193, %d of 2225, %d of 2259", len(a), len(b), len(c))
 	}
 }
 
@@ -114,13 +120,17 @@ func TestChunksOf2193(t *testing.T) {
 	c := chunk.New(br, cube.Range{0, 255})
 	c.SetBlock(0, 0, 0, 0, wire)
 	col := &world.Column{Chunk: c}
-	old, now := tablesOf(oldProtocol(), br), tablesOf(versions.Model(), br)
-	a, b := old.networkSubChunkPayload(col, 0), now.networkSubChunkPayload(col, 0)
-	if string(a) == string(b) {
-		t.Fatal("the redstone wire of 2193 and 2225 encode alike")
+	p2225, _ := versions.ByNumber(2225)
+	old, mid, now := tablesOf(oldProtocol(), br), tablesOf(p2225, br), tablesOf(versions.Model(), br)
+	a, b, m := old.networkSubChunkPayload(col, 0), now.networkSubChunkPayload(col, 0), mid.networkSubChunkPayload(col, 0)
+	if string(a) == string(b) || string(m) != string(b) {
+		t.Fatal("the redstone wire of 2193 and 2225/2259 do not encode as expected")
 	}
 	if cached, _ := col.Cache(nil).CachedNetworkSubChunkPayload(0); string(cached) != string(b) {
-		t.Fatal("the column's own cache does not hold 2225's sub-chunk")
+		t.Fatal("the column's own cache does not hold 2259's sub-chunk")
+	}
+	if cached, _ := col.Cache(mid.slot.Load()).CachedNetworkSubChunkPayload(0); string(cached) != string(m) {
+		t.Fatal("the cache of 2225's key does not hold its sub-chunk")
 	}
 	if cached, _ := col.Cache(old.slot.Load()).CachedNetworkSubChunkPayload(0); string(cached) != string(a) {
 		t.Fatal("the cache of 2193's key does not hold its sub-chunk")
@@ -131,17 +141,21 @@ func TestChunksOf2193(t *testing.T) {
 }
 
 // TestDiscPressOf2193 checks the disc press of 1.26.60 reaches the clients
-// of 2193, which lack it, as a stonecutter: the hash of its block and the
-// runtime ID of its item are a stonecutter's, while 2225's clients know its
-// own; and the registry enums of commands leave it out for 2193 alone.
+// of 2193 and 2259, which lack it, as a stonecutter: the hash of its block and
+// the runtime ID of its item are a stonecutter's, while 2225's clients know its
+// own; and the registry enums of commands leave it out for 2193 and 2259.
 func TestDiscPressOf2193(t *testing.T) {
 	br := world.DefaultBlockRegistry
-	old, now := tablesOf(oldProtocol(), br), tablesOf(versions.Model(), br)
+	p2225, _ := versions.ByNumber(2225)
+	old, mid, now := tablesOf(oldProtocol(), br), tablesOf(p2225, br), tablesOf(versions.Model(), br)
 	press, cutter := block.DiscPress{Facing: cube.South}, block.Stonecutter{Facing: cube.North}
 	if a, b := old.blockID(press), old.blockID(cutter); a != b {
 		t.Errorf("2193 hashes a disc press as %d, a stonecutter as %d", a, b)
 	}
-	if now.blockID(press) == now.blockID(cutter) {
+	if a, b := now.blockID(press), now.blockID(cutter); a != b {
+		t.Errorf("2259 hashes a disc press as %d, a stonecutter as %d", a, b)
+	}
+	if mid.blockID(press) == mid.blockID(cutter) {
 		t.Error("2225 hashes a disc press as a stonecutter")
 	}
 	ridA, _, okA := old.itemRuntimeID(press)
@@ -149,13 +163,20 @@ func TestDiscPressOf2193(t *testing.T) {
 	if !okA || !okB || ridA != ridB {
 		t.Errorf("2193 knows the disc press item as %d (%v), the stonecutter as %d (%v)", ridA, okA, ridB, okB)
 	}
-	if rid, _, ok := now.itemRuntimeID(press); !ok || rid == ridB {
+	ridNowPress, _, okNowPress := now.itemRuntimeID(press)
+	ridNowCutter, _, okNowCutter := now.itemRuntimeID(cutter)
+	if !okNowPress || !okNowCutter || ridNowPress != ridNowCutter {
+		t.Errorf("2259 knows the disc press item as %d (%v), the stonecutter as %d (%v)", ridNowPress, okNowPress, ridNowCutter, okNowCutter)
+	}
+	if ridMidCutter, _, okMidCutter := mid.itemRuntimeID(cutter); !okMidCutter {
+		t.Error("2225 does not know the stonecutter item")
+	} else if rid, _, ok := mid.itemRuntimeID(press); !ok || rid == ridMidCutter {
 		t.Errorf("2225 knows the disc press item as %d (%v)", rid, ok)
 	}
 	for _, tc := range []struct {
 		tables *wireTables
 		want   bool
-	}{{old, false}, {now, true}} {
+	}{{old, false}, {mid, true}, {now, false}} {
 		pk := &mc.AvailableCommandsPacket{
 			EnumValues: []string{"stone", "disc_press", "minecraft:disc_press", "apple"},
 			Enums: []mc.CommandEnum{

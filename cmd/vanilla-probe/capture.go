@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/net/bedrock/client"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 )
 
 // capture is what -capture writes: what the server sends of the fields 2225

@@ -13,26 +13,26 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 )
 
 // TestSharedIsEncodedOncePerClass writes a Shared of a packet of the same
-// layout in 2193 and the model, and one that 2225 changed: the first goes
+// layout in 2193 and the model, and one that changed: the first goes
 // in the model's bytes to every protocol, encoded once; the second in the
 // model's to the model and in 2193's, encoded once more, to 2193.
 func TestSharedIsEncodedOncePerClass(t *testing.T) {
-	text := &Shared{Packet: &mc.TextPacket{TextType: mc.TextTypeRaw, Message: "hi"}}
-	model := text.encoded(versions.Model())
-	if len(model) != 1 || &text.encoded(nil)[0].raw[0] != &model[0].raw[0] || &text.encoded(oldProtocol())[0].raw[0] != &model[0].raw[0] || text.wires != nil {
-		t.Fatal("a Text is not encoded once for every protocol")
+	setTime := &Shared{Packet: &mc.SetTimePacket{Time: 100}}
+	model := setTime.encoded(versions.Model())
+	if len(model) != 1 || &setTime.encoded(nil)[0].raw[0] != &model[0].raw[0] || &setTime.encoded(oldProtocol())[0].raw[0] != &model[0].raw[0] || setTime.wires != nil {
+		t.Fatal("a SetTime is not encoded once for every protocol")
 	}
-	if !bytes.Equal(model[0].framed, bedrock.AppendPacket(nil, model[0].raw)) || model[0].id != mc.IDText {
+	if !bytes.Equal(model[0].framed, bedrock.AppendPacket(nil, model[0].raw)) || model[0].id != mc.IDSetTime {
 		t.Fatal("the Shared framed bytes or ID do not match raw")
 	}
 	var w wire.Writer
-	text.Encode(&w)
+	setTime.Encode(&w)
 	if _, fields, _ := bedrock.ReadHeader(model[0].raw); !bytes.Equal(w.B, fields) {
 		t.Fatal("the Shared encodes otherwise than it writes")
 	}

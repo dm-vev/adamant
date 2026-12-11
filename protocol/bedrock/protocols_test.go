@@ -12,7 +12,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/client"
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto/codec"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
 	"github.com/dm-vev/adamant/protocol/bedrock/session"
 	"github.com/dm-vev/adamant/server"
@@ -26,14 +26,15 @@ import (
 )
 
 // playServer starts a server of a flat world whose NetherNet listener
-// allows 2193 and 2225, its primary 2193, and returns its address and the
-// players it accepts.
+// allows 2193, 2225 and 2259, its primary 2193, and returns its address and
+// the players it accepts.
 func playServer(t *testing.T) (string, <-chan *player.Player) {
 	t.Helper()
 	c := testNetherNetConfig()
 	c.Network.Address = "127.0.0.1:0"
 	c.Network.IdentityFile = filepath.Join(t.TempDir(), "identity.pem")
-	c.Protocols = []*versions.Protocol{oldProtocol(), versions.Model()}
+	p2225, _ := versions.ByNumber(2225)
+	c.Protocols = []*versions.Protocol{oldProtocol(), p2225, versions.Model()}
 	c.Primary = oldProtocol()
 	addr := make(chan string, 1)
 	srv := server.Config{
@@ -77,10 +78,19 @@ func playServer(t *testing.T) (string, <-chan *player.Player) {
 // it, walks, and reads its own chat as the server shows it. The server
 // tells it the version of 2225 and has the player where it walked to.
 func TestClientOf2225Plays(t *testing.T) {
+	testClientOfNewerPlays(t, codec.V2225, "1.26.60")
+}
+
+func TestClientOf2259Plays(t *testing.T) {
+	testClientOfNewerPlays(t, codec.V2259, "1.26.70")
+}
+
+func testClientOfNewerPlays(t *testing.T, proto *codec.Codec, ver string) {
+	t.Helper()
 	addr, players := playServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn, err := client.Dial(ctx, addr, client.Config{Identity: login.Identity{DisplayName: "Newer"}, Protocol: codec.V2225, ChunkRadius: 2})
+	conn, err := client.Dial(ctx, addr, client.Config{Identity: login.Identity{DisplayName: "Newer"}, Protocol: proto, ChunkRadius: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +103,11 @@ func TestClientOf2225Plays(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the server did not accept the player")
 	}
-	if game := conn.StartGame(); game.GameVersion != "1.26.60" || game.BaseGameVersion != "1.26.60" {
-		t.Errorf("StartGame of %s on %s, want 1.26.60", game.GameVersion, game.BaseGameVersion)
+	if game := conn.StartGame(); game.GameVersion != ver || game.BaseGameVersion != ver {
+		t.Errorf("StartGame of %s on %s, want %s", game.GameVersion, game.BaseGameVersion, ver)
 	}
 
+	msg := "hello from " + ver
 	start := conn.StartGame().PlayerPosition
 	go func() {
 		pos := start
@@ -106,7 +117,7 @@ func TestClientOf2225Plays(t *testing.T) {
 			_ = conn.WritePacket(&mc.PlayerAuthInputPacket{Position: pos, Delta: mgl32.Vec3{0.1, 0, 0}, InputMode: 1, PlayMode: 0, Tick: tick})
 			_ = conn.Flush()
 		}
-		_ = conn.WritePacket(&mc.TextPacket{TextType: mc.TextTypeChat, SourceName: "Newer", Message: "hello from 1.26.60", XUID: ""})
+		_ = conn.WritePacket(&mc.TextPacket{TextType: mc.TextTypeChat, SourceName: "Newer", Message: msg, XUID: ""})
 		_ = conn.Flush()
 	}()
 	chunks, heard := 0, false
@@ -114,7 +125,7 @@ func TestClientOf2225Plays(t *testing.T) {
 		pk, err := conn.ReadPacket()
 		var decodeErr *client.DecodeError
 		if errors.As(err, &decodeErr) {
-			t.Fatalf("a packet of the server does not decode as 2225: %v", err)
+			t.Fatalf("a packet of the server does not decode as %d: %v", proto.Number, err)
 		}
 		if err != nil {
 			t.Fatalf("after %d chunks: %v", chunks, err)
@@ -123,7 +134,7 @@ func TestClientOf2225Plays(t *testing.T) {
 		case *mc.LevelChunkPacket:
 			chunks++
 		case *mc.TextPacket:
-			heard = heard || strings.Contains(pk.Message, "hello from 1.26.60") || slicesContains(pk.Parameters, "hello from 1.26.60")
+			heard = heard || strings.Contains(pk.Message, msg) || slicesContains(pk.Parameters, msg)
 		}
 	}
 	var pos mgl32.Vec3
@@ -148,11 +159,11 @@ func slicesContains(l []string, s string) bool {
 	return false
 }
 
-// TestAllFourProtocolsPlayTogether starts a server with the default
-// multiprotocol setup (2168, 2169, 2193, 2225; primary 2225) and connects
-// four real NetherNet clients speaking each protocol simultaneously: every
+// TestAllFiveProtocolsPlayTogether starts a server with the default
+// multiprotocol setup (2168, 2169, 2193, 2225, 2259; primary 2259) and connects
+// five real NetherNet clients speaking each protocol simultaneously: every
 // client spawns, receives chunks without decode errors, walks, and chats.
-func TestAllFourProtocolsPlayTogether(t *testing.T) {
+func TestAllFiveProtocolsPlayTogether(t *testing.T) {
 	c := testNetherNetConfig()
 	c.Network.Address = "127.0.0.1:0"
 	c.Network.IdentityFile = filepath.Join(t.TempDir(), "identity.pem")
@@ -197,6 +208,7 @@ func TestAllFourProtocolsPlayTogether(t *testing.T) {
 		{"C2169", codec.V2169, "1.26.45"},
 		{"C2193", codec.V2193, "1.26.50"},
 		{"C2225", codec.V2225, "1.26.60"},
+		{"C2259", codec.V2259, "1.26.70"},
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)

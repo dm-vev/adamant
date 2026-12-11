@@ -30,8 +30,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/bedrockdata"
@@ -91,6 +90,9 @@ func readGoldenSnapshots(t *testing.T) {
 	for _, dir := range []string{
 		filepath.Join("testdata", "golden"), filepath.Join("testdata", "golden", "v2225"),
 		filepath.Join("testdata", "golden", "primary2225", "v2193"), filepath.Join("testdata", "golden", "primary2225", "v2225"),
+		filepath.Join("testdata", "golden", "v2259"),
+		filepath.Join("testdata", "golden", "primary2259", "v2193"), filepath.Join("testdata", "golden", "primary2259", "v2259"),
+		filepath.Join("testdata", "golden", "primary2259", "v2225"),
 	} {
 		entries, err := os.ReadDir(dir)
 		if err != nil && !os.IsNotExist(err) {
@@ -994,19 +996,22 @@ func oldProtocol() *versions.Protocol {
 // client of the protocol, and what the clients send reaches the session as
 // netconn reads it.
 var goldenProtocol = func() *versions.Protocol {
-	if os.Getenv("GOLDEN_PROTOCOL") == "2225" {
-		return versions.Model()
+	if v := os.Getenv("GOLDEN_PROTOCOL"); v != "" {
+		if p, err := versions.Parse(v); err == nil {
+			return p
+		}
 	}
 	return oldProtocol()
 }()
 
 // goldenPrimary is the primary protocol of the sessions of the scenarios:
 // 2193, which testdata/golden was recorded with when it was the default of
-// the build and which these scenarios pin, unless GOLDEN_PRIMARY says 2225,
-// as TestGoldenScenariosOfPrimary2225 has its children.
+// the build and which these scenarios pin, unless GOLDEN_PRIMARY names another.
 var goldenPrimary = func() *versions.Protocol {
-	if os.Getenv("GOLDEN_PRIMARY") == "2225" {
-		return versions.Model()
+	if v := os.Getenv("GOLDEN_PRIMARY"); v != "" {
+		if p, err := versions.Parse(v); err == nil {
+			return p
+		}
 	}
 	return oldProtocol()
 }()
@@ -1742,7 +1747,8 @@ func asClientTypes(rendering string) string {
 	if !goldenProtocol.Converts() {
 		return rendering
 	}
-	model, client := path.Base(reflect.TypeFor[mc.GameRule]().PkgPath()), path.Base(reflect.TypeFor[v2193.GameRule]().PkgPath())
+	model := path.Base(reflect.TypeFor[mc.GameRule]().PkgPath())
+	client := fmt.Sprintf("v%d", goldenProtocol.Number)
 	return strings.ReplaceAll(rendering, "[]"+model+".", "[]"+client+".")
 }
 
