@@ -26,6 +26,9 @@ type BlockStep struct {
 	// stands in for each state of a block the protocol before lacks: one
 	// that looks alike, chosen by hand.
 	Fallbacks map[string]BlockState
+	// UpFallbacks holds, by block name, the state of the step's protocol
+	// that stands in for each state of a block the step's protocol lacks.
+	UpFallbacks map[string]BlockState
 }
 
 // BlockState is a block state: a name and its properties.
@@ -37,6 +40,9 @@ type BlockState struct {
 // Up returns a state of the protocol before as a state of the step's
 // protocol.
 func (s *BlockStep) Up(name string, props map[string]any) (string, map[string]any) {
+	if f, ok := s.UpFallbacks[name]; ok {
+		return f.Name, maps.Clone(f.States)
+	}
 	add, ok := s.Added[name]
 	if !ok {
 		return name, props
@@ -122,28 +128,39 @@ func readStep(p int32) *BlockStep {
 	if err := json.Unmarshal(b, &schema); err != nil {
 		panic(fmt.Sprintf("bedrockdata: blocks.json of %d: %v", p, err))
 	}
-	s := &BlockStep{Added: make(map[string]map[string]any, len(schema.AddedProperties)), Fallbacks: map[string]BlockState{}}
+	s := &BlockStep{
+		Added:       make(map[string]map[string]any, len(schema.AddedProperties)),
+		Fallbacks:   map[string]BlockState{},
+		UpFallbacks: map[string]BlockState{},
+	}
 	for name, props := range schema.AddedProperties {
 		s.Added[name] = make(map[string]any, len(props))
 		for prop, tagged := range props {
 			s.Added[name][prop] = schemaValue(p, tagged)
 		}
 	}
-	if b, err := files.ReadFile(fmt.Sprintf("v%d/fallbacks.json", p)); err == nil {
-		if err := json.Unmarshal(b, &s.Fallbacks); err != nil {
-			panic(fmt.Sprintf("bedrockdata: fallbacks.json of %d: %v", p, err))
-		}
-		for _, f := range s.Fallbacks {
-			for k, v := range f.States {
-				// JSON numbers of states are bytes, as the properties of
-				// fallbacks are.
-				if n, ok := v.(float64); ok {
-					f.States[k] = uint8(n)
-				}
+	readFallbacks(fmt.Sprintf("v%d/fallbacks.json", p), p, s.Fallbacks)
+	readFallbacks(fmt.Sprintf("v%d/up_fallbacks.json", p), p, s.UpFallbacks)
+	return s
+}
+
+func readFallbacks(file string, p int32, dst map[string]BlockState) {
+	b, err := files.ReadFile(file)
+	if err != nil {
+		return
+	}
+	if err := json.Unmarshal(b, &dst); err != nil {
+		panic(fmt.Sprintf("bedrockdata: %s of %d: %v", file, p, err))
+	}
+	for _, f := range dst {
+		for k, v := range f.States {
+			// JSON numbers of states are bytes, as the properties of
+			// fallbacks are.
+			if n, ok := v.(float64); ok {
+				f.States[k] = uint8(n)
 			}
 		}
 	}
-	return s
 }
 
 // schemaValue returns a value of a property of a schema, tagged with the
@@ -213,11 +230,18 @@ func KnowsBlock(p int32, name string) bool {
 }
 
 // BlockFallback returns the name of the block the clients of protocol p are
-// shown in place of a block of the game they lack, as 2193's clients are
-// shown a stonecutter for the disc press; false for a block they know.
+// shown in place of a block of the game they lack, as 2193's or 2259's clients
+// are shown a stonecutter for the disc press; false for a block they know.
 func BlockFallback(p int32, name string) (string, bool) {
 	lacks := false
 	i, j := slices.Index(protocols, GameBlocks), slices.Index(protocols, p)
+	for ; i < j; i++ {
+		if s, ok := BlockStepOf(protocols[i+1]); ok {
+			if f, ok := s.UpFallbacks[name]; ok {
+				name, lacks = f.Name, true
+			}
+		}
+	}
 	for ; i > j && j >= 0; i-- {
 		if s, ok := BlockStepOf(protocols[i]); ok {
 			if f, ok := s.Fallbacks[name]; ok {

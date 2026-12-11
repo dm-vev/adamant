@@ -1,0 +1,43 @@
+Protocol 2259: Bedrock Edition 1.26.70.
+
+Taken from BDS 1.26.70.3, downloaded on 2026-12-11 from
+https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.70.3.zip
+(101,997,733 bytes, sha256
+495b0440c31fe2eb721fe9a3c57144456dda202e70c464fac96dc501670560fb), over
+NetherNet, by cmd/vanilla-probe as a client of protocol 2259 against a
+pristine copy of the server:
+
+  scripts/bedrock-data.sh /tmp/bds-1.26.70.3 2259 /tmp/bds-2259-out 19535
+
+  items.nbt     the ItemRegistry packet BDS sends, by item name:
+                2,109 entries (removes minecraft:disc_press and adds 30
+                1.26.70 items),
+                sha256 2045ffc5dd75727e5c999cc29c5bdae63a9ed461d05bead022387278471217a4
+
+  blocks.nbt    the block definitions of the StartGame packet BDS sends, by
+                name: 125 entries (98 of 2225 plus 27 1.26.70 blocks),
+                sha256 9f4a011fbb7e55009c8dc508d69e97fa12178564688df3d8ec71aa674bb25f34
+
+  entities.txt  the identifiers of the AvailableActorIdentifiers packet BDS
+                sends, in its order: 139, those of 2225 and
+                minecraft:frostbite,
+                sha256 ef4cc4dff5c2cd78ef092000ddaf18548392ce45030c838138eddbe08e4e6054
+
+  biomes.txt    the identifiers of the biomes of the BiomeDefinitionList
+                packet BDS sends a client that generates chunks itself, in
+                its order: 90, those of 2225 and minecraft:ice_caves,
+                sha256 dd8f414eccf2b02767c1592314941d09ef0a275babdf2710a49669ddc60d53ce
+
+  blocks.json   the properties added between 1.26.60 and 1.26.70 from
+                pmmp/BedrockBlockUpgradeSchema,
+                nbt_upgrade_schema/0371_1.26.60_to_1.26.70.json (CC0 1.0):
+                locked on repeaters and bottom on scaffolding,
+                sha256 ae001ca36254a8f49a53342e488f23cd6f199408549514d81f92f0402bc7ae38
+
+  up_fallbacks.json
+                maps minecraft:disc_press (removed in 1.26.70) to
+                minecraft:stonecutter_block,
+                sha256 c1fedc7a4bfa5ce9edfdcc3cd094e49c4dd02aafaa318d715b21cd4d9f1177c6
+
+The oracles of testdata/v2259 are from the same BDS probe run and Geyser's
+block_palette.26_70.nbt; see testdata/PROVENANCE.

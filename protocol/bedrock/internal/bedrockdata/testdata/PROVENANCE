@@ -6,7 +6,8 @@ vNNNN, and what the session sends, to. The binary embeds none of them.
                        -creative and -crafting write them, from the runs of
                        scripts/bedrock-data.sh that ../vNNNN/PROVENANCE
                        records: BDS 1.26.44.3 for 2168, BDS 1.26.45.1 for
-                       2169, BDS 1.26.52.3 for 2193, BDS 1.26.61.1 for 2225.
+                       2169, BDS 1.26.52.3 for 2193, BDS 1.26.61.1 for 2225,
+                       BDS 1.26.70.3 for 2259.
 
   vNNNN/palette.nbt    the block palette of the protocol, as Geyser keeps it
                        (GeyserMC/Geyser, core/src/main/resources/bedrock/,
@@ -20,6 +21,9 @@ vNNNN, and what the session sends, to. The binary embeds none of them.
                          fd35d5918ae8e8b6c05d91179315fa00413c1f65,
                          sha256 (gzipped)
                          9d0feee0cd2edc1499bd7f7922615caee4dd268b598fca45dc396f4d0bdcdaa3
+                       v2259 block_palette.26_70.nbt of GeyserMC/Geyser (1.26.70),
+                         sha256 (gzipped)
+                         83dd32cb7d43d76d9968f32f255351e7695236a71eeb71c6462783b57583198d
 
 The files over 100 KiB are stored zstd-compressed, as .zst, and read
 through internal/testfixture. TestWriteOracles writes them again:

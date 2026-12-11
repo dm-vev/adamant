@@ -26,7 +26,7 @@ import (
 // what the session sends, to them.
 var (
 	oraclesFrom  = flag.String("oracles-from", "", "write testdata/vNNNN/{creative,crafting}.json from the dumps scripts/bedrock-data.sh wrote to DIR/vNNNN")
-	palettesFrom = flag.String("palettes-from", "", "write testdata/vNNNN/palette.nbt from Geyser's block_palette.26_50.nbt and .26_60.nbt in DIR")
+	palettesFrom = flag.String("palettes-from", "", "write testdata/vNNNN/palette.nbt from Geyser's block_palette.26_50.nbt, .26_60.nbt and .26_70.nbt in DIR")
 )
 
 // geyserPalettes names the palette files of Geyser by protocol.
@@ -35,6 +35,7 @@ var geyserPalettes = map[int32]string{
 	2169: "block_palette.26_40.nbt",
 	2193: "block_palette.26_50.nbt",
 	2225: "block_palette.26_60.nbt",
+	2259: "block_palette.26_70.nbt",
 }
 
 // TestWriteOracles writes the oracles from the dumps and palettes the
@@ -271,7 +272,7 @@ func upgrade(t *testing.T, s state, schema upgradeSchema) state {
 // ball BDS lists among its entities, the same biomes and block
 // definitions.
 func TestProtocolsOfBDS(t *testing.T) {
-	if got := bedrockdata.Protocols(); fmt.Sprint(got) != "[2168 2169 2193 2225]" {
+	if got := bedrockdata.Protocols(); fmt.Sprint(got) != "[2168 2169 2193 2225 2259]" {
 		t.Fatalf("protocols %v", got)
 	}
 	for _, p := range []int32{2168, 2169} {
@@ -499,6 +500,43 @@ func TestMapStateTo2168And2169(t *testing.T) {
 			if b := stateOf(backName, back); !game[b] && name != "minecraft:chalkboard" {
 				t.Errorf("%d: %s maps back to %s, no state of the game", p, down, b)
 			}
+		}
+	}
+}
+
+func TestMapStateTo2259(t *testing.T) {
+	if bedrockdata.NamesBlocksAsTheGame(2259) || bedrockdata.KnowsBlock(2259, "minecraft:disc_press") {
+		t.Fatal("2259 should step up from GameBlocks and fall back minecraft:disc_press")
+	}
+	if fb, lacks := bedrockdata.BlockFallback(2259, "minecraft:disc_press"); !lacks || fb != "minecraft:stonecutter_block" {
+		t.Fatalf("BlockFallback(2259, minecraft:disc_press) = (%q, %v)", fb, lacks)
+	}
+	v, ok := bedrockdata.VanillaOf(2259)
+	if !ok || len(v.Items()) != 2109 || len(v.Blocks()) != 125 || len(v.Entities) != 139 || len(v.Biomes) != 90 {
+		t.Fatalf("2259 vanilla: ok=%v items=%d blocks=%d entities=%d biomes=%d", ok, len(v.Items()), len(v.Blocks()), len(v.Entities), len(v.Biomes))
+	}
+	newer := map[state]bool{}
+	for _, s := range palette(t, 2259) {
+		newer[s] = true
+	}
+	game := map[state]bool{}
+	for _, s := range gameStates(t) {
+		game[s] = true
+	}
+	for s := range game {
+		name, props := parseState(s)
+		in := make(map[string]any, len(props))
+		for k, v := range props {
+			in[k] = v
+		}
+		outName, out := bedrockdata.MapState(2259, name, in)
+		up := stateOf(outName, out)
+		if !newer[up] && name != "minecraft:chalkboard" {
+			t.Errorf("2259: %s maps to %s, no state of 26.70 palette", s, up)
+		}
+		backName, back := bedrockdata.GameState(2259, outName, out)
+		if b := stateOf(backName, back); !game[b] && name != "minecraft:chalkboard" {
+			t.Errorf("2259: %s maps back to %s, no state of the game", up, b)
 		}
 	}
 }
