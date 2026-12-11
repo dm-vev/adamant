@@ -76,10 +76,12 @@ func TestServerKeyAndEncryptionResponse(t *testing.T) {
 	}
 	secret := []byte("0123456789abcdef")
 
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encSecret, err := rsa.EncryptPKCS1v15(rand.Reader, pub, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encToken, err := rsa.EncryptPKCS1v15(rand.Reader, pub, token)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +103,7 @@ func TestServerKeyAndEncryptionResponse(t *testing.T) {
 	}
 
 	// Wrong shared-secret length must be rejected.
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	badSecret, err := rsa.EncryptPKCS1v15(rand.Reader, pub, []byte("short"))
 	if err != nil {
 		t.Fatal(err)

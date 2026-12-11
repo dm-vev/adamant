@@ -338,12 +338,12 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 	var gotChunkStart, gotChunk, gotChunkEnd, gotCommands, gotSelfInfo, gotSpawnPos bool
 	var overworldChunkCount int
 	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && !(seen[v777.PlayS2CLogin] > 0 &&
-		seen[v777.PlayS2CSetDefaultSpawnPosition] > 0 &&
-		seen[v777.PlayS2CChangeDifficulty] > 0 &&
-		seen[v777.PlayS2CPlayerAbilities] > 0 &&
-		seen[v777.PlayS2CSetHeldSlot] > 0 &&
-		gotSelfInfo && gotSpawnPos && gotChunkStart && gotChunk && gotChunkEnd && gotCommands) {
+	for time.Now().Before(deadline) && (seen[v777.PlayS2CLogin] <= 0 ||
+		seen[v777.PlayS2CSetDefaultSpawnPosition] <= 0 ||
+		seen[v777.PlayS2CChangeDifficulty] <= 0 ||
+		seen[v777.PlayS2CPlayerAbilities] <= 0 ||
+		seen[v777.PlayS2CSetHeldSlot] <= 0 ||
+		!gotSelfInfo || !gotSpawnPos || !gotChunkStart || !gotChunk || !gotChunkEnd || !gotCommands) {
 		pid, pbody := cli.read()
 		seen[pid]++
 		switch pid {
@@ -442,7 +442,7 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 
 	var sawChat, sawCmdReply, sawPlacedUpdate bool
 	deadline = time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(sawChat && sawCmdReply && sawPlacedUpdate) {
+	for time.Now().Before(deadline) && (!sawChat || !sawCmdReply || !sawPlacedUpdate) {
 		pid, pbody := cli.read()
 		switch pid {
 		case v777.PlayS2CSystemChat:
@@ -548,7 +548,7 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 	var sawNetherRespawn, sawNetherChunk bool
 	inNether := false
 	deadline = time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(sawNetherRespawn && sawNetherChunk) {
+	for time.Now().Before(deadline) && (!sawNetherRespawn || !sawNetherChunk) {
 		pid, pbody := cli.read()
 		switch pid {
 		case v777.PlayS2CRespawn:
@@ -639,10 +639,12 @@ func performClientEncryption(t *testing.T, cli *e2eJavaClient, hello *v777.Login
 	if _, err := rand.Read(secret); err != nil {
 		t.Fatal(err)
 	}
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encSecret, err := rsa.EncryptPKCS1v15(rand.Reader, pub, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encChallenge, err := rsa.EncryptPKCS1v15(rand.Reader, pub, hello.Challenge)
 	if err != nil {
 		t.Fatal(err)
@@ -780,7 +782,7 @@ func TestE2EOnlineAuthEncryptionAndWhitelist(t *testing.T) {
 
 	var gotSignedSkin, gotOpPerm bool
 	deadline := time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(gotSignedSkin && gotOpPerm) {
+	for time.Now().Before(deadline) && (!gotSignedSkin || !gotOpPerm) {
 		pid, pbody := hero.read()
 		switch pid {
 		case v777.PlayS2CPlayerInfoUpdate:

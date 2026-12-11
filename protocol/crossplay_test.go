@@ -190,13 +190,14 @@ func dialJavaCrossTCP(t *testing.T, addr, name string) (*java.Conn, net.Conn) {
 		if err != nil {
 			t.Fatalf("config read: %v", err)
 		}
-		if pid == v777.ConfigS2CSelectKnownPacks {
+		switch pid {
+		case v777.ConfigS2CSelectKnownPacks:
 			var pk v777.ConfigSelectKnownPacksS2CPacket
 			pk.Decode(java.NewReader(pbody))
 			if err := v777.WritePacket(c, &v777.ConfigSelectKnownPacksC2SPacket{Packs: pk.Packs}); err != nil {
 				t.Fatal(err)
 			}
-		} else if pid == v777.ConfigS2CFinishConfiguration {
+		case v777.ConfigS2CFinishConfiguration:
 			if err := v777.WritePacket(c, &v777.ConfigFinishAckPacket{}); err != nil {
 				t.Fatal(err)
 			}
@@ -289,7 +290,7 @@ func TestRealBedrockAndJavaCrossPlay(t *testing.T) {
 	var bedrockEID int32 = -1
 	var jPos v777.PositionAndRotation
 	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && !(jSawBList && jSawBSpawn && jSawBMeta && jSawPos) {
+	for time.Now().Before(deadline) && (!jSawBList || !jSawBSpawn || !jSawBMeta || !jSawPos) {
 		pid, pbody, err := javaConn.ReadPacket()
 		if err != nil {
 			t.Fatalf("java read: %v", err)
@@ -341,7 +342,7 @@ func TestRealBedrockAndJavaCrossPlay(t *testing.T) {
 	var bSawJList, bSawJSpawn bool
 	var javaBedrockRuntimeID uint64
 	bDeadline := time.After(8 * time.Second)
-	for !(bSawJList && bSawJSpawn) {
+	for !bSawJList || !bSawJSpawn {
 		select {
 		case pk := <-bedrockConn.out:
 			switch p := pk.(type) {
@@ -375,7 +376,7 @@ func TestRealBedrockAndJavaCrossPlay(t *testing.T) {
 
 	var bSawMove, bSawChat, bSawBlock bool
 	bDeadline = time.After(8 * time.Second)
-	for !(bSawMove && bSawChat && bSawBlock) {
+	for !bSawMove || !bSawChat || !bSawBlock {
 		select {
 		case pk := <-bedrockConn.out:
 			switch p := pk.(type) {
@@ -435,7 +436,7 @@ func TestRealBedrockAndJavaCrossPlay(t *testing.T) {
 
 	var jSawMove, jSawChat, jSawBlock bool
 	deadline = time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) && !(jSawMove && jSawChat && jSawBlock) {
+	for time.Now().Before(deadline) && (!jSawMove || !jSawChat || !jSawBlock) {
 		pid, pbody, err := javaConn.ReadPacket()
 		if err != nil {
 			t.Fatalf("java read actions: %v", err)
@@ -470,7 +471,7 @@ func TestRealBedrockAndJavaCrossPlay(t *testing.T) {
 	_ = javaConn.Close()
 	var bSawRemoveList, bSawRemoveActor bool
 	bDeadline = time.After(6 * time.Second)
-	for !(bSawRemoveList && bSawRemoveActor) {
+	for !bSawRemoveList || !bSawRemoveActor {
 		select {
 		case pk := <-bedrockConn.out:
 			switch p := pk.(type) {
@@ -561,22 +562,24 @@ func dialCrossMVJava(t *testing.T, addr, name string, proto int32) *crossMVJavaC
 		t.Fatalf("login hello(%s): %v", name, err)
 	}
 
+loginLoop:
 	for {
 		id, body, err := jc.ReadPacket()
 		if err != nil {
 			t.Fatalf("login read(%s): %v", name, err)
 		}
-		if id == v777.LoginS2CCompression {
+		switch id {
+		case v777.LoginS2CCompression:
 			var comp v777.LoginCompressionPacket
 			r := java.NewReader(body)
 			comp.Decode(r)
 			jc.SetCompression(int(comp.Threshold))
-		} else if id == v777.LoginS2CFinished {
+		case v777.LoginS2CFinished:
 			if err := v777.WritePacket(jc, &v777.LoginAcknowledgedPacket{}); err != nil {
 				t.Fatalf("login ack(%s): %v", name, err)
 			}
-			break
-		} else if id == v777.LoginS2CDisconnect {
+			break loginLoop
+		case v777.LoginS2CDisconnect:
 			t.Fatalf("login disconnect(%s): %s", name, string(body))
 		}
 	}
@@ -1115,7 +1118,9 @@ func dialJavaCrossOnlineTCP(t *testing.T, addr, name string, uid uuid.UUID, toke
 			}
 			secret := make([]byte, 16)
 			_, _ = rand.Read(secret)
+			//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 			encSecret, _ := rsa.EncryptPKCS1v15(rand.Reader, pubAny.(*rsa.PublicKey), secret)
+			//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 			encChal, _ := rsa.EncryptPKCS1v15(rand.Reader, pubAny.(*rsa.PublicKey), hello.Challenge)
 			srvHash := java.ServerHash(hello.ServerID, secret, hello.PublicKey)
 			mu.Lock()
@@ -1272,7 +1277,7 @@ func TestCrossPlayNameCollisionAndClearViewLayer(t *testing.T) {
 	var bedrockEID int32 = -1
 	var jSawAdd, jSawInfo bool
 	deadline := time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(jSawAdd && jSawInfo) {
+	for time.Now().Before(deadline) && (!jSawAdd || !jSawInfo) {
 		id, body, err := jcPeer.ReadPacket()
 		if err != nil {
 			t.Fatalf("JavaPeerVis initial read err: %v", err)
@@ -1316,7 +1321,7 @@ func TestCrossPlayNameCollisionAndClearViewLayer(t *testing.T) {
 	_ = bConn.Close()
 	var jSawRemoveEntity, jSawRemoveInfo bool
 	deadline = time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(jSawRemoveEntity && jSawRemoveInfo) {
+	for time.Now().Before(deadline) && (!jSawRemoveEntity || !jSawRemoveInfo) {
 		id, body, err := jcPeer.ReadPacket()
 		if err != nil {
 			t.Fatalf("JavaPeerVis disconnect read err: %v", err)

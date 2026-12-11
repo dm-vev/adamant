@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,7 @@ type mvJavaClient struct {
 	inbox   chan rawMVWirePkt
 	stop    chan struct{}
 	done    chan struct{}
+	readErr atomic.Pointer[error]
 }
 
 func reverseS2CMap(c *codec.Codec) map[int32]int32 {
@@ -420,12 +422,20 @@ func (c *mvJavaClient) close() {
 	<-c.done
 }
 
+func (c *mvJavaClient) err() error {
+	if p := c.readErr.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
 func (c *mvJavaClient) readLoop() {
 	defer close(c.done)
 	for {
 		_ = c.raw.SetReadDeadline(time.Now().Add(15 * time.Second))
 		wireID, body, err := c.conn.ReadPacket()
 		if err != nil {
+			c.readErr.CompareAndSwap(nil, &err)
 			if err != io.EOF {
 				return
 			}
@@ -985,11 +995,9 @@ func TestZeroItemBreakage775(t *testing.T) {
 		var slot9OK bool
 		select {
 		case pkt := <-c775.inbox:
-			if pkt.v777ID == v777.PlayS2CContainerSetSlot {
-				cid, sid, slot, st := decodeContainerSetSlot775(t, pkt.body, t775, t777)
-				if cid == 0 {
-					latestStateID = sid
-				}
+			switch pkt.v777ID {
+			case v777.PlayS2CContainerSetSlot:
+				cid, _, slot, st := decodeContainerSetSlot775(t, pkt.body, t775, t777)
 				if cid == 0 && slot == 9 && st.Count == 4 {
 					name, _ := t775.ItemName(st.ItemID)
 					if name == "minecraft:white_carpet" {
@@ -997,10 +1005,9 @@ func TestZeroItemBreakage775(t *testing.T) {
 						slot9OK = true
 					}
 				}
-			} else if pkt.v777ID == v777.PlayS2CContainerSetContent {
-				cid, sid, items, _ := decodeContainerSetContent775(t, pkt.body, t775, t777)
+			case v777.PlayS2CContainerSetContent:
+				cid, _, items, _ := decodeContainerSetContent775(t, pkt.body, t775, t777)
 				if cid == 0 && len(items) > 9 {
-					latestStateID = sid
 					if items[9].Count == 4 {
 						name, _ := t775.ItemName(items[9].ItemID)
 						if name == "minecraft:white_carpet" {
@@ -1069,10 +1076,7 @@ func TestZeroItemBreakage775(t *testing.T) {
 					}
 				}
 			case v777.PlayS2CContainerSetSlot:
-				cid, sid, slot, st := decodeContainerSetSlot775(t, pkt.body, t775, t777)
-				if cid == 0 {
-					latestStateID = sid
-				}
+				cid, _, slot, st := decodeContainerSetSlot775(t, pkt.body, t775, t777)
 				if cid == 0 && slot == 38 && st.Count == 7 {
 					sawSlotDrop = true
 				}
@@ -1201,7 +1205,7 @@ func TestMultiVersionHeightmapsAndCreativeRoundTrip(t *testing.T) {
 		cl := dialMVClient(t, addr, "HM_"+string(rune('0'+proto%10)), proto)
 		deadline := time.After(8 * time.Second)
 		var gotMB, gotMBNL bool
-		for !(gotMB && gotMBNL) {
+		for !gotMB || !gotMBNL {
 			select {
 			case pkt := <-cl.inbox:
 				if pkt.v777ID != v777.PlayS2CLevelChunkWithLight {
@@ -1237,6 +1241,8 @@ func TestMultiVersionHeightmapsAndCreativeRoundTrip(t *testing.T) {
 						gotMBNL = true
 					}
 				}
+			case <-cl.done:
+				t.Fatalf("v%d client disconnected early: %v (mb=%v mbnl=%v)", proto, cl.err(), gotMB, gotMBNL)
 			case <-deadline:
 				cl.close()
 				t.Fatalf("v%d timed out waiting for non-zero heightmaps (mb=%v mbnl=%v)", proto, gotMB, gotMBNL)

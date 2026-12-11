@@ -23,30 +23,30 @@ type fakeLivingEntity struct {
 	handle *world.EntityHandle
 }
 
-func (f *fakeLivingEntity) Close() error                       { return nil }
-func (f *fakeLivingEntity) H() *world.EntityHandle             { return f.handle }
-func (f *fakeLivingEntity) Position() mgl64.Vec3               { return mgl64.Vec3{1, 64, 2} }
-func (f *fakeLivingEntity) Rotation() cube.Rotation            { return cube.Rotation{90, 15} }
-func (f *fakeLivingEntity) Health() float64                    { return 14.5 }
-func (f *fakeLivingEntity) MaxHealth() float64                 { return 20 }
-func (f *fakeLivingEntity) SetMaxHealth(float64)               {}
-func (f *fakeLivingEntity) Dead() bool                         { return false }
+func (f *fakeLivingEntity) Close() error                                     { return nil }
+func (f *fakeLivingEntity) H() *world.EntityHandle                           { return f.handle }
+func (f *fakeLivingEntity) Position() mgl64.Vec3                             { return mgl64.Vec3{1, 64, 2} }
+func (f *fakeLivingEntity) Rotation() cube.Rotation                          { return cube.Rotation{90, 15} }
+func (f *fakeLivingEntity) Health() float64                                  { return 14.5 }
+func (f *fakeLivingEntity) MaxHealth() float64                               { return 20 }
+func (f *fakeLivingEntity) SetMaxHealth(float64)                             {}
+func (f *fakeLivingEntity) Dead() bool                                       { return false }
 func (f *fakeLivingEntity) Hurt(float64, world.DamageSource) (float64, bool) { return 0, false }
 func (f *fakeLivingEntity) Heal(float64, world.HealingSource) float64        { return 0 }
 func (f *fakeLivingEntity) KnockBack(mgl64.Vec3, float64, float64)           {}
-func (f *fakeLivingEntity) Velocity() mgl64.Vec3               { return mgl64.Vec3{} }
-func (f *fakeLivingEntity) SetVelocity(mgl64.Vec3)             {}
-func (f *fakeLivingEntity) AddEffect(effect.Effect)            {}
-func (f *fakeLivingEntity) RemoveEffect(effect.Type)           {}
+func (f *fakeLivingEntity) Velocity() mgl64.Vec3                             { return mgl64.Vec3{} }
+func (f *fakeLivingEntity) SetVelocity(mgl64.Vec3)                           {}
+func (f *fakeLivingEntity) AddEffect(effect.Effect)                          {}
+func (f *fakeLivingEntity) RemoveEffect(effect.Type)                         {}
 func (f *fakeLivingEntity) Effects() []effect.Effect {
 	return []effect.Effect{effect.New(effect.Speed, 1, 10*time.Second)}
 }
-func (f *fakeLivingEntity) Speed() float64       { return 0.1 }
-func (f *fakeLivingEntity) SetSpeed(float64)     {}
-func (f *fakeLivingEntity) Sneaking() bool       { return true }
-func (f *fakeLivingEntity) Sprinting() bool      { return false }
-func (f *fakeLivingEntity) NameTag() string      { return "Guardian" }
-func (f *fakeLivingEntity) AlwaysShowNameTag() bool { return true }
+func (f *fakeLivingEntity) Speed() float64                { return 0.1 }
+func (f *fakeLivingEntity) SetSpeed(float64)              {}
+func (f *fakeLivingEntity) Sneaking() bool                { return true }
+func (f *fakeLivingEntity) Sprinting() bool               { return false }
+func (f *fakeLivingEntity) NameTag() string               { return "Guardian" }
+func (f *fakeLivingEntity) AlwaysShowNameTag() bool       { return true }
 func (f *fakeLivingEntity) OnFireDuration() time.Duration { return time.Second }
 
 func TestEntityMetaRoundTripAndSerializerIDs(t *testing.T) {

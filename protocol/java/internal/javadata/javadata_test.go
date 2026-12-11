@@ -258,7 +258,7 @@ func assertFallbackNBT(t *testing.T, packs []KnownPack) {
 				t.Fatalf("missing fallback NBT for %s/%s", r.Name, e.Name)
 			}
 			tag := e.Data[0]
-			if tag != 0x0a && !(r.Name == "minecraft:block_transformer" && tag == 0x09) {
+			if tag != 0x0a && (r.Name != "minecraft:block_transformer" || tag != 0x09) {
 				t.Fatalf("unexpected root NBT tag 0x%02x for %s/%s", tag, r.Name, e.Name)
 			}
 			totalBytes += len(e.Data)

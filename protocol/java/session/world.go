@@ -669,15 +669,13 @@ func (s *Session) StopSound(name string, all bool) {
 
 func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHolder, source int32, volume, pitch float32, ok bool) {
 	volume, pitch = 1.0, 1.0
-	source = v777.SoundSourceBlocks
 
 	switch so := t.(type) {
 	case sound.Custom:
 		volume, pitch = float32(so.Volume), float32(so.Pitch)
 		return soundHolderByName(data, so.Name), v777.SoundSourceMaster, volume, pitch, true
 	case sound.Note:
-		source = v777.SoundSourceRecords
-		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), source, 3.0, notePitchMultiplier(so.Pitch), true
+		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), v777.SoundSourceRecords, 3.0, notePitchMultiplier(so.Pitch), true
 	case sound.Event:
 		name := so.Name
 		if name == "" {

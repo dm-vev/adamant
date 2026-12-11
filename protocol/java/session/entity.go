@@ -343,8 +343,8 @@ func (s *Session) ViewEntityTeleport(e world.Entity, pos mgl64.Vec3) {
 	s.writePacket(&v777.PlayS2CTeleportEntityPacket{
 		EntityID: id,
 		Change: v777.PositionMoveRotation{
-			Pos:  v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]},
-			Yaw:  yaw,
+			Pos:   v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]},
+			Yaw:   yaw,
 			Pitch: pitch,
 		},
 		OnGround: onGround,
@@ -665,7 +665,9 @@ func readEntityHeldItems(e world.Entity) (mainHand, offHand item.Stack, ok bool)
 	if ent, isEnt := e.(*entity.Ent); isEnt {
 		target = ent.Behaviour()
 	}
-	if h, ok2 := target.(interface{ HeldItems() (item.Stack, item.Stack) }); ok2 {
+	if h, ok2 := target.(interface {
+		HeldItems() (item.Stack, item.Stack)
+	}); ok2 {
 		mainHand, offHand = h.HeldItems()
 		return mainHand, offHand, true
 	}

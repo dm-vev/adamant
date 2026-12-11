@@ -66,7 +66,7 @@ func newSimulatedBedrockClient(name, xuid string, id uuid.UUID) *simulatedBedroc
 	return c
 }
 
-func (c *simulatedBedrockClient) ViewLayer() *world.ViewLayer        { return c.viewLayer }
+func (c *simulatedBedrockClient) ViewLayer() *world.ViewLayer         { return c.viewLayer }
 func (c *simulatedBedrockClient) ViewLayerEntityChanged(world.Entity) {}
 
 func (c *simulatedBedrockClient) Bind(h *world.EntityHandle, _ skin.Skin) {
@@ -314,7 +314,7 @@ func TestJavaWithBedrockIdentityCrossPlay(t *testing.T) {
 	var bedrockEID int32 = -1
 	var javaPos v777.PositionAndRotation
 	deadline := time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && !(sawBedrockList && sawBedrockSpawn && sawBedrockMeta && sawSelfPos) {
+	for time.Now().Before(deadline) && (!sawBedrockList || !sawBedrockSpawn || !sawBedrockMeta || !sawSelfPos) {
 		pid, pbody := javaCli.read()
 		switch pid {
 		case v777.PlayS2CPlayerInfoUpdate:
@@ -416,7 +416,7 @@ func TestJavaWithBedrockIdentityCrossPlay(t *testing.T) {
 
 	var sawBedrockMove, sawBedrockChat, sawBedrockBlock bool
 	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && !(sawBedrockMove && sawBedrockChat && sawBedrockBlock) {
+	for time.Now().Before(deadline) && (!sawBedrockMove || !sawBedrockChat || !sawBedrockBlock) {
 		pid, pbody := javaCli.read()
 		switch pid {
 		case v777.PlayS2CMoveEntityPos, v777.PlayS2CMoveEntityPosRot, v777.PlayS2CEntityPositionSync:
@@ -451,7 +451,7 @@ func TestJavaWithBedrockIdentityCrossPlay(t *testing.T) {
 	}
 	var sawRemoveInfo, sawRemoveEnt bool
 	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && !(sawRemoveInfo && sawRemoveEnt) {
+	for time.Now().Before(deadline) && (!sawRemoveInfo || !sawRemoveEnt) {
 		pid, pbody := javaCli.read()
 		switch pid {
 		case v777.PlayS2CPlayerInfoRemove:

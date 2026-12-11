@@ -138,11 +138,11 @@ func (f *foreignViewControllable) Armour() *inventory.Armour       { return inve
 func (f *foreignViewControllable) HeldItems() (item.Stack, item.Stack) {
 	return item.Stack{}, item.Stack{}
 }
-func (f *foreignViewControllable) AirSupply() int64     { return 300 }
-func (f *foreignViewControllable) MaxAirSupply() int64  { return 300 }
-func (f *foreignViewControllable) SailedWith() string   { return "" }
-func (f *foreignViewControllable) Sleeping() bool       { return false }
-func (f *foreignViewControllable) SleepPos() cube.Pos   { return cube.Pos{} }
+func (f *foreignViewControllable) AirSupply() int64      { return 300 }
+func (f *foreignViewControllable) MaxAirSupply() int64   { return 300 }
+func (f *foreignViewControllable) SailedWith() string    { return "" }
+func (f *foreignViewControllable) Sleeping() bool        { return false }
+func (f *foreignViewControllable) SleepPos() cube.Pos    { return cube.Pos{} }
 func (f *foreignViewControllable) SleepingPos() cube.Pos { return cube.Pos{} }
 
 func TestViewEntityPreservesListedForeignPlayer(t *testing.T) {

@@ -27,15 +27,15 @@ type respawnDummy struct {
 	dummyControllable
 }
 
-func (respawnDummy) Health() float64           { return 20 }
-func (respawnDummy) MaxHealth() float64        { return 20 }
-func (respawnDummy) Absorption() float64       { return 0 }
-func (respawnDummy) ExperienceLevel() int      { return 0 }
+func (respawnDummy) Health() float64             { return 20 }
+func (respawnDummy) MaxHealth() float64          { return 20 }
+func (respawnDummy) Absorption() float64         { return 0 }
+func (respawnDummy) ExperienceLevel() int        { return 0 }
 func (respawnDummy) ExperienceProgress() float64 { return 0 }
-func (respawnDummy) Effects() []effect.Effect  { return nil }
-func (respawnDummy) Flying() bool              { return false }
-func (respawnDummy) FlightSpeed() float64      { return 0.05 }
-func (respawnDummy) Speed() float64            { return 0.1 }
+func (respawnDummy) Effects() []effect.Effect    { return nil }
+func (respawnDummy) Flying() bool                { return false }
+func (respawnDummy) FlightSpeed() float64        { return 0.05 }
+func (respawnDummy) Speed() float64              { return 0.1 }
 
 var oakPlanksRecipeOnce sync.Once
 

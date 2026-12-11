@@ -159,8 +159,10 @@ type testPlayerEntityType struct{}
 func (testPlayerEntityType) Open(*world.Tx, *world.EntityHandle, *world.EntityData) world.Entity {
 	return nil
 }
-func (testPlayerEntityType) EncodeEntity() string                    { return "minecraft:player" }
-func (testPlayerEntityType) BBox(world.Entity) cube.BBox             { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (testPlayerEntityType) EncodeEntity() string { return "minecraft:player" }
+func (testPlayerEntityType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
 func (testPlayerEntityType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (testPlayerEntityType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 func (testPlayerEntityType) Apply(*world.EntityData)                     {}
@@ -192,25 +194,25 @@ type stubControllable struct {
 	breaks    []cube.Pos
 }
 
-func (f *stubControllable) H() *world.EntityHandle             { return f.handle }
-func (f *stubControllable) Position() mgl64.Vec3               { return mgl64.Vec3{} }
-func (f *stubControllable) Rotation() cube.Rotation            { return cube.Rotation{} }
-func (f *stubControllable) Close() error                       { return nil }
-func (f *stubControllable) Name() string                       { return "Stub" }
-func (f *stubControllable) GameMode() world.GameMode           { return world.GameModeSurvival }
-func (f *stubControllable) ExperienceLevel() int               { return 0 }
-func (f *stubControllable) SetExperienceLevel(int)             {}
-func (f *stubControllable) EnchantmentSeed() int64             { return 0 }
-func (f *stubControllable) ResetEnchantmentSeed()              {}
-func (f *stubControllable) Drop(s item.Stack) int              { return s.Count() }
-func (f *stubControllable) UnlockedRecipeIDs() []string        { return nil }
-func (f *stubControllable) Message(...any)                     {}
-func (f *stubControllable) CloseMenu(bool)                     {}
-func (f *stubControllable) Sprinting() bool                    { return false }
-func (f *stubControllable) Sneaking() bool                     { return false }
-func (f *stubControllable) Swimming() bool                     { return false }
-func (f *stubControllable) Crawling() bool                     { return false }
-func (f *stubControllable) Gliding() bool                      { return false }
+func (f *stubControllable) H() *world.EntityHandle      { return f.handle }
+func (f *stubControllable) Position() mgl64.Vec3        { return mgl64.Vec3{} }
+func (f *stubControllable) Rotation() cube.Rotation     { return cube.Rotation{} }
+func (f *stubControllable) Close() error                { return nil }
+func (f *stubControllable) Name() string                { return "Stub" }
+func (f *stubControllable) GameMode() world.GameMode    { return world.GameModeSurvival }
+func (f *stubControllable) ExperienceLevel() int        { return 0 }
+func (f *stubControllable) SetExperienceLevel(int)      {}
+func (f *stubControllable) EnchantmentSeed() int64      { return 0 }
+func (f *stubControllable) ResetEnchantmentSeed()       {}
+func (f *stubControllable) Drop(s item.Stack) int       { return s.Count() }
+func (f *stubControllable) UnlockedRecipeIDs() []string { return nil }
+func (f *stubControllable) Message(...any)              {}
+func (f *stubControllable) CloseMenu(bool)              {}
+func (f *stubControllable) Sprinting() bool             { return false }
+func (f *stubControllable) Sneaking() bool              { return false }
+func (f *stubControllable) Swimming() bool              { return false }
+func (f *stubControllable) Crawling() bool              { return false }
+func (f *stubControllable) Gliding() bool               { return false }
 func (f *stubControllable) ClientMove(m client.Move) client.MoveResult {
 	f.moves = append(f.moves, m)
 	return client.MoveApplied
@@ -218,10 +220,10 @@ func (f *stubControllable) ClientMove(m client.Move) client.MoveResult {
 func (f *stubControllable) StartBreaking(pos cube.Pos, _ cube.Face) {
 	f.breaks = append(f.breaks, pos)
 }
-func (f *stubControllable) AbortBreaking()                 {}
-func (f *stubControllable) FinishBreaking()                {}
-func (f *stubControllable) Chat(msg ...any)                { f.chats = append(f.chats, msg[0].(string)) }
-func (f *stubControllable) ExecuteCommand(cmd string)      { f.commands = append(f.commands, cmd) }
+func (f *stubControllable) AbortBreaking()            {}
+func (f *stubControllable) FinishBreaking()           {}
+func (f *stubControllable) Chat(msg ...any)           { f.chats = append(f.chats, msg[0].(string)) }
+func (f *stubControllable) ExecuteCommand(cmd string) { f.commands = append(f.commands, cmd) }
 func (f *stubControllable) SetHeldSlot(slot int) error {
 	f.heldSlots = append(f.heldSlots, slot)
 	return nil

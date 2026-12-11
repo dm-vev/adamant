@@ -17,7 +17,7 @@ import (
 
 type testModeEnum string
 
-func (testModeEnum) Type() string            { return "TestMode" }
+func (testModeEnum) Type() string                { return "TestMode" }
 func (testModeEnum) Options(cmd.Source) []string { return []string{"fast", "fancy"} }
 
 type testGraphSetCmd struct {
@@ -41,7 +41,7 @@ type testRestrictedCmd struct {
 func (testRestrictedCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 func (testRestrictedCmd) Allow(cmd.Source) bool                  { return false }
 
-func (fakeCmdSource) Position() mgl64.Vec3 { return mgl64.Vec3{} }
+func (fakeCmdSource) Position() mgl64.Vec3          { return mgl64.Vec3{} }
 func (fakeCmdSource) SendCommandOutput(*cmd.Output) {}
 
 type fakeCmdSource struct{}

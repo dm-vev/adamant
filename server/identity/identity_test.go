@@ -46,7 +46,7 @@ func TestParseAndString(t *testing.T) {
 			t.Errorf("Parse(%q).JavaUUID() = %v, %t; want %v, %t", tc.in, id, ok, notchUUID, tc.java)
 		}
 		if _, ok := k.Name(); ok == (tc.xuid || tc.java) {
-			t.Errorf("Parse(%q) is a key of a name: %t, want %t", tc.in, ok, !(tc.xuid || tc.java))
+			t.Errorf("Parse(%q) is a key of a name: %t, want %t", tc.in, ok, !tc.xuid && !tc.java)
 		}
 		if again, err := Parse(k.String()); err != nil || again != k {
 			t.Errorf("Parse(%q) = %v, %v; want the key %v again", k.String(), again, err, k)

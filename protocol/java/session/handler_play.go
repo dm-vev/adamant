@@ -97,7 +97,9 @@ var playHandlers = map[int32]rawPacketHandler{
 		(*Session).handleContainerClose),
 	v777.PlayC2SContainerButtonClick: decodePlay(func() *v777.PlayC2SContainerButtonClickPacket { return new(v777.PlayC2SContainerButtonClickPacket) },
 		(*Session).handleContainerButtonClick),
-	v777.PlayC2SContainerSlotStateChanged: decodePlay(func() *v777.PlayC2SContainerSlotStateChangedPacket { return new(v777.PlayC2SContainerSlotStateChangedPacket) },
+	v777.PlayC2SContainerSlotStateChanged: decodePlay(func() *v777.PlayC2SContainerSlotStateChangedPacket {
+		return new(v777.PlayC2SContainerSlotStateChangedPacket)
+	},
 		(*Session).handleContainerSlotStateChanged),
 	v777.PlayC2SSetCreativeModeSlot: decodePlay(func() *v777.PlayC2SSetCreativeModeSlotPacket { return new(v777.PlayC2SSetCreativeModeSlotPacket) },
 		(*Session).handleSetCreativeModeSlot),

@@ -24,7 +24,7 @@ type customPacketWrapper struct {
 	data []byte
 }
 
-func (p *customPacketWrapper) ID() int32           { return p.id }
+func (p *customPacketWrapper) ID() int32             { return p.id }
 func (p *customPacketWrapper) Encode(w *java.Writer) { w.Bytes(p.data) }
 func (p *customPacketWrapper) Decode(r *java.Reader) { p.data = r.Bytes() }
 
@@ -268,8 +268,8 @@ func TestPlayS2CLoginAndRespawnDelta(t *testing.T) {
 	}
 
 	prefix := buildLegacyPrefix(-1)
-	want775 := append(append([]byte(nil), prefix...), 0)       // no OnlineMode, EnforcesSecureChat=false
-	want776 := append(append([]byte(nil), prefix...), 1, 0)    // OnlineMode=true, EnforcesSecureChat=false
+	want775 := append(append([]byte(nil), prefix...), 0)    // no OnlineMode, EnforcesSecureChat=false
+	want776 := append(append([]byte(nil), prefix...), 1, 0) // OnlineMode=true, EnforcesSecureChat=false
 
 	id775, b775, send, err := V775.EncodePacket(StatePlay, login)
 	if err != nil || !send || id775 != 0x31 || !bytes.Equal(b775, want775) {
@@ -494,7 +494,8 @@ func TestPlayS2CExplodeAndParticlesDelta(t *testing.T) {
 			t.Fatalf("v%d level particles id=0x%02X send=%v err=%v", tc.c.Number, id, send, err)
 		}
 		r := java.NewReader(b)
-		if !r.Bool() || !r.Bool() {
+		override, always := r.Bool(), r.Bool()
+		if !override || !always {
 			t.Fatal("expected OverrideLimiter and AlwaysShow true")
 		}
 		_, _, _ = r.Float64(), r.Float64(), r.Float64()

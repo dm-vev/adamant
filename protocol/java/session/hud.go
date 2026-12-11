@@ -606,10 +606,10 @@ func (s *Session) ViewSpectatedEntity(e world.Entity) {
 }
 
 // SendForm, CloseForm, SendDialogue, CloseDialogue (Bedrock UI modals; no Java equivalent).
-func (s *Session) SendForm(form.Form)                      {}
-func (s *Session) CloseForm()                              {}
+func (s *Session) SendForm(form.Form)                           {}
+func (s *Session) CloseForm()                                   {}
 func (s *Session) SendDialogue(dialogue.Dialogue, world.Entity) {}
-func (s *Session) CloseDialogue()                          {}
+func (s *Session) CloseDialogue()                               {}
 
 // ShowHudElement marks a HUD element visible.
 func (s *Session) ShowHudElement(e hud.Element) {

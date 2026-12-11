@@ -260,10 +260,12 @@ func TestListenerOnlineAuthRSAEncryptionAndHasJoined(t *testing.T) {
 	pub := pubAny.(*rsa.PublicKey)
 	secret := make([]byte, 16)
 	_, _ = rand.Read(secret)
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encSecret, err := rsa.EncryptPKCS1v15(rand.Reader, pub, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	encToken, err := rsa.EncryptPKCS1v15(rand.Reader, pub, hello.Challenge)
 	if err != nil {
 		t.Fatal(err)

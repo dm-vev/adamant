@@ -312,13 +312,16 @@ func (w *World) CollectGarbage(tx *Tx) (chunksCollected, entitiesCollected, bloc
 			continue
 		}
 		if !c.Ready() {
+			if w.columnHasPlayer(c) {
+				continue
+			}
 			w.pruneChunkRequests(pos)
 			if w.abandonColumn(pos, c) {
 				chunksCollected++
 			}
 			continue
 		}
-		if len(w.chunkRequests[pos]) != 0 || len(c.viewers) != 0 || len(c.loaders) != 0 {
+		if w.columnInUse(pos, c) {
 			continue
 		}
 		chunksCollected++

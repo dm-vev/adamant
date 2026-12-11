@@ -80,7 +80,7 @@ var playC2SFactories = map[int32]func() v777.Packet{
 	v777.PlayC2SSetCarriedItem:            func() v777.Packet { return &v777.PlayC2SSetCarriedItemPacket{} },
 	v777.PlayC2SSetCreativeModeSlot:       func() v777.Packet { return &v777.PlayC2SSetCreativeModeSlotPacket{} },
 	v777.PlayC2SSignUpdate:                func() v777.Packet { return &v777.PlayC2SSignUpdatePacket{} },
-	v777.PlayC2STeleportToEntity:         func() v777.Packet { return &v777.PlayC2STeleportToEntityPacket{} },
+	v777.PlayC2STeleportToEntity:          func() v777.Packet { return &v777.PlayC2STeleportToEntityPacket{} },
 	v777.PlayC2SUseItemOn:                 func() v777.Packet { return &v777.PlayC2SUseItemOnPacket{} },
 	v777.PlayC2SUseItem:                   func() v777.Packet { return &v777.PlayC2SUseItemPacket{} },
 	v777.PlayC2SCustomClickAction:         func() v777.Packet { return &v777.PlayC2SCustomClickActionPacket{} },

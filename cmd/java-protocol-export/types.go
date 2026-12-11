@@ -2,18 +2,18 @@ package main
 
 // exportPayload matches the JSON schema emitted by JavaProtocolExporter.java.
 type exportPayload struct {
-	Version               string                            `json:"version"`
-	ProtocolVersion       int                               `json:"protocol_version"`
-	WorldVersion          int                               `json:"world_version"`
-	DataPackVersion       int                               `json:"data_pack_version"`
-	ResourcePackVersion   int                               `json:"resource_pack_version"`
-	BlockStateCount       int                               `json:"block_state_count"`
-	Packets               map[string]map[string]packetMap   `json:"packets"`
-	EntityDataSerializers []string                          `json:"entity_data_serializers"`
-	Blocks                []exportedBlock                   `json:"blocks"`
-	Registries            map[string][]string               `json:"registries"`
-	Synchronized          []exportedSyncRegistry            `json:"synchronized_registries"`
-	Tags                  []exportedTagRegistry             `json:"tags"`
+	Version               string                          `json:"version"`
+	ProtocolVersion       int                             `json:"protocol_version"`
+	WorldVersion          int                             `json:"world_version"`
+	DataPackVersion       int                             `json:"data_pack_version"`
+	ResourcePackVersion   int                             `json:"resource_pack_version"`
+	BlockStateCount       int                             `json:"block_state_count"`
+	Packets               map[string]map[string]packetMap `json:"packets"`
+	EntityDataSerializers []string                        `json:"entity_data_serializers"`
+	Blocks                []exportedBlock                 `json:"blocks"`
+	Registries            map[string][]string             `json:"registries"`
+	Synchronized          []exportedSyncRegistry          `json:"synchronized_registries"`
+	Tags                  []exportedTagRegistry           `json:"tags"`
 }
 
 type packetMap map[string]struct {

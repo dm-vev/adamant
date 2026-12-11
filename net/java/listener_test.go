@@ -119,8 +119,7 @@ func TestListenerCloseDrainsQueuedLogins(t *testing.T) {
 	}
 	defer nc.Close()
 	c := NewConn(nc)
-	hs := AppendVarInt(AppendString(nil, "localhost"), 777)
-	hs = append(AppendVarInt(AppendString(nil, "localhost"), 0)[:0], AppendVarInt(nil, 777)...)
+	hs := AppendVarInt(nil, 777)
 	hs = AppendString(hs, "localhost")
 	hs = append(hs, 0x63, 0xDD)
 	hs = AppendVarInt(hs, stateLogin)

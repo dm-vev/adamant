@@ -74,9 +74,9 @@ func slotKeyFor(proto *versions.Protocol) *world.SlotKey {
 
 // Compile-time checks verifying Session fulfills the server client contracts.
 var (
-	_ client.Joining    = (*Session)(nil)
-	_ world.Controller  = (*Session)(nil)
-	_ world.BatchViewer = (*Session)(nil)
+	_ client.Joining      = (*Session)(nil)
+	_ world.Controller    = (*Session)(nil)
+	_ world.BatchViewer   = (*Session)(nil)
 	_ world.FailingViewer = (*Session)(nil)
 )
 
@@ -170,38 +170,38 @@ type Session struct {
 	inboxClosed  bool
 	lastActivity atomic.Int64
 
-	blockReg         world.BlockRegistry
-	chunkLoader      *world.Loader
-	chunkRadius      atomic.Int32
-	maxChunkRadius   int32
-	dimMu            sync.RWMutex
-	lastChunkPos     world.ChunkPos
-	dim              world.Dimension
-	spawnPos         cube.Pos
-	spawnDim         world.Dimension
-	loadedChunksMu   sync.Mutex
-	loadedChunks     map[world.ChunkPos]struct{}
-	chunksPerTick    atomic.Int32
-	chunkBatchPending atomic.Bool
-	blockUpdatesMu   sync.Mutex
-	blockUpdates     map[cube.Pos]int32
-	blockEntityUpdates map[cube.Pos]world.Block
-	blockAckSeq      atomic.Int32
-	keepAliveMu      sync.Mutex
-	keepAliveID      int64
-	keepAliveSent    time.Time
-	keepAlivePending bool
-	latency          atomic.Int64
-	respawnedChunkReset atomic.Bool
-	lastWorldSeed    int64
-	hasWorldSeed     bool
-	worldAge         atomic.Int64
-	dayTime          atomic.Int64
-	timePaused       atomic.Bool
-	knownWeatherRain    atomic.Bool
-	knownWeatherThunder atomic.Bool
+	blockReg              world.BlockRegistry
+	chunkLoader           *world.Loader
+	chunkRadius           atomic.Int32
+	maxChunkRadius        int32
+	dimMu                 sync.RWMutex
+	lastChunkPos          world.ChunkPos
+	dim                   world.Dimension
+	spawnPos              cube.Pos
+	spawnDim              world.Dimension
+	loadedChunksMu        sync.Mutex
+	loadedChunks          map[world.ChunkPos]struct{}
+	chunksPerTick         atomic.Int32
+	chunkBatchPending     atomic.Bool
+	blockUpdatesMu        sync.Mutex
+	blockUpdates          map[cube.Pos]int32
+	blockEntityUpdates    map[cube.Pos]world.Block
+	blockAckSeq           atomic.Int32
+	keepAliveMu           sync.Mutex
+	keepAliveID           int64
+	keepAliveSent         time.Time
+	keepAlivePending      bool
+	latency               atomic.Int64
+	respawnedChunkReset   atomic.Bool
+	lastWorldSeed         int64
+	hasWorldSeed          bool
+	worldAge              atomic.Int64
+	dayTime               atomic.Int64
+	timePaused            atomic.Bool
+	knownWeatherRain      atomic.Bool
+	knownWeatherThunder   atomic.Bool
 	blockStatesCachedOnce sync.Once
-	chunkBatch       atomic.Pointer[chunkBatchState]
+	chunkBatch            atomic.Pointer[chunkBatchState]
 
 	// Entity, inventory, menu, HUD, and input state owned by gameplay modules.
 	entityMu         sync.RWMutex
@@ -295,28 +295,28 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 	}
 	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", opts.Identity.Name, "uuid", opts.Identity.UUID, "proto", proto.Number)
 	s := &Session{
-		conf:             conf,
-		conn:             conn,
-		proto:            proto,
-		wireCodec:        wireCodec,
-		data:             data,
-		slotKey:          slotKeyFor(proto),
-		blockReg:         conf.BlockRegistry,
-		identity:         opts.Identity,
-		profile:          opts.Profile,
-		properties:       slices.Clone(opts.Properties),
-		skin:             opts.Skin,
-		locale:           opts.Locale,
-		flushCh:          make(chan struct{}, 1),
-		maxChunkRadius:   maxR,
+		conf:               conf,
+		conn:               conn,
+		proto:              proto,
+		wireCodec:          wireCodec,
+		data:               data,
+		slotKey:            slotKeyFor(proto),
+		blockReg:           conf.BlockRegistry,
+		identity:           opts.Identity,
+		profile:            opts.Profile,
+		properties:         slices.Clone(opts.Properties),
+		skin:               opts.Skin,
+		locale:             opts.Locale,
+		flushCh:            make(chan struct{}, 1),
+		maxChunkRadius:     maxR,
 		loadedChunks:       make(map[world.ChunkPos]struct{}),
 		blockUpdates:       make(map[cube.Pos]int32),
 		blockEntityUpdates: make(map[cube.Pos]world.Block),
 		entityRuntimeIDs:   make(map[*world.EntityHandle]int32),
-		entities:         make(map[int32]*world.EntityHandle),
-		entityUUIDs:      make(map[*world.EntityHandle]uuid.UUID),
-		hiddenEntities:   make(map[uuid.UUID]struct{}),
-		bossBars:         make(map[string]uuid.UUID),
+		entities:           make(map[int32]*world.EntityHandle),
+		entityUUIDs:        make(map[*world.EntityHandle]uuid.UUID),
+		hiddenEntities:     make(map[uuid.UUID]struct{}),
+		bossBars:           make(map[string]uuid.UUID),
 	}
 	s.chunkRadius.Store(r)
 	s.viewDistance.Store(opts.ViewDistance)

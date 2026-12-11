@@ -66,6 +66,7 @@ func (k *ServerKey) DecryptPKCS1v15(ciphertext []byte) ([]byte, error) {
 	if k == nil || k.Private == nil {
 		return nil, errors.New("java: server key is uninitialized")
 	}
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	plain, err := rsa.DecryptPKCS1v15(rand.Reader, k.Private, ciphertext)
 	if err != nil {
 		return nil, fmt.Errorf("java: RSA decrypt: %w", err)

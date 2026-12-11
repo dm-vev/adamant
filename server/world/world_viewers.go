@@ -173,9 +173,29 @@ func (w *World) removeViewerFrom(tx *Tx, pos ChunkPos, expected *Column, loader 
 		}
 	}
 
-	if closeUnused && len(c.viewers) == 0 && len(c.loaders) == 0 && !w.retainedByForcedChunk(pos) {
+	if closeUnused && !w.columnInUse(pos, c) {
 		w.closeChunk(tx, pos, c)
 	}
+}
+
+// columnHasPlayer reports whether c currently holds any tracked player entity.
+func (w *World) columnHasPlayer(c *Column) bool {
+	if len(w.players) == 0 || len(c.Entities) == 0 {
+		return false
+	}
+	for _, e := range c.Entities {
+		if _, ok := w.players[e]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// columnInUse reports whether the column at pos is actively held by a viewer,
+// loader, pending chunk request, force-load ticket, or player entity.
+func (w *World) columnInUse(pos ChunkPos, c *Column) bool {
+	return len(c.viewers) != 0 || len(c.loaders) != 0 || len(w.chunkRequests[pos]) != 0 ||
+		w.retainedByForcedChunk(pos) || w.columnHasPlayer(c)
 }
 
 // showEntity shows an Entity to a viewer of the world. It makes sure
