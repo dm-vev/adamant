@@ -49,7 +49,7 @@ var primitives = map[string]string{
 	"String":                 "string", "StringUTF": "string16", "ByteSlice": "bytes", "Bytes": "rest",
 	"Vec3": "vec3", "Vec2": "vec2", "BlockPos": "blockpos", "ChunkPos": "chunkpos",
 	"SubChunkPos": "subchunkpos", "SoundPos": "soundpos", "ByteFloat": "bytefloat",
-	"UUID": "uuid", "RGB": "rgb", "RGBA": "rgba", "BEARGB": "argbbe",
+	"UUID": "uuid", "RGB": "rgb", "RGBA": "rgba", "BEARGB": "argbbe", "Int32RGBA": "int32rgba",
 	// Values with codecs of their own, written by hand.
 	"EntityMetadata": "metadata", "Item": "itemstack", "ItemInstance": "iteminstance",
 	"StackRequestItem": "stackrequestitem", "ItemDescriptorCount": "itemdescriptorcount",
@@ -87,6 +87,13 @@ type enum struct {
 	values, names []string
 }
 
+type enumVarSpec struct {
+	pkg   *packages.Package
+	lit   *ast.CompositeLit
+	first int64
+	end   int64
+}
+
 type importer struct {
 	pkgs   map[string]*packages.Package
 	funcs  map[*types.Func]*ast.FuncDecl
@@ -95,10 +102,11 @@ type importer struct {
 	types  map[*types.TypeName]*decl
 	// writers holds the codecs imported from methods of Writer, nil for a
 	// method that has logic of its own.
-	writers map[string]*decl
-	queue   []*types.TypeName
-	decls   []*decl
-	enums   map[string]*enum
+	writers  map[string]*decl
+	queue    []*types.TypeName
+	decls    []*decl
+	enums    map[string]*enum
+	enumVars map[*types.Var]enumVarSpec
 	// enumList holds the enums in the order of their import.
 	enumList []*enum
 	// corrected holds the names of the declarations corrected after
@@ -145,12 +153,13 @@ func load() (*importer, error) {
 		return nil, err
 	}
 	im := &importer{
-		pkgs:    map[string]*packages.Package{},
-		funcs:   map[*types.Func]*ast.FuncDecl{},
-		owner:   map[*ast.FuncDecl]*packages.Package{},
-		types:   map[*types.TypeName]*decl{},
-		writers: map[string]*decl{},
-		enums:   map[string]*enum{},
+		pkgs:     map[string]*packages.Package{},
+		funcs:    map[*types.Func]*ast.FuncDecl{},
+		owner:    map[*ast.FuncDecl]*packages.Package{},
+		types:    map[*types.TypeName]*decl{},
+		writers:  map[string]*decl{},
+		enums:    map[string]*enum{},
+		enumVars: map[*types.Var]enumVarSpec{},
 	}
 	for _, p := range pkgs {
 		if len(p.Errors) > 0 {
@@ -167,14 +176,77 @@ func (im *importer) add(p *packages.Package) {
 	im.pkgs[p.PkgPath] = p
 	for _, f := range p.Syntax {
 		for _, d := range f.Decls {
-			if fd, ok := d.(*ast.FuncDecl); ok {
-				if fn, ok := p.TypesInfo.Defs[fd.Name].(*types.Func); ok {
-					im.funcs[fn] = fd
-					im.owner[fd] = p
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if fn, ok := p.TypesInfo.Defs[d.Name].(*types.Func); ok {
+					im.funcs[fn] = d
+					im.owner[d] = p
+				}
+			case *ast.GenDecl:
+				if d.Tok == token.VAR {
+					im.addVars(p, d)
 				}
 			}
 		}
 	}
+}
+
+func (im *importer) addVars(p *packages.Package, gd *ast.GenDecl) {
+	for _, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+			continue
+		}
+		call, ok := vs.Values[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 4 {
+			continue
+		}
+		fn := pkgCallee(p, call)
+		if fn == nil || fn.Name() != "NewStringEnum" || fn.Pkg() == nil || fn.Pkg().Path() != protocolPath {
+			continue
+		}
+		lit, ok := call.Args[3].(*ast.CompositeLit)
+		if !ok {
+			continue
+		}
+		first, ok1 := constInt64(p, call.Args[1])
+		end, ok2 := constInt64(p, call.Args[2])
+		if !ok1 || !ok2 {
+			continue
+		}
+		if v, ok := p.TypesInfo.Defs[vs.Names[0]].(*types.Var); ok {
+			im.enumVars[v] = enumVarSpec{pkg: p, lit: lit, first: first, end: end}
+		}
+	}
+}
+
+func pkgCallee(p *packages.Package, call *ast.CallExpr) *types.Func {
+	fun := call.Fun
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		fun = f.X
+	case *ast.IndexListExpr:
+		fun = f.X
+	}
+	var id *ast.Ident
+	switch f := fun.(type) {
+	case *ast.Ident:
+		id = f
+	case *ast.SelectorExpr:
+		id = f.Sel
+	default:
+		return nil
+	}
+	fn, _ := p.TypesInfo.Uses[id].(*types.Func)
+	return fn
+}
+
+func constInt64(p *packages.Package, e ast.Expr) (int64, bool) {
+	tv := p.TypesInfo.Types[e].Value
+	if tv == nil || tv.Kind() != constant.Int {
+		return 0, false
+	}
+	return constant.Int64Val(constant.ToInt(tv))
 }
 
 // importAll imports the packets and every type with a codec: codecs
@@ -478,6 +550,83 @@ func (im *importer) enum(fn *types.Func) (*enum, bool) {
 	return e, true
 }
 
+func (im *importer) stringEnum(v *types.Var) (*enum, bool) {
+	spec, ok := im.enumVars[v]
+	if !ok {
+		return nil, false
+	}
+	name := strings.TrimSuffix(v.Name(), "s")
+	if e, ok := im.enums[name]; ok {
+		return e, true
+	}
+	e := &enum{name: name}
+	seen := map[string]bool{}
+	var next int64
+	for _, elt := range spec.lit.Elts {
+		idx, valExpr := next, elt
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			k, ok := constInt64(spec.pkg, kv.Key)
+			if !ok {
+				return nil, false
+			}
+			idx, valExpr = k, kv.Value
+		}
+		next = idx + 1
+		sv := spec.pkg.TypesInfo.Types[valExpr].Value
+		if sv == nil || sv.Kind() != constant.String {
+			return nil, false
+		}
+		s := constant.StringVal(sv)
+		if idx < spec.first {
+			if s != "" {
+				return nil, false
+			}
+			continue
+		}
+		key := strconv.FormatInt(idx, 10)
+		if idx >= spec.end || s == "" || seen["name "+s] || seen[key] {
+			return nil, false
+		}
+		seen["name "+s] = true
+		seen[key] = true
+		e.values = append(e.values, key)
+		e.names = append(e.names, s)
+	}
+	if len(e.values) == 0 {
+		return nil, false
+	}
+	im.enums[name] = e
+	im.enumList = append(im.enumList, e)
+	return e, true
+}
+
+func (im *importer) enumWrapper(fd *ast.FuncDecl) (*enum, bool) {
+	if fd == nil || len(fd.Body.List) != 1 {
+		return nil, false
+	}
+	es, ok := fd.Body.List[0].(*ast.ExprStmt)
+	if !ok {
+		return nil, false
+	}
+	call, ok := es.X.(*ast.CallExpr)
+	if !ok || len(call.Args) != 2 {
+		return nil, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Marshal" {
+		return nil, false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil, false
+	}
+	v, ok := im.owner[fd].TypesInfo.Uses[id].(*types.Var)
+	if !ok {
+		return nil, false
+	}
+	return im.stringEnum(v)
+}
+
 // enumLocal is a local holding the name of the value of a field.
 type enumLocal struct {
 	path, enum, goType string
@@ -519,6 +668,9 @@ func (c *ctx) block(stmts []ast.Stmt, depth int) error {
 		n, err := c.presentLocal(stmts[i:], depth)
 		if err == nil && n == 0 {
 			n, err = c.impliedOptional(stmts[i:], depth)
+		}
+		if err == nil && n == 0 {
+			n, err = c.convertedLocal(stmts[i:], depth)
 		}
 		if err != nil {
 			return err
@@ -583,14 +735,14 @@ func (c *ctx) presentLocal(stmts []ast.Stmt, depth int) (int, error) {
 		return 0, nil
 	}
 	ifs, ok := stmts[2].(*ast.IfStmt)
-	if !ok || ifs.Init != nil || ifs.Else != nil {
+	if !ok || ifs.Init != nil || (ifs.Else != nil && !c.clearsField(ifs.Else)) {
 		return 0, nil
 	}
 	if cond, ok := ifs.Cond.(*ast.Ident); !ok || c.pkg.TypesInfo.Uses[cond] != b {
 		return 0, nil
 	}
 	for _, st := range stmts[2:] {
-		if st != stmts[2] && c.uses(st, b) || st == stmts[2] && c.uses(ifs.Body, b) {
+		if st != stmts[2] && c.uses(st, b) || st == stmts[2] && (c.uses(ifs.Body, b) || ifs.Else != nil && c.uses(ifs.Else, b)) {
 			return 0, nil
 		}
 	}
@@ -600,6 +752,111 @@ func (c *ctx) presentLocal(stmts []ast.Stmt, depth int) (int, error) {
 	}
 	c.emit(depth, "present "+cond)
 	if err := c.block(ifs.Body.List, depth+1); err != nil {
+		return 0, err
+	}
+	return 3, nil
+}
+
+func (c *ctx) clearsField(s ast.Stmt) bool {
+	var body []ast.Stmt
+	switch e := s.(type) {
+	case *ast.BlockStmt:
+		body = e.List
+	case *ast.IfStmt:
+		if e.Init != nil || e.Else != nil {
+			return false
+		}
+		body = e.Body.List
+	default:
+		return false
+	}
+	if len(body) == 0 {
+		return false
+	}
+	for _, st := range body {
+		as, ok := st.(*ast.AssignStmt)
+		if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+			return false
+		}
+		if _, err := c.path(as.Lhs[0]); err != nil {
+			return false
+		}
+		n, ok := constInt64(c.pkg, as.Rhs[0])
+		if !ok || n != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// convertedLocal recognises a local converting a field to another integer
+// type for the wire and back:
+//
+//	v := W(x.F)
+//	io.M(&v)
+//	x.F = T(v)
+func (c *ctx) convertedLocal(stmts []ast.Stmt, depth int) (int, error) {
+	if len(stmts) < 3 {
+		return 0, nil
+	}
+	as0, ok := stmts[0].(*ast.AssignStmt)
+	if !ok || as0.Tok != token.DEFINE || len(as0.Lhs) != 1 || len(as0.Rhs) != 1 {
+		return 0, nil
+	}
+	id, ok := as0.Lhs[0].(*ast.Ident)
+	if !ok {
+		return 0, nil
+	}
+	v := c.pkg.TypesInfo.Defs[id]
+	conv0, ok := as0.Rhs[0].(*ast.CallExpr)
+	if !ok || v == nil || len(conv0.Args) != 1 {
+		return 0, nil
+	}
+	path, err := c.path(conv0.Args[0])
+	if err != nil {
+		return 0, nil
+	}
+	b, ok := c.pkg.TypesInfo.TypeOf(conv0.Args[0]).Underlying().(*types.Basic)
+	if !ok || b.Info()&types.IsInteger == 0 {
+		return 0, nil
+	}
+	es, ok := stmts[1].(*ast.ExprStmt)
+	if !ok {
+		return 0, nil
+	}
+	call, ok := es.X.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return 0, nil
+	}
+	name, ok := c.ioMethod(call)
+	wire, hasWire := primitives[name]
+	if !ok || !hasWire || goInteger[wire] == "" || !c.pointsTo(call.Args[0], v) {
+		return 0, nil
+	}
+	as2, ok := stmts[2].(*ast.AssignStmt)
+	if !ok || as2.Tok != token.ASSIGN || len(as2.Lhs) != 1 || len(as2.Rhs) != 1 {
+		return 0, nil
+	}
+	lhsPath, err := c.path(as2.Lhs[0])
+	if err != nil || lhsPath != path {
+		return 0, nil
+	}
+	conv2, ok := as2.Rhs[0].(*ast.CallExpr)
+	if !ok || len(conv2.Args) != 1 {
+		return 0, nil
+	}
+	if argID, ok := conv2.Args[0].(*ast.Ident); !ok || c.pkg.TypesInfo.Uses[argID] != v {
+		return 0, nil
+	}
+	for _, st := range stmts[3:] {
+		if c.uses(st, v) {
+			return 0, nil
+		}
+	}
+	if goName := types.Typ[b.Kind()].Name(); goName != goInteger[wire] {
+		wire += " as " + goName
+	}
+	if err := c.put(depth, path, wire); err != nil {
 		return 0, err
 	}
 	return 3, nil
@@ -1077,10 +1334,28 @@ func (c *ctx) stmt(s ast.Stmt, depth int) error {
 		return c.block(s.List, depth)
 	case *ast.ForStmt:
 		return c.unroll(s, depth)
+	case *ast.RangeStmt:
+		return c.unrollRange(s, depth)
 	case *ast.EmptyStmt:
 		return nil
 	}
 	return fmt.Errorf("statement %s", firstLine(c.src(s)))
+}
+
+func (c *ctx) unrollRange(s *ast.RangeStmt, depth int) error {
+	if s.Key != nil || s.Value != nil {
+		return fmt.Errorf("statement %s", firstLine(c.src(s)))
+	}
+	n, ok := constInt64(c.pkg, s.X)
+	if !ok || n < 0 || n > 64 {
+		return fmt.Errorf("statement %s", firstLine(c.src(s)))
+	}
+	for range n {
+		if err := c.block(s.Body.List, depth); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validation reports an if statement that only reports invalid values.
@@ -1239,6 +1514,11 @@ func (c *ctx) call(call *ast.CallExpr, depth int) error {
 	}
 	sig := fn.Type().(*types.Signature)
 	if fn.Name() == "Marshal" && sig.Recv() != nil {
+		if len(call.Args) == 2 && c.isIO(call.Args[0]) {
+			if e, ok := c.stringEnumRecv(call.Fun); ok {
+				return c.emitStringEnum(e, call.Args[1], depth)
+			}
+		}
 		// x.F.Marshal(io): a value with a codec of its own.
 		sel := call.Fun.(*ast.SelectorExpr)
 		path, err := c.path(sel.X)
@@ -1315,6 +1595,9 @@ func (c *ctx) codecFunc(fn *types.Func, call *ast.CallExpr, depth int) error {
 		c.lines = append(c.lines, inner.lines...)
 		return nil
 	}
+	if e, ok := c.im.enumWrapper(fd); ok {
+		return c.emitStringEnum(e, call.Args[1], depth)
+	}
 	path, err := c.field(call.Args[1])
 	if err != nil {
 		return err
@@ -1331,6 +1614,44 @@ func (c *ctx) codecFunc(fn *types.Func, call *ast.CallExpr, depth int) error {
 		c.im.decls = append(c.im.decls, d)
 	}
 	return c.put(depth, path, tn.Name())
+}
+
+func (c *ctx) isIO(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && c.pkg.TypesInfo.Uses[id] == c.io
+}
+
+func (c *ctx) stringEnumRecv(fun ast.Expr) (*enum, bool) {
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil, false
+	}
+	var id *ast.Ident
+	switch x := sel.X.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	default:
+		return nil, false
+	}
+	v, ok := c.pkg.TypesInfo.Uses[id].(*types.Var)
+	if !ok {
+		return nil, false
+	}
+	return c.im.stringEnum(v)
+}
+
+func (c *ctx) emitStringEnum(e *enum, arg ast.Expr, depth int) error {
+	path, err := c.field(arg)
+	if err != nil {
+		return err
+	}
+	b, ok := c.pointee(arg).Underlying().(*types.Basic)
+	if !ok || b.Info()&types.IsInteger == 0 {
+		return fmt.Errorf("enum %s of non-integer %s", e.name, c.src(arg))
+	}
+	return c.put(depth, path, "enum("+e.name+") as "+types.Typ[b.Kind()].Name())
 }
 
 // isRecvCall reports a method called on the value whose codec this is.

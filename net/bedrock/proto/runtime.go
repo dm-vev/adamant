@@ -113,9 +113,23 @@ func WriteARGBBE(w *wire.Writer, v *Color) {
 	w.Int32BE(int32(v[3]) | int32(v[0])<<8 | int32(v[1])<<16 | int32(v[2])<<24)
 }
 
+// ReadARGBBE reads a colour encoded by WriteARGBBE.
 func ReadARGBBE(r *wire.Reader, v *Color) {
 	x := r.Int32BE()
 	*v = Color{byte(x >> 8), byte(x >> 16), byte(x >> 24), byte(x)}
+}
+
+// WriteInt32RGBA writes a colour as four little-endian int32s (R, G, B, A).
+func WriteInt32RGBA(w *wire.Writer, v *Color) {
+	w.Int32(int32(v[0]))
+	w.Int32(int32(v[1]))
+	w.Int32(int32(v[2]))
+	w.Int32(int32(v[3]))
+}
+
+// ReadInt32RGBA reads a colour encoded by WriteInt32RGBA.
+func ReadInt32RGBA(r *wire.Reader, v *Color) {
+	*v = Color{byte(r.Int32()), byte(r.Int32()), byte(r.Int32()), byte(r.Int32())}
 }
 
 // WriteNBT writes a compound as network NBT. A value of no NBT tag is a bug

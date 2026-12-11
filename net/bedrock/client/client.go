@@ -2,7 +2,7 @@
 // as a client of a protocol it is configured with, 2193 by default: it logs
 // in offline or with a token of an account, takes no resource packs,
 // spawns, and then reads and writes packets. Its packets are those of the
-// model, package v2225, which a client of another protocol converts to and
+// model, package v2259, which a client of another protocol converts to and
 // from its own as package codec does.
 package client
 
@@ -21,7 +21,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/login"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	"github.com/dm-vev/adamant/net/bedrock/proto/codec"
-	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/net/nethernet"
 )

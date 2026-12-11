@@ -3,11 +3,12 @@
 // several: a server's connections and a client.
 //
 // Such code is compiled against one codec package, the model: that of the
-// newest protocol, v2225, as only the newest can hold every field. A Codec
+// newest protocol, v2259, as only the newest can hold every field. A Codec
 // of another protocol reaches the model through the chain of steps between
-// adjacent protocols, which its Out and In walk: 2168 through c2169, c2193
-// and c2225; 2169 through c2193 and c2225; 2193 through c2225. The chain of
-// the model to itself is empty, and its packets go as they are.
+// adjacent protocols, which its Out and In walk: 2168 through c2169, c2193,
+// c2225 and c2259; 2169 through c2193, c2225 and c2259; 2193 through c2225
+// and c2259; 2225 through c2259. The chain of the model to itself is empty,
+// and its packets go as they are.
 package codec
 
 import (
@@ -15,10 +16,12 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2169"
 	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2193"
 	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2259"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2168"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2169"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 )
 
@@ -125,6 +128,7 @@ type step struct {
 	fromNew, toNew func(id uint32) proto.Packet
 	up, down       func(proto.Packet) []proto.Packet
 	same           func(id uint32) bool
+	alwaysSame     func(id uint32) bool
 	downKeeps      func(proto.Packet) bool
 }
 
@@ -132,17 +136,24 @@ var (
 	step2169 = step{
 		fromNew: v2168.New, toNew: v2169.New,
 		up: c2169.Up, down: c2169.Down,
-		same: c2169.Same, downKeeps: c2169.DownKeeps,
+		same: c2169.Same, alwaysSame: c2169.Same, downKeeps: c2169.DownKeeps,
 	}
 	step2193 = step{
 		fromNew: v2169.New, toNew: v2193.New,
 		up: c2193.Up, down: c2193.Down,
-		same: c2193.Same, downKeeps: c2193.DownKeeps,
+		same: c2193.Same, alwaysSame: c2193.Same, downKeeps: c2193.DownKeeps,
 	}
 	step2225 = step{
 		fromNew: v2193.New, toNew: v2225.New,
 		up: c2225.Up, down: c2225.Down,
-		same: c2225.Same, downKeeps: c2225.DownKeeps,
+		same:       c2225.Same,
+		alwaysSame: func(id uint32) bool { return c2225.Same(id) && id != v2225.IDLevelEvent },
+		downKeeps:  c2225.DownKeeps,
+	}
+	step2259 = step{
+		fromNew: v2225.New, toNew: v2259.New,
+		up: c2259.Up, down: c2259.Down,
+		same: c2259.Same, alwaysSame: c2259.Same, downKeeps: c2259.DownKeeps,
 	}
 )
 
@@ -193,7 +204,7 @@ func chainDownKeeps(steps ...step) func(proto.Packet) bool {
 			return false
 		}
 		for i := len(steps) - 2; i >= 0; i-- {
-			if !steps[i].same(id) {
+			if !steps[i].alwaysSame(id) {
 				return false
 			}
 		}
@@ -215,7 +226,7 @@ func chainDown(steps ...step) func(proto.Packet) []proto.Packet {
 			var next []chainedPacket
 			for _, item := range cur {
 				p := item.pk
-				if s.same(p.ID()) {
+				if s.alwaysSame(p.ID()) || (i == len(steps)-1 && s.same(p.ID())) {
 					if i == len(steps)-1 && !s.downKeeps(p) {
 						continue
 					}
@@ -228,7 +239,7 @@ func chainDown(steps ...step) func(proto.Packet) []proto.Packet {
 					}
 				}
 				for _, out := range s.down(p) {
-					next = append(next, chainedPacket{pk: out, exact: true})
+					next = append(next, chainedPacket{pk: out, exact: out != p})
 				}
 			}
 			cur = next
@@ -255,10 +266,10 @@ func chainUp(steps ...step) func(proto.Packet) []proto.Packet {
 			var next []chainedPacket
 			for _, item := range cur {
 				p := item.pk
-				if s.same(p.ID()) {
+				if s.alwaysSame(p.ID()) || (i == len(steps)-1 && s.same(p.ID())) {
 					// If this is the top step and down/up values filter applies,
 					// check Up on the exact type when needed.
-					if i == len(steps)-1 {
+					if i == len(steps)-1 && !s.alwaysSame(p.ID()) {
 						if !item.exact {
 							if p = reencode(p, s.fromNew); p == nil {
 								continue
@@ -277,7 +288,7 @@ func chainUp(steps ...step) func(proto.Packet) []proto.Packet {
 					}
 				}
 				for _, out := range s.up(p) {
-					next = append(next, chainedPacket{pk: out, exact: true})
+					next = append(next, chainedPacket{pk: out, exact: out != p})
 				}
 			}
 			cur = next
@@ -300,64 +311,78 @@ func chainUp(steps ...step) func(proto.Packet) []proto.Packet {
 }
 
 // V2168 is protocol 2168, of 1.26.40 to 1.26.44, reaching the model through
-// c2169, c2193 and c2225.
+// c2169, c2193, c2225 and c2259.
 var V2168 = &Codec{
 	Number:      v2168.Protocol,
 	Version:     v2168.Version,
 	New:         v2168.New,
 	FromClient:  v2168.FromClient,
-	Out:         chainDown(step2169, step2193, step2225),
-	In:          chainUp(step2169, step2193, step2225),
-	Same:        chainSame(step2169, step2193, step2225),
-	Keeps:       chainDownKeeps(step2169, step2193, step2225),
+	Out:         chainDown(step2169, step2193, step2225, step2259),
+	In:          chainUp(step2169, step2193, step2225, step2259),
+	Same:        chainSame(step2169, step2193, step2225, step2259),
+	Keeps:       chainDownKeeps(step2169, step2193, step2225, step2259),
 	SetShieldID: v2168.SetShieldID,
 }
 
-// V2169 is protocol 2169, of 1.26.45, reaching the model through c2193 and
-// c2225.
+// V2169 is protocol 2169, of 1.26.45, reaching the model through c2193,
+// c2225 and c2259.
 var V2169 = &Codec{
 	Number:      v2169.Protocol,
 	Version:     v2169.Version,
 	New:         v2169.New,
 	FromClient:  v2169.FromClient,
-	Out:         chainDown(step2193, step2225),
-	In:          chainUp(step2193, step2225),
-	Same:        chainSame(step2193, step2225),
-	Keeps:       chainDownKeeps(step2193, step2225),
+	Out:         chainDown(step2193, step2225, step2259),
+	In:          chainUp(step2193, step2225, step2259),
+	Same:        chainSame(step2193, step2225, step2259),
+	Keeps:       chainDownKeeps(step2193, step2225, step2259),
 	SetShieldID: v2169.SetShieldID,
 }
 
-// V2193 is protocol 2193, of 1.26.50, 1.26.51 and 1.26.52, a step before
-// the model: c2225 converts its packets.
+// V2193 is protocol 2193, of 1.26.50, 1.26.51 and 1.26.52, reaching the
+// model through c2225 and c2259.
 var V2193 = &Codec{
 	Number:      v2193.Protocol,
 	Version:     v2193.Version,
 	New:         v2193.New,
 	FromClient:  v2193.FromClient,
-	Out:         c2225.Down,
-	In:          c2225.Up,
-	Same:        c2225.Same,
-	Keeps:       c2225.DownKeeps,
+	Out:         chainDown(step2225, step2259),
+	In:          chainUp(step2225, step2259),
+	Same:        chainSame(step2225, step2259),
+	Keeps:       chainDownKeeps(step2225, step2259),
 	SetShieldID: v2193.SetShieldID,
 }
 
-// V2225 is protocol 2225, of 1.26.60 to 1.26.66, the model.
+// V2225 is protocol 2225, of 1.26.60 to 1.26.66, a step before the model:
+// c2259 converts its packets.
 var V2225 = &Codec{
 	Number:      v2225.Protocol,
 	Version:     v2225.Version,
 	New:         v2225.New,
 	FromClient:  v2225.FromClient,
+	Out:         c2259.Down,
+	In:          c2259.Up,
+	Same:        c2259.Same,
+	Keeps:       c2259.DownKeeps,
 	SetShieldID: v2225.SetShieldID,
 }
 
+// V2259 is protocol 2259, of 1.26.70, the model.
+var V2259 = &Codec{
+	Number:      v2259.Protocol,
+	Version:     v2259.Version,
+	New:         v2259.New,
+	FromClient:  v2259.FromClient,
+	SetShieldID: v2259.SetShieldID,
+}
+
 // all holds the codecs, oldest first.
-var all = []*Codec{V2168, V2169, V2193, V2225}
+var all = []*Codec{V2168, V2169, V2193, V2225, V2259}
 
 // All returns the codecs of every protocol, oldest first.
 func All() []*Codec { return append([]*Codec(nil), all...) }
 
 // Model returns the codec of the model, the newest protocol.
-func Model() *Codec { return V2225 }
+func Model() *Codec { return V2259 }
 
 // ByNumber returns the codec of a protocol by its number.
 func ByNumber(n int32) (*Codec, bool) {

@@ -166,8 +166,7 @@ func (st *step) compare() {
 	st.diff = map[string]bool{}
 	refs := map[string][]string{}
 	for _, e := range st.from.enumList {
-		o := st.to.enums[e.name]
-		if o == nil || !slices.Equal(e.values, o.values) || !slices.Equal(e.names, o.names) {
+		if !enumsEqual(e, st.to.enums[e.name]) {
 			st.diff["E:"+e.name] = true
 		}
 	}
@@ -284,6 +283,22 @@ func nodesEqual(a, b []*node) bool {
 		x, y := a[i], b[i]
 		if x.kind != y.kind || x.path != y.path || x.wire != y.wire || x.as != y.as || x.expr != y.expr ||
 			!slices.Equal(x.vals, y.vals) || !nodesEqual(x.body, y.body) || !nodesEqual(x.elses, y.elses) {
+			return false
+		}
+	}
+	return true
+}
+
+func enumsEqual(a, b *enum) bool {
+	if a == nil || b == nil || len(a.values) != len(b.values) || len(a.names) != len(b.names) {
+		return false
+	}
+	m := make(map[string]string, len(a.values))
+	for i, v := range a.values {
+		m[v] = a.names[i]
+	}
+	for i, v := range b.values {
+		if name, ok := m[v]; !ok || name != b.names[i] {
 			return false
 		}
 	}

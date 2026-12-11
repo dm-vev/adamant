@@ -5,11 +5,12 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
-	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/convert/c2259"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2168"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2169"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2193"
 	"github.com/dm-vev/adamant/net/bedrock/proto/v2225"
+	"github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 )
 
@@ -17,7 +18,7 @@ import (
 // that every codec but the model's converts.
 func TestCodecs(t *testing.T) {
 	cs := All()
-	if len(cs) != 4 || cs[0] != V2168 || cs[1] != V2169 || cs[2] != V2193 || cs[3] != V2225 || Model() != V2225 {
+	if len(cs) != 5 || cs[0] != V2168 || cs[1] != V2169 || cs[2] != V2193 || cs[3] != V2225 || cs[4] != V2259 || Model() != V2259 {
 		t.Fatalf("codecs %v, model %v", cs, Model())
 	}
 	for i, c := range cs {
@@ -40,7 +41,7 @@ func TestCodecs(t *testing.T) {
 }
 
 // TestDecode decodes packets of every supported protocol across single and
-// multi-step chains into packets of the model (v2225).
+// multi-step chains into packets of the model (v2259).
 func TestDecode(t *testing.T) {
 	decode := func(c *Codec, pk proto.Packet) proto.Packet {
 		t.Helper()
@@ -54,35 +55,45 @@ func TestDecode(t *testing.T) {
 		return pks[0]
 	}
 	// Same layout across all protocols.
-	if text, ok := decode(V2168, &v2168.TextPacket{Message: "hi40"}).(*v2225.TextPacket); !ok || text.Message != "hi40" {
+	if st, ok := decode(V2168, &v2168.SetTimePacket{Time: 40}).(*v2259.SetTimePacket); !ok || st.Time != 40 {
+		t.Fatalf("SetTime of 2168 decodes as %T", st)
+	}
+	if st, ok := decode(V2169, &v2169.SetTimePacket{Time: 45}).(*v2259.SetTimePacket); !ok || st.Time != 45 {
+		t.Fatalf("SetTime of 2169 decodes as %T", st)
+	}
+	if st, ok := decode(V2193, &v2193.SetTimePacket{Time: 50}).(*v2259.SetTimePacket); !ok || st.Time != 50 {
+		t.Fatalf("SetTime of 2193 decodes as %T", st)
+	}
+	if st, ok := decode(V2225, &v2225.SetTimePacket{Time: 60}).(*v2259.SetTimePacket); !ok || st.Time != 60 {
+		t.Fatalf("SetTime of 2225 decodes as %T", st)
+	}
+	// Changed in c2259 (Text): must arrive from every protocol as *v2259.TextPacket.
+	if text, ok := decode(V2168, &v2168.TextPacket{Message: "hi40"}).(*v2259.TextPacket); !ok || text.Message != "hi40" {
 		t.Fatalf("Text of 2168 decodes as %T", text)
 	}
-	if text, ok := decode(V2169, &v2169.TextPacket{Message: "hi45"}).(*v2225.TextPacket); !ok || text.Message != "hi45" {
-		t.Fatalf("Text of 2169 decodes as %T", text)
+	if text, ok := decode(V2225, &v2225.TextPacket{Message: "hi60"}).(*v2259.TextPacket); !ok || text.Message != "hi60" {
+		t.Fatalf("Text of 2225 decodes as %T", text)
 	}
-	if text, ok := decode(V2193, &v2193.TextPacket{Message: "hi"}).(*v2225.TextPacket); !ok || text.Message != "hi" {
-		t.Fatalf("Text of 2193 decodes as %T", text)
-	}
-	// Changed only in c2169 (SetScore): must still arrive as *v2225.SetScorePacket.
-	if sc, ok := decode(V2168, &v2168.SetScorePacket{Entries: []v2168.ScoreboardEntry{{IdentityType: 0, EntryID: 9, ObjectiveName: "obj"}}}).(*v2225.SetScorePacket); !ok || len(sc.Entries) != 1 || sc.Entries[0].ObjectiveName != "obj" {
+	// Changed only in c2169 (SetScore): must still arrive as *v2259.SetScorePacket.
+	if sc, ok := decode(V2168, &v2168.SetScorePacket{Entries: []v2168.ScoreboardEntry{{IdentityType: 0, EntryID: 9, ObjectiveName: "obj"}}}).(*v2259.SetScorePacket); !ok || len(sc.Entries) != 1 || sc.Entries[0].ObjectiveName != "obj" {
 		t.Fatalf("SetScore of 2168 decodes as %#v", sc)
 	}
-	// Changed only in c2193 (MoveActorDelta): must arrive as *v2225.MoveActorDeltaPacket.
-	if mv, ok := decode(V2168, &v2168.MoveActorDeltaPacket{EntityRuntimeID: 11, ForceMove: true}).(*v2225.MoveActorDeltaPacket); !ok || mv.EntityRuntimeID != 11 || !mv.ForceMove {
+	// Changed only in c2193 (MoveActorDelta): must arrive as *v2259.MoveActorDeltaPacket.
+	if mv, ok := decode(V2168, &v2168.MoveActorDeltaPacket{EntityRuntimeID: 11, ForceMove: true}).(*v2259.MoveActorDeltaPacket); !ok || mv.EntityRuntimeID != 11 || !mv.ForceMove {
 		t.Fatalf("MoveActorDelta of 2168 decodes as %#v", mv)
 	}
-	// Changed only in c2225 (Animate): must arrive as *v2225.AnimatePacket.
-	if a, ok := decode(V2168, &v2168.AnimatePacket{ActionType: 1, EntityRuntimeID: 7}).(*v2225.AnimatePacket); !ok || a.EntityRuntimeID != 7 || a.Hand != 0 {
+	// Changed only in c2225 (Animate): must arrive as *v2259.AnimatePacket.
+	if a, ok := decode(V2168, &v2168.AnimatePacket{ActionType: 1, EntityRuntimeID: 7}).(*v2259.AnimatePacket); !ok || a.EntityRuntimeID != 7 || a.Hand != 0 {
 		t.Fatalf("Animate of 2168 decodes as %+v", a)
 	}
-	if a, ok := decode(V2193, &v2193.AnimatePacket{ActionType: 1, EntityRuntimeID: 7}).(*v2225.AnimatePacket); !ok || a.EntityRuntimeID != 7 || a.Hand != 0 {
+	if a, ok := decode(V2193, &v2193.AnimatePacket{ActionType: 1, EntityRuntimeID: 7}).(*v2259.AnimatePacket); !ok || a.EntityRuntimeID != 7 || a.Hand != 0 {
 		t.Fatalf("Animate of 2193 decodes as %+v", a)
 	}
-	// Changed in both c2193 and c2225 (PlayerAuthInput): must arrive as *v2225.PlayerAuthInputPacket.
-	if pai, ok := decode(V2168, &v2168.PlayerAuthInputPacket{Tick: 99, InputData: v2168.InputFlags{1, 3}}).(*v2225.PlayerAuthInputPacket); !ok || pai.Tick != 99 || !slices.Equal(pai.InputData, []int32{1, 3}) {
+	// Changed in c2193 and c2225 (PlayerAuthInput): must arrive as *v2259.PlayerAuthInputPacket.
+	if pai, ok := decode(V2168, &v2168.PlayerAuthInputPacket{Tick: 99, InputData: v2168.InputFlags{1, 3}}).(*v2259.PlayerAuthInputPacket); !ok || pai.Tick != 99 || !slices.Equal(pai.InputData, []int32{1, 3}) {
 		t.Fatalf("PlayerAuthInput of 2168 decodes as %+v", pai)
 	}
-	if _, ok := decode(V2225, &v2225.AnimatePacket{Hand: 1}).(*v2225.AnimatePacket); !ok {
+	if _, ok := decode(V2259, &v2259.AnimatePacket{Hand: 1}).(*v2259.AnimatePacket); !ok {
 		t.Fatal("Animate of the model does not decode as the model")
 	}
 	if pks := V2193.Decode(1000, wire.NewReader(nil)); pks != nil {
@@ -103,24 +114,29 @@ func TestEncode(t *testing.T) {
 		got = append(got, pk)
 		return nil
 	}
-	text := &wrapped{&v2225.TextPacket{Message: "hi"}}
+	setTime := &wrapped{&v2259.SetTimePacket{Time: 100}}
 	for _, tc := range []struct {
 		codec     *Codec
 		pk, model proto.Packet
 		check     func() bool
 	}{
-		{V2193, text, text.Packet, func() bool { return len(got) == 1 && got[0] == text }},
-		{V2169, text, text.Packet, func() bool { return len(got) == 1 && got[0] == text }},
-		{V2168, text, text.Packet, func() bool { return len(got) == 1 && got[0] == text }},
-		{V2193, &v2225.AnimatePacket{Hand: 1}, nil, func() bool {
+		{V2225, setTime, setTime.Packet, func() bool { return len(got) == 1 && got[0] == setTime }},
+		{V2193, setTime, setTime.Packet, func() bool { return len(got) == 1 && got[0] == setTime }},
+		{V2169, setTime, setTime.Packet, func() bool { return len(got) == 1 && got[0] == setTime }},
+		{V2168, setTime, setTime.Packet, func() bool { return len(got) == 1 && got[0] == setTime }},
+		{V2225, &v2259.TextPacket{Message: "hi"}, nil, func() bool {
+			pk, ok := got[0].(*v2225.TextPacket)
+			return len(got) == 1 && ok && pk.Message == "hi"
+		}},
+		{V2193, &v2259.AnimatePacket{Hand: 1}, nil, func() bool {
 			_, ok := got[0].(*v2193.AnimatePacket)
 			return len(got) == 1 && ok
 		}},
-		{V2168, &v2225.SetScorePacket{Entries: []v2225.ScoreboardEntry{{IdentityType: 0, EntryID: 5, ObjectiveName: "s"}}}, nil, func() bool {
+		{V2168, &v2259.SetScorePacket{Entries: []v2259.ScoreboardEntry{{IdentityType: 0, EntryID: 5, ObjectiveName: "s"}}}, nil, func() bool {
 			_, ok := got[0].(*v2168.SetScorePacket)
 			return len(got) == 1 && ok
 		}},
-		{V2168, &v2225.MoveActorDeltaPacket{EntityRuntimeID: 3, Ticks: 2}, nil, func() bool {
+		{V2168, &v2259.MoveActorDeltaPacket{EntityRuntimeID: 3, Ticks: 2}, nil, func() bool {
 			if len(got) != 1 {
 				return false
 			}
@@ -131,7 +147,7 @@ func TestEncode(t *testing.T) {
 			dec.Decode(r)
 			return r.Err() == nil && r.Len() == 0 && dec.(*v2168.MoveActorDeltaPacket).EntityRuntimeID == 3
 		}},
-		{V2168, &v2225.DimensionDataPacket{Definitions: []v2225.DimensionDefinition{{Name: "minecraft:overworld", MinimumY: -64, HeightRange: 384}}}, nil, func() bool {
+		{V2168, &v2259.DimensionDataPacket{Definitions: []v2259.DimensionDefinition{{Name: "minecraft:overworld", MinimumY: -64, HeightRange: 384}}}, nil, func() bool {
 			if len(got) != 1 {
 				return false
 			}
@@ -142,10 +158,13 @@ func TestEncode(t *testing.T) {
 			dec.Decode(r)
 			return r.Err() == nil && r.Len() == 0 && dec.(*v2168.DimensionDataPacket).Definitions[0].Range == [2]int32{320, -64}
 		}},
-		{V2193, &v2225.ClientboundMatchmakingStatePacket{}, nil, func() bool { return len(got) == 0 }},
-		{V2169, &v2225.RecordStartedPacket{}, nil, func() bool { return len(got) == 0 }},
-		{V2168, &v2225.RecordStartedPacket{}, nil, func() bool { return len(got) == 0 }},
-		{V2168, &v2225.LevelEventPacket{EventType: v2225.LevelEventParticleLegacyEvent | 105}, nil, func() bool { return len(got) == 0 }},
+		{V2225, &v2259.ChatPacket{}, nil, func() bool { return len(got) == 0 }},
+		{V2193, &v2259.ClientboundMatchmakingStatePacket{}, nil, func() bool { return len(got) == 0 }},
+		{V2169, &v2259.RecordStartedPacket{}, nil, func() bool { return len(got) == 0 }},
+		{V2168, &v2259.RecordStartedPacket{}, nil, func() bool { return len(got) == 0 }},
+		{V2193, &v2259.LevelEventPacket{EventType: v2259.LevelEventParticleLegacyEvent | 105}, nil, func() bool { return len(got) == 0 }},
+		{V2193, &v2259.LevelEventPacket{EventType: 3001}, nil, func() bool { return len(got) == 1 }},
+		{V2168, &v2259.LevelEventPacket{EventType: v2259.LevelEventParticleLegacyEvent | 105}, nil, func() bool { return len(got) == 0 }},
 	} {
 		got = nil
 		model := tc.model
@@ -157,13 +176,17 @@ func TestEncode(t *testing.T) {
 		}
 	}
 	discard := func(proto.Packet) error { return nil }
-	model := text.Packet
-	for _, c := range []*Codec{V2168, V2169, V2193} {
-		if n := testing.AllocsPerRun(100, func() { _ = c.Encode(text, model, discard) }); n != 0 {
+	model := setTime.Packet
+	for _, c := range []*Codec{V2168, V2169, V2193, V2225} {
+		if n := testing.AllocsPerRun(100, func() { _ = c.Encode(setTime, model, discard) }); n != 0 {
 			t.Errorf("%d: Encode of a packet of the same layout allocates %v times", c.Number, n)
 		}
 	}
-	if !c2225.DownKeeps(model) {
-		t.Fatal("c2225 does not keep a Text")
+	iceBall := &v2259.LevelEventPacket{EventType: v2259.LevelEventParticleLegacyEvent | 105}
+	if V2193.Keeps(iceBall) {
+		t.Fatal("V2193.Keeps keeps LevelEvent 16489 across multi-step chain")
+	}
+	if !c2259.DownKeeps(model) {
+		t.Fatal("c2259 does not keep SetTime")
 	}
 }

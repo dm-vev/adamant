@@ -373,7 +373,7 @@ var goTypes = map[string]string{
 	"string": "string", "string16": "string", "bytes": "[]byte", "rest": "[]byte",
 	"uuid": "[16]byte", "vec2": "[2]float32", "vec3": "[3]float32", "soundpos": "[3]float32",
 	"blockpos": "[3]int32", "chunkpos": "[2]int32", "subchunkpos": "[3]int32",
-	"rgb": "[3]float32", "rgba": "proto.Color", "argbbe": "proto.Color",
+	"rgb": "[3]float32", "rgba": "proto.Color", "argbbe": "proto.Color", "int32rgba": "proto.Color",
 	"nbt": "map[string]any", "nbtlist": "[]any",
 }
 
@@ -1119,7 +1119,7 @@ var plain = map[string]string{
 var composite = map[string]string{
 	"string16": "String16", "rest": "Rest", "uuid": "UUID", "vec2": "Vec2", "vec3": "Vec3",
 	"soundpos": "SoundPos", "blockpos": "BlockPos", "chunkpos": "ChunkPos", "subchunkpos": "SubChunkPos",
-	"rgb": "RGB", "rgba": "RGBA", "argbbe": "ARGBBE", "nbt": "NBT", "nbtlist": "NBTList",
+	"rgb": "RGB", "rgba": "RGBA", "argbbe": "ARGBBE", "int32rgba": "Int32RGBA", "nbt": "NBT", "nbtlist": "NBTList",
 }
 
 func method(t string) string {
