@@ -353,7 +353,7 @@ func assertTagLookupHelpers(t *testing.T) {
 
 func TestProtocolsAndTableMetadata(t *testing.T) {
 	protos := Protocols()
-	want := []int32{775, 776, 777}
+	want := []int32{775, 776, 777, 778, 779}
 	if !slices.Equal(protos, want) {
 		t.Fatalf("Protocols() = %v, want %v", protos, want)
 	}
@@ -450,7 +450,7 @@ func TestMultiProtocolKnownPacksAndTables(t *testing.T) {
 		t.Fatal("v776 should reject 26.1.2 known pack")
 	}
 
-	for _, proto := range []int32{775, 776} {
+	for _, proto := range []int32{775, 776, 778, 779} {
 		tbl, _ := ForProtocol(proto)
 		checkTableRoundTrip(t, tbl)
 	}
@@ -497,7 +497,7 @@ func checkTableRoundTrip(t *testing.T, tbl *Table) {
 
 func TestExhaustiveLosslessFallbacksFrom777(t *testing.T) {
 	src := Latest()
-	for _, proto := range []int32{775, 776} {
+	for _, proto := range []int32{775, 776, 778, 779} {
 		dst, ok := ForProtocol(proto)
 		if !ok {
 			t.Fatalf("missing table v%d", proto)
@@ -693,7 +693,7 @@ func TestHasTagAcrossProtocols(t *testing.T) {
 	if (*Table)(nil).HasTag("minecraft:block", "minecraft:logs") {
 		t.Fatal("nil *Table.HasTag should return false")
 	}
-	for _, proto := range []int32{775, 776, 777} {
+	for _, proto := range []int32{775, 776, 777, 778, 779} {
 		tbl, ok := ForProtocol(proto)
 		if !ok {
 			t.Fatalf("missing table for proto %d", proto)

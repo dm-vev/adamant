@@ -35,10 +35,11 @@ const loginConfigTimeout = 30 * time.Second
 // running the Login and Configuration state machines before handing clients
 // to the server.
 type Listener struct {
-	jl       *java.Listener
-	conf     ListenConfig
-	key      *java.ServerKey
-	sessions *java.SessionClient
+	jl        *java.Listener
+	conf      ListenConfig
+	key       *java.ServerKey
+	x25519Key *java.X25519ServerKey
+	sessions  *java.SessionClient
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -69,9 +70,13 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 		}
 	}
 	var key *java.ServerKey
+	var x25519Key *java.X25519ServerKey
 	if conf.AuthEnabled {
 		var err error
 		if key, err = java.GenerateServerKey(); err != nil {
+			return nil, fmt.Errorf("listen for Java Edition: %w", err)
+		}
+		if x25519Key, err = java.GenerateX25519ServerKey(); err != nil {
 			return nil, fmt.Errorf("listen for Java Edition: %w", err)
 		}
 	}
@@ -82,10 +87,11 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Listener{
-		jl:       jl,
-		conf:     conf,
-		key:      key,
-		sessions: sc,
+		jl:        jl,
+		conf:      conf,
+		key:       key,
+		x25519Key: x25519Key,
+		sessions:  sc,
 		ctx:      ctx,
 		cancel:   cancel,
 		ready:    make(chan client.Join, 32),
@@ -261,6 +267,10 @@ func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol
 		return id, v777.GameProfile{ID: offUID, Name: login.Name}, true
 	}
 
+	if proto.Number >= 778 {
+		return l.authenticateLogin264(login, proto)
+	}
+
 	verifyToken, err := java.GenerateVerifyToken()
 	if err != nil {
 		disconnectLogin(login.Conn, proto.Wire, "Internal authentication error.")
@@ -300,6 +310,86 @@ func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 	return client.Identity{Name: gp.Name, UUID: uid, Authenticated: true}, toWireProfile(gp), true
+}
+
+func (l *Listener) authenticateLogin264(login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
+	salt, err := java.GenerateLoginSalt()
+	if err != nil {
+		disconnectLogin(login.Conn, proto.Wire, "Internal authentication error.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	const serverName = "server"
+	keyReq := &codec.LoginKeyS2C264Packet{
+		Salt:               salt,
+		ServerID:           serverName,
+		ServerKey:          l.x25519Key.PublicDER,
+		ShouldAuthenticate: true,
+	}
+	if err := writeWirePacket(proto.Wire, login.Conn, codec.StateLogin, keyReq); err != nil {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	keyResp, ok := readExpectedLoginPacket264[*codec.LoginKeyC2S264Packet](login.Conn, proto.Wire)
+	if !ok {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	keys, err := l.x25519Key.DeriveServerSessionKeys264(keyResp.ClientKey, login.Name, serverName, proto.Number, salt, true)
+	if err != nil {
+		disconnectLogin(login.Conn, proto.Wire, "Failed to verify encryption.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	if err := keys.VerifyIntegritySignature(keyResp.Signature[:]); err != nil {
+		disconnectLogin(login.Conn, proto.Wire, "Failed to verify encryption.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	gp, err := l.sessions.HasJoined(l.ctx, login.Name, keys.AuthDigest, "")
+	if err != nil {
+		l.conf.Log.Debug("Java session verification failed", "name", login.Name, "err", err)
+		disconnectLogin(login.Conn, proto.Wire, "Failed to verify username!")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	uid := uuid.UUID(gp.UUID)
+	if _, err := identity.OfJavaUUID(uid); err != nil {
+		disconnectLogin(login.Conn, proto.Wire, "Invalid Mojang account UUID.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	if err := writeWirePacket(proto.Wire, login.Conn, codec.StateLogin, &codec.LoginApplyOptionsPacket{
+		Options: codec.LoginOptionEncryption,
+	}); err != nil {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	if _, ok := readExpectedLoginPacket264[*codec.LoginOptionsAppliedPacket](login.Conn, proto.Wire); !ok {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	if err := login.Conn.EnableEncryptionPair(
+		keys.ClientToServerKey[:],
+		keys.ClientToServerIV[:],
+		keys.ServerToClientKey[:],
+		keys.ServerToClientIV[:],
+	); err != nil {
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	return client.Identity{Name: gp.Name, UUID: uid, Authenticated: true}, toWireProfile(gp), true
+}
+
+func readExpectedLoginPacket264[T v777.Packet](conn *java.Conn, wire *codec.Codec) (T, bool) {
+	var zero T
+	for {
+		id, body, err := conn.ReadPacket()
+		if err != nil {
+			return zero, false
+		}
+		pk, derr := wire.DecodePacket(codec.StateLogin, id, body)
+		if derr != nil {
+			return zero, false
+		}
+		if match, ok := pk.(T); ok {
+			return match, true
+		}
+		if pk != nil && pk.ID() == v777.LoginC2SCookieResp {
+			continue
+		}
+		return zero, false
+	}
 }
 
 func readExpectedLoginKey(conn *java.Conn, wire *codec.Codec) (v777.LoginKeyPacket, bool) {
@@ -395,17 +485,27 @@ func (l *Listener) slotReleaser(released *bool) func() {
 }
 
 func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, wp v777.GameProfile) bool {
+	is264 := proto.Number >= 778
+	var opts uint8
 	if l.conf.CompressionThreshold >= 0 {
 		if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, &v777.LoginCompressionPacket{
 			Threshold: int32(l.conf.CompressionThreshold),
 		}); err != nil {
 			return false
 		}
-		conn.SetCompression(l.conf.CompressionThreshold)
+		if is264 {
+			opts |= codec.LoginOptionCompression
+		} else {
+			conn.SetCompression(l.conf.CompressionThreshold)
+		}
 	}
 	var sid [16]byte
 	_, _ = rand.Read(sid[:])
-	if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, &v777.LoginFinishedPacket{Profile: wp, SessionID: sid}); err != nil {
+	var finishPk v777.Packet = &v777.LoginFinishedPacket{Profile: wp, SessionID: sid}
+	if is264 {
+		finishPk = &codec.LoginFinished264Packet{Profile: wp, SessionID: sid, Options: opts}
+	}
+	if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, finishPk); err != nil {
 		return false
 	}
 	for {
@@ -421,6 +521,9 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, w
 			if pk != nil {
 				switch pk.ID() {
 				case v777.LoginC2SAcknowledged:
+					if is264 && opts&codec.LoginOptionCompression != 0 {
+						conn.SetCompression(l.conf.CompressionThreshold)
+					}
 					return true
 				case v777.LoginC2SCookieResp:
 					continue
@@ -432,7 +535,13 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, w
 		if id == v777.LoginC2SCookieResp {
 			continue
 		}
-		return id == v777.LoginC2SAcknowledged && len(body) == 0
+		if id == v777.LoginC2SAcknowledged && len(body) == 0 {
+			if is264 && opts&codec.LoginOptionCompression != 0 {
+				conn.SetCompression(l.conf.CompressionThreshold)
+			}
+			return true
+		}
+		return false
 	}
 }
 

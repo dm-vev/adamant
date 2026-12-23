@@ -41,3 +41,10 @@ pristine copy of the server:
 
 The oracles of testdata/v2259 are from the same BDS probe run and Geyser's
 block_palette.26_70.nbt; see testdata/PROVENANCE.
+
+Hotfix 1.26.71.1 (downloaded 2026-12-23, sha256
+dfc2a3ff333d486442b774afac16ea1ef45bdb6f52bdd894add89573fbba2bb6) was probed
+over NetherNet on protocol 2259 and verified semantically identical across
+items.nbt, blocks.nbt, entities.txt, biomes.txt, creative.json, and
+crafting.json; its fresh level.dat also confirmed NetworkVersion 2259,
+editorLevelMigrationVersion, and invisiblearmor.

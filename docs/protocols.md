@@ -1,6 +1,6 @@
 # Bedrock protocols
 
-Adamant speaks five protocols of Bedrock Edition (the full NetherNet-capable 26.40–26.70 range):
+Adamant speaks five protocols of Bedrock Edition (the full NetherNet-capable 26.40–26.71 range):
 
 | Protocol | Versions of the game | Notes |
 |---|---|---|
@@ -8,7 +8,7 @@ Adamant speaks five protocols of Bedrock Edition (the full NetherNet-capable 26.
 | 2169 | 1.26.45 | reaches the session through `c2193` → `c2225` → `c2259` |
 | 2193 | 1.26.50, 1.26.51, 1.26.52 | reaches the session through `c2225` → `c2259` |
 | 2225 | 1.26.60, 1.26.61, 1.26.62, 1.26.63, 1.26.64, 1.26.65, 1.26.66 | reaches the session through `c2259` |
-| 2259 | 1.26.70 | the model: the session is compiled against its packets |
+| 2259 | 1.26.70, 1.26.71 | the model: the session is compiled against its packets |
 
 Two keys of `[Network]` in `config.toml` choose what a server does with them:
 
@@ -47,27 +47,29 @@ A build that adds a protocol adds it to `versions.All()` and, once its content i
 
 # Java Edition
 
-Adamant speaks three protocols of Minecraft: Java Edition (**26.1–26.3**), sharing worlds, gameplay, commands, inventories, and the player roster (`server/client.Roster`) with Bedrock Edition:
+Adamant speaks five protocols of Minecraft: Java Edition (**26.1–26.4.1**), sharing worlds, gameplay, commands, inventories, and the player roster (`server/client.Roster`) with Bedrock Edition:
 
 | Protocol | Versions of the game | World version | Notes |
 |---|---|---|---|
 | 775 | 26.1, 26.1.1, 26.1.2 | 4790 | translated from `v777` via `net/java/proto/codec.V775` and `javadata` |
 | 776 | 26.2 | 4903 | translated from `v777` via `net/java/proto/codec.V776` and `javadata` |
 | 777 | 26.3 | 5023 | the model (`net/java/proto/v777` via `codec.V777`): the session compiles against its packets |
+| 778 | 26.4 | 5136 | translated from `v777` via `net/java/proto/codec.V778`, X25519 + HKDF-SHA256 login encryption, and `javadata` |
+| 779 | 26.4.1 | 5141 | translated from `v777` via `net/java/proto/codec.V779`, X25519 + HKDF-SHA256 login encryption, and `javadata` |
 
 The `[Java]` table in `config.toml` configures the TCP listener:
 
 - `Address`: TCP bind address (e.g. `":25565"`). Empty leaves the Java listener off.
-- `AuthEnabled`: enables RSA-1024 / AES-128-CFB8 encryption and Mojang session-server (`hasJoined`) verification, keying online accounts as `java:<uuid>` (`true` by default).
+- `AuthEnabled`: enables login encryption and Mojang session-server (`hasJoined`) verification (RSA-1024/AES-128-CFB8 on `775–777`, X25519/HKDF-SHA256 + AES-128-CFB8 with connection-options negotiation on `778–779`), keying online accounts as `java:<uuid>` (`true` by default).
 - `CompressionThreshold`: minimum packet payload size in bytes before zlib compression (`256` by default; `-1` disables compression, `0` compresses all packets).
-- `Protocols`: Java Edition protocols clients may join with, by release (`"26.1"`, `"26.1.1"`, `"26.1.2"`, `"26.2"`, `"26.3"`), protocol number (`"775"`, `"776"`, `"777"`), or `"all"` for every protocol this build speaks (`["all"]` by default).
+- `Protocols`: Java Edition protocols clients may join with, by release (`"26.1"`, `"26.1.1"`, `"26.1.2"`, `"26.2"`, `"26.3"`, `"26.4"`, `"26.4.1"`), protocol number (`"775"`, `"776"`, `"777"`, `"778"`, `"779"`), or `"all"` for every protocol this build speaks (`["all"]` by default).
 - `PrimaryProtocol`: primary Java Edition protocol advertised when `StatusOnly` is `false`, or `"latest"` to follow the newest of `Protocols` (`"latest"` by default).
 - `StatusOnly`: keeps the listener in Bedrock status-and-redirect mode (`false` by default).
 - `Message`: custom disconnect message shown when `StatusOnly` is `true` (or when play is unavailable).
 
 ## Status negotiation and lossless fallbacks
 
-When `StatusOnly` is `false`, `net/java` echoes any handshake protocol contained in `Status.SupportedProtocols` so `26.1`–`26.3` clients see a compatible ping, while out-of-range clients receive the configured `PrimaryProtocol` and the advertised range label (e.g. `"26.1–26.3"`).
+When `StatusOnly` is `false`, `net/java` echoes any handshake protocol contained in `Status.SupportedProtocols` so `26.1`–`26.4.1` clients see a compatible ping, while out-of-range clients receive the configured `PrimaryProtocol` and the advertised range label (e.g. `"26.1–26.4.1"`).
 
-Blocks, items, entities, biomes, sounds, particles, and block entities introduced in `26.2` or `26.3` resolve via per-protocol fallback tables (`protocol/java/internal/javadata/data/v775/fallbacks.json` and `v776/fallbacks.json`) during outbound wire encoding only. When an item uses an older fallback ID, the outbound item codec attaches a non-italic `minecraft:custom_name` if the stack has no custom name yet, leaving server-side `item.Stack` values, inventories, and world chunks unmodified.
+Blocks, items, entities, biomes, sounds, particles, and block entities resolve via per-protocol fallback tables (`protocol/java/internal/javadata/data/v*/fallbacks.json`) during outbound wire encoding only. When an item uses an older fallback ID, the outbound item codec attaches a non-italic `minecraft:custom_name` if the stack has no custom name yet, leaving server-side `item.Stack` values, inventories, and world chunks unmodified.
 

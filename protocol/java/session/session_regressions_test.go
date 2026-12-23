@@ -10,6 +10,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
@@ -168,7 +169,7 @@ func TestSendRespawnPacketsAndSameDimReload(t *testing.T) {
 	defer w.Close()
 
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: w.BlockRegistry()}, Options{})
+	s := New(srvConn, Config{BlockRegistry: w.BlockRegistry()}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	<-w.Exec(func(tx *world.Tx) {
@@ -261,7 +262,7 @@ func TestInvalidMoveRejected(t *testing.T) {
 func TestDisconnectNonBlockingOnStalledConn(t *testing.T) {
 	srvRaw, cliRaw := net.Pipe()
 	defer cliRaw.Close()
-	s := New(java.NewConn(srvRaw), Config{}, Options{})
+	s := New(java.NewConn(srvRaw), Config{}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	done := make(chan struct{})

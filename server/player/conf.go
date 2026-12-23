@@ -40,6 +40,9 @@ type Config struct {
 	// QuitMessage, unless zero, is written to the chat with the name of the
 	// player as it leaves with its client.
 	QuitMessage chat.Translation
+	// Chat is the chat that the player writes messages to and unsubscribes
+	// from on leave. If nil, chat.Global is used.
+	Chat *chat.Chat
 	// AntiCheat is what the player is checked by: the checks the game runs
 	// on what its client asks. If nil, the player is not checked, as a
 	// player made without a server is not; a Server passes its own.
@@ -157,6 +160,7 @@ func newPlayerData(cfg, conf Config) *playerData {
 		log:                 logging.Sub(conf.Log, logging.Player),
 		leftHook:            conf.Left,
 		quitMessage:         conf.QuitMessage,
+		chat:                conf.Chat,
 		acConf:              conf.AntiCheat,
 		acExempt:            conf.AntiCheatExempt,
 		permissions:         conf.Permissions,
@@ -332,6 +336,9 @@ func recipeSet(ids []string) map[string]struct{} {
 func fillDefaults(conf Config) Config {
 	if conf.Log == nil {
 		conf.Log = slog.Default()
+	}
+	if conf.Chat == nil {
+		conf.Chat = chat.Global
 	}
 	if (conf.Locale == language.Tag{}) {
 		conf.Locale = language.BritishEnglish

@@ -150,18 +150,42 @@ func paramToCommandNode(data *javadata.Table, p cmd.ParamInfo) (v777.CommandNode
 }
 
 func commandArgumentProps(data *javadata.Table, val any) (v777.CommandArgumentProperties, bool) {
+	is264 := data != nil && data.Protocol() >= 778
 	switch val.(type) {
 	case bool:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:bool")}, false
+		name := "brigadier:bool"
+		if is264 {
+			name = "minecraft:bool"
+		}
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, name)}, false
 	case int, int8, int16, int32, uint, uint8, uint16, uint32:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:integer")}, false
+		name := "brigadier:integer"
+		if is264 {
+			name = "minecraft:integer"
+		}
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, name)}, false
 	case int64, uint64:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:long")}, false
+		name := "brigadier:long"
+		if is264 {
+			name = "minecraft:long"
+		}
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, name)}, false
 	case float32:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:float")}, false
+		name := "brigadier:float"
+		if is264 {
+			name = "minecraft:float"
+		}
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, name)}, false
 	case float64:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "brigadier:double")}, false
+		name := "brigadier:double"
+		if is264 {
+			name = "minecraft:double"
+		}
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, name)}, false
 	case cmd.Varargs:
+		if is264 {
+			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:greedy_string")}, false
+		}
 		return v777.CommandArgumentProperties{
 			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 2,
@@ -177,11 +201,17 @@ func commandArgumentProps(data *javadata.Table, val any) (v777.CommandArgumentPr
 	case cmd.OnePlayer:
 		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x03}, true
 	case cmd.Enum:
+		if is264 {
+			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:word")}, true
+		}
 		return v777.CommandArgumentProperties{
 			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 0,
 		}, true
 	default:
+		if is264 {
+			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:word")}, false
+		}
 		return v777.CommandArgumentProperties{
 			ParserID:   cmdArgParserID(data, "brigadier:string"),
 			StringMode: 0,
@@ -195,6 +225,9 @@ func cmdArgParserID(data *javadata.Table, name string) int32 {
 	}
 	if id, ok := data.RegistryID("minecraft:command_argument_type", name); ok {
 		return id
+	}
+	if data.Protocol() >= 778 {
+		return 62 // minecraft:word
 	}
 	return 5 // brigadier:string
 }

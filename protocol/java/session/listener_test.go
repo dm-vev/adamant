@@ -106,7 +106,7 @@ func TestListenerOfflineLoginConfigAndStartPlay(t *testing.T) {
 	}
 	defer l.Close()
 
-	if p, jv := l.GameVersions(); p != "26.3" || !slices.Equal(jv, []string{"26.1–26.1.2", "26.2", "26.3"}) {
+	if p, jv := l.GameVersions(); p != "26.4.1" || !slices.Equal(jv, []string{"26.1–26.1.2", "26.2", "26.3", "26.4", "26.4.1"}) {
 		t.Fatalf("GameVersions = (%q, %v)", p, jv)
 	}
 
@@ -347,7 +347,7 @@ func TestListenerProtocolMismatchAllowerAndMaxPlayers(t *testing.T) {
 	}
 	var disc v777.LoginDisconnectPacket
 	disc.Decode(java.NewReader(body))
-	if !strings.Contains(disc.ReasonJSON, "Minecraft: Java Edition 26.1–26.3") {
+	if !strings.Contains(disc.ReasonJSON, "Minecraft: Java Edition 26.1–26.4.1") {
 		t.Fatalf("mismatch reason = %q", disc.ReasonJSON)
 	}
 

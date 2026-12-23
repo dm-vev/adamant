@@ -883,8 +883,8 @@ func TestE2EProtocolMismatchRejection(t *testing.T) {
 	}
 	var disc v777.LoginDisconnectPacket
 	decodeStrictE2E(t, &disc, body)
-	if !strings.Contains(disc.ReasonJSON, "26.3") {
-		t.Fatalf("LoginDisconnect ReasonJSON = %q, want mention of 26.3", disc.ReasonJSON)
+	if !strings.Contains(disc.ReasonJSON, "26.4.1") {
+		t.Fatalf("LoginDisconnect ReasonJSON = %q, want mention of 26.4.1", disc.ReasonJSON)
 	}
 	if _, _, err := cli.conn.ReadPacket(); err == nil {
 		t.Fatal("expected closed connection after LoginDisconnect")

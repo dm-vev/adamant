@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
-	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/world"
@@ -201,8 +200,8 @@ func TestPlayableListenerAdvertises26_3(t *testing.T) {
 	defer l.Close()
 
 	st := queryStatus(t, addr)
-	if st.Version.Name != "26.1–26.3" || st.Version.Protocol != v777.ProtocolVersion {
-		t.Fatalf("version = %+v, want 26.1–26.3 / %d", st.Version, v777.ProtocolVersion)
+	if st.Version.Name != "26.1–26.4.1" || st.Version.Protocol != 779 {
+		t.Fatalf("version = %+v, want 26.1–26.4.1 / 779", st.Version)
 	}
 	if st.Description.Text != "Adamant Java" || st.Players.Online != 2 || st.Players.Max != 42 {
 		t.Fatalf("status = %+v", st)
@@ -210,14 +209,14 @@ func TestPlayableListenerAdvertises26_3(t *testing.T) {
 	if len(st.Players.Sample) != 2 || st.Players.Sample[0].Name != "Notch" || st.Players.Sample[0].ID == "" {
 		t.Fatalf("player sample = %+v", st.Players.Sample)
 	}
-	for _, proto := range []int32{775, 776, 777} {
+	for _, proto := range []int32{775, 776, 777, 778, 779} {
 		pst := queryStatusAs(t, addr, proto)
-		if pst.Version.Protocol != proto || pst.Version.Name != "26.1–26.3" {
+		if pst.Version.Protocol != proto || pst.Version.Name != "26.1–26.4.1" {
 			t.Errorf("ping proto=%d -> %+v, want echoed %d", proto, pst.Version, proto)
 		}
 	}
-	if old := queryStatusAs(t, addr, 774); old.Version.Protocol != v777.ProtocolVersion || old.Version.Name != "26.1–26.3" {
-		t.Errorf("ping proto=774 -> %+v, want fallback %d", old.Version, v777.ProtocolVersion)
+	if old := queryStatusAs(t, addr, 774); old.Version.Protocol != 779 || old.Version.Name != "26.1–26.4.1" {
+		t.Errorf("ping proto=774 -> %+v, want fallback 779", old.Version)
 	}
 }
 

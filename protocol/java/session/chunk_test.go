@@ -97,7 +97,7 @@ func TestChunkOverworldEncodingYZXLightHeightmapsAndCache(t *testing.T) {
 	}
 
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: reg}, Options{})
+	s := New(srvConn, Config{BlockRegistry: reg}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	s.ViewChunk(world.ChunkPos{1, -2}, world.Overworld, col)
@@ -235,7 +235,7 @@ func TestChunkNetherPadding16SectionsAndNoSkyLight(t *testing.T) {
 	col := &world.Column{Chunk: c, BlockEntities: map[cube.Pos]world.Block{}}
 
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: reg}, Options{})
+	s := New(srvConn, Config{BlockRegistry: reg}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	s.ViewChunk(world.ChunkPos{0, 0}, world.Nether, col)
@@ -281,7 +281,7 @@ func TestChunkNetherPadding16SectionsAndNoSkyLight(t *testing.T) {
 
 func TestChunkBatchingFlowAndFeedback(t *testing.T) {
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{})
+	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	s.handleChunkBatchReceived(24)

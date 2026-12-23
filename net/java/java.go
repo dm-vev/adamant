@@ -91,17 +91,27 @@ func (c *Conn) SetCompression(threshold int) {
 // EnableEncryption encrypts both ways with AES-128-CFB8 under the shared
 // secret of the login, which is also the IV.
 func (c *Conn) EnableEncryption(secret []byte) error {
-	if len(secret) != 16 {
-		return errors.New("java: the shared secret is not 16 bytes")
+	return c.EnableEncryptionPair(secret, secret, secret, secret)
+}
+
+// EnableEncryptionPair encrypts inbound and outbound traffic with separate
+// 16-byte AES-128-CFB8 keys and IVs (used by Java Edition 26.4+ X25519 login).
+func (c *Conn) EnableEncryptionPair(inKey, inIV, outKey, outIV []byte) error {
+	if len(inKey) != 16 || len(inIV) != 16 || len(outKey) != 16 || len(outIV) != 16 {
+		return errors.New("java: AES-128-CFB8 keys and IVs must be 16 bytes")
 	}
-	block, err := aes.NewCipher(secret)
+	inBlock, err := aes.NewCipher(inKey)
+	if err != nil {
+		return err
+	}
+	outBlock, err := aes.NewCipher(outKey)
 	if err != nil {
 		return err
 	}
 	c.writeMu.Lock()
-	c.encrypt = newCFB8(block, secret, false)
+	c.encrypt = newCFB8(outBlock, outIV, false)
 	c.writeMu.Unlock()
-	c.decrypt = newCFB8(block, secret, true)
+	c.decrypt = newCFB8(inBlock, inIV, true)
 	var src io.Reader = c.conn
 	if buffered := c.r.Buffered(); buffered > 0 {
 		peeked, _ := c.r.Peek(buffered)

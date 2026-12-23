@@ -24,8 +24,9 @@ func TestDefaultConfigAndConvert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultConfig().Config(): %v", err)
 	}
-	if len(c.Protocols) != 3 || c.Protocols[0].Number != 775 || c.Protocols[1].Number != 776 || c.Protocols[2].Number != 777 ||
-		c.Primary == nil || c.Primary.Number != 777 {
+	if len(c.Protocols) != 5 || c.Protocols[0].Number != 775 || c.Protocols[1].Number != 776 || c.Protocols[2].Number != 777 ||
+		c.Protocols[3].Number != 778 || c.Protocols[4].Number != 779 ||
+		c.Primary == nil || c.Primary.Number != 779 {
 		t.Fatalf("default protocols = %v primary = %v", c.Protocols, c.Primary)
 	}
 
@@ -80,8 +81,8 @@ func TestJavaProtocolsConfig(t *testing.T) {
 		wantPrim  int32
 		wantErr   string
 	}{
-		{"defaults", []string{"all"}, "latest", []int32{775, 776, 777}, 777, ""},
-		{"empty_allows_all", nil, "", []int32{775, 776, 777}, 777, ""},
+		{"defaults", []string{"all"}, "latest", []int32{775, 776, 777, 778, 779}, 779, ""},
+		{"empty_allows_all", nil, "", []int32{775, 776, 777, 778, 779}, 779, ""},
 		{"empty_with_explicit_primary", nil, "26.1.1", []int32{775}, 775, ""},
 		{"dedup_and_sort", []string{"26.3", "26.1", "26.1.2", "776"}, "latest", []int32{775, 776, 777}, 777, ""},
 		{"pinned_primary", []string{"26.1", "26.2"}, "26.1.2", []int32{775, 776}, 775, ""},

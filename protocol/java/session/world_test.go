@@ -7,6 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/text"
@@ -19,7 +20,7 @@ import (
 func TestWorldBlockUpdatesGroupingAndWaterlogging(t *testing.T) {
 	srvConn, cliConn := testTCPJavaPair(t)
 	world.DefaultBlockRegistry.Finalize()
-	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{})
+	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	// Batched updates in the same section should coalesce into PlayS2CSectionBlocksUpdatePacket,
@@ -73,7 +74,7 @@ func TestWorldBlockUpdatesGroupingAndWaterlogging(t *testing.T) {
 
 func TestWorldEventsTimeWeatherParticlesAndSounds(t *testing.T) {
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{})
+	s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	s.ViewTime(6000)
@@ -141,7 +142,7 @@ func TestWorldEventsTimeWeatherParticlesAndSounds(t *testing.T) {
 
 func TestKeepAliveStatsTransferAndDisconnect(t *testing.T) {
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{}, Options{})
+	s := New(srvConn, Config{}, Options{Protocol: versions.Model()})
 
 	base := time.Now()
 	if err := s.tickKeepAlive(base); err != nil {
@@ -203,7 +204,7 @@ func TestWorldSwitchSendsRespawnAndResetsLoadedChunks(t *testing.T) {
 	defer w2.Close()
 
 	srvConn, cliConn := testTCPJavaPair(t)
-	s := New(srvConn, Config{BlockRegistry: w1.BlockRegistry()}, Options{})
+	s := New(srvConn, Config{BlockRegistry: w1.BlockRegistry()}, Options{Protocol: versions.Model()})
 	defer s.CloseConnection()
 
 	<-w1.Exec(func(tx *world.Tx) {

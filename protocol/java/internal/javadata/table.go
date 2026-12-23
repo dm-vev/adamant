@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-var supportedProtocols = []int32{775, 776, 777}
+var supportedProtocols = []int32{775, 776, 777, 778, 779}
 
 type protocolSlot struct {
 	once  sync.Once
@@ -19,6 +19,8 @@ var protocolSlots = map[int32]*protocolSlot{
 	775: {},
 	776: {},
 	777: {},
+	778: {},
+	779: {},
 }
 
 // TableMeta holds version and count metadata exported for a Java protocol table.

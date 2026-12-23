@@ -88,10 +88,10 @@ var p2225 = &Protocol{
 	},
 }
 
-// p2259 is protocol 2259, of 1.26.70, the model.
+// p2259 is protocol 2259, of 1.26.70 and 1.26.71, the model.
 var p2259 = &Protocol{
 	Codec: *codec.V2259,
-	Names: []string{"1.26.70", "26.70"},
+	Names: []string{"1.26.70", "26.70", "1.26.71", "26.71"},
 }
 
 // all holds the protocols, oldest first.

@@ -158,22 +158,22 @@ func queryStatus(t *testing.T, addr string, proto int32) statusJSON {
 func TestMultiVersionStatusPing(t *testing.T) {
 	_, addr := startMVTestServer(t, nil)
 
-	for _, proto := range []int32{775, 776, 777} {
+	for _, proto := range []int32{775, 776, 777, 778, 779} {
 		st := queryStatus(t, addr, proto)
 		if st.Version.Protocol != proto {
 			t.Fatalf("status(%d) protocol = %d, want echoed %d (name=%q)", proto, st.Version.Protocol, proto, st.Version.Name)
 		}
-		if st.Version.Name != "26.1–26.3" {
-			t.Fatalf("status(%d) name = %q, want %q", proto, st.Version.Name, "26.1–26.3")
+		if st.Version.Name != "26.1–26.4.1" {
+			t.Fatalf("status(%d) name = %q, want %q", proto, st.Version.Name, "26.1–26.4.1")
 		}
 	}
 
 	st774 := queryStatus(t, addr, 774)
-	if st774.Version.Protocol != 777 {
-		t.Fatalf("status(774) protocol = %d, want 777", st774.Version.Protocol)
+	if st774.Version.Protocol != 779 {
+		t.Fatalf("status(774) protocol = %d, want 779", st774.Version.Protocol)
 	}
-	if st774.Version.Name != "26.1–26.3" {
-		t.Fatalf("status(774) name = %q, want %q", st774.Version.Name, "26.1–26.3")
+	if st774.Version.Name != "26.1–26.4.1" {
+		t.Fatalf("status(774) name = %q, want %q", st774.Version.Name, "26.1–26.4.1")
 	}
 }
 

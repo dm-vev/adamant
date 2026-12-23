@@ -120,14 +120,14 @@ func (p *Player) RemoveBossBarID(id string) {
 	p.client().RemoveBossBarID(id)
 }
 
-// Chat writes a message in the global chat (chat.Global). The message is prefixed with the name of the
-// player and is formatted following the rules of fmt.Sprintln.
+// Chat writes a message in the player's server chat (chat.Global by default). The message is prefixed with
+// the name of the player and is formatted following the rules of fmt.Sprintln.
 func (p *Player) Chat(msg ...any) {
 	message := format(msg)
 	if !p.dispatchChatEvent(&message) {
 		return
 	}
-	_, _ = fmt.Fprintf(chat.Global, "<%v> %v\n", p.Name(), message)
+	_, _ = fmt.Fprintf(p.chatTarget(), "<%v> %v\n", p.Name(), message)
 }
 
 // ExecuteCommand executes a command passed as the player. If the command could not be found, or if the usage

@@ -30,10 +30,10 @@ func (p *customPacketWrapper) Decode(r *java.Reader) { p.data = r.Bytes() }
 
 func TestByNumberAndAll(t *testing.T) {
 	list := All()
-	if len(list) != 3 || list[0].Number != 775 || list[1].Number != 776 || list[2].Number != 777 {
+	if len(list) != 5 || list[0].Number != 775 || list[1].Number != 776 || list[2].Number != 777 || list[3].Number != 778 || list[4].Number != 779 {
 		t.Fatalf("unexpected codec list: %+v", list)
 	}
-	for _, want := range []int32{775, 776, 777} {
+	for _, want := range []int32{775, 776, 777, 778, 779} {
 		c, ok := ByNumber(want)
 		if !ok || c.Number != want {
 			t.Fatalf("ByNumber(%d) = (%v, %v)", want, c, ok)
@@ -808,6 +808,9 @@ func TestC2SDecodeAllStatesAndDeltas(t *testing.T) {
 		var w java.Writer
 		pk.Encode(&w)
 		for _, c := range All() {
+			if _, isLegacyKey := pk.(*v777.LoginKeyPacket); isLegacyKey && c.Number >= 778 {
+				continue
+			}
 			got, err := c.DecodePacket(StateLogin, pk.ID(), w.B)
 			if err != nil || !reflect.DeepEqual(got, pk) {
 				t.Fatalf("v%d login decode %T = (%+v, %v)", c.Number, pk, got, err)

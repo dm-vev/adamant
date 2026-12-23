@@ -230,6 +230,7 @@ func TestViewEntityActionAndWake(t *testing.T) {
 			t.Fatalf("missing proto %d", protoNum)
 		}
 		s := New(sConn, Config{MaxChunkRadius: 8}, Options{
+			Protocol: versions.Model(),
 			Identity: client.Identity{Name: "Viewer", UUID: uuid.New()},
 		})
 		s.proto = p

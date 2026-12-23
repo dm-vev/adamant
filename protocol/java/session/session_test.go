@@ -9,6 +9,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/entity"
@@ -51,6 +52,7 @@ func newCapturingSession(t *testing.T) (*Session, *packetCapture) {
 
 	s := New(sConn, Config{MaxChunkRadius: 8}, Options{
 		Identity: client.Identity{Name: "Tester", UUID: uuid.New()},
+		Protocol: versions.Model(),
 	})
 
 	done := make(chan struct{})

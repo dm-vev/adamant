@@ -76,10 +76,22 @@ var (
 		Names:   []string{"26.3"},
 		Wire:    codec.V777,
 	}
+	p778 = &Protocol{
+		Number:  778,
+		Version: "26.4",
+		Names:   []string{"26.4"},
+		Wire:    codec.V778,
+	}
+	p779 = &Protocol{
+		Number:  779,
+		Version: "26.4.1",
+		Names:   []string{"26.4.1"},
+		Wire:    codec.V779,
+	}
 
-	all          = []*Protocol{p775, p776, p777}
-	configurable = []*Protocol{p775, p776, p777}
-	newest       = p777
+	all          = []*Protocol{p775, p776, p777, p778, p779}
+	configurable = []*Protocol{p775, p776, p777, p778, p779}
+	newest       = p779
 )
 
 // All returns all Java protocols the adapter was built with, oldest first.

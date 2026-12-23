@@ -36,7 +36,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("Parse(%q) = %v, %v, want 2225", name, p, err)
 		}
 	}
-	for _, name := range []string{"1.26.70", "26.70", "2259"} {
+	for _, name := range []string{"1.26.70", "26.70", "1.26.71", "26.71", "2259"} {
 		if p, err := Parse(name); err != nil || p != Model() {
 			t.Errorf("Parse(%q) = %v, %v, want 2259", name, p, err)
 		}
@@ -50,7 +50,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("Parse(%q) = %d, want an error", name, p.Number)
 			continue
 		}
-		if want := "this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66), 1.26.70 (26.70)"; !strings.Contains(err.Error(), want) {
+		if want := "this build supports 1.26.40 (26.40–26.44), 1.26.45 (26.45), 1.26.50 (26.50–26.52), 1.26.60 (26.60–26.66), 1.26.70 (26.70–26.71)"; !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(%q): %q does not name the protocols supported (%q)", name, err, want)
 		}
 	}
@@ -115,7 +115,7 @@ func TestAll(t *testing.T) {
 // 2259, and that 2193 reaches it through c2225 and c2259.
 func TestModelIsV2259(t *testing.T) {
 	m := Model()
-	if m.Number != v2259.Protocol || m.Version != v2259.Version || m.Range() != "26.70" {
+	if m.Number != v2259.Protocol || m.Version != v2259.Version || m.Range() != "26.70–26.71" {
 		t.Fatalf("model %d %s %s", m.Number, m.Version, m.Range())
 	}
 	if pk := m.New(v2259.IDLogin); pk == nil || pk.ID() != v2259.IDLogin || !m.FromClient(v2259.IDLogin) {

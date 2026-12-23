@@ -20,6 +20,16 @@ type lifecycleState struct {
 	// of the player.
 	leftHook    func(tx *world.Tx, p *Player)
 	quitMessage chat.Translation
+	chat        *chat.Chat
+}
+
+// chatTarget returns the chat the player writes to and unsubscribes from,
+// defaulting to chat.Global when unset.
+func (p *Player) chatTarget() *chat.Chat {
+	if p.chat == nil {
+		return chat.Global
+	}
+	return p.chat
 }
 
 // Transfer transfers the player to a server at the address passed. If the address could not be resolved, an
@@ -148,9 +158,9 @@ func (p *Player) leave(tx *world.Tx) {
 	run(func() { _ = p.offHand.Close() })
 	run(func() { _ = p.armour.Close() })
 	if !p.quitMessage.Zero() {
-		run(func() { chat.Global.Writet(p.quitMessage, p.Name()) })
+		run(func() { p.chatTarget().Writet(p.quitMessage, p.Name()) })
 	}
-	run(func() { chat.Global.Unsubscribe(p) })
+	run(func() { p.chatTarget().Unsubscribe(p) })
 	// Remove the player before its client closes its chunk loader: closing
 	// the last loader may unload the chunk and close its remaining entities.
 	if tx != nil {

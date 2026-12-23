@@ -165,6 +165,7 @@ func (p *Player) Data() Config {
 		Log:                 p.log,
 		Left:                p.leftHook,
 		QuitMessage:         p.quitMessage,
+		Chat:                p.chatTarget(),
 		AntiCheat:           p.acConf,
 		AntiCheatExempt:     p.acExempt,
 		Permissions:         p.permissions,

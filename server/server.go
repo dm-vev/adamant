@@ -268,6 +268,15 @@ func (srv *Server) End() *world.World {
 	return srv.dimensions[world.End]
 }
 
+// Chat returns the chat of the server. Players joining the server subscribe to
+// this chat and write their chat messages to it.
+func (srv *Server) Chat() *chat.Chat {
+	if srv.conf.Chat == nil {
+		return chat.Global
+	}
+	return srv.conf.Chat
+}
+
 // MaxPlayerCount returns the maximum amount of players that are allowed to
 // play on the server at the same time. Players trying to join when the server
 // is full will be refused to enter. If the config has a maximum player count
@@ -792,9 +801,10 @@ func (srv *Server) join(ctx context.Context, j client.Join) {
 // chat and writes the join message of the server, unless it has none, with
 // the name of p.
 func (srv *Server) welcome(p *player.Player) {
-	chat.Global.Subscribe(p)
+	ch := srv.Chat()
+	ch.Subscribe(p)
 	if !srv.conf.JoinMessage.Zero() {
-		chat.Global.Writet(srv.conf.JoinMessage, p.Name())
+		ch.Writet(srv.conf.JoinMessage, p.Name())
 	}
 }
 
@@ -916,6 +926,7 @@ func (srv *Server) createPlayer(login client.Login, c client.Joining, conf playe
 	conf.Client = c
 	conf.Left = srv.left
 	conf.QuitMessage = srv.conf.QuitMessage
+	conf.Chat = srv.Chat()
 	conf.AntiCheat, conf.AntiCheatExempt = srv.conf.AntiCheat, srv.conf.AntiCheatExempt
 	conf.Permissions = func(*player.Player) client.Permissions { return srv.permissionsOf(id) }
 	conf.Log = srv.conf.Log.With("name", id.Name, "uuid", id.UUID.String(), "data-uuid", conf.DataUUID.String(), "raddr", addrString(login.Addr))

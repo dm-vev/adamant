@@ -1,5 +1,6 @@
 // Package codec translates canonical Java 26.3 (protocol 777) packets to and
-// from older Java Edition wire protocols (775 for 26.1–26.1.2, 776 for 26.2).
+// from other Java Edition wire protocols (775 for 26.1–26.1.2, 776 for 26.2,
+// 778 for 26.4, 779 for 26.4.1).
 package codec
 
 import (
@@ -31,9 +32,9 @@ const (
 // target-protocol IDs to dispatch wire payload formats and translate packet
 // IDs/fields.
 type Codec struct {
-	// Number is the protocol version exchanged during Handshake (775, 776, 777).
+	// Number is the protocol version exchanged during Handshake (775–779).
 	Number int32
-	// Version is the primary release string for this protocol ("26.1.2", "26.2", "26.3").
+	// Version is the primary release string for this protocol.
 	Version string
 
 	encode func(w *java.Writer, state State, pk v777.Packet) (wireID int32, send bool, err error)
@@ -68,8 +69,12 @@ var (
 	V776 = &Codec{Number: 776, Version: "26.2", encode: encode776, decode: decode776, wireID: wireID775776}
 	// V777 speaks Java Edition 26.3 (protocol 777), the canonical model protocol.
 	V777 = &Codec{Number: 777, Version: "26.3", encode: encode777, decode: decode777, wireID: wireID777}
+	// V778 speaks Java Edition 26.4 (protocol 778).
+	V778 = &Codec{Number: 778, Version: "26.4", encode: encode778, decode: decode778, wireID: wireID778779}
+	// V779 speaks Java Edition 26.4.1 (protocol 779).
+	V779 = &Codec{Number: 779, Version: "26.4.1", encode: encode779, decode: decode779, wireID: wireID778779}
 
-	all = []*Codec{V775, V776, V777}
+	all = []*Codec{V775, V776, V777, V778, V779}
 )
 
 // All returns all registered Java wire codecs, oldest first.

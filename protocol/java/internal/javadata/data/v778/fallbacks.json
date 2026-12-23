@@ -1,0 +1,20 @@
+{
+  "registries": {
+    "minecraft:particle_type": {
+      "minecraft:item_snowball": "minecraft:item"
+    },
+    "minecraft:sound_event": {
+      "minecraft:intentionally_empty": "minecraft:ui.button.click"
+    },
+    "minecraft:command_argument_type": {
+      "brigadier:bool": "minecraft:bool",
+      "brigadier:float": "minecraft:float",
+      "brigadier:double": "minecraft:double",
+      "brigadier:integer": "minecraft:integer",
+      "brigadier:long": "minecraft:long",
+      "brigadier:string": "minecraft:word",
+      "minecraft:resource_key": "minecraft:resource",
+      "minecraft:resource_or_tag_key": "minecraft:resource_or_tag"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "version": "26.4",
+  "protocol_version": 778,
+  "world_version": 5136,
+  "data_pack_version": 129,
+  "resource_pack_version": 104,
+  "block_state_count": 37840,
+  "block_count": 1311,
+  "item_count": 1686,
+  "entity_type_count": 163,
+  "biome_count": 68,
+  "sound_event_count": 2049,
+  "particle_type_count": 128,
+  "mob_effect_count": 41,
+  "menu_type_count": 26,
+  "enchantment_count": 43,
+  "data_component_type_count": 123,
+  "block_entity_type_count": 49,
+  "synchronized_registry_count": 34,
+  "tag_registry_count": 16,
+  "entity_data_serializer_count": 44
+}

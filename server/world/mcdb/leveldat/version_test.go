@@ -45,7 +45,7 @@ func TestDefaultVersionsRoundTrip(t *testing.T) {
 
 // defaultLevelDatSHA256 is the SHA-256 of the level.dat written for the data of
 // FillDefault.
-const defaultLevelDatSHA256 = "7025a8936e17f500f05c1fcf9e0c48dace18a26332d2555fa4eeb40ecdf42f5c"
+const defaultLevelDatSHA256 = "5eae7c0291acd47c059b275a2856915867e9ea6d18f6b52ed5fc18b917612e4b"
 
 func TestLegacyExtraStateFallsBackAndMigrates(t *testing.T) {
 	t.Parallel()
