@@ -106,7 +106,7 @@ func TestScaffoldingDistanceFromSupportedColumn(t *testing.T) {
 		facing := user.rot.Direction().Face()
 		for i := 1; i <= 7; i++ {
 			Scaffolding{}.UseOnBlock(cube.Pos{0, 2, 0}, cube.FaceUp, mgl64.Vec3{}, tx, user, &item.UseContext{})
-			if got := tx.Block(cube.Pos{0, 2, 0}.Add(offsetOf(facing, i))); got != (Scaffolding{Distance: i}) {
+			if got := tx.Block(cube.Pos{0, 2, 0}.Add(offsetOf(facing, i))); got != (Scaffolding{Distance: i, Bottom: true}) {
 				t.Fatalf("bridge block %d is %#v", i, got)
 			}
 		}

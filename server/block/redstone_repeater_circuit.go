@@ -26,6 +26,7 @@ func (r RedstoneRepeater) RedstoneCircuitOutput(output world.Block) world.Block 
 		return nil
 	}
 	r.Powered = next.Powered
+	r.Locked = next.Locked
 	return r
 }
 
@@ -45,10 +46,11 @@ func (s repeaterCircuitState) Cache(pos cube.Pos, tx *world.Tx) world.RedstoneCi
 
 func (s repeaterCircuitState) Evaluate() (world.RedstoneCircuitState, world.Block) {
 	powered := s.step(s.input, s.insertAt, s.locked)
-	if powered == s.block.Powered {
+	if powered == s.block.Powered && s.locked == s.block.Locked {
 		return s, nil
 	}
 	s.block.Powered = powered
+	s.block.Locked = s.locked
 	return s, s.block
 }
 

@@ -609,6 +609,8 @@ func (s *modernSurface) biomeSurface(b string, x, y, z, gx, gz int, ceiling, not
 		return "sand"
 	case "dripstone_caves":
 		return "stone"
+	case "ice_caves":
+		return iceCavesSurface(ceiling, surface)
 	case "sulfur_caves":
 		if material := s.sulfurMaterial(x, y, z); material != "" {
 			return material
@@ -714,6 +716,8 @@ func (s *modernSurface) underBiomeSurface(b string, x, y, z, gx, gz int, ceiling
 		return "sand"
 	case "dripstone_caves":
 		return "stone"
+	case "ice_caves":
+		return "packed_ice"
 	case "sulfur_caves":
 		if material := s.sulfurMaterial(x, y, z); material != "" {
 			return material
@@ -905,4 +909,14 @@ func (s *modernSurface) icebergTemperature(x, z int32, biome string) float32 {
 		return 0.2
 	}
 	return base
+}
+
+func iceCavesSurface(ceiling bool, surface float64) string {
+	if ceiling {
+		return "packed_ice"
+	}
+	if surface >= 0.5 {
+		return "calcite"
+	}
+	return "snow_block"
 }

@@ -65,7 +65,10 @@ var vanillaOnce sync.Once
 //
 //lint:ignore U1000 Function is used through compiler directives.
 func registerVanilla() {
-	vanillaOnce.Do(registerVanillaRecipes)
+	vanillaOnce.Do(func() {
+		registerVanillaRecipes()
+		registerDeepFreezeRecipes()
+	})
 }
 
 // registerVanillaRecipes registers the recipes of the generated data files,

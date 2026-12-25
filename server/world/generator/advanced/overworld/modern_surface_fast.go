@@ -33,6 +33,7 @@ const (
 	sbStonyShore
 	sbWindsweptHills
 	sbDripstoneCaves
+	sbIceCaves
 	sbSulfurCaves
 	sbWindsweptSavanna
 	sbWindsweptGravellyHills
@@ -93,6 +94,8 @@ func surfaceBiomeTagOf(name string) uint8 {
 		return sbWindsweptHills
 	case "dripstone_caves":
 		return sbDripstoneCaves
+	case "ice_caves":
+		return sbIceCaves
 	case "sulfur_caves":
 		return sbSulfurCaves
 	case "windswept_savanna":
@@ -351,6 +354,14 @@ func (s *modernSurface) biomeSurfaceIdx(b uint8, x, y, z, gx, gz int, ceiling, n
 		return surfaceCeilingOr(ceiling, surfaceSandstone, surfaceSand)
 	case sbDripstoneCaves:
 		return surfaceStone
+	case sbIceCaves:
+		if ceiling {
+			return surfacePackedIce
+		}
+		if surface >= 0.5 {
+			return surfaceCalcite
+		}
+		return surfaceSnowBlock
 	case sbSulfurCaves:
 		if mat := s.sulfurMaterialIdx(x, y, z); mat != surfaceNone {
 			return mat
@@ -448,6 +459,8 @@ func (s *modernSurface) underBiomeSurfaceIdx(b uint8, x, y, z, gx, gz int, ceili
 		return surfaceSand
 	case sbDripstoneCaves:
 		return surfaceStone
+	case sbIceCaves:
+		return surfacePackedIce
 	case sbSulfurCaves:
 		if mat := s.sulfurMaterialIdx(x, y, z); mat != surfaceNone {
 			return mat

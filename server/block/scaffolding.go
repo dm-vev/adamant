@@ -54,7 +54,8 @@ func (s Scaffolding) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *
 		if !ok {
 			return false
 		}
-		place(tx, target, Scaffolding{Distance: scaffoldingDistance(target, tx)}, user, ctx)
+		dist := scaffoldingDistance(target, tx)
+		place(tx, target, Scaffolding{Distance: dist, Bottom: scaffoldingBottom(target, dist, tx)}, user, ctx)
 		return placed(ctx)
 	}
 	pos, _, used := firstReplaceable(tx, pos, face, s)
@@ -65,7 +66,7 @@ func (s Scaffolding) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *
 	if distance == scaffoldingMaxDistance {
 		return false
 	}
-	place(tx, pos, Scaffolding{Distance: distance}, user, ctx)
+	place(tx, pos, Scaffolding{Distance: distance, Bottom: scaffoldingBottom(pos, distance, tx)}, user, ctx)
 	return placed(ctx)
 }
 
@@ -120,6 +121,20 @@ func scaffoldingDistance(pos cube.Pos, tx *world.Tx) int {
 	return distance
 }
 
+// scaffoldingBottom reports whether scaffolding has no scaffolding or sturdy
+// block supporting it directly underneath (floating horizontal extension).
+func scaffoldingBottom(pos cube.Pos, distance int, tx *world.Tx) bool {
+	if distance == 0 {
+		return false
+	}
+	below := pos.Side(cube.FaceDown)
+	b := tx.Block(below)
+	if _, ok := b.(Scaffolding); ok {
+		return false
+	}
+	return !b.Model().FaceSolid(below, cube.FaceUp, tx)
+}
+
 // Placed schedules the support check of newly placed scaffolding.
 func (s Scaffolding) Placed(pos cube.Pos, tx *world.Tx, _ world.Block) {
 	tx.ScheduleBlockUpdate(pos, s, time.Second/20)
@@ -135,6 +150,7 @@ func (s Scaffolding) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 // unsupported.
 func (s Scaffolding) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 	distance := scaffoldingDistance(pos, tx)
+	bottom := scaffoldingBottom(pos, distance, tx)
 	switch {
 	case distance == scaffoldingMaxDistance && s.Distance == scaffoldingMaxDistance:
 		tx.SetBlock(pos, nil, nil)
@@ -142,8 +158,8 @@ func (s Scaffolding) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 		tx.AddEntity(create(world.EntitySpawnOpts{Position: pos.Vec3Middle()}, s))
 	case distance == scaffoldingMaxDistance:
 		breakBlock(s, pos, tx)
-	case distance != s.Distance:
-		tx.SetBlock(pos, Scaffolding{Distance: distance}, nil)
+	case distance != s.Distance || bottom != s.Bottom:
+		tx.SetBlock(pos, Scaffolding{Distance: distance, Bottom: bottom}, nil)
 	}
 }
 

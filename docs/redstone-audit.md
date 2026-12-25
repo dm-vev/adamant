@@ -5969,3 +5969,27 @@ reference fixtures remain tied to Windows client/BDS **1.26.51.1**).
     -count=1`) remains documented as unfinished.
   - Any parity verification against newer Bedrock builds (e.g. Windows BDS
     **1.26.71** and matching client disassembly) remains open and unverified.
+
+### Follow-up Deep Freeze state sync checkpoint on 2026-12-25
+
+This Go-only pass synced the two block-state properties added in Bedrock
+1.26.70 (`v2259`) with live block behaviour (no live BDS 1.26.71 capture was run):
+
+- **`RedstoneRepeater.Locked` (`server/block/redstone_repeater_circuit.go`):**
+  `Evaluate` now publishes `Locked` alongside `Powered` whenever the diode's
+  side-lock state changes, and `RedstoneCircuitOutput` preserves `Locked` while
+  rejecting stale orientation updates.
+- **`Scaffolding.Bottom` (`server/block/scaffolding.go`):**
+  Added `scaffoldingBottom(pos, distance, tx)` and wired it into both
+  `UseOnBlock` and `ScheduledTick` so cantilevered horizontal extensions above
+  non-solid space set `bottom: true` while supported columns stay `bottom: false`.
+  Updated `TestScaffoldingDistanceFromSupportedColumn` in
+  `server/block/sniffer_plants_test.go` accordingly.
+- **Tests added (`server/block/repeater_locked_scaffolding_bottom_test.go`):**
+  `TestRepeaterLockedSyncsWithCircuitState` and `TestScaffoldingBottomState`.
+- **Untracked local tool audit:**
+  Of the 11 untracked `_` probe directories, `cmd/_loadbots` is the only Go tool
+  on the `dm-vev/adamant` module path; `cmd/_bdsprobe`, `cmd/_blockaudit`,
+  `cmd/_blockgap`, `cmd/_ecology`, `cmd/_itemaudit`, `cmd/_nbtaudit`,
+  `server/_gencompare`, and `server/_perf` still carry stale `df-mc/dragonfly`
+  imports and were left untouched outside VCS.
