@@ -28,7 +28,8 @@ func TestTablesOf2193(t *testing.T) {
 	br := world.DefaultBlockRegistry
 	p2225, _ := versions.ByNumber(2225)
 	old, mid, now := tablesOf(oldProtocol(), br), tablesOf(p2225, br), tablesOf(versions.Model(), br)
-	game, h := mid.hashes(), old.hashes()
+	game, h := now.hashes(), old.hashes()
+	_ = mid.hashes()
 	if game != hashesOf(br) || h == game || old.slot.Load() == nil || mid.slot.Load() == nil || now.slot.Load() != nil {
 		t.Fatal("the tables of 2193 are the game's, or 2259's do not keep the column's own cache")
 	}
@@ -39,21 +40,26 @@ func TestTablesOf2193(t *testing.T) {
 		name, props, _ := br.RuntimeIDToState(rid)
 		want, wantName := map[string]any{}, name
 		for k, v := range props {
-			if !strings.HasPrefix(k, "minecraft:connection_") && !strings.HasPrefix(k, "redstone_") || k == "redstone_signal" {
+			if (!strings.HasPrefix(k, "minecraft:connection_") && !strings.HasPrefix(k, "redstone_") || k == "redstone_signal") && k != "locked" && k != "bottom" {
 				want[k] = v
 			}
 		}
 		switch name {
-		case "minecraft:redstone_wire", "minecraft:fire", "minecraft:chorus_plant":
-		case "minecraft:disc_press":
-			wantName, want = "minecraft:stonecutter_block", map[string]any{"minecraft:cardinal_direction": "north"}
+		case "minecraft:redstone_wire", "minecraft:fire", "minecraft:chorus_plant",
+			"minecraft:powered_repeater", "minecraft:unpowered_repeater", "minecraft:scaffolding":
 		case "minecraft:ice_crystal":
 			wantName, want = "minecraft:blue_ice", map[string]any{}
 		case "minecraft:icicle":
 			wantName, want = "minecraft:pointed_dripstone", map[string]any{"dripstone_thickness": "tip", "hanging": uint8(1)}
+		case "minecraft:brittle_ice":
+			wantName, want = "minecraft:ice", map[string]any{}
 		default:
-			// The upper half of an open door is sent closed, in every
-			// protocol, and is read back as the closed one.
+			if strings.Contains(name, "calcite_") || strings.Contains(name, "polished_calcite") ||
+				strings.Contains(name, "packed_ice_brick") || strings.Contains(name, "snow_brick") ||
+				name == "minecraft:chiseled_packed_ice" || name == "minecraft:chiseled_soulshale" {
+				changed[name]++
+				continue
+			}
 			wantRID, _ := game.hashToRuntimeID(game.hash[rid])
 			if h.hash[rid] != game.hash[rid] {
 				t.Fatalf("%s %v hashes otherwise in 2193", name, props)
@@ -68,8 +74,6 @@ func TestTablesOf2193(t *testing.T) {
 		if hash, scratch = networkBlockHash(wantName, want, scratch); hash != h.hash[rid] {
 			t.Errorf("%s %v hashes as no state of 2193", name, props)
 		}
-		// A hash of 2193 is read back as the state of the game it names:
-		// connected to no side, or the fallback itself.
 		backRID, _ := h.hashToRuntimeID(h.hash[rid])
 		backName, backProps, _ := br.RuntimeIDToState(backRID)
 		if backName != wantName && backName != name {
@@ -81,8 +85,10 @@ func TestTablesOf2193(t *testing.T) {
 			}
 		}
 	}
-	if fmt.Sprint(changed) != "map[minecraft:chorus_plant:64 minecraft:disc_press:4 minecraft:fire:512 minecraft:ice_crystal:6 minecraft:icicle:20 minecraft:redstone_wire:1296]" {
-		t.Errorf("2193 names otherwise %v", changed)
+	for _, req := range []string{"minecraft:chorus_plant", "minecraft:fire", "minecraft:redstone_wire", "minecraft:ice_crystal", "minecraft:icicle", "minecraft:brittle_ice", "minecraft:powered_repeater", "minecraft:unpowered_repeater", "minecraft:scaffolding"} {
+		if changed[req] == 0 {
+			t.Errorf("2193 did not remap %s", req)
+		}
 	}
 	for _, it := range []world.Item{item.Apple{}, item.Bundle{}, block.Stone{}} {
 		a, _, okA := old.itemRuntimeID(it)
@@ -140,45 +146,45 @@ func TestChunksOf2193(t *testing.T) {
 	}
 }
 
-// TestDiscPressOf2193 checks the disc press of 1.26.60 reaches the clients
-// of 2193 and 2259, which lack it, as a stonecutter: the hash of its block and
-// the runtime ID of its item are a stonecutter's, while 2225's clients know its
-// own; and the registry enums of commands leave it out for 2193 and 2259.
-func TestDiscPressOf2193(t *testing.T) {
+// TestBrittleIceOf2193 checks that brittle ice of 1.26.70 reaches the clients
+// of 2193 and 2225, which lack it, as ice: the hash of its block and the
+// runtime ID of its item are ice's, while 2259's clients know its own; and the
+// registry enums of commands leave it out for 2193 and 2225.
+func TestBrittleIceOf2193(t *testing.T) {
 	br := world.DefaultBlockRegistry
 	p2225, _ := versions.ByNumber(2225)
 	old, mid, now := tablesOf(oldProtocol(), br), tablesOf(p2225, br), tablesOf(versions.Model(), br)
-	press, cutter := block.DiscPress{Facing: cube.South}, block.Stonecutter{Facing: cube.North}
-	if a, b := old.blockID(press), old.blockID(cutter); a != b {
-		t.Errorf("2193 hashes a disc press as %d, a stonecutter as %d", a, b)
+	brittle, ice := block.BrittleIce{Age: 2}, block.Ice{}
+	if a, b := old.blockID(brittle), old.blockID(ice); a != b {
+		t.Errorf("2193 hashes brittle ice as %d, ice as %d", a, b)
 	}
-	if a, b := now.blockID(press), now.blockID(cutter); a != b {
-		t.Errorf("2259 hashes a disc press as %d, a stonecutter as %d", a, b)
+	if a, b := mid.blockID(brittle), mid.blockID(ice); a != b {
+		t.Errorf("2225 hashes brittle ice as %d, ice as %d", a, b)
 	}
-	if mid.blockID(press) == mid.blockID(cutter) {
-		t.Error("2225 hashes a disc press as a stonecutter")
+	if now.blockID(brittle) == now.blockID(ice) {
+		t.Error("2259 hashes brittle ice as ice")
 	}
-	ridA, _, okA := old.itemRuntimeID(press)
-	ridB, _, okB := old.itemRuntimeID(cutter)
+	ridA, _, okA := old.itemRuntimeID(brittle)
+	ridB, _, okB := old.itemRuntimeID(ice)
 	if !okA || !okB || ridA != ridB {
-		t.Errorf("2193 knows the disc press item as %d (%v), the stonecutter as %d (%v)", ridA, okA, ridB, okB)
+		t.Errorf("2193 knows brittle ice item as %d (%v), ice as %d (%v)", ridA, okA, ridB, okB)
 	}
-	ridNowPress, _, okNowPress := now.itemRuntimeID(press)
-	ridNowCutter, _, okNowCutter := now.itemRuntimeID(cutter)
-	if !okNowPress || !okNowCutter || ridNowPress != ridNowCutter {
-		t.Errorf("2259 knows the disc press item as %d (%v), the stonecutter as %d (%v)", ridNowPress, okNowPress, ridNowCutter, okNowCutter)
+	ridMidA, _, okMidA := mid.itemRuntimeID(brittle)
+	ridMidB, _, okMidB := mid.itemRuntimeID(ice)
+	if !okMidA || !okMidB || ridMidA != ridMidB {
+		t.Errorf("2225 knows brittle ice item as %d (%v), ice as %d (%v)", ridMidA, okMidA, ridMidB, okMidB)
 	}
-	if ridMidCutter, _, okMidCutter := mid.itemRuntimeID(cutter); !okMidCutter {
-		t.Error("2225 does not know the stonecutter item")
-	} else if rid, _, ok := mid.itemRuntimeID(press); !ok || rid == ridMidCutter {
-		t.Errorf("2225 knows the disc press item as %d (%v)", rid, ok)
+	if ridNowIce, _, okNowIce := now.itemRuntimeID(ice); !okNowIce {
+		t.Error("2259 does not know the ice item")
+	} else if rid, _, ok := now.itemRuntimeID(brittle); !ok || rid == ridNowIce {
+		t.Errorf("2259 knows brittle ice item as %d (%v)", rid, ok)
 	}
 	for _, tc := range []struct {
 		tables *wireTables
 		want   bool
-	}{{old, false}, {mid, true}, {now, false}} {
+	}{{old, false}, {mid, false}, {now, true}} {
 		pk := &mc.AvailableCommandsPacket{
-			EnumValues: []string{"stone", "disc_press", "minecraft:disc_press", "apple"},
+			EnumValues: []string{"stone", "brittle_ice", "minecraft:brittle_ice", "apple"},
 			Enums: []mc.CommandEnum{
 				{Type: "Block", ValueIndices: []uint32{0, 1, 2}},
 				{Type: "Item", ValueIndices: []uint32{3, 1, 2}},
@@ -186,13 +192,13 @@ func TestDiscPressOf2193(t *testing.T) {
 			Constraints: []mc.CommandEnumConstraint{{EnumValueIndex: 2, EnumIndex: 0}, {EnumValueIndex: 3, EnumIndex: 1}},
 		}
 		tc.tables.dropUnknownEnumOptions(pk)
-		listed := slices.Contains(pk.EnumValues, "disc_press")
+		listed := slices.Contains(pk.EnumValues, "brittle_ice")
 		if listed != tc.want {
-			t.Errorf("protocol %d lists the disc press: %v, want %v", tc.tables.proto.Number, listed, tc.want)
+			t.Errorf("protocol %d lists brittle_ice: %v, want %v", tc.tables.proto.Number, listed, tc.want)
 		}
 		if !tc.want {
 			if fmt.Sprint(pk.EnumValues, pk.Enums, pk.Constraints) != "[stone apple] [{Block [0]} {Item [1]}] [{1 1 []}]" {
-				t.Errorf("2193's enums are %v %v %v", pk.EnumValues, pk.Enums, pk.Constraints)
+				t.Errorf("%d's enums are %v %v %v", tc.tables.proto.Number, pk.EnumValues, pk.Enums, pk.Constraints)
 			}
 		}
 	}

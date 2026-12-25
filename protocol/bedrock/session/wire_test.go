@@ -36,11 +36,11 @@ func TestTablesArePerProtocolAndRegistry(t *testing.T) {
 		t.Fatal("the tables of another protocol are not its own, built once")
 	}
 	p2225, _ := versions.ByNumber(2225)
-	if tablesOf(p2225, br).hashes() != hashesOf(br) || other.hashes() != hashesOf(br) {
+	if tablesOf(versions.Model(), br).hashes() != hashesOf(br) || other.hashes() != hashesOf(br) {
 		t.Fatal("a protocol does not name the blocks as the game does")
 	}
-	if tablesOf(versions.Model(), br).hashes() == hashesOf(br) || tablesOf(oldProtocol(), br).hashes() == hashesOf(br) {
-		t.Fatal("2193 or 2259 names the blocks as the game does")
+	if tablesOf(p2225, br).hashes() == hashesOf(br) || tablesOf(oldProtocol(), br).hashes() == hashesOf(br) {
+		t.Fatal("2193 or 2225 names the blocks as the game does")
 	}
 	if a, b := model.recipeData(), other.recipeData(); a == b || a.packet == b.packet {
 		t.Fatal("two protocols share the recipes encoded for one")

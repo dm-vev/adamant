@@ -4039,9 +4039,9 @@
     | 6e0a087465787475726573080764656661756c74166164616d616e743a6b6e6f
     | 776c656467655f626f6f6b0000000a166d696e6563726166743a646973706c61
     | 795f6e616d65080576616c75650e4b6e6f776c6564676520426f6f6b000000
->> BiomeDefinitionList id=122 len=7667
+>> BiomeDefinitionList id=122 len=7818
     BiomeDefinitionListPacket
-      BiomeDefinitions: []v2259.BiomeDefinition (89)
+      BiomeDefinitions: []v2259.BiomeDefinition (90)
         [0] BiomeDefinition
           NameIndex: 0
           BiomeID: -1
@@ -5099,7 +5099,19 @@
           Rain: true
           Tags: [7 186 19 20 1 3 17]
           ChunkGeneration: none
-      StringList: []string (187)
+        [89] BiomeDefinition
+          NameIndex: 187
+          BiomeID: -1
+          Temperature: 0
+          Downfall: 0
+          FoliageSnow: 0
+          Depth: 0.1
+          Scale: 0.2
+          MapWaterColour: -1503610881
+          Rain: false
+          Tags: [169 49 188 189 190 1 191 192 193 3 17 46]
+          ChunkGeneration: none
+      StringList: []string (194)
         [0] "minecraft:ocean"
         [1] "monster"
         [2] "ocean"
@@ -5287,7 +5299,14 @@
         [184] "sulfur_caves"
         [185] "minecraft:dappled_forest"
         [186] "dappled_forest"
-    sha256 24159753c6f89d7b663e41f4ef5fc33d2ff323ee32982b43c04c44bf94adafa7
+        [187] "minecraft:ice_caves"
+        [188] "hosted_ores"
+        [189] "ice_caves"
+        [190] "intrusive_deposits"
+        [191] "no_dirt"
+        [192] "no_glow_lichen"
+        [193] "no_granite"
+    sha256 aea254af1722187a0b74c20158524173b041463146a3551581a756524577a4e2
 >> CreativeContent id=145 len=72587
     CreativeContentPacket
       Groups: []v2259.CreativeGroup (123)
@@ -12949,10 +12968,10 @@
 >> NetworkChunkPublisherUpdate id=121 len=8
     {Position:[0 -60 0] Radius:16 SavedChunks:[]}
     | 0077001000000000
->> AvailableActorIdentifiers id=119 len=3231
+>> AvailableActorIdentifiers id=119 len=3280
     AvailableActorIdentifiersPacket
-      SerialisedEntityIdentifiers: nbtmap["idlist":[map["id":"minecraft:villager_v2"] map["id":"minecraft:arrow"] map["id":"minecraft:thrown_trident"] map["id":"minecraft:wind_charge_projectile"] map["id":"minecraft:breeze_wind_charge_projectile"] map["id":"minecraft:evocati… <4131 chars sha256:93df4d9d8b66bcf5>
-    | 0a00090669646c6973740a800208026964156d696e6563726166743a76696c6c
+      SerialisedEntityIdentifiers: nbtmap["idlist":[map["id":"minecraft:villager_v2"] map["id":"minecraft:arrow"] map["id":"minecraft:thrown_trident"] map["id":"minecraft:wind_charge_projectile"] map["id":"minecraft:breeze_wind_charge_projectile"] map["id":"minecraft:evocati… <4194 chars sha256:e984aaade77327c8>
+    | 0a00090669646c6973740a840208026964156d696e6563726166743a76696c6c
     | 616765725f763200080269640f6d696e6563726166743a6172726f7700080269
     | 64186d696e6563726166743a7468726f776e5f74726964656e74000802696420
     | 6d696e6563726166743a77696e645f6368617267655f70726f6a656374696c65
@@ -13052,7 +13071,9 @@
     | 726166743a66616c6c696e675f626c6f636b0008026964186d696e6563726166
     | 743a6c696768746e696e675f626f6c7400080269641d6d696e6563726166743a
     | 6579655f6f665f656e6465725f7369676e616c0008026964106d696e65637261
-    | 66743a78705f6f726200080269640e6d696e6563726166743a6974656d0000
+    | 66743a78705f6f726200080269640e6d696e6563726166743a6974656d000802
+    | 6964136d696e6563726166743a66726f7374626974650008026964126d696e65
+    | 63726166743a6963655f62616c6c0000
 >> SyncActorProperty id=165 len=220
     SyncActorPropertyPacket
       PropertyData: map (2)

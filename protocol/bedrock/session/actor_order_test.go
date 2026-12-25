@@ -70,7 +70,8 @@ func TestActorOrderAsBDS(t *testing.T) {
 	if !slices.Equal(ids[:len(shared)], shared) {
 		t.Fatalf("identifiers in the order\n%q\nBDS lists them in\n%q", ids[:len(shared)], shared)
 	}
-	if rest := ids[len(shared):]; len(rest) != 0 {
+	// Entities added in 1.26.70 (after the 1.26.52.3 BDS capture) follow in sorted order.
+	if rest := ids[len(shared):]; !slices.Equal(rest, []string{"minecraft:frostbite", "minecraft:ice_ball"}) {
 		t.Fatalf("types BDS does not list: %q", rest)
 	}
 

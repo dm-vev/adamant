@@ -47,6 +47,9 @@ func TestEveryRegisteredItemHasARuntimeID(t *testing.T) {
 					}
 					continue
 				}
+				if p < 2259 && (name == "minecraft:ice_ball" || name == "minecraft:music_disc_flurry") {
+					continue
+				}
 				t.Errorf("%d: item %v:%v has no runtime ID", p, name, meta)
 				continue
 			}

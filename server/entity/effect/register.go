@@ -70,6 +70,7 @@ func init() {
 		{35, Oozing},
 		{36, Infested},
 		{37, BreathOfTheNautilus},
+		{38, Freezing},
 	}
 	effectMu.Lock()
 	for _, entry := range entries {

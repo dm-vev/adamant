@@ -18,6 +18,7 @@ var names = map[string]Type{
 	"darkness": Darkness, "raid_omen": RaidOmen, "trial_omen": TrialOmen,
 	"wind_charged": WindCharged, "weaving": Weaving, "oozing": Oozing,
 	"infested": Infested, "breath_of_the_nautilus": BreathOfTheNautilus,
+	"freezing": Freezing,
 }
 
 // typeNames is the inverse of names.

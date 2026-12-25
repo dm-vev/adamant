@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -100,6 +101,32 @@ func (p *LoginFinished264Packet) Decode(r *java.Reader) {
 	p.Options = r.Byte()
 }
 
+// ConfigCommands264Packet is Java 26.4+ Configuration S2C 0x15 (minecraft:commands).
+// It shares the exact ClientboundCommandsPacket wire format with Play S2C 0x11.
+type ConfigCommands264Packet struct {
+	v777.PlayS2CCommandsPacket
+}
+
+func (p *ConfigCommands264Packet) ID() int32             { return ConfigS2CCommands }
+func (p *ConfigCommands264Packet) Encode(w *java.Writer) { encode264Commands(w, &p.PlayS2CCommandsPacket) }
+
+// PlayS2CAddEntityMotionPacket is Java 26.4+ Play S2C 0x02 (minecraft:add_entity_motion).
+// Wire format: VarInt entityId, Vec3.LP_STREAM_CODEC impulse.
+type PlayS2CAddEntityMotionPacket struct {
+	EntityID int32
+	Impulse  v777.Vec3
+}
+
+func (p *PlayS2CAddEntityMotionPacket) ID() int32 { return PlayS2CAddEntityMotion }
+func (p *PlayS2CAddEntityMotionPacket) Encode(w *java.Writer) {
+	w.VarInt(p.EntityID)
+	v777.EncodeLpVec3(w, p.Impulse)
+}
+func (p *PlayS2CAddEntityMotionPacket) Decode(r *java.Reader) {
+	p.EntityID = r.VarInt()
+	p.Impulse = v777.DecodeLpVec3(r)
+}
+
 // particleMap778 maps v778/v779 parameterized particle IDs back to v777
 // canonical dispatch IDs.
 var particleMap778 = map[int32]int32{
@@ -174,6 +201,15 @@ func encode779(w *java.Writer, state State, pk v777.Packet) (int32, bool, error)
 }
 
 func encode264(w *java.Writer, proto int32, state State, pk v777.Packet) (int32, bool, error) {
+	if state == StatePlay {
+		if p, ok := pk.(*PlayS2CAddEntityMotionPacket); ok {
+			p.Encode(w)
+			if err := w.Err(); err != nil {
+				return 0, false, fmt.Errorf("codec: encode v%d %T: %w", proto, pk, err)
+			}
+			return PlayS2CAddEntityMotion, true, nil
+		}
+	}
 	wireID, valid := wireID778779(state, pk.ID())
 	if !valid {
 		return 0, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d in v%d", pk, pk.ID(), state, proto)
@@ -201,13 +237,16 @@ func encode264Login(w *java.Writer, pk v777.Packet) {
 }
 
 func encode264Config(w *java.Writer, pk v777.Packet) {
-	if p, ok := pk.(*v777.ConfigTransferPacket); ok {
+	switch p := pk.(type) {
+	case *v777.ConfigTransferPacket:
 		w.String(p.Host)
 		w.VarInt(p.Port)
 		w.VarInt(0) // empty properties map
-		return
+	case *ConfigCommands264Packet:
+		encode264Commands(w, &p.PlayS2CCommandsPacket)
+	default:
+		pk.Encode(w)
 	}
-	pk.Encode(w)
 }
 
 func encode264Play(w *java.Writer, pk v777.Packet) {
@@ -234,11 +273,16 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 		w.Float64(p.Center.Z)
 		w.Float32(p.Radius)
 		w.Int32(p.BlockCount)
-		// PlayerKnockback was removed in 26.4.
-		v777.EncodeParticleOptionsWith(w, p.ExplosionParticle, mapParticle778, mapComponent778779)
-		v777.EncodeSoundEventHolder(w, p.ExplosionSound)
+		// PlayerKnockback and trailing PlaySound were removed in 26.4;
+		// explosionParticle and explosionSound became Optional.
+		w.Bool(true)
+		encode264ParticleOptions(w, p.ExplosionParticle)
+		w.Bool(p.PlaySound)
+		if p.PlaySound {
+			v777.EncodeSoundEventHolder(w, p.ExplosionSound)
+		}
 		java.WriteSlice(w, p.BlockParticles, func(w *java.Writer, b v777.WeightedExplosionParticle) {
-			v777.EncodeParticleOptionsWith(w, b.Particle, mapParticle778, mapComponent778779)
+			encode264ParticleOptions(w, b.Particle)
 			w.Float32(b.Scaling)
 			w.Float32(b.Speed)
 			w.VarInt(b.Weight)
@@ -250,6 +294,8 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 	case *v777.PlayS2CCommandsPacket:
 		encode264Commands(w, p)
 	case *v777.PlayS2CLevelParticlesPacket:
+		// In Java 26.4/26.4.1 ParticleOptions is FIRST and Count is VarInt.
+		encode264ParticleOptions(w, p.Particle)
 		w.Bool(p.OverrideLimiter)
 		w.Bool(p.AlwaysShow)
 		w.Float64(p.X)
@@ -261,9 +307,8 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 		w.Float32(p.XMaxSpeed)
 		w.Float32(p.YMaxSpeed)
 		w.Float32(p.ZMaxSpeed)
-		w.Int32(p.Count)
+		w.VarInt(p.Count)
 		w.VarInt(p.RandomizationType)
-		v777.EncodeParticleOptionsWith(w, p.Particle, mapParticle778, mapComponent778779)
 	case *v777.PlayS2CSetEntityDataPacket:
 		w.VarInt(p.EntityID)
 		for _, it := range p.Items {
@@ -326,6 +371,15 @@ func encode264SpawnInfo(w *java.Writer, c v777.CommonPlayerSpawnInfo) {
 	w.VarInt(c.SeaLevel)
 }
 
+func encode264ParticleOptions(w *java.Writer, p v777.ParticleOptions) {
+	v777.EncodeParticleOptionsWith(w, p, mapParticle778, mapComponent778779)
+	// WaterCurrentDownParticleOptions (83) and BubbleColumnUpParticleOptions (84)
+	// encode a single float32 (default 0.5) in Java 26.4+.
+	if p.TypeID == 83 || p.TypeID == 84 {
+		w.Float32(0.5)
+	}
+}
+
 func encode264Commands(w *java.Writer, p *v777.PlayS2CCommandsPacket) {
 	java.WriteSlice(w, p.Entries, func(w *java.Writer, n v777.CommandNodeEntry) {
 		w.Byte(n.Flags)
@@ -340,11 +394,32 @@ func encode264Commands(w *java.Writer, p *v777.PlayS2CCommandsPacket) {
 			w.String(n.Name)
 			encode264CommandArgProps(w, n.Argument)
 			if n.Flags&v777.CmdFlagCustomSuggestions != 0 {
-				w.String(n.SuggestionsType)
+				encode264SuggestionType(w, n.SuggestionsType)
 			}
 		}
 	})
 	w.VarInt(p.RootIndex)
+}
+
+// encode264SuggestionType encodes SerializableSuggestionTypes.STREAM_CODEC
+// (VarInt registry ID in minecraft:command_suggestion_type, replacing the
+// pre-26.4 Identifier string).
+func encode264SuggestionType(w *java.Writer, name string) {
+	switch strings.TrimPrefix(name, "minecraft:") {
+	case "ask_server":
+		w.VarInt(0)
+	case "available_sounds":
+		w.VarInt(1)
+	case "summonable_entities":
+		w.VarInt(2)
+	case "post_effects":
+		w.VarInt(3)
+	case "literal":
+		w.VarInt(4)
+		w.VarInt(0) // empty list<string>
+	default:
+		w.VarInt(0)
+	}
 }
 
 // encode264CommandArgProps encodes a command_argument_type in Java 26.4+ ID space.
@@ -383,12 +458,26 @@ func encode264CommandArgProps(w *java.Writer, a v777.CommandArgumentProperties) 
 		if a.NumberFlag&2 != 0 {
 			w.Int64(a.MaxLong)
 		}
-	case 12, 48: // minecraft:entity, minecraft:score_holder
+	case 12: // minecraft:entity
 		w.Byte(a.EntityFlag)
-	case 58: // minecraft:time
-		w.Int32(a.MinInt)
+	case 48: // minecraft:score_holder (ByteBufCodecs.BOOL allowsMultiple)
+		w.Bool(a.EntityFlag != 0)
+	case 58: // minecraft:time (MinMaxBounds.Bounds<Integer>)
+		flags := a.NumberFlag
+		if flags == 0 && a.MinInt != 0 {
+			flags = 1
+		}
+		w.Byte(flags)
+		if flags&1 != 0 {
+			w.Int32(a.MinInt)
+		}
+		if flags&2 != 0 {
+			w.Int32(a.MaxInt)
+		}
 	case 43, 45, 46: // minecraft:resource, minecraft:resource_or_tag, minecraft:resource_selector
 		w.String(a.Registry)
+	case 60, 61: // minecraft:vec2, minecraft:vec3 (ByteBufCodecs.BOOL centerCorrect)
+		w.Bool(true)
 	}
 }
 
@@ -425,6 +514,10 @@ func decode264(proto int32, state State, wireID int32, body []byte) (v777.Packet
 			}
 			return pk, nil
 		}
+		// Note: ServerboundSetGameRulePacket (0x3A) differs between 26.4
+		// (unbounded list of ResourceKey<GameRule> + String) and 26.4.1
+		// (list<=256 of VarInt Holder<GameRule> + stringUtf8(64)). It is
+		// unmodeled server-side so decodePlayC2S safely returns (nil, nil).
 		return decodePlayC2S(777, wireID, r)
 	default:
 		return nil, fmt.Errorf("codec: unknown protocol state %d", state)

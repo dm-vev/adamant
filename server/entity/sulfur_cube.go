@@ -165,7 +165,7 @@ func (s *SulfurCube) Primed() bool { return s.b().fuse >= 0 }
 func sulfurCubeImmuneTo(src world.DamageSource) bool {
 	switch src.(type) {
 	case AttackDamageSource, SpearDamageSource, MaceSmashDamageSource, ProjectileDamageSource, WindChargeDamageSource,
-		FallDamageSource, ExplosionDamageSource, FreezeDamageSource, DryOutDamageSource, block.MagmaDamageSource,
+		FallDamageSource, ExplosionDamageSource, FreezeDamageSource, effect.FreezingDamageSource, DryOutDamageSource, block.MagmaDamageSource,
 		block.StalagmiteDamageSource, block.DamageSource, sulfurCubeHotDamageSource:
 		return true
 	}

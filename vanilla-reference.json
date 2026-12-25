@@ -1,23 +1,66 @@
 {
   "edition": "bedrock",
-  "version": "1.26.52.3",
-  "build_id": 51798919,
-  "commit_id": "54116bb5ee0b7aee0b5591efbcc8bc3cf64f168a",
+  "version": "1.26.71.1",
+  "build_id": 54583820,
+  "branch": "r/26_u7",
+  "commit_id": "4f07d80ab7d80d640a3840c9adb577d6051df61e",
   "transport": "nethernet",
-  "protocol_version": 2193,
+  "protocol_version": 2259,
   "item_registry": {
-    "source": "live BDS ItemRegistry packet",
-    "path": "protocol/bedrock/internal/bedrockdata/v2193/items.nbt",
-    "entries": 2076,
-    "sha256": "13a4e0b69f91934ea0745d26cef0ea2e7f02ea44add0fd46afb55cb35f214929"
+    "source": "live BDS ItemRegistry packet (protocol 2259; captured from 1.26.70.3 and verified semantically identical on 1.26.71.1)",
+    "path": "protocol/bedrock/internal/bedrockdata/v2259/items.nbt",
+    "entries": 2109,
+    "sha256": "2045ffc5dd75727e5c999cc29c5bdae63a9ed461d05bead022387278471217a4"
   },
   "block_palette": {
     "source": "live BDS persisted structure palettes and structure_void world state",
     "path": "server/world/block_states.nbt",
-    "block_identifiers": 1477,
-    "states": 22079,
+    "block_identifiers": 1480,
+    "states": 23948,
     "state_version": 18168865,
-    "sha256": "3ea34d7ac71f9469bb822685e09776a0ed059a94de57d584a6f836e6297bf089"
+    "sha256": "cb321e334cfcb2ecac4e7c488679f96796738c18e5a8fe2c2be562337416b8c7"
+  },
+  "entity_identifiers": {
+    "source": "live BDS AvailableActorIdentifiers packet (protocol 2259)",
+    "path": "protocol/bedrock/internal/bedrockdata/v2259/entities.txt",
+    "entries": 139,
+    "sha256": "ef4cc4dff5c2cd78ef092000ddaf18548392ce45030c838138eddbe08e4e6054"
+  },
+  "biome_identifiers": {
+    "source": "live BDS BiomeDefinitionList packet (protocol 2259)",
+    "path": "protocol/bedrock/internal/bedrockdata/v2259/biomes.txt",
+    "entries": 90,
+    "sha256": "dd8f414eccf2b02767c1592314941d09ef0a275babdf2710a49669ddc60d53ce",
+    "capture_1_26_71_1": {
+      "packet_body_bytes": 338759,
+      "sha256": "2074173033a21b659a3aa6bf2ab6ddae3677e49eeb5cb96bf8a949e477700f31"
+    }
+  },
+  "java_reference": {
+    "version": "26.4.1",
+    "protocol_version": 779,
+    "world_version": 5141,
+    "data_pack_version": 129,
+    "resource_pack_version": 104,
+    "meta_path": "protocol/java/internal/javadata/data/v779/meta.json",
+    "meta_sha256": "182903629ae1d29151061348e36d13fba504606eb8c09aae45421e956fc67c1e",
+    "counts": {
+      "block_states": 37840,
+      "blocks": 1311,
+      "items": 1686,
+      "entity_types": 163,
+      "biomes": 68,
+      "sound_events": 2049,
+      "particle_types": 128,
+      "mob_effects": 41,
+      "menu_types": 26,
+      "enchantments": 43,
+      "data_component_types": 123,
+      "block_entity_types": 49,
+      "synchronized_registries": 34,
+      "tag_registries": 16,
+      "entity_data_serializers": 44
+    }
   },
   "generation_reference": {
     "mcp_reborn_url": "https://github.com/Hexeption/MCP-Reborn",
@@ -26,7 +69,7 @@
     "mcp_config_version": "20260918.230105",
     "mcp_config_sha1": "2bb703b56ca5c3138da8e89c739e333725c26f60",
     "biome_definitions": {
-      "source": "live BDS BiomeDefinitionList packet with server and client chunk-generation support enabled",
+      "source": "live BDS 1.26.52.3 BiomeDefinitionList packet with server and client chunk-generation support enabled",
       "entries": 89,
       "generation_entries": 89,
       "packet_body_bytes": 332518,
@@ -42,10 +85,12 @@
   },
   "download_metadata_url": "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links",
   "linux": {
-    "url": "https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.52.3.zip",
-    "sha256": "f6348d84fa714d04ca194f207e89453ca6bba0a1359396475271a52a150471c6"
+    "url": "https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip",
+    "sha256": "dfc2a3ff333d486442b774afac16ea1ef45bdb6f52bdd894add89573fbba2bb6",
+    "executable_sha256": "e8acca93e468e523677c2958c9c93c1aab8e26e85c38a7cced9aa1c85514c765"
   },
   "windows": {
+    "version": "1.26.52.3",
     "url": "https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-1.26.52.3.zip",
     "sha256": "2c9b98d07d2504786996f2335980e88bd969b4a77514925e75471a1349995825",
     "executable_sha256": "19c88569af2e4b7d984e999055a31cbcb0799dacf8bbbf7371eda42f5772a443"

@@ -7,6 +7,7 @@ block.BambooMosaic{solid:{} bass:{}} slab=bamboo_mosaic_slab double=bamboo_mosai
 block.Blackstone{solid:{} bassDrum:{} Type:polished_blackstone} slab=polished_blackstone_slab double=polished_blackstone_double_slab stairs=polished_blackstone wall=polished_blackstone
 block.Blackstone{solid:{} bassDrum:{} Type:blackstone} slab=blackstone_slab double=blackstone_double_slab stairs=blackstone wall=blackstone
 block.Bricks{solid:{} bassDrum:{}} slab=brick_slab double=brick_double_slab stairs=brick wall=brick
+block.Calcite{solid:{} bassDrum:{}} slab=calcite_slab double=calcite_double_slab stairs=calcite wall=calcite
 block.Cinnabar{solid:{} bassDrum:{} Chiseled:false} slab=cinnabar_slab double=cinnabar_double_slab stairs=cinnabar wall=cinnabar
 block.CinnabarBricks{solid:{} bassDrum:{}} slab=cinnabar_brick_slab double=cinnabar_brick_double_slab stairs=cinnabar_brick wall=cinnabar_brick
 block.Cobblestone{solid:{} bassDrum:{} Mossy:true} slab=mossy_cobblestone_slab double=mossy_cobblestone_double_slab stairs=mossy_cobblestone wall=mossy_cobblestone
@@ -23,7 +24,10 @@ block.Granite{solid:{} bassDrum:{} Polished:false} slab=granite_slab double=gran
 block.MudBricks{solid:{} bassDrum:{}} slab=mud_brick_slab double=mud_brick_double_slab stairs=mud_brick wall=mud_brick
 block.NetherBricks{solid:{} bassDrum:{} Type:red_nether_brick} slab=red_nether_brick_slab double=red_nether_brick_double_slab stairs=red_nether_brick wall=red_nether_brick
 block.NetherBricks{solid:{} bassDrum:{} Type:nether_brick} slab=nether_brick_slab double=nether_brick_double_slab stairs=nether_brick wall=nether_brick
+block.PackedIceBricks{solid:{}} slab=packed_ice_brick_slab double=packed_ice_brick_double_slab stairs=packed_ice_brick wall=packed_ice_brick
 block.PolishedBlackstoneBrick{solid:{} bassDrum:{} Cracked:false} slab=polished_blackstone_brick_slab double=polished_blackstone_brick_double_slab stairs=polished_blackstone_brick wall=polished_blackstone_brick
+block.PolishedCalcite{solid:{} bassDrum:{}} slab=polished_calcite_slab double=polished_calcite_double_slab stairs=polished_calcite wall=polished_calcite
+block.PolishedCalciteBricks{solid:{} bassDrum:{}} slab=polished_calcite_brick_slab double=polished_calcite_brick_double_slab stairs=polished_calcite_brick wall=polished_calcite_brick
 block.PolishedCinnabar{solid:{} bassDrum:{}} slab=polished_cinnabar_slab double=polished_cinnabar_double_slab stairs=polished_cinnabar wall=polished_cinnabar
 block.PolishedSulfur{solid:{} bassDrum:{}} slab=polished_sulfur_slab double=polished_sulfur_double_slab stairs=polished_sulfur wall=polished_sulfur
 block.PolishedTuff{solid:{} bassDrum:{}} slab=polished_tuff_slab double=polished_tuff_double_slab stairs=polished_tuff wall=polished_tuff
@@ -31,6 +35,7 @@ block.Purpur{solid:{} bassDrum:{} Axis:y} slab=purpur_slab double=purpur_double_
 block.Quartz{solid:{} bassDrum:{} Smooth:true Axis:y} slab=smooth_quartz_slab double=smooth_quartz_double_slab stairs=smooth_quartz wall=-
 block.Quartz{solid:{} bassDrum:{} Smooth:false Axis:y} slab=quartz_slab double=quartz_double_slab stairs=quartz wall=-
 block.ResinBricks{solid:{} bassDrum:{} Chiseled:false} slab=resin_brick_slab double=resin_brick_double_slab stairs=resin_brick wall=resin_brick
+block.SnowBricks{solid:{}} slab=snow_brick_slab double=snow_brick_double_slab stairs=snow_brick wall=snow_brick
 block.StoneBricks{solid:{} bassDrum:{} Type:mossy_stone_bricks} slab=mossy_stone_brick_slab double=mossy_stone_brick_double_slab stairs=mossy_stone_brick wall=mossy_stone_brick
 block.StoneBricks{solid:{} bassDrum:{} Type:stone_bricks} slab=stone_brick_slab double=stone_brick_double_slab stairs=stone_brick wall=stone_brick
 block.Stone{solid:{} bassDrum:{} Smooth:true} slab=smooth_stone_slab double=smooth_stone_double_slab stairs=- wall=-

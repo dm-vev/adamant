@@ -262,6 +262,10 @@ func discSoundEvent(d sound.DiscType) (string, bool) {
 		return mc.SoundEventRecordTears, true
 	case sound.DiscLavaChicken():
 		return mc.SoundEventRecordLavaChicken, true
+	case sound.DiscBounce():
+		return mc.SoundEventRecordBounce, true
+	case sound.DiscFlurry():
+		return mc.SoundEventRecordFlurry, true
 	}
 	return "", false
 }

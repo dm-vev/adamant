@@ -23,6 +23,8 @@ type Scaffolding struct {
 	// Distance is the number of scaffolding blocks horizontally between this
 	// one and a supported column, 0 for scaffolding standing on a sturdy face.
 	Distance int
+	// Bottom is true when the scaffolding has no solid block or scaffolding directly beneath it.
+	Bottom bool
 }
 
 // Model ports ScaffoldingBlock.getCollisionShape for entities above it: the
@@ -158,13 +160,14 @@ func (Scaffolding) EncodeItem() (name string, meta int16) {
 
 // EncodeBlock ...
 func (s Scaffolding) EncodeBlock() (string, map[string]any) {
-	return "minecraft:scaffolding", map[string]any{"stability": int32(s.Distance), "stability_check": false}
+	return "minecraft:scaffolding", map[string]any{"stability": int32(s.Distance), "stability_check": false, "bottom": s.Bottom}
 }
 
 // allScaffolding returns every scaffolding state.
 func allScaffolding() (b []world.Block) {
 	for distance := range scaffoldingMaxDistance + 1 {
-		b = append(b, Scaffolding{Distance: distance})
+		b = append(b, Scaffolding{Distance: distance, Bottom: false})
+		b = append(b, Scaffolding{Distance: distance, Bottom: true})
 	}
 	return
 }

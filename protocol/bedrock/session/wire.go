@@ -205,8 +205,24 @@ func buildProtocolHashes(p int32, br chunk.BlockRegistry) *blockHashes {
 	return h
 }
 
-// sameValue reports whether two values of block properties are the same.
-func sameValue(a, b any) bool { return a == b }
+// sameValue reports whether two values of block properties are the same,
+// treating NBT TAG_Byte representations (uint8 and bool) as equal.
+func sameValue(a, b any) bool {
+	if a == b {
+		return true
+	}
+	if ab, ok := a.(bool); ok {
+		if bu, ok := b.(uint8); ok {
+			return (ab && bu == 1) || (!ab && bu == 0)
+		}
+	}
+	if au, ok := a.(uint8); ok {
+		if bb, ok := b.(bool); ok {
+			return (bb && au == 1) || (!bb && au == 0)
+		}
+	}
+	return false
+}
 
 // blocksOf returns the network hashes the clients of the tables know the
 // blocks of a registry by, which may be another than that of the tables, as

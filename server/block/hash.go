@@ -106,7 +106,6 @@ const (
 	hashDirt
 	hashDirtPath
 	hashDirtWithRoots
-	hashDiscPress
 	hashDispenser
 	hashDoubleFlower
 	hashDoubleTallGrass
@@ -756,10 +755,6 @@ func (DirtWithRoots) Hash() (uint64, uint64) {
 	return hashDirtWithRoots, 0
 }
 
-func (d DiscPress) Hash() (uint64, uint64) {
-	return hashDiscPress, uint64(d.Facing)
-}
-
 func (d Dispenser) Hash() (uint64, uint64) {
 	return hashDispenser, uint64(d.Facing) | uint64(boolByte(d.Triggered))<<3
 }
@@ -1373,7 +1368,7 @@ func (r RedstoneOre) Hash() (uint64, uint64) {
 }
 
 func (r RedstoneRepeater) Hash() (uint64, uint64) {
-	return hashRedstoneRepeater, uint64(r.Facing) | uint64(r.Delay)<<3 | uint64(boolByte(r.Powered))<<11
+	return hashRedstoneRepeater, uint64(r.Facing) | uint64(r.Delay)<<3 | uint64(boolByte(r.Powered))<<11 | uint64(boolByte(r.Locked))<<12
 }
 
 func (t RedstoneTorch) Hash() (uint64, uint64) {
@@ -1417,7 +1412,7 @@ func (s Sandstone) Hash() (uint64, uint64) {
 }
 
 func (s Scaffolding) Hash() (uint64, uint64) {
-	return hashScaffolding, uint64(s.Distance)
+	return hashScaffolding, uint64(s.Distance) | uint64(boolByte(s.Bottom))<<4
 }
 
 func (Sculk) Hash() (uint64, uint64) {

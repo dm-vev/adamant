@@ -1,0 +1,75 @@
+package entity
+
+import (
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/block/cube/trace"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
+)
+
+func init() {
+	item.IceBallProjectile = NewIceBall
+}
+
+// NewIceBall creates an ice ball projectile entity at a position with an optional owner entity.
+// Ported from Java 26.4 IceBall (net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall).
+func NewIceBall(opts world.EntitySpawnOpts, owner world.Entity) *world.EntityHandle {
+	conf := iceBallConf
+	if owner != nil {
+		conf.Owner = owner.H()
+	}
+	return opts.New(IceBallType, conf)
+}
+
+var iceBallConf = ProjectileBehaviourConfig{
+	Gravity: 0.03,
+	Drag:    0.01,
+	// Java 26.4 IceBall.getDamage: ceil(clamp(speed * 1.3f, 0, Integer.MAX_VALUE)).
+	// ProjectileBehaviour.hitEntity computes math.Ceil(Damage * vel.Len()).
+	Damage: 1.3,
+	// INTEGRATION HOOK: Replace particle.SnowballPoof{} with an item break particle
+	// for item.IceBall once item.IceBall is registered.
+	Particle:      particle.SnowballPoof{},
+	ParticleCount: 8,
+	// Java 26.4 IceBall.getHitSound: SoundEvents.ICE_BALL_BREAK.
+	// INTEGRATION HOOK: Replace with typed sound.IceBallBreak{} if added.
+	Sound: sound.Custom{Name: "entity.ice_ball.break", Volume: 0.5, Pitch: 1},
+	Hit:   iceBallHit,
+}
+
+// iceBallHit runs additional impact logic when an IceBall collides with a block or entity.
+// Note: In Java 26.4, IceBall extends ThrowableBallProjectile and does not apply
+// MobEffects.FREEZING directly on hit (only Frostbite melee attacks apply FREEZING).
+func iceBallHit(_ *Ent, _ *world.Tx, _ trace.Result) {
+	// INTEGRATION HOOK: If Bedrock parity or gameplay tuning expects IceBall to apply
+	// effect.Freezing on entity hit, handle trace.EntityResult here once effect.Freezing
+	// is available.
+}
+
+// IceBallType is the world.EntityType implementation for minecraft:ice_ball.
+var IceBallType iceBallType
+
+type iceBallType struct{}
+
+func (iceBallType) Open(tx *world.Tx, handle *world.EntityHandle, data *world.EntityData) world.Entity {
+	if data.Data == nil {
+		data.Data = iceBallConf.New()
+	}
+	return &Ent{tx: tx, handle: handle, data: data}
+}
+
+func (iceBallType) EncodeEntity() string { return "minecraft:ice_ball" }
+func (iceBallType) BBox(world.Entity) cube.BBox {
+	// Java 26.4 EntityTypes.ICE_BALL: sized(0.25f, 0.25f).
+	return cube.Box(-0.125, 0, -0.125, 0.125, 0.25, 0.125)
+}
+
+func (iceBallType) DecodeNBT(_ map[string]any, data *world.EntityData) {
+	data.Data = iceBallConf.New()
+}
+
+func (iceBallType) EncodeNBT(*world.EntityData) map[string]any { return nil }
+
+var _ world.EntityType = iceBallType{}

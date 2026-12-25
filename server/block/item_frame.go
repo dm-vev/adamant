@@ -89,7 +89,6 @@ func (i ItemFrame) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wo
 		return false
 	}
 	if _, ok := tx.Block(pos.Side(face.Opposite())).Model().(model.Empty); ok {
-		// TODO: Allow exceptions for pressure plates.
 		return false
 	}
 	i.Facing = face.Opposite()
@@ -182,7 +181,6 @@ func (ItemFrame) SideClosed(cube.Pos, cube.Pos, *world.Tx) bool {
 // NeighbourUpdateTick ...
 func (i ItemFrame) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 	if _, ok := tx.Block(pos.Side(i.Facing)).Model().(model.Empty); ok {
-		// TODO: Allow exceptions for pressure plates.
 		breakBlock(i, pos, tx)
 	}
 }

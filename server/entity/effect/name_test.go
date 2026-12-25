@@ -6,8 +6,8 @@ import "testing"
 // name, with and without the minecraft namespace, and that every type
 // registered by the package has a name.
 func TestNamesRoundTrip(t *testing.T) {
-	if len(names) != 37 || len(typeNames) != len(names) {
-		t.Fatalf("%d names of %d types, want 37 of 37", len(names), len(typeNames))
+	if len(names) != 38 || len(typeNames) != len(names) {
+		t.Fatalf("%d names of %d types, want 38 of 38", len(names), len(typeNames))
 	}
 	for name, typ := range names {
 		if got, ok := Name(typ); !ok || got != name {

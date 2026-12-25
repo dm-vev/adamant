@@ -1487,6 +1487,17 @@ server/block	method	Bricks.EncodeItem	func() (name string, meta int16)
 server/block	method	Bricks.Hash	func() (uint64, uint64)
 server/block	method	Bricks.Instrument	func() server/world/sound.Instrument
 server/block	method	Bricks.Model	func() server/world.BlockModel
+server/block	method	BrittleIce.BreakInfo	func() server/block.BreakInfo
+server/block	method	BrittleIce.EncodeBlock	func() (string, map[string]any)
+server/block	method	BrittleIce.EncodeItem	func() (name string, meta int16)
+server/block	method	BrittleIce.EntityLand	func(pos server/block/cube.Pos, tx *server/world.Tx, e server/world.Entity, _ *float64)
+server/block	method	BrittleIce.EntityStepOn	func(pos server/block/cube.Pos, tx *server/world.Tx, e server/world.Entity)
+server/block	method	BrittleIce.Friction	func() float64
+server/block	method	BrittleIce.Hash	func() (uint64, uint64)
+server/block	method	BrittleIce.LightDiffusionLevel	func() uint8
+server/block	method	BrittleIce.Model	func() server/world.BlockModel
+server/block	method	BrittleIce.RandomTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
+server/block	method	BrittleIce.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
 server/block	method	BrownMushroom.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	BrownMushroom.BreakInfo	func() server/block.BreakInfo
 server/block	method	BrownMushroom.EncodeBlock	func() (string, map[string]any)
@@ -1583,6 +1594,13 @@ server/block	method	Calcite.EncodeItem	func() (name string, meta int16)
 server/block	method	Calcite.Hash	func() (uint64, uint64)
 server/block	method	Calcite.Instrument	func() server/world/sound.Instrument
 server/block	method	Calcite.Model	func() server/world.BlockModel
+server/block	method	CalcitePillar.BreakInfo	func() server/block.BreakInfo
+server/block	method	CalcitePillar.EncodeBlock	func() (string, map[string]any)
+server/block	method	CalcitePillar.EncodeItem	func() (name string, meta int16)
+server/block	method	CalcitePillar.Hash	func() (uint64, uint64)
+server/block	method	CalcitePillar.Instrument	func() server/world/sound.Instrument
+server/block	method	CalcitePillar.Model	func() server/world.BlockModel
+server/block	method	CalcitePillar.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) (used bool)
 server/block	method	CalibratedSculkSensor.BreakInfo	func() server/block.BreakInfo
 server/block	method	CalibratedSculkSensor.CanDisplace	func(b server/world.Liquid) bool
 server/block	method	CalibratedSculkSensor.CanReceiveVibration	func(tx *server/world.Tx, listenerPos server/block/cube.Pos, eventPos server/block/cube.Pos, event server/world.GameEvent, context server/world.GameEventContext) bool
@@ -1806,6 +1824,13 @@ server/block	method	ChiseledBookshelf.Model	func() server/world.BlockModel
 server/block	method	ChiseledBookshelf.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	ChiseledBookshelf.WithFacing	func(facing server/block/cube.Direction) server/world.Block
 server/block	method	ChiseledBookshelf.WithStoredMask	func(mask uint8) server/block.ChiseledBookshelf
+server/block	method	ChiseledPackedIce.BreakInfo	func() server/block.BreakInfo
+server/block	method	ChiseledPackedIce.EncodeBlock	func() (string, map[string]any)
+server/block	method	ChiseledPackedIce.EncodeItem	func() (name string, meta int16)
+server/block	method	ChiseledPackedIce.Friction	func() float64
+server/block	method	ChiseledPackedIce.Hash	func() (uint64, uint64)
+server/block	method	ChiseledPackedIce.Instrument	func() server/world/sound.Instrument
+server/block	method	ChiseledPackedIce.Model	func() server/world.BlockModel
 server/block	method	ChiseledQuartz.BreakInfo	func() server/block.BreakInfo
 server/block	method	ChiseledQuartz.EncodeBlock	func() (name string, properties map[string]any)
 server/block	method	ChiseledQuartz.EncodeItem	func() (name string, meta int16)
@@ -1814,6 +1839,12 @@ server/block	method	ChiseledQuartz.Instrument	func() server/world/sound.Instrume
 server/block	method	ChiseledQuartz.Model	func() server/world.BlockModel
 server/block	method	ChiseledQuartz.PillarAxis	func() server/block/cube.Axis
 server/block	method	ChiseledQuartz.WithAxis	func(axis server/block/cube.Axis) server/world.Block
+server/block	method	ChiseledSoulshale.BreakInfo	func() server/block.BreakInfo
+server/block	method	ChiseledSoulshale.EncodeBlock	func() (string, map[string]any)
+server/block	method	ChiseledSoulshale.EncodeItem	func() (name string, meta int16)
+server/block	method	ChiseledSoulshale.Hash	func() (uint64, uint64)
+server/block	method	ChiseledSoulshale.Instrument	func() server/world/sound.Instrument
+server/block	method	ChiseledSoulshale.Model	func() server/world.BlockModel
 server/block	method	ChorusFlower.BreakInfo	func() server/block.BreakInfo
 server/block	method	ChorusFlower.EncodeBlock	func() (name string, properties map[string]any)
 server/block	method	ChorusFlower.EncodeItem	func() (name string, meta int16)
@@ -2478,15 +2509,6 @@ server/block	method	DirtWithRoots.EncodeItem	func() (name string, meta int16)
 server/block	method	DirtWithRoots.Hash	func() (uint64, uint64)
 server/block	method	DirtWithRoots.Model	func() server/world.BlockModel
 server/block	method	DirtWithRoots.SoilFor	func(block server/world.Block) bool
-server/block	method	DiscPress.BreakInfo	func() server/block.BreakInfo
-server/block	method	DiscPress.EncodeBlock	func() (string, map[string]any)
-server/block	method	DiscPress.EncodeItem	func() (name string, meta int16)
-server/block	method	DiscPress.FacingDirection	func() server/block/cube.Direction
-server/block	method	DiscPress.Hash	func() (uint64, uint64)
-server/block	method	DiscPress.Instrument	func() server/world/sound.Instrument
-server/block	method	DiscPress.Model	func() server/world.BlockModel
-server/block	method	DiscPress.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) (used bool)
-server/block	method	DiscPress.WithFacing	func(facing server/block/cube.Direction) server/world.Block
 server/block	method	Dispenser.Activate	func(pos server/block/cube.Pos, _ server/block/cube.Face, tx *server/world.Tx, u server/item.User, _ *server/item.UseContext) bool
 server/block	method	Dispenser.AddViewer	func(v server/block.ContainerViewer, _ *server/world.Tx, _ server/block/cube.Pos)
 server/block	method	Dispenser.BreakInfo	func() server/block.BreakInfo
@@ -3150,6 +3172,33 @@ server/block	method	Ice.Hash	func() (uint64, uint64)
 server/block	method	Ice.LightDiffusionLevel	func() uint8
 server/block	method	Ice.Model	func() server/world.BlockModel
 server/block	method	Ice.RandomTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
+server/block	method	IceCrystal.BreakInfo	func() server/block.BreakInfo
+server/block	method	IceCrystal.CanDisplace	func(b server/world.Liquid) bool
+server/block	method	IceCrystal.EncodeBlock	func() (string, map[string]any)
+server/block	method	IceCrystal.EncodeItem	func() (name string, meta int16)
+server/block	method	IceCrystal.Hash	func() (uint64, uint64)
+server/block	method	IceCrystal.LightDiffusionLevel	func() uint8
+server/block	method	IceCrystal.LightEmissionLevel	func() uint8
+server/block	method	IceCrystal.Model	func() server/world.BlockModel
+server/block	method	IceCrystal.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	IceCrystal.SideClosed	func(server/block/cube.Pos, server/block/cube.Pos, *server/world.Tx) bool
+server/block	method	IceCrystal.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
+server/block	method	Icicle.BreakInfo	func() server/block.BreakInfo
+server/block	method	Icicle.BrokenAfterFall	func(tx *server/world.Tx, pos server/block/cube.Pos)
+server/block	method	Icicle.CanDisplace	func(b server/world.Liquid) bool
+server/block	method	Icicle.EncodeBlock	func() (string, map[string]any)
+server/block	method	Icicle.EncodeItem	func() (name string, meta int16)
+server/block	method	Icicle.EntityLand	func(_ server/block/cube.Pos, _ *server/world.Tx, e server/world.Entity, distance *float64)
+server/block	method	Icicle.Hash	func() (uint64, uint64)
+server/block	method	Icicle.LightDiffusionLevel	func() uint8
+server/block	method	Icicle.Model	func() server/world.BlockModel
+server/block	method	Icicle.NeighbourUpdateTick	func(pos server/block/cube.Pos, changed server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	Icicle.ProjectileHit	func(pos server/block/cube.Pos, tx *server/world.Tx, projectile server/world.Entity, _ server/block/cube.Face)
+server/block	method	Icicle.RandomTick	func(pos server/block/cube.Pos, tx *server/world.Tx, r *math/rand/v2.Rand)
+server/block	method	Icicle.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
+server/block	method	Icicle.SideClosed	func(server/block/cube.Pos, server/block/cube.Pos, *server/world.Tx) bool
+server/block	method	Icicle.SurvivesFall	func(pos server/block/cube.Pos, tx *server/world.Tx) bool
+server/block	method	Icicle.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	InfestedCobblestone.BreakInfo	func() server/block.BreakInfo
 server/block	method	InfestedCobblestone.EncodeBlock	func() (string, map[string]any)
 server/block	method	InfestedCobblestone.EncodeItem	func() (name string, meta int16)
@@ -3296,6 +3345,7 @@ server/block	method	Jukebox.Hash	func() (uint64, uint64)
 server/block	method	Jukebox.InsertItem	func(h server/block.Hopper, pos server/block/cube.Pos, tx *server/world.Tx) bool
 server/block	method	Jukebox.Instrument	func() server/world/sound.Instrument
 server/block	method	Jukebox.Model	func() server/world.BlockModel
+server/block	method	Jukebox.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	Kelp.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	Kelp.BreakInfo	func() server/block.BreakInfo
 server/block	method	Kelp.CanDisplace	func(b server/world.Liquid) bool
@@ -3809,6 +3859,13 @@ server/block	method	PackedIce.Friction	func() float64
 server/block	method	PackedIce.Hash	func() (uint64, uint64)
 server/block	method	PackedIce.Instrument	func() server/world/sound.Instrument
 server/block	method	PackedIce.Model	func() server/world.BlockModel
+server/block	method	PackedIceBricks.BreakInfo	func() server/block.BreakInfo
+server/block	method	PackedIceBricks.EncodeBlock	func() (string, map[string]any)
+server/block	method	PackedIceBricks.EncodeItem	func() (name string, meta int16)
+server/block	method	PackedIceBricks.Friction	func() float64
+server/block	method	PackedIceBricks.Hash	func() (uint64, uint64)
+server/block	method	PackedIceBricks.Instrument	func() server/world/sound.Instrument
+server/block	method	PackedIceBricks.Model	func() server/world.BlockModel
 server/block	method	PackedMud.BreakInfo	func() server/block.BreakInfo
 server/block	method	PackedMud.EncodeBlock	func() (string, map[string]any)
 server/block	method	PackedMud.EncodeItem	func() (name string, meta int16)
@@ -3946,6 +4003,18 @@ server/block	method	PolishedBlackstoneBrick.EncodeItem	func() (name string, meta
 server/block	method	PolishedBlackstoneBrick.Hash	func() (uint64, uint64)
 server/block	method	PolishedBlackstoneBrick.Instrument	func() server/world/sound.Instrument
 server/block	method	PolishedBlackstoneBrick.Model	func() server/world.BlockModel
+server/block	method	PolishedCalcite.BreakInfo	func() server/block.BreakInfo
+server/block	method	PolishedCalcite.EncodeBlock	func() (string, map[string]any)
+server/block	method	PolishedCalcite.EncodeItem	func() (name string, meta int16)
+server/block	method	PolishedCalcite.Hash	func() (uint64, uint64)
+server/block	method	PolishedCalcite.Instrument	func() server/world/sound.Instrument
+server/block	method	PolishedCalcite.Model	func() server/world.BlockModel
+server/block	method	PolishedCalciteBricks.BreakInfo	func() server/block.BreakInfo
+server/block	method	PolishedCalciteBricks.EncodeBlock	func() (string, map[string]any)
+server/block	method	PolishedCalciteBricks.EncodeItem	func() (name string, meta int16)
+server/block	method	PolishedCalciteBricks.Hash	func() (uint64, uint64)
+server/block	method	PolishedCalciteBricks.Instrument	func() server/world/sound.Instrument
+server/block	method	PolishedCalciteBricks.Model	func() server/world.BlockModel
 server/block	method	PolishedCinnabar.BreakInfo	func() server/block.BreakInfo
 server/block	method	PolishedCinnabar.EncodeBlock	func() (string, map[string]any)
 server/block	method	PolishedCinnabar.EncodeItem	func() (name string, meta int16)
@@ -4685,6 +4754,11 @@ server/block	method	Snow.EncodeBlock	func() (string, map[string]any)
 server/block	method	Snow.EncodeItem	func() (name string, meta int16)
 server/block	method	Snow.Hash	func() (uint64, uint64)
 server/block	method	Snow.Model	func() server/world.BlockModel
+server/block	method	SnowBricks.BreakInfo	func() server/block.BreakInfo
+server/block	method	SnowBricks.EncodeBlock	func() (string, map[string]any)
+server/block	method	SnowBricks.EncodeItem	func() (name string, meta int16)
+server/block	method	SnowBricks.Hash	func() (uint64, uint64)
+server/block	method	SnowBricks.Model	func() server/world.BlockModel
 server/block	method	SnowLayer.BreakInfo	func() server/block.BreakInfo
 server/block	method	SnowLayer.CanDisplace	func(b server/world.Liquid) bool
 server/block	method	SnowLayer.EncodeBlock	func() (name string, properties map[string]any)
@@ -5435,6 +5509,7 @@ server/block	type	BreakInfo	struct{Hardness float64; Harvestable func(t server/i
 server/block	type	Breakable	interface{BreakInfo() server/block.BreakInfo}
 server/block	type	BrewingStand	struct{server/block.sourceWaterDisplacer; server/block.transparent; *server/block.brewer; LeftSlot bool; MiddleSlot bool; RightSlot bool}
 server/block	type	Bricks	struct{server/block.solid; server/block.bassDrum}
+server/block	type	BrittleIce	struct{server/block.solid; server/block.transparent; Age int}
 server/block	type	BrownMushroom	struct{server/block.empty; server/block.transparent}
 server/block	type	BubbleColumn	struct{server/block.empty; server/block.replaceable; server/block.sourceWaterDisplacer; DragDown bool}
 server/block	type	BuddingAmethyst	struct{server/block.solid}
@@ -5445,6 +5520,7 @@ server/block	type	Cactus	struct{server/block.transparent; Age int}
 server/block	type	CactusFlower	struct{server/block.transparent; server/block.replaceable; server/block.empty}
 server/block	type	Cake	struct{server/block.transparent; server/block.sourceWaterDisplacer; Bites int}
 server/block	type	Calcite	struct{server/block.solid; server/block.bassDrum}
+server/block	type	CalcitePillar	struct{server/block.solid; server/block.bassDrum; Axis server/block/cube.Axis}
 server/block	type	CalibratedSculkSensor	struct{server/block.SculkSensor; Facing server/block/cube.Direction}
 server/block	type	Camera	struct{server/block.solid}
 server/block	type	Campfire	struct{server/block.transparent; server/block.bass; server/block.sourceWaterDisplacer; Items [4]server/block.CampfireItem; Facing server/block/cube.Direction; Extinguished bool; Type server/block.FireType}
@@ -5462,7 +5538,9 @@ server/block	type	Chain	struct{server/block.transparent; server/block.sourceWate
 server/block	type	ChemicalHeat	struct{server/block.solid}
 server/block	type	Chest	struct{server/block.chest; server/block.transparent; server/block.bass; server/block.sourceWaterDisplacer; Facing server/block/cube.Direction; CustomName string; lootTable string; lootSeed int64; paired bool; pairX int; pairZ int; pairInv *server/item/inventory.Inventory; inventory *server/item/inventory.Inventory; viewerMu *sync.RWMutex; viewers map[server/block.ContainerViewer]struct{}}
 server/block	type	ChiseledBookshelf	struct{server/block.solid; server/block.bass; Facing server/block/cube.Direction; Items [6]server/item.Stack; LastInteractedSlot int; StoredMask uint8}
+server/block	type	ChiseledPackedIce	struct{server/block.solid}
 server/block	type	ChiseledQuartz	struct{server/block.solid; server/block.bassDrum; Axis server/block/cube.Axis}
+server/block	type	ChiseledSoulshale	struct{server/block.solid; server/block.bassDrum}
 server/block	type	ChorusFlower	struct{server/block.empty; server/block.transparent; Age int}
 server/block	type	ChorusPlant	struct{server/block.transparent; North bool; East bool; South bool; West bool; Up bool; Down bool}
 server/block	type	Cinnabar	struct{server/block.solid; server/block.bassDrum; Chiseled bool}
@@ -5534,7 +5612,6 @@ server/block	type	Diorite	struct{server/block.solid; server/block.bassDrum; Poli
 server/block	type	Dirt	struct{server/block.solid; Coarse bool}
 server/block	type	DirtPath	struct{server/block.tilledGrass; server/block.transparent}
 server/block	type	DirtWithRoots	struct{server/block.solid}
-server/block	type	DiscPress	struct{server/block.solid; server/block.bassDrum; Facing server/block/cube.Direction}
 server/block	type	Dispenser	struct{server/block.solid; server/block.bass; Facing server/block/cube.Face; Triggered bool; CustomName string; inventory *server/item/inventory.Inventory; viewerMu *sync.RWMutex; viewers map[server/block.ContainerViewer]struct{}; lootTable string; lootSeed int64}
 server/block	type	DoubleFlower	struct{server/block.transparent; server/block.empty; UpperPart bool; Type server/block.DoubleFlowerType}
 server/block	type	DoubleFlowerType	struct{server/block.doubleFlower}
@@ -5619,6 +5696,8 @@ server/block	type	HopperExtractable	interface{ExtractItem(h server/block.Hopper,
 server/block	type	HopperInsertable	interface{InsertItem(h server/block.Hopper, pos server/block/cube.Pos, tx *server/world.Tx) bool}
 server/block	type	HugeMushroomBlock	struct{server/block.solid; Kind server/block.MushroomBlockKind; Variant int}
 server/block	type	Ice	struct{server/block.solid; server/block.transparent}
+server/block	type	IceCrystal	struct{server/block.transparent; server/block.sourceWaterDisplacer; Facing server/block/cube.Face}
+server/block	type	Icicle	struct{server/block.transparent; server/block.sourceWaterDisplacer; Hanging bool; Thickness server/block.SpeleothemThickness; Attached bool}
 server/block	type	InfestedCobblestone	struct{server/block.solid; server/block.flute}
 server/block	type	InfestedDeepslate	struct{server/block.solid; server/block.flute; Axis server/block/cube.Axis}
 server/block	type	InfestedStone	struct{server/block.solid; server/block.flute}
@@ -5634,7 +5713,7 @@ server/block	type	IronOre	struct{server/block.solid; server/block.bassDrum; Type
 server/block	type	IronTrapdoor	struct{server/block.transparent; server/block.sourceWaterDisplacer; Facing server/block/cube.Direction; Open bool; Top bool}
 server/block	type	ItemFrame	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Facing server/block/cube.Face; Item server/item.Stack; Rotations int; DropChance float64; Glowing bool}
 server/block	type	Jigsaw	struct{server/block.solid; Facing server/block/cube.Face; Rotation int; Name string; Target string; Pool string; FinalState string; Joint string; PlacementPriority int; SelectionPriority int}
-server/block	type	Jukebox	struct{server/block.solid; server/block.bass; Item server/item.Stack}
+server/block	type	Jukebox	struct{server/block.solid; server/block.bass; Item server/item.Stack; ticksSinceSongStarted int64; playlistPos int; hasPlaylistPos bool; stopped bool}
 server/block	type	Kelp	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Age int}
 server/block	type	Ladder	struct{server/block.transparent; server/block.sourceWaterDisplacer; Facing server/block/cube.Direction; legacyFacing bool}
 server/block	type	Lantern	struct{server/block.transparent; server/block.sourceWaterDisplacer; Hanging bool; Type server/block.FireType}
@@ -5697,6 +5776,7 @@ server/block	type	OreType	struct{server/block.ore}
 server/block	type	OxidationType	struct{server/block.oxidation}
 server/block	type	Oxidisable	interface{CanOxidate() bool; OxidationLevel() server/block.OxidationType; WithOxidationLevel(server/block.OxidationType) server/block.Oxidisable; server/world.Block}
 server/block	type	PackedIce	struct{server/block.solid}
+server/block	type	PackedIceBricks	struct{server/block.solid}
 server/block	type	PackedMud	struct{server/block.solid}
 server/block	type	PaleHangingMoss	struct{server/block.transparent; server/block.replaceable; server/block.empty; Tip bool}
 server/block	type	PaleMossBlock	struct{server/block.solid}
@@ -5714,6 +5794,8 @@ server/block	type	Planks	struct{server/block.solid; server/block.bass; Wood serv
 server/block	type	Podzol	struct{server/block.solid}
 server/block	type	PointedDripstone	struct{server/block.transparent; server/block.sourceWaterDisplacer; Hanging bool; Thickness server/block.SpeleothemThickness}
 server/block	type	PolishedBlackstoneBrick	struct{server/block.solid; server/block.bassDrum; Cracked bool}
+server/block	type	PolishedCalcite	struct{server/block.solid; server/block.bassDrum}
+server/block	type	PolishedCalciteBricks	struct{server/block.solid; server/block.bassDrum}
 server/block	type	PolishedCinnabar	struct{server/block.solid; server/block.bassDrum}
 server/block	type	PolishedSulfur	struct{server/block.solid; server/block.bassDrum}
 server/block	type	PolishedTuff	struct{server/block.solid; server/block.bassDrum}
@@ -5749,7 +5831,7 @@ server/block	type	RedstoneBlock	struct{server/block.solid}
 server/block	type	RedstoneComparator	struct{server/block.carpet; server/block.transparent; Facing server/block/cube.Direction; Subtract bool; Powered bool; Lit bool; Output uint8}
 server/block	type	RedstoneLamp	struct{server/block.solid; Lit bool}
 server/block	type	RedstoneOre	struct{server/block.solid; server/block.bassDrum; Type server/block.OreType; Lit bool}
-server/block	type	RedstoneRepeater	struct{server/block.carpet; server/block.transparent; Facing server/block/cube.Direction; Delay int; Powered bool}
+server/block	type	RedstoneRepeater	struct{server/block.carpet; server/block.transparent; Facing server/block/cube.Direction; Delay int; Powered bool; Locked bool}
 server/block	type	RedstoneTorch	struct{server/block.transparent; server/block.empty; Facing server/block/cube.Face; Lit bool}
 server/block	type	RedstoneWire	struct{server/block.empty; server/block.transparent; Power int; North server/block.WireConnection; East server/block.WireConnection; South server/block.WireConnection; West server/block.WireConnection}
 server/block	type	RedstoneWireStepDowner	interface{CanRedstoneWireStepDown(pos server/block/cube.Pos, from server/block/cube.Pos, tx *server/world.Tx) bool}
@@ -5764,7 +5846,7 @@ server/block	type	RespawnBlock	interface{CanRespawnOn() bool; RespawnOn(pos serv
 server/block	type	Sand	struct{server/block.gravityAffected; server/block.solid; server/block.snare; Red bool}
 server/block	type	Sandstone	struct{server/block.solid; server/block.bassDrum; Type server/block.SandstoneType; Red bool}
 server/block	type	SandstoneType	struct{server/block.sandstone}
-server/block	type	Scaffolding	struct{server/block.transparent; server/block.sourceWaterDisplacer; Distance int}
+server/block	type	Scaffolding	struct{server/block.transparent; server/block.sourceWaterDisplacer; Distance int; Bottom bool}
 server/block	type	Sculk	struct{server/block.solid; server/block.bassDrum}
 server/block	type	SculkCatalyst	struct{server/block.solid; Bloom bool; spreader *server/block.sculkSpreader}
 server/block	type	SculkSensor	struct{server/block.sourceWaterDisplacer; Phase server/block.SculkSensorPhase; data *server/block.sculkSensorData}
@@ -5796,6 +5878,7 @@ server/block	type	Smoker	struct{server/block.solid; server/block.bassDrum; *serv
 server/block	type	SmoothBasalt	struct{server/block.solid; server/block.bassDrum}
 server/block	type	SnifferEgg	struct{server/block.transparent; Hatch int}
 server/block	type	Snow	struct{server/block.solid}
+server/block	type	SnowBricks	struct{server/block.solid}
 server/block	type	SnowLayer	struct{server/block.transparent; server/block.sourceWaterDisplacer; Layers uint8; Covered bool}
 server/block	type	Soil	interface{SoilFor(server/world.Block) bool}
 server/block	type	SoulSand	struct{server/block.solid}
@@ -6804,6 +6887,7 @@ server/entity	func	NewFox	func(o server/world.EntitySpawnOpts) *server/world.Ent
 server/entity	func	NewFrog	func(opts server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewFromStructureNBT	func(data map[string]any, opts server/world.EntitySpawnOpts) (*server/world.EntityHandle, error)
 server/entity	func	NewFromStructureNBTOf	func(reg server/world.EntityRegistry, data map[string]any, opts server/world.EntitySpawnOpts) (*server/world.EntityHandle, error)
+server/entity	func	NewFrostbite	func(opts server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewGhast	func(o server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewGhastFireball	func(o server/world.EntitySpawnOpts, owner server/world.Entity) *server/world.EntityHandle
 server/entity	func	NewGlowSquid	func(o server/world.EntitySpawnOpts) *server/world.EntityHandle
@@ -6814,6 +6898,7 @@ server/entity	func	NewHealthManager	func(health float64, max float64) *server/en
 server/entity	func	NewHoglin	func(o server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewHorse	func(o server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewHusk	func(o server/world.EntitySpawnOpts) *server/world.EntityHandle
+server/entity	func	NewIceBall	func(opts server/world.EntitySpawnOpts, owner server/world.Entity) *server/world.EntityHandle
 server/entity	func	NewIronGolem	func(opts server/world.EntitySpawnOpts) *server/world.EntityHandle
 server/entity	func	NewItem	func(opts server/world.EntitySpawnOpts, i server/item.Stack) *server/world.EntityHandle
 server/entity	func	NewItemDrop	func(tx *server/world.Tx, opts server/world.EntitySpawnOpts, i server/item.Stack) *server/world.EntityHandle
@@ -8683,6 +8768,96 @@ server/entity	method	FreezeDamageSource.Fire	func() bool
 server/entity	method	FreezeDamageSource.IgnoreTotem	func() bool
 server/entity	method	FreezeDamageSource.ReducedByArmour	func() bool
 server/entity	method	FreezeDamageSource.ReducedByResistance	func() bool
+server/entity	method	Frostbite.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
+server/entity	method	Frostbite.AddEffect	func(e server/entity/effect.Effect)
+server/entity	method	Frostbite.AddGoal	func(priority int, g server/entity.Goal)
+server/entity	method	Frostbite.AddTargetGoal	func(priority int, g server/entity.Goal)
+server/entity	method	Frostbite.Age	func() time.Duration
+server/entity	method	Frostbite.Aggressive	func() bool
+server/entity	method	Frostbite.AlwaysShowNameTag	func() bool
+server/entity	method	Frostbite.AttachLeash	func(holder server/world.Entity, tx *server/world.Tx) bool
+server/entity	method	Frostbite.Attack	func(attacker server/world.Entity, tx *server/world.Tx)
+server/entity	method	Frostbite.Baby	func() bool
+server/entity	method	Frostbite.Behaviour	func() server/entity.Behaviour
+server/entity	method	Frostbite.BindTransaction	func(tx *server/world.Tx)
+server/entity	method	Frostbite.BottleDragonBreath	func(tx *server/world.Tx) bool
+server/entity	method	Frostbite.CauseFallDamage	func(distance float64, multiplier float64, src server/world.DamageSource)
+server/entity	method	Frostbite.Close	func() error
+server/entity	method	Frostbite.CloseIn	func(tx *server/world.Tx) error
+server/entity	method	Frostbite.CollectItemInto	func(tx *server/world.Tx, inv *server/item/inventory.Inventory) int
+server/entity	method	Frostbite.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
+server/entity	method	Frostbite.CommandTags	func() []string
+server/entity	method	Frostbite.Components	func() *server/ecs.Bag
+server/entity	method	Frostbite.Dead	func() bool
+server/entity	method	Frostbite.DetachLeash	func(tx *server/world.Tx, drop bool)
+server/entity	method	Frostbite.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
+server/entity	method	Frostbite.Effects	func() []server/entity/effect.Effect
+server/entity	method	Frostbite.EnterPowderSnow	func()
+server/entity	method	Frostbite.EquipmentArmour	func() (server/item.Stack, server/item.Stack, server/item.Stack, server/item.Stack)
+server/entity	method	Frostbite.Explode	func(src server/world.ExplosionSource, impact float64)
+server/entity	method	Frostbite.Extinguish	func()
+server/entity	method	Frostbite.FallDistance	func() float64
+server/entity	method	Frostbite.FinalizeSpawn	func(reason string, r *server/internal/vanilla.Random)
+server/entity	method	Frostbite.FireImmune	func() bool
+server/entity	method	Frostbite.FreezingStrength	func() float32
+server/entity	method	Frostbite.FrozenTicks	func() int
+server/entity	method	Frostbite.H	func() *server/world.EntityHandle
+server/entity	method	Frostbite.HeadYaw	func() float64
+server/entity	method	Frostbite.Heal	func(h float64, _ server/world.HealingSource) float64
+server/entity	method	Frostbite.Health	func() float64
+server/entity	method	Frostbite.HeldItems	func() (server/item.Stack, server/item.Stack)
+server/entity	method	Frostbite.HolderLeashID	func() int64
+server/entity	method	Frostbite.Hurt	func(d float64, s server/world.DamageSource) (float64, bool)
+server/entity	method	Frostbite.HurtEntities	func(damagePerBlock float64, maxDamage float64)
+server/entity	method	Frostbite.IsPreventingPlayerRest	func(player server/world.Entity) bool
+server/entity	method	Frostbite.IsRanged	func() bool
+server/entity	method	Frostbite.KnockBack	func(src github.com/go-gl/mathgl/mgl64.Vec3, force float64, height float64)
+server/entity	method	Frostbite.LeashEnt	func() *server/entity.Ent
+server/entity	method	Frostbite.MaxHealth	func() float64
+server/entity	method	Frostbite.MobAI	func() *server/entity.MobAI
+server/entity	method	Frostbite.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
+server/entity	method	Frostbite.MoveByPiston	func(delta github.com/go-gl/mathgl/mgl64.Vec3, source server/world.BlockSource)
+server/entity	method	Frostbite.NameTag	func() string
+server/entity	method	Frostbite.NativeAttribute	func(name string) (float64, bool)
+server/entity	method	Frostbite.NativeAttributeValue	func(name string) (float64, bool)
+server/entity	method	Frostbite.OnFireDuration	func() time.Duration
+server/entity	method	Frostbite.OnGround	func() bool
+server/entity	method	Frostbite.PersistenceRequired	func() bool
+server/entity	method	Frostbite.Position	func() github.com/go-gl/mathgl/mgl64.Vec3
+server/entity	method	Frostbite.Prefetch	func(self server/world.Entity, v *server/world.ReadView)
+server/entity	method	Frostbite.Prick	func(blockPos server/block/cube.Pos)
+server/entity	method	Frostbite.ProjectileOwner	func() *server/world.EntityHandle
+server/entity	method	Frostbite.RemoveEffect	func(t server/entity/effect.Type)
+server/entity	method	Frostbite.ResetFallDistance	func()
+server/entity	method	Frostbite.RiderSeat	func() server/world.RiderSeat
+server/entity	method	Frostbite.Riding	func() *server/world.EntityHandle
+server/entity	method	Frostbite.Rotation	func() server/block/cube.Rotation
+server/entity	method	Frostbite.SetAlwaysShowNameTag	func(alwaysShow bool)
+server/entity	method	Frostbite.SetCommandAttributeModifier	func(attribute string, id string, amount float64, operation string, remove bool) bool
+server/entity	method	Frostbite.SetCommandTags	func(tags []string)
+server/entity	method	Frostbite.SetFallDistance	func(distance float64)
+server/entity	method	Frostbite.SetFrozenTicks	func(ticks int)
+server/entity	method	Frostbite.SetHeldItems	func(main server/item.Stack, off server/item.Stack)
+server/entity	method	Frostbite.SetItemPickupDelay	func(delay time.Duration)
+server/entity	method	Frostbite.SetMaxHealth	func(v float64)
+server/entity	method	Frostbite.SetNameTag	func(s string)
+server/entity	method	Frostbite.SetNativeAttribute	func(name string, value float64) bool
+server/entity	method	Frostbite.SetOnFire	func(duration time.Duration)
+server/entity	method	Frostbite.SetPersistenceRequired	func(v bool)
+server/entity	method	Frostbite.SetPortalCooldown	func()
+server/entity	method	Frostbite.SetRiderSeat	func(s server/world.RiderSeat)
+server/entity	method	Frostbite.SetRiding	func(r *server/world.EntityHandle)
+server/entity	method	Frostbite.SetSpeed	func(v float64)
+server/entity	method	Frostbite.SetVelocity	func(v github.com/go-gl/mathgl/mgl64.Vec3)
+server/entity	method	Frostbite.Shaking	func() bool
+server/entity	method	Frostbite.SpeciesType	func() server/world.EntityType
+server/entity	method	Frostbite.Speed	func() float64
+server/entity	method	Frostbite.Teleport	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
+server/entity	method	Frostbite.TeleportThroughGateway	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
+server/entity	method	Frostbite.Tick	func(tx *server/world.Tx, current int64)
+server/entity	method	Frostbite.TickBeforeBlockUpdates	func(tx *server/world.Tx, _ int64)
+server/entity	method	Frostbite.TravelThroughPortal	func(tx *server/world.Tx, target server/world.Dimension)
+server/entity	method	Frostbite.Velocity	func() github.com/go-gl/mathgl/mgl64.Vec3
 server/entity	method	GenericDamageSource.Fire	func() bool
 server/entity	method	GenericDamageSource.IgnoreTotem	func() bool
 server/entity	method	GenericDamageSource.ReducedByArmour	func() bool
@@ -12239,6 +12414,7 @@ server/entity	type	Flammable	interface{Extinguish(); OnFireDuration() time.Durat
 server/entity	type	FoodHealingSource	struct{QuickRegeneration bool}
 server/entity	type	Fox	struct{*server/entity.Ent}
 server/entity	type	FreezeDamageSource	struct{}
+server/entity	type	Frostbite	struct{*server/entity.Ent}
 server/entity	type	GenericDamageSource	struct{}
 server/entity	type	GlideDamageSource	struct{}
 server/entity	type	Goal	interface{CanUse(m *server/entity.Mob) bool; Flags() server/entity.GoalFlag}
@@ -12352,6 +12528,8 @@ server/entity	var	EnderPearlType	server/entity.enderPearlType
 server/entity	var	ExperienceOrbType	server/entity.experienceOrbType
 server/entity	var	FallingBlockType	server/entity.fallingBlockType
 server/entity	var	FireworkType	server/entity.fireworkType
+server/entity	var	FrostbiteType	server/entity.frostbiteType
+server/entity	var	IceBallType	server/entity.iceBallType
 server/entity	var	ItemType	server/entity.itemType
 server/entity	var	LingeringPotionType	server/entity.lingeringPotionType
 server/entity	var	PigType	server/entity.pigType
@@ -12378,6 +12556,10 @@ server/entity/effect	method	Effect.Tick	func() int
 server/entity/effect	method	Effect.TickDuration	func() server/entity/effect.Effect
 server/entity/effect	method	Effect.Type	func() server/entity/effect.Type
 server/entity/effect	method	Effect.WithoutParticles	func() server/entity/effect.Effect
+server/entity/effect	method	FreezingDamageSource.Fire	func() bool
+server/entity/effect	method	FreezingDamageSource.IgnoreTotem	func() bool
+server/entity/effect	method	FreezingDamageSource.ReducedByArmour	func() bool
+server/entity/effect	method	FreezingDamageSource.ReducedByResistance	func() bool
 server/entity/effect	method	InstantDamageSource.Fire	func() bool
 server/entity/effect	method	InstantDamageSource.IgnoreTotem	func() bool
 server/entity/effect	method	InstantDamageSource.ReducedByArmour	func() bool
@@ -12393,6 +12575,7 @@ server/entity/effect	method	WitherDamageSource.IgnoreTotem	func() bool
 server/entity/effect	method	WitherDamageSource.ReducedByArmour	func() bool
 server/entity/effect	method	WitherDamageSource.ReducedByResistance	func() bool
 server/entity/effect	type	Effect	struct{t server/entity/effect.Type; d time.Duration; lvl int; potency float64; ambient bool; particlesHidden bool; infinite bool; tick int}
+server/entity/effect	type	FreezingDamageSource	struct{}
 server/entity/effect	type	InstantDamageSource	struct{}
 server/entity/effect	type	InstantHealingSource	struct{}
 server/entity/effect	type	LastingType	interface{End(e server/world.Entity, lvl int); Start(e server/world.Entity, lvl int); server/entity/effect.Type}
@@ -12408,6 +12591,7 @@ server/entity/effect	var	ConduitPower	server/entity/effect.conduitPower
 server/entity/effect	var	Darkness	server/entity/effect.darkness
 server/entity/effect	var	FatalPoison	server/entity/effect.fatalPoison
 server/entity/effect	var	FireResistance	server/entity/effect.fireResistance
+server/entity/effect	var	Freezing	server/entity/effect.freezing
 server/entity/effect	var	Haste	server/entity/effect.haste
 server/entity/effect	var	HealthBoost	server/entity/effect.healthBoost
 server/entity/effect	var	HeroOfTheVillage	server/entity/effect.heroOfTheVillage
@@ -13090,6 +13274,9 @@ server/item	method	HoneyBottle.EncodeItem	func() (name string, meta int16)
 server/item	method	HoneyBottle.MaxCount	func() int
 server/item	method	Honeycomb.EncodeItem	func() (name string, meta int16)
 server/item	method	Honeycomb.UseOnBlock	func(pos server/block/cube.Pos, _ server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
+server/item	method	IceBall.EncodeItem	func() (name string, meta int16)
+server/item	method	IceBall.MaxCount	func() int
+server/item	method	IceBall.Use	func(tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/item	method	InkSac.EncodeItem	func() (name string, meta int16)
 server/item	method	InkSac.UseOnBlock	func(pos server/block/cube.Pos, _ server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/item	method	IronHorseArmour.DefencePoints	func() float64
@@ -13627,6 +13814,7 @@ server/item	type	HelmetType	interface{Helmet() bool; server/item.Armour}
 server/item	type	Hoe	struct{Tier server/item.ToolTier}
 server/item	type	HoneyBottle	struct{}
 server/item	type	Honeycomb	struct{}
+server/item	type	IceBall	struct{}
 server/item	type	InkSac	struct{Glowing bool}
 server/item	type	IronHorseArmour	struct{server/item.horseArmour}
 server/item	type	IronIngot	struct{}
@@ -13754,6 +13942,7 @@ server/item	var	EnchantmentRarityRare	server/item.enchantmentRarityRare
 server/item	var	EnchantmentRarityUncommon	server/item.enchantmentRarityUncommon
 server/item	var	EnchantmentRarityVeryRare	server/item.enchantmentRarityVeryRare
 server/item	var	ErrStackCount	error
+server/item	var	IceBallProjectile	func(opts server/world.EntitySpawnOpts, owner server/world.Entity) *server/world.EntityHandle
 server/item	var	ToolTierCopper	server/item.ToolTier
 server/item	var	ToolTierDiamond	server/item.ToolTier
 server/item	var	ToolTierGold	server/item.ToolTier
@@ -13909,6 +14098,7 @@ server/item/inventory	var	ErrSlotOutOfRange	error
 server/item/potion	func	All	func() []server/item/potion.Potion
 server/item/potion	func	Awkward	func() server/item/potion.Potion
 server/item/potion	func	FireResistance	func() server/item/potion.Potion
+server/item/potion	func	Freezing	func() server/item/potion.Potion
 server/item/potion	func	From	func(id int32) server/item/potion.Potion
 server/item/potion	func	FromID	func(id string) (server/item/potion.Potion, bool)
 server/item/potion	func	Harming	func() server/item/potion.Potion
@@ -13917,6 +14107,7 @@ server/item/potion	func	Infestation	func() server/item/potion.Potion
 server/item/potion	func	Invisibility	func() server/item/potion.Potion
 server/item/potion	func	Leaping	func() server/item/potion.Potion
 server/item/potion	func	LongFireResistance	func() server/item/potion.Potion
+server/item/potion	func	LongFreezing	func() server/item/potion.Potion
 server/item/potion	func	LongInvisibility	func() server/item/potion.Potion
 server/item/potion	func	LongLeaping	func() server/item/potion.Potion
 server/item/potion	func	LongMundane	func() server/item/potion.Potion
@@ -15387,7 +15578,7 @@ server/text	type	SpanOptions	struct{Decorations server/text.Decoration; Translat
 server/text	type	Style	struct{Colour server/text.Colour; On server/text.Decoration; Off server/text.Decoration; Reset bool}
 server/text	type	Text	struct{n *server/text.node}
 server/version	const	Minecraft	untyped string = "1.26.70"
-server/version	const	Reference	untyped string = "26.3"
+server/version	const	Reference	untyped string = "26.4"
 server/version	func	MinecraftNumbers	func() []int32
 server/world	const	CaptureTimeout	time.Duration = 5000000000
 server/world	const	ChunkSavingAll	server/world.ChunkSaving = 1
@@ -16952,6 +17143,15 @@ server/world/biome	method	Grove.String	func() string
 server/world/biome	method	Grove.Tags	func() []string
 server/world/biome	method	Grove.Temperature	func() float64
 server/world/biome	method	Grove.WaterColour	func() image/color.RGBA
+server/world/biome	method	IceCaves.Depth	func() float64
+server/world/biome	method	IceCaves.EncodeBiome	func() int
+server/world/biome	method	IceCaves.HasPrecipitation	func() bool
+server/world/biome	method	IceCaves.Rainfall	func() float64
+server/world/biome	method	IceCaves.Scale	func() float64
+server/world/biome	method	IceCaves.String	func() string
+server/world/biome	method	IceCaves.Tags	func() []string
+server/world/biome	method	IceCaves.Temperature	func() float64
+server/world/biome	method	IceCaves.WaterColour	func() image/color.RGBA
 server/world/biome	method	IceSpikes.Depth	func() float64
 server/world/biome	method	IceSpikes.EncodeBiome	func() int
 server/world/biome	method	IceSpikes.HasPrecipitation	func() bool
@@ -17473,6 +17673,7 @@ server/world/biome	type	GiantSpruceTaigaHills	struct{}
 server/world/biome	type	GiantTreeTaigaHills	struct{}
 server/world/biome	type	GravellyMountainsPlus	struct{}
 server/world/biome	type	Grove	struct{}
+server/world/biome	type	IceCaves	struct{}
 server/world/biome	type	IceSpikes	struct{}
 server/world/biome	type	JaggedPeaks	struct{}
 server/world/biome	type	Jungle	struct{}
@@ -17930,6 +18131,7 @@ server/world/sound	func	DiscChirp	func() server/world/sound.DiscType
 server/world/sound	func	DiscCreator	func() server/world/sound.DiscType
 server/world/sound	func	DiscCreatorMusicBox	func() server/world/sound.DiscType
 server/world/sound	func	DiscFar	func() server/world/sound.DiscType
+server/world/sound	func	DiscFlurry	func() server/world/sound.DiscType
 server/world/sound	func	DiscLavaChicken	func() server/world/sound.DiscType
 server/world/sound	func	DiscMall	func() server/world/sound.DiscType
 server/world/sound	func	DiscMellohi	func() server/world/sound.DiscType

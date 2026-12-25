@@ -90,3 +90,4 @@ func (CherryGrove) HasPrecipitation() bool                   { return true }
 func (PaleGarden) HasPrecipitation() bool                    { return true }
 func (SulfurCaves) HasPrecipitation() bool                   { return true }
 func (DappledForest) HasPrecipitation() bool                 { return true }
+func (IceCaves) HasPrecipitation() bool                      { return false }

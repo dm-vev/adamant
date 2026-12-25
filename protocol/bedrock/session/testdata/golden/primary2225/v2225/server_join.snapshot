@@ -12697,10 +12697,10 @@
 >> NetworkChunkPublisherUpdate id=121 len=8
     {Position:[0 -60 0] Radius:16 SavedChunks:[]}
     | 0077001000000000
->> AvailableActorIdentifiers id=119 len=3231
+>> AvailableActorIdentifiers id=119 len=3255
     AvailableActorIdentifiersPacket
-      SerialisedEntityIdentifiers: nbtmap["idlist":[map["id":"minecraft:villager_v2"] map["id":"minecraft:arrow"] map["id":"minecraft:thrown_trident"] map["id":"minecraft:wind_charge_projectile"] map["id":"minecraft:breeze_wind_charge_projectile"] map["id":"minecraft:evocati… <4131 chars sha256:93df4d9d8b66bcf5>
-    | 0a00090669646c6973740a800208026964156d696e6563726166743a76696c6c
+      SerialisedEntityIdentifiers: nbtmap["idlist":[map["id":"minecraft:villager_v2"] map["id":"minecraft:arrow"] map["id":"minecraft:thrown_trident"] map["id":"minecraft:wind_charge_projectile"] map["id":"minecraft:breeze_wind_charge_projectile"] map["id":"minecraft:evocati… <4162 chars sha256:2763b54b791c736a>
+    | 0a00090669646c6973740a820208026964156d696e6563726166743a76696c6c
     | 616765725f763200080269640f6d696e6563726166743a6172726f7700080269
     | 64186d696e6563726166743a7468726f776e5f74726964656e74000802696420
     | 6d696e6563726166743a77696e645f6368617267655f70726f6a656374696c65
@@ -12800,7 +12800,8 @@
     | 726166743a66616c6c696e675f626c6f636b0008026964186d696e6563726166
     | 743a6c696768746e696e675f626f6c7400080269641d6d696e6563726166743a
     | 6579655f6f665f656e6465725f7369676e616c0008026964106d696e65637261
-    | 66743a78705f6f726200080269640e6d696e6563726166743a6974656d0000
+    | 66743a78705f6f726200080269640e6d696e6563726166743a6974656d000802
+    | 6964126d696e6563726166743a6963655f62616c6c0000
 >> SyncActorProperty id=165 len=220
     SyncActorPropertyPacket
       PropertyData: map (2)

@@ -15,6 +15,7 @@ type RedstoneRepeater struct {
 	Facing  cube.Direction
 	Delay   int
 	Powered bool
+	Locked  bool
 }
 
 // BreakInfo ...
@@ -105,16 +106,18 @@ func (r RedstoneRepeater) EncodeItem() (name string, meta int16) {
 // EncodeBlock ...
 func (r RedstoneRepeater) EncodeBlock() (string, map[string]any) {
 	if r.Powered {
-		return "minecraft:powered_repeater", map[string]any{"minecraft:cardinal_direction": r.Facing.String(), "repeater_delay": int32(r.Delay)}
+		return "minecraft:powered_repeater", map[string]any{"minecraft:cardinal_direction": r.Facing.String(), "repeater_delay": int32(r.Delay), "locked": r.Locked}
 	}
-	return "minecraft:unpowered_repeater", map[string]any{"minecraft:cardinal_direction": r.Facing.String(), "repeater_delay": int32(r.Delay)}
+	return "minecraft:unpowered_repeater", map[string]any{"minecraft:cardinal_direction": r.Facing.String(), "repeater_delay": int32(r.Delay), "locked": r.Locked}
 }
 
 func allRepeaters() (repeaters []world.Block) {
 	for _, facing := range cube.Directions() {
 		for delay := 0; delay < 4; delay++ {
-			repeaters = append(repeaters, RedstoneRepeater{Facing: facing, Delay: delay, Powered: false})
-			repeaters = append(repeaters, RedstoneRepeater{Facing: facing, Delay: delay, Powered: true})
+			for _, locked := range []bool{false, true} {
+				repeaters = append(repeaters, RedstoneRepeater{Facing: facing, Delay: delay, Powered: false, Locked: locked})
+				repeaters = append(repeaters, RedstoneRepeater{Facing: facing, Delay: delay, Powered: true, Locked: locked})
+			}
 		}
 	}
 	return

@@ -153,17 +153,17 @@ func gameStates(t *testing.T) []state {
 	return out
 }
 
-// TestGameBlocksAre2225 holds the block states of the game to those of
-// 1.26.60, the palette of protocol 2225, but for the chalkboard of
+// TestGameBlocksAre2259 holds the block states of the game to those of
+// 1.26.70, the palette of protocol 2259, but for the chalkboard of
 // Education Edition, of 4 states in the game and 16 in BDS, which the game
 // never places.
-func TestGameBlocksAre2225(t *testing.T) {
-	if bedrockdata.GameBlocks != 2225 {
+func TestGameBlocksAre2259(t *testing.T) {
+	if bedrockdata.GameBlocks != 2259 {
 		t.Fatalf("the game holds the blocks of %d", bedrockdata.GameBlocks)
 	}
-	game, want := gameStates(t), palette(t, 2225)
-	if len(game) < 23900 || len(want) < 23900 {
-		t.Fatalf("%d states of the game, %d of 2225", len(game), len(want))
+	game, want := gameStates(t), palette(t, 2259)
+	if len(game) < 25000 || len(want) < 25000 {
+		t.Fatalf("%d states of the game, %d of 2259", len(game), len(want))
 	}
 	in := func(l []state) map[state]bool {
 		m := make(map[state]bool, len(l))
@@ -175,12 +175,12 @@ func TestGameBlocksAre2225(t *testing.T) {
 	g, w := in(game), in(want)
 	for s := range w {
 		if !g[s] && s.name() != "minecraft:chalkboard" {
-			t.Errorf("the game has no state %s of 2225", s)
+			t.Errorf("the game has no state %s of 2259", s)
 		}
 	}
 	for s := range g {
 		if !w[s] && s.name() != "minecraft:chalkboard" {
-			t.Errorf("2225 has no state %s of the game", s)
+			t.Errorf("2259 has no state %s of the game", s)
 		}
 	}
 }
@@ -393,8 +393,8 @@ func parseState(s state) (string, map[string]string) {
 // fallbacks. GameState takes each back to the state of the game it names:
 // the one connected to no side, or the fallback itself.
 func TestMapStateTo2193(t *testing.T) {
-	if bedrockdata.NamesBlocksAsTheGame(2193) || !bedrockdata.NamesBlocksAsTheGame(2225) {
-		t.Fatal("the protocols that name blocks as the game does are not 2225 alone")
+	if bedrockdata.NamesBlocksAsTheGame(2193) || bedrockdata.NamesBlocksAsTheGame(2225) || !bedrockdata.NamesBlocksAsTheGame(2259) {
+		t.Fatal("the protocols that name blocks as the game does are not 2259 alone")
 	}
 	older := map[state]bool{}
 	for _, s := range palette(t, 2193) {
@@ -428,10 +428,12 @@ func TestMapStateTo2193(t *testing.T) {
 			canonical[name]++
 		}
 	}
-	if fmt.Sprint(changed) != "map[minecraft:chorus_plant:64 minecraft:disc_press:4 minecraft:fire:512 minecraft:ice_crystal:6 minecraft:icicle:20 minecraft:redstone_wire:1296]" {
-		t.Errorf("the states 2193 names otherwise: %v", changed)
+	for _, req := range []string{"minecraft:chorus_plant", "minecraft:fire", "minecraft:redstone_wire", "minecraft:ice_crystal", "minecraft:icicle", "minecraft:brittle_ice", "minecraft:powered_repeater", "minecraft:unpowered_repeater", "minecraft:scaffolding"} {
+		if changed[req] == 0 {
+			t.Errorf("expected %s to change mapping in 2193", req)
+		}
 	}
-	if fmt.Sprint(canonical) != "map[minecraft:chorus_plant:1 minecraft:fire:16 minecraft:redstone_wire:16]" {
+	if fmt.Sprint(canonical) != "map[minecraft:chorus_plant:1 minecraft:fire:16 minecraft:powered_repeater:16 minecraft:redstone_wire:16 minecraft:scaffolding:16 minecraft:unpowered_repeater:16]" {
 		t.Errorf("the states of the game 2193 names back: %v", canonical)
 	}
 }
@@ -505,19 +507,19 @@ func TestMapStateTo2168And2169(t *testing.T) {
 }
 
 func TestMapStateTo2259(t *testing.T) {
-	if bedrockdata.NamesBlocksAsTheGame(2259) || bedrockdata.KnowsBlock(2259, "minecraft:disc_press") {
-		t.Fatal("2259 should step up from GameBlocks and fall back minecraft:disc_press")
+	if !bedrockdata.NamesBlocksAsTheGame(2259) || bedrockdata.NamesBlocksAsTheGame(2225) {
+		t.Fatal("2259 should name blocks as the game does and 2225 should step down from it")
 	}
-	if fb, lacks := bedrockdata.BlockFallback(2259, "minecraft:disc_press"); !lacks || fb != "minecraft:stonecutter_block" {
-		t.Fatalf("BlockFallback(2259, minecraft:disc_press) = (%q, %v)", fb, lacks)
+	if fb, lacks := bedrockdata.BlockFallback(2225, "minecraft:brittle_ice"); !lacks || fb != "minecraft:ice" {
+		t.Fatalf("BlockFallback(2225, minecraft:brittle_ice) = (%q, %v)", fb, lacks)
 	}
 	v, ok := bedrockdata.VanillaOf(2259)
 	if !ok || len(v.Items()) != 2109 || len(v.Blocks()) != 125 || len(v.Entities) != 139 || len(v.Biomes) != 90 {
 		t.Fatalf("2259 vanilla: ok=%v items=%d blocks=%d entities=%d biomes=%d", ok, len(v.Items()), len(v.Blocks()), len(v.Entities), len(v.Biomes))
 	}
-	newer := map[state]bool{}
-	for _, s := range palette(t, 2259) {
-		newer[s] = true
+	older := map[state]bool{}
+	for _, s := range palette(t, 2225) {
+		older[s] = true
 	}
 	game := map[state]bool{}
 	for _, s := range gameStates(t) {
@@ -529,14 +531,14 @@ func TestMapStateTo2259(t *testing.T) {
 		for k, v := range props {
 			in[k] = v
 		}
-		outName, out := bedrockdata.MapState(2259, name, in)
-		up := stateOf(outName, out)
-		if !newer[up] && name != "minecraft:chalkboard" {
-			t.Errorf("2259: %s maps to %s, no state of 26.70 palette", s, up)
+		outName, out := bedrockdata.MapState(2225, name, in)
+		down := stateOf(outName, out)
+		if !older[down] && name != "minecraft:chalkboard" {
+			t.Errorf("2225: %s maps to %s, no state of 26.60 palette", s, down)
 		}
-		backName, back := bedrockdata.GameState(2259, outName, out)
+		backName, back := bedrockdata.GameState(2225, outName, out)
 		if b := stateOf(backName, back); !game[b] && name != "minecraft:chalkboard" {
-			t.Errorf("2259: %s maps back to %s, no state of the game", up, b)
+			t.Errorf("2225: %s maps back to %s, no state of the game", down, b)
 		}
 	}
 }

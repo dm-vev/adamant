@@ -120,12 +120,18 @@ func DiscBounce() DiscType {
 	return DiscType{21}
 }
 
+// DiscFlurry returns the music disc "Flurry".
+func DiscFlurry() DiscType {
+	return DiscType{22}
+}
+
 // MusicDiscs returns a list of all existing music discs.
 func MusicDiscs() []DiscType {
 	return []DiscType{
 		Disc13(), DiscCat(), DiscBlocks(), DiscChirp(), DiscFar(), DiscMall(), DiscMellohi(), DiscStal(),
 		DiscStrad(), DiscWard(), Disc11(), DiscWait(), DiscOtherside(), DiscPigstep(), Disc5(), DiscRelic(),
 		DiscCreator(), DiscCreatorMusicBox(), DiscPrecipice(), DiscTears(), DiscLavaChicken(), DiscBounce(),
+		DiscFlurry(),
 	}
 }
 
@@ -184,6 +190,8 @@ func (d disc) String() string {
 		return "lava_chicken"
 	case 21:
 		return "bounce"
+	case 22:
+		return "flurry"
 	}
 	panic("unknown record type")
 }
@@ -197,6 +205,8 @@ func (d disc) DisplayName() string {
 		return "Lava Chicken"
 	case 21:
 		return "Bounce"
+	case 22:
+		return "Flurry"
 	}
 	if d > 12 {
 		return cases.Title(language.English, cases.Compact).String(d.String())
@@ -218,7 +228,7 @@ func (d disc) Author() string {
 		return "Aaron Cherof"
 	case 19:
 		return "Amos Roddy"
-	case 20:
+	case 20, 22:
 		return "Hyper Potions"
 	case 21:
 		return "fingerspit"

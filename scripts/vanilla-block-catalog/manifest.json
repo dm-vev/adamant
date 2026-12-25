@@ -1,0 +1,25 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Adamant Vanilla Block Catalog",
+    "description": "Export canonical Bedrock block palettes in a disposable reference world",
+    "uuid": "ca97673c-8a3c-4b75-b725-250e0c867a10",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 26, 0]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "b1a6c61e-50fd-4d4e-9c5e-efebc7aeb5df",
+      "version": [1, 0, 0],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.0.0"
+    }
+  ]
+}

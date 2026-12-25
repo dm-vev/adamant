@@ -245,6 +245,16 @@ func Infestation() Potion {
 	return Potion{46}
 }
 
+// Freezing returns the Potion of Freezing (45 seconds).
+func Freezing() Potion {
+	return Potion{47}
+}
+
+// LongFreezing returns the extended Potion of Freezing (90 seconds).
+func LongFreezing() Potion {
+	return Potion{48}
+}
+
 // From returns a Potion by the ID given.
 func From(id int32) Potion {
 	return Potion{potion(id)}
@@ -338,6 +348,12 @@ func (p Potion) Effects() []effect.Effect {
 		return []effect.Effect{effect.New(effect.SlowFalling, 1, 90*time.Second)}
 	case LongSlowFalling():
 		return []effect.Effect{effect.New(effect.SlowFalling, 1, 4*time.Minute)}
+	}
+	return p.specialEffects()
+}
+
+func (p Potion) specialEffects() []effect.Effect {
+	switch p {
 	case WindCharging():
 		return []effect.Effect{effect.New(effect.WindCharged, 1, 3*time.Minute)}
 	case Weaving():
@@ -346,6 +362,10 @@ func (p Potion) Effects() []effect.Effect {
 		return []effect.Effect{effect.New(effect.Oozing, 1, 3*time.Minute)}
 	case Infestation():
 		return []effect.Effect{effect.New(effect.Infested, 1, 3*time.Minute)}
+	case Freezing():
+		return []effect.Effect{effect.New(effect.Freezing, 1, 45*time.Second)}
+	case LongFreezing():
+		return []effect.Effect{effect.New(effect.Freezing, 1, 90*time.Second)}
 	}
 	return []effect.Effect{}
 }
@@ -367,5 +387,6 @@ func All() []Potion {
 		StrongPoison(), Regeneration(), LongRegeneration(), StrongRegeneration(), Strength(), LongStrength(),
 		StrongStrength(), Weakness(), LongWeakness(), Wither(), TurtleMaster(), LongTurtleMaster(), StrongTurtleMaster(),
 		SlowFalling(), LongSlowFalling(), StrongSlowness(), WindCharging(), Weaving(), Oozing(), Infestation(),
+		Freezing(), LongFreezing(),
 	}
 }

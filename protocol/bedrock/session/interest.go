@@ -22,7 +22,7 @@ const defaultTrackingRange = 8 * 16
 var trackingRanges = map[string]float64{
 	"minecraft:item": 6 * 16, "minecraft:xp_orb": 6 * 16,
 
-	"minecraft:arrow": 4 * 16, "minecraft:thrown_trident": 4 * 16, "minecraft:snowball": 4 * 16,
+	"minecraft:arrow": 4 * 16, "minecraft:thrown_trident": 4 * 16, "minecraft:snowball": 4 * 16, "minecraft:ice_ball": 4 * 16,
 	"minecraft:egg": 4 * 16, "minecraft:ender_pearl": 4 * 16, "minecraft:xp_bottle": 4 * 16,
 	"minecraft:splash_potion": 4 * 16, "minecraft:lingering_potion": 4 * 16, "minecraft:fireball": 4 * 16,
 	"minecraft:small_fireball": 4 * 16, "minecraft:dragon_fireball": 4 * 16, "minecraft:wither_skull": 4 * 16,

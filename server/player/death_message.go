@@ -113,7 +113,7 @@ func deathMessage(victim string, pos cube.Pos, src world.DamageSource, tx *world
 		return one(deathInWall)
 	case entity.DrowningDamageSource:
 		return one(deathDrown)
-	case entity.FreezeDamageSource:
+	case entity.FreezeDamageSource, effect.FreezingDamageSource:
 		return one(deathFreeze)
 	case entity.VoidDamageSource:
 		return one(deathOutOfWorld)

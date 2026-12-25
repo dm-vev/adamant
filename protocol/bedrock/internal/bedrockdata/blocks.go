@@ -9,10 +9,10 @@ import (
 )
 
 // GameBlocks is the protocol whose block states the game holds: those of
-// server/world's block_states.nbt, of 1.26.60. Its clients name every
-// block as the game does; those of 2193 name the blocks 1.26.60 changed
-// through the step of 2225 back.
-const GameBlocks = 2225
+// server/world's block_states.nbt, of 1.26.70. Its clients name every
+// block as the game does; those of earlier protocols step down through
+// v2259 and earlier schemas.
+const GameBlocks = 2259
 
 // BlockStep turns the block states of the protocol before a protocol into
 // its own, as a schema of pmmp's BedrockBlockUpgradeSchema does: the

@@ -50,7 +50,7 @@ func panicCause(src world.DamageSource) bool {
 // #panic_environmental_causes damage type tag.
 func panicEnvironmentalCause(src world.DamageSource) bool {
 	switch s := src.(type) {
-	case LightningDamageSource, FreezeDamageSource, block.FireDamageSource, block.LavaDamageSource, block.MagmaDamageSource:
+	case LightningDamageSource, FreezeDamageSource, effect.FreezingDamageSource, block.FireDamageSource, block.LavaDamageSource, block.MagmaDamageSource:
 		return true
 	case block.DamageSource:
 		_, cactus := s.Block.(block.Cactus)

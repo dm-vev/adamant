@@ -142,6 +142,8 @@ var networkIDs = []struct {
 	{"minecraft:creaking", "minecraft:creaking", 128},
 	{"minecraft:small_fireball", "minecraft:small_fireball", 64},
 	{"minecraft:phantom", "minecraft:phantom", 128},
+	{"minecraft:frostbite", "minecraft:frostbite", 128},
+	{"minecraft:ice_ball", "minecraft:ice_ball", 64},
 }
 
 // TestNetworkIDsUnchanged holds networkID and typeRange of every type of

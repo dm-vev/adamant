@@ -157,7 +157,7 @@ func (p *Player) isInvulnerableTo(dmg float64, src world.DamageSource) bool {
 		if !w.GameRuleBool("fall_damage") {
 			return true
 		}
-	case entity.FreezeDamageSource:
+	case entity.FreezeDamageSource, effect.FreezingDamageSource:
 		if !w.GameRuleBool("freeze_damage") {
 			return true
 		}

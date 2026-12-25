@@ -12,7 +12,7 @@ import (
 var DefaultRegistry world.EntityRegistry
 
 func init() {
-	DefaultRegistry = conf.New([]world.EntityType{
+	DefaultRegistry = conf.New(append([]world.EntityType{
 		entityPaintingType,
 		entityChickenType,
 		horseType,
@@ -141,7 +141,7 @@ func init() {
 		TextType,
 		entityEyeOfEnderType,
 		entityLeashKnotType,
-	})
+	}, FrostbiteType, IceBallType))
 }
 
 var conf = world.EntityRegistryConfig{
@@ -289,6 +289,7 @@ var spawnTable = map[string]func(world.EntitySpawnOpts) *world.EntityHandle{
 	"minecraft:endermite":      NewEndermite,
 	"minecraft:evoker":         NewEvoker,
 	"minecraft:fox":            NewFox,
+	"minecraft:frostbite":      NewFrostbite,
 	"minecraft:frog":           NewFrog,
 	"minecraft:ghast":          NewGhast,
 	"minecraft:glow_squid":     NewGlowSquid,

@@ -79,3 +79,67 @@ Items Java has and Bedrock does not: `debug_stick`, `furnace_minecart`, `test_bl
 | StandingAndWallBlockItem | 33 | block placement: covered by the block audit |
 | WindChargeItem | 1 | combat projectile: behaviour only |
 | WritableBookItem, WrittenBookItem | 2 | Bedrock: the client edits books; the server keeps the protocol's 50 pages of 256 bytes |
+
+## Delta in Java 26.4 / 26.4.1 (The Deep Freeze)
+
+Automated registry diff between `java_26.3_export.json` (`26.3`, protocol `777`, world version `5023`, data pack `121`, resource pack `97`, `35,723` block states) and `java_26.4.1_export.json` (`26.4.1`, protocol `779`, world version `5141`, data pack `129`, resource pack `104`, `37,840` block states). Compared with `java_26.4_export.json` (`26.4`, protocol `778`, world version `5136`), `26.4.1` differs only in `version`, `protocol_version`, `world_version`, and `synchronized_registries`. This section records the export delta only; per-class behaviour auditing for the new items has not yet been performed.
+
+### Registry summary
+
+| Registry | Source | 26.3 | 26.4.1 | Delta |
+|---|---|---:|---:|---|
+| `minecraft:item` | static | 1,658 | 1,686 | +28 / -0 |
+| `minecraft:block` | static | 1,286 | 1,311 | +25 / -0 |
+| `minecraft:entity_type` | static | 161 | 163 | +2 / -0 |
+| `minecraft:worldgen/biome` | synchronized | 67 | 68 | +1 / -0 |
+| `minecraft:dispense_behavior` | synchronized (new) | 0 | 27 | +27 / -0 |
+| `minecraft:block_sound_set` | synchronized (new) | 0 | 138 | +138 / -0 |
+| `minecraft:data_component_type` | static | 122 | 123 | +1 / -0 |
+| `minecraft:mob_effect` | static | 40 | 41 | +1 / -0 |
+| `minecraft:potion` | static | 46 | 48 | +2 / -0 |
+| `minecraft:menu` | static | 25 | 26 | +1 / -0 |
+| `minecraft:particle_type` | static | 128 | 128 | +1 / -1 |
+| `minecraft:fluid` | static | 5 | 3 | +0 / -2 |
+| `minecraft:sound_event` | static | 1,991 | 2,049 | +59 / -1 |
+| `minecraft:command_argument_type` | static | 62 | 63 | +9 / -8 |
+| `minecraft:block_transformer` | synchronized | 3 | 4 | +1 / -0 |
+| `minecraft:jukebox_song` | synchronized | 22 | 23 | +1 / -0 |
+| `minecraft:sulfur_cube_archetype` | synchronized | 12 | 13 | +1 / -0 |
+
+Synchronized registries grew from `32` to `34` (`minecraft:block_sound_set` and `minecraft:dispense_behavior`), and tag registries grew from `15` to `16` (`minecraft:block_sound_set`). `entity_data_serializers` stayed at `44`.
+
+### Items (+28)
+
+`minecraft:brittle_ice`, `minecraft:calcite_pillar`, `minecraft:calcite_slab`, `minecraft:calcite_stairs`, `minecraft:calcite_wall`, `minecraft:chiseled_packed_ice`, `minecraft:chiseled_soulshale`, `minecraft:frostbite_spawn_egg`, `minecraft:ice_ball`, `minecraft:ice_crystal`, `minecraft:icicle`, `minecraft:music_disc_flurry`, `minecraft:packed_ice_brick_slab`, `minecraft:packed_ice_brick_stairs`, `minecraft:packed_ice_brick_wall`, `minecraft:packed_ice_bricks`, `minecraft:polished_calcite`, `minecraft:polished_calcite_brick_slab`, `minecraft:polished_calcite_brick_stairs`, `minecraft:polished_calcite_brick_wall`, `minecraft:polished_calcite_bricks`, `minecraft:polished_calcite_slab`, `minecraft:polished_calcite_stairs`, `minecraft:polished_calcite_wall`, `minecraft:snow_brick_slab`, `minecraft:snow_brick_stairs`, `minecraft:snow_brick_wall`, `minecraft:snow_bricks`.
+
+### Blocks (+25)
+
+All 28 added items except `minecraft:frostbite_spawn_egg`, `minecraft:ice_ball`, and `minecraft:music_disc_flurry`.
+
+### Entities, biomes, components, effects, menus, fluids, particles, and misc
+
+- **`minecraft:entity_type` (+2):** `minecraft:frostbite`, `minecraft:ice_ball`.
+- **`minecraft:worldgen/biome` (+1):** `minecraft:ice_caves`.
+- **`minecraft:data_component_type` (+1):** `minecraft:dispense_behavior`.
+- **`minecraft:mob_effect` (+1):** `minecraft:freezing`.
+- **`minecraft:potion` (+2):** `minecraft:freezing`, `minecraft:long_freezing`.
+- **`minecraft:menu` (+1):** `minecraft:jukebox`.
+- **`minecraft:particle_type` (+1 / -1):** added `minecraft:freezing`; removed `minecraft:item_snowball`.
+- **`minecraft:fluid` (-2):** removed `minecraft:flowing_lava`, `minecraft:flowing_water`.
+- **`minecraft:block_transformer` (+1):** `minecraft:honeycomb`.
+- **`minecraft:jukebox_song` (+1):** `minecraft:flurry`.
+- **`minecraft:sulfur_cube_archetype` (+1):** `minecraft:cold`.
+- **`minecraft:command_argument_type` (+9 / -8):** added `minecraft:bool`, `minecraft:double`, `minecraft:float`, `minecraft:greedy_string`, `minecraft:integer`, `minecraft:long`, `minecraft:pattern`, `minecraft:quoted_string`, `minecraft:word`; removed `brigadier:bool`, `brigadier:double`, `brigadier:float`, `brigadier:integer`, `brigadier:long`, `brigadier:string`, `minecraft:resource_key`, `minecraft:resource_or_tag_key`.
+
+### New synchronized registries
+
+- **`minecraft:dispense_behavior` (27 entries):** `minecraft:armor_stand`, `minecraft:boat`, `minecraft:bone_meal`, `minecraft:brush`, `minecraft:carved_pumpkin`, `minecraft:chest`, `minecraft:default`, `minecraft:default_projectile`, `minecraft:dropper`, `minecraft:empty_bucket`, `minecraft:equipment`, `minecraft:filled_bucket`, `minecraft:fire_charge`, `minecraft:firework_rocket`, `minecraft:flint_and_steel`, `minecraft:glass_bottle`, `minecraft:glowstone`, `minecraft:honeycomb`, `minecraft:minecart`, `minecraft:potion`, `minecraft:shears`, `minecraft:shulker_box`, `minecraft:spawn_egg`, `minecraft:thrown_potion`, `minecraft:tnt`, `minecraft:wind_charge`, `minecraft:wither_skeleton_skull`.
+- **`minecraft:block_sound_set` (138 entries):** `minecraft:amethyst_block`, `minecraft:amethyst_cluster`, `minecraft:ancient_debris`, `minecraft:anvil`, `minecraft:azalea`, `minecraft:azalea_leaves`, `minecraft:bamboo`, `minecraft:bamboo_sapling`, `minecraft:bamboo_wood`, `minecraft:bamboo_wood_hanging_sign`, `minecraft:basalt`, `minecraft:big_dripleaf`, `minecraft:blue_ice`, `minecraft:bone_block`, `minecraft:brittle_ice`, `minecraft:cactus_flower`, `minecraft:calcite`, `minecraft:candle`, `minecraft:cave_vines`, `minecraft:chain`, `minecraft:cherry_leaves`, `minecraft:cherry_sapling`, `minecraft:cherry_wood`, `minecraft:cherry_wood_hanging_sign`, `minecraft:chiseled_bookshelf`, `minecraft:chiseled_soulshale`, `minecraft:cinnabar`, `minecraft:cobweb`, `minecraft:copper`, `minecraft:copper_bulb`, `minecraft:copper_golem_statue`, `minecraft:copper_grate`, `minecraft:coral_block`, `minecraft:creaking_heart`, `minecraft:crop`, `minecraft:decorated_pot`, `minecraft:decorated_pot_cracked`, `minecraft:deepslate`, `minecraft:deepslate_bricks`, `minecraft:deepslate_tiles`, `minecraft:dried_ghast`, `minecraft:dripstone_block`, `minecraft:fire`, `minecraft:flowering_azalea`, `minecraft:froglight`, `minecraft:frogspawn`, `minecraft:frosted_ice`, `minecraft:fungus`, `minecraft:gilded_blackstone`, `minecraft:glass`, `minecraft:glow_lichen`, `minecraft:grass`, `minecraft:gravel`, `minecraft:hanging_roots`, `minecraft:hanging_sign`, `minecraft:hard_crop`, `minecraft:heavy_core`, `minecraft:honey_block`, `minecraft:ice`, `minecraft:ice_crystal`, `minecraft:icicle`, `minecraft:iron`, `minecraft:ladder`, `minecraft:lantern`, `minecraft:large_amethyst_bud`, `minecraft:leaf_litter`, `minecraft:lily_pad`, `minecraft:lodestone`, `minecraft:mangrove_roots`, `minecraft:medium_amethyst_bud`, `minecraft:metal`, `minecraft:moss`, `minecraft:moss_carpet`, `minecraft:mud`, `minecraft:mud_bricks`, `minecraft:muddy_mangrove_roots`, `minecraft:nether_bricks`, `minecraft:nether_gold_ore`, `minecraft:nether_ore`, `minecraft:nether_sprouts`, `minecraft:nether_wart`, `minecraft:nether_wood`, `minecraft:nether_wood_hanging_sign`, `minecraft:netherite_block`, `minecraft:netherrack`, `minecraft:nylium`, `minecraft:packed_ice`, `minecraft:packed_mud`, `minecraft:pink_petals`, `minecraft:pointed_dripstone`, `minecraft:polished_deepslate`, `minecraft:polished_tuff`, `minecraft:poplar_leaves`, `minecraft:potent_sulfur`, `minecraft:powder_snow`, `minecraft:red_shrub`, `minecraft:resin`, `minecraft:resin_bricks`, `minecraft:rooted_dirt`, `minecraft:roots`, `minecraft:sand`, `minecraft:scaffolding`, `minecraft:sculk`, `minecraft:sculk_catalyst`, `minecraft:sculk_sensor`, `minecraft:sculk_shrieker`, `minecraft:sculk_vein`, `minecraft:shelf`, `minecraft:shelf_mushroom`, `minecraft:shroomlight`, `minecraft:slime_block`, `minecraft:small_amethyst_bud`, `minecraft:small_dripleaf`, `minecraft:snow`, `minecraft:soul_sand`, `minecraft:soul_soil`, `minecraft:spawner`, `minecraft:sponge`, `minecraft:spore_blossom`, `minecraft:stem`, `minecraft:stone`, `minecraft:straw_bed`, `minecraft:sulfur`, `minecraft:sulfur_spike`, `minecraft:suspicious_gravel`, `minecraft:suspicious_sand`, `minecraft:sweet_berry_bush`, `minecraft:trial_spawner`, `minecraft:tuff`, `minecraft:tuff_bricks`, `minecraft:vault`, `minecraft:vine`, `minecraft:wart_block`, `minecraft:weeping_vines`, `minecraft:wet_grass`, `minecraft:wet_sponge`, `minecraft:wood`, `minecraft:wool`.
+
+### Sound events (+59 / -1)
+
+- **Removed (1):** `minecraft:intentionally_empty`.
+- **Added (59):**
+  - Blocks (44): `block.{blue_ice,brittle_ice,chiseled_soulshale,frosted_ice,ice,ice_crystal,icicle,packed_ice}.{break,fall,hit,place,step}`, plus `block.brittle_ice.crack`, `block.ice.ambient`, `block.ice_crystal.ambient`, and `block.icicle.land`.
+  - Entities (13): `entity.chicken_picky.step`, `entity.drowned.converted_to_zombie`, `entity.frostbite.{ambient,converted_to_zombie,death,hurt,step,throw}`, `entity.ice_ball.{break,throw}`, `entity.parrot.imitate.frostbite`, `entity.zombie.converted_to_frostbite`, `entity.zombie_nautilus.riding`.
+  - Events and music (2): `event.mob_effect.freezing`, `music_disc.flurry`.

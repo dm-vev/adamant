@@ -433,7 +433,7 @@ func (w *Wolf) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 func bypassesWolfArmour(src world.DamageSource) bool {
 	switch src.(type) {
 	case VoidDamageSource, StarvationDamageSource, DrowningDamageSource, SuffocationDamageSource, FreezeDamageSource,
-		IndirectMagicDamageSource, effect.InstantDamageSource, effect.PoisonDamageSource, effect.WitherDamageSource,
+		effect.FreezingDamageSource, IndirectMagicDamageSource, effect.InstantDamageSource, effect.PoisonDamageSource, effect.WitherDamageSource,
 		enchantment.ThornsDamageSource:
 		return true
 	}

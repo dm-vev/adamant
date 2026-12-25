@@ -185,6 +185,7 @@ func registerItemsGoldenAppleToWrittenBook() {
 	world.RegisterItem(Slimeball{})
 	world.RegisterItem(String{})
 	world.RegisterItem(Snowball{})
+	world.RegisterItem(IceBall{})
 	world.RegisterItem(WindCharge{})
 	world.RegisterItem(SpiderEye{})
 	world.RegisterItem(Spyglass{})

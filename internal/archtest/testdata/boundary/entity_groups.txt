@@ -115,6 +115,7 @@ fox_ai.go passive
 freeze.go core
 frog.go aquatic
 frost_walker.go core
+frostbite.go hostile
 goat.go passive
 golem_ai.go passive
 golem_creation.go passive
@@ -126,6 +127,7 @@ health.go core
 horse_ai.go passive
 hostile_ai.go ai
 hostile_mobs.go hostile
+ice_ball.go projectile
 insider.go core
 interaction.go object
 item.go object

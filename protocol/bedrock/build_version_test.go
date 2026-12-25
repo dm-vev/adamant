@@ -48,7 +48,7 @@ func TestListenerGameVersions(t *testing.T) {
 		t.Errorf("GameVersions() = %q, %v, want 1.26.50, [26.50–26.52]", primary, joinable)
 	}
 	l = session.Listen(nil, session.ListenConfig{})
-	want := []string{"26.40–26.44", "26.45", "26.50–26.52", "26.60–26.66", "26.70"}
+	want := []string{"26.40–26.44", "26.45", "26.50–26.52", "26.60–26.66", "26.70–26.71"}
 	if primary, joinable := l.GameVersions(); primary != version.Minecraft || !slices.Equal(joinable, want) {
 		t.Errorf("GameVersions() = %q, %v, want %s, %v", primary, joinable, version.Minecraft, want)
 	}

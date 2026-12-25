@@ -5935,3 +5935,37 @@ The effort estimate is now approximately 70%, increased from the prior 65%
 planning checkpoint. It describes work performed, not proven global parity:
 all 22 matrix rows still retain open coverage. The audit remains paused after
 the user's request; creating and sending this checkpoint does not resume it.
+
+### Follow-up code cleanup checkpoint on 2026-12-25
+
+This focused Go-only follow-up did **not** run live Windows BDS or native client
+disassembly and does not establish new Bedrock equivalence (the checked-in
+reference fixtures remain tied to Windows client/BDS **1.26.51.1**).
+
+- **Inspected and resolved stale TODOs in `server/block/item_frame.go`:** Both
+  `ItemFrame.UseOnBlock` and `ItemFrame.NeighbourUpdateTick` carried
+  `// TODO: Allow exceptions for pressure plates.` from the initial Dragonfly
+  import (`03e8ccfc48`). Inspection shows `PressurePlate` embeds `carpet`
+  (`server/block/model.go`), whose `Model()` returns `model.Carpet{}` rather
+  than `model.Empty{}`. Both paths therefore already accept pressure plates as
+  adjacent support blocks without replacing the plate cell (matching Bedrock's
+  block-entity separation, unlike Java entities sharing a cell). Both stale
+  TODO comments were removed without changing the `model.Empty` predicate.
+- **Added regression tests in `server/block/item_frame_test.go`:**
+  `TestItemFramePressurePlateSupport` verifies normal and glowing item-frame
+  placement, facing/drop-chance state, non-replacement of the plate, survival on
+  `NeighbourUpdateTick`, and breakage when plate support becomes air across
+  wood, stone, light-weighted, and heavy-weighted plates on five accessible
+  faces. `TestItemFrameRejectsEmptySupport` verifies rejection and breakage
+  against `Air{}` and a non-air `model.Empty{}` block (`Torch`).
+- **Left intentionally unchanged (requires native BDS / disassembly evidence):**
+  - `ItemFrame.ComparatorOutput` / `ItemRotation` representation and map-step
+    analog semantics, player rotation/removal timing, non-stone supports and
+    conductors, malformed rotations, and `BreakInfo` comparator notification
+    timing.
+  - All 22 matrix rows retain their open coverage items. The existing opt-in
+    packet diagnostic (`go test -tags redstone_bell_support_audit
+    ./protocol/bedrock/session -run '^TestBellSupportUpdatesMatchNativePackets$'
+    -count=1`) remains documented as unfinished.
+  - Any parity verification against newer Bedrock builds (e.g. Windows BDS
+    **1.26.71** and matching client disassembly) remains open and unverified.

@@ -34,7 +34,6 @@ type identityState struct {
 // Name returns the username of the player. If the player is controlled by a client, it is the username of
 // the client. (Typically the XBOX Live name)
 func (p *Player) Name() string {
-	// TODO: This isn't correct, this will change if the nametag changes.
 	return p.data.Name
 }
 
