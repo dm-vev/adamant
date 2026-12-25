@@ -5992,4 +5992,7 @@ This Go-only pass synced the two block-state properties added in Bedrock
   on the `dm-vev/adamant` module path; `cmd/_bdsprobe`, `cmd/_blockaudit`,
   `cmd/_blockgap`, `cmd/_ecology`, `cmd/_itemaudit`, `cmd/_nbtaudit`,
   `server/_gencompare`, and `server/_perf` still carry stale `df-mc/dragonfly`
-  imports and were left untouched outside VCS.
+  imports and were removed during cleanup.
+- **Full redstone suite & opt-in bell diagnostic re-run (2026-12-25):**
+  `go test ./server/block -run "Redstone|Repeater|Comparator|Piston|Observer|PressurePlate|ItemFrame|Daylight|Tripwire|Bell|BookRecord|BookshelfHopper|Lever|Button|Torch|Lamp"` passed (`11.755s`).
+  The opt-in `TestBellSupportUpdatesMatchNativePackets` (`-tags redstone_bell_support_audit`) still fails only on unsupported-bell removal where native BDS emits a trailing third `UpdateBlock` (`NewBlockRuntimeID: 3690217760`, air) after the bell block + NBT update. Live Windows BDS **1.26.71** fixtures remain uncaptured on this Linux host.
