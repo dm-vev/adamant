@@ -34,7 +34,16 @@ func (c *round2Controllable) Drop(s item.Stack) int {
 	return s.Count()
 }
 func (c *round2Controllable) Inventory() *inventory.Inventory { return c.inv }
-func (c *round2Controllable) CloseMenu(bool)                  { c.closed = true }
+func (c *round2Controllable) CloseMenu(clientRequested bool) {
+	c.closed = true
+	if c.s != nil {
+		m := c.menu
+		c.menu = nil
+		if m != nil {
+			c.s.CloseMenu(m, clientRequested)
+		}
+	}
+}
 func (c *round2Controllable) BeginMenu(namer menu.Namer) *menu.Tx {
 	return menu.Begin(menu.Opts{
 		Tx:     c.tx,

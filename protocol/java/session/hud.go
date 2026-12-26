@@ -500,6 +500,10 @@ func (s *Session) resetClientWorldState() {
 	}
 	s.entityMu.Unlock()
 	s.clearTrackedPositions()
+	ex := s.extras()
+	ex.mu.Lock()
+	clear(ex.passengers)
+	ex.mu.Unlock()
 }
 
 func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {

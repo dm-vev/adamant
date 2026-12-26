@@ -3,6 +3,7 @@ package session
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -182,6 +183,7 @@ func (s *Session) ViewEntity(e world.Entity) {
 	s.ViewEntityState(e)
 	s.ViewEntityItems(e)
 	s.ViewEntityArmour(e)
+	s.syncEntityPassengersOnSpawn(e, id)
 }
 
 func paintingAnchorPos(p *entity.Painting) mgl64.Vec3 {
@@ -236,7 +238,156 @@ func (s *Session) HideEntity(e world.Entity) {
 		return
 	}
 	s.deleteTrackedPos(id)
+	s.removeEntityPassengers(id)
 	s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: []int32{id}})
+}
+
+// ViewEntityLink sends a passenger list update for ridden when rider mounts or dismounts.
+func (s *Session) ViewEntityLink(ridden, rider *world.EntityHandle, mounted bool) {
+	s.ViewEntityLinkType(ridden, rider, entity.LinkRider, mounted)
+}
+
+// ViewEntityLinkType sends a passenger list update for ridden with an explicit link type.
+// In Java Edition, the first passenger in PlayS2CSetPassengersPacket controls the vehicle.
+func (s *Session) ViewEntityLinkType(ridden, rider *world.EntityHandle, linkType entity.LinkType, mounted bool) {
+	s.viewEntityLinkType(ridden, rider, linkType, mounted)
+}
+
+func (s *Session) viewEntityLinkType(ridden, rider *world.EntityHandle, linkType entity.LinkType, mounted bool) bool {
+	if ridden == nil || rider == nil {
+		return false
+	}
+	riddenID, ok := s.lookupEntityID(ridden)
+	if !ok {
+		return false
+	}
+	riderID, ok := s.lookupEntityID(rider)
+	if !ok {
+		return false
+	}
+	if linkType == entity.LinkRemove {
+		mounted = false
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	if ex.passengers == nil {
+		ex.passengers = make(map[int32][]int32)
+	}
+	cur := ex.passengers[riddenID]
+	var next []int32
+	if mounted {
+		idx := slices.Index(cur, riderID)
+		if idx >= 0 {
+			if linkType == entity.LinkRider && idx != 0 {
+				next = make([]int32, len(cur))
+				next[0] = riderID
+				copy(next[1:], cur[:idx])
+				copy(next[1+idx:], cur[idx+1:])
+			} else {
+				ex.mu.Unlock()
+				return false
+			}
+		} else if linkType == entity.LinkRider {
+			next = make([]int32, 0, len(cur)+1)
+			next = append(next, riderID)
+			next = append(next, cur...)
+		} else {
+			next = append(slices.Clone(cur), riderID)
+		}
+		ex.passengers[riddenID] = next
+	} else {
+		idx := slices.Index(cur, riderID)
+		if idx < 0 {
+			ex.mu.Unlock()
+			return false
+		}
+		next = slices.Delete(slices.Clone(cur), idx, idx+1)
+		if len(next) == 0 {
+			delete(ex.passengers, riddenID)
+		} else {
+			ex.passengers[riddenID] = next
+		}
+	}
+	passengers := slices.Clone(next)
+	ex.mu.Unlock()
+
+	s.writePacket(&v777.PlayS2CSetPassengersPacket{
+		VehicleID:  riddenID,
+		Passengers: passengers,
+	})
+	return true
+}
+
+func (s *Session) syncEntityPassengersOnSpawn(e world.Entity, id int32) {
+	sentForSelf := false
+	if linker, ok := e.(entity.Linker); ok {
+		for _, link := range linker.Links() {
+			if link.Ridden == nil || link.Rider == nil || link.Type == entity.LinkRemove {
+				continue
+			}
+			if s.viewEntityLinkType(link.Ridden, link.Rider, link.Type, true) && link.Ridden == e.H() {
+				sentForSelf = true
+			}
+		}
+	}
+	if rider, ok := e.(entity.Rider); ok {
+		if riding := rider.Riding(); riding != nil {
+			if rid, ok := s.lookupEntityID(riding); ok {
+				ex := s.extras()
+				ex.mu.Lock()
+				cur := ex.passengers[rid]
+				already := slices.Contains(cur, id)
+				hasDriver := len(cur) > 0
+				ex.mu.Unlock()
+				if !already {
+					lt := entity.LinkRider
+					if hasDriver {
+						lt = entity.LinkPassenger
+					}
+					s.viewEntityLinkType(riding, e.H(), lt, true)
+				}
+			}
+		}
+	}
+	if !sentForSelf {
+		ex := s.extras()
+		ex.mu.Lock()
+		cur := slices.Clone(ex.passengers[id])
+		ex.mu.Unlock()
+		if len(cur) > 0 {
+			s.writePacket(&v777.PlayS2CSetPassengersPacket{
+				VehicleID:  id,
+				Passengers: cur,
+			})
+		}
+	}
+}
+
+func (s *Session) removeEntityPassengers(id int32) {
+	var updates []v777.PlayS2CSetPassengersPacket
+	ex := s.extras()
+	ex.mu.Lock()
+	delete(ex.passengers, id)
+	for vid, list := range ex.passengers {
+		idx := slices.Index(list, id)
+		if idx < 0 {
+			continue
+		}
+		next := slices.Delete(slices.Clone(list), idx, idx+1)
+		if len(next) == 0 {
+			delete(ex.passengers, vid)
+		} else {
+			ex.passengers[vid] = next
+		}
+		updates = append(updates, v777.PlayS2CSetPassengersPacket{
+			VehicleID:  vid,
+			Passengers: next,
+		})
+	}
+	ex.mu.Unlock()
+	for i := range updates {
+		s.writePacket(&updates[i])
+	}
 }
 
 // ViewEntityGameMode broadcasts a player's updated game mode in the player info list.

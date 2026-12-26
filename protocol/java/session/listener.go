@@ -40,6 +40,9 @@ const (
 	hasJoinedGlobalBurst     = 64.0
 	hasJoinedPerIPRate       = 4.0
 	hasJoinedPerIPBurst      = 8.0
+	maxHasJoinedIPs          = 4096
+	hasJoinedSweepInterval   = 30 * time.Second
+	hasJoinedEntryTTL        = 2 * time.Minute
 )
 
 // Listener implements server.Listener for Java Edition 26.3 (protocol 777),
@@ -63,11 +66,12 @@ type Listener struct {
 	activeSlots  int
 	handshakeSem chan struct{}
 
-	loginIPMu     sync.Mutex
-	loginByIP     map[string]int
-	hasJoinedMu   sync.Mutex
-	hasJoinedGlob tokenBucket
-	hasJoinedIP   map[string]*ipRateBucket
+	loginIPMu          sync.Mutex
+	loginByIP          map[string]int
+	hasJoinedMu        sync.Mutex
+	hasJoinedGlob      tokenBucket
+	hasJoinedIP        map[string]*ipRateBucket
+	hasJoinedLastSweep time.Time
 }
 
 type ipRateBucket struct {
@@ -246,23 +250,31 @@ func (l *Listener) allowHasJoined(addr net.Addr) bool {
 	ip := loginRemoteIP(addr)
 	l.hasJoinedMu.Lock()
 	defer l.hasJoinedMu.Unlock()
-	if len(l.hasJoinedIP) > 256 {
+	if entry := l.hasJoinedIP[ip]; entry != nil {
+		entry.last = now
+		if !entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst) {
+			return false
+		}
+		return l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst)
+	}
+	if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
+		return false
+	}
+	if len(l.hasJoinedIP) > 256 && (l.hasJoinedLastSweep.IsZero() || now.Sub(l.hasJoinedLastSweep) >= hasJoinedSweepInterval) {
+		l.hasJoinedLastSweep = now
 		for k, v := range l.hasJoinedIP {
-			if now.Sub(v.last) > 2*time.Minute {
+			if now.Sub(v.last) > hasJoinedEntryTTL {
 				delete(l.hasJoinedIP, k)
 			}
 		}
 	}
-	entry := l.hasJoinedIP[ip]
-	if entry == nil {
-		entry = &ipRateBucket{}
-		l.hasJoinedIP[ip] = entry
-	}
-	entry.last = now
-	if !entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst) {
+	if len(l.hasJoinedIP) >= maxHasJoinedIPs {
 		return false
 	}
-	return l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst)
+	entry := &ipRateBucket{last: now}
+	entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst)
+	l.hasJoinedIP[ip] = entry
+	return true
 }
 
 func (l *Listener) acceptLoop() {

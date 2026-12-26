@@ -240,6 +240,12 @@ func (l *Listener) serve() {
 						<-l.handshakes
 					})
 				}
+				defer func() {
+					if r := recover(); r != nil {
+						_ = c.Close()
+						release()
+					}
+				}()
 				rc := &releaseConn{Conn: c, release: release}
 				if !l.handle(rc, release) {
 					release()
@@ -333,7 +339,10 @@ func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 		}
 		switch id {
 		case 0x00:
-			st := l.status()
+			var st Status
+			if l.status != nil {
+				st = l.status()
+			}
 			if st.Protocol != 0 && !slices.Contains(st.SupportedProtocols, protocol) {
 				protocol = st.Protocol
 			}

@@ -234,7 +234,7 @@ func (s *Session) handleLecternButtonClick(pk *v777.PlayC2SContainerButtonClickP
 		if err := c.TakeLecternBook(m.Pos()); err != nil {
 			return nil
 		}
-		s.CloseMenu(m, false)
+		c.CloseMenu(false)
 		return nil
 	case pk.ButtonID >= 100:
 		page = int(pk.ButtonID) - 100
@@ -688,6 +688,12 @@ func (s *Session) applyQuickMoveClick(bPtr **menu.Tx, m *menu.Menu, c Controllab
 	return s.moveStackToTargets(b, srcRef, srcStack, s.quickMoveTargets(m, clickSlot))
 }
 
+func (s *Session) beginContinuationMenu(c Controllable) *menu.Tx {
+	prev := s.handlingInput.Swap(false)
+	defer s.handlingInput.Store(prev)
+	return c.BeginMenu(s.nameMenuSlot)
+}
+
 func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controllable) error {
 	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
 	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
@@ -698,11 +704,14 @@ func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controlla
 		if crafted > 0 {
 			// Bedrock's menu.Tx.createResults enforces one craft per batch, so
 			// commit each completed craft and open a fresh batch for the next.
+			// Pause handlingInput so continuation batches within the same
+			// shift-click packet count as a single menu request.
 			b.Commit()
-			b = c.BeginMenu(s.nameMenuSlot)
+			b = s.beginContinuationMenu(c)
 			*bPtr = b
 		}
 		existing, _ := b.Item(resSlot)
+		mutatedThisIter := false
 		if existing.Empty() {
 			if hasPreview && !s.canFitEntireStack(b, preview, targets) {
 				break
@@ -717,13 +726,14 @@ func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controlla
 			if err := s.materializePrimaryResult(b); err != nil {
 				return err
 			}
+			mutatedThisIter = len(b.Changes()) > beforeChanges
 		}
 		res, err := b.Item(resSlot)
 		if err != nil || res.Empty() {
 			break
 		}
 		if !s.canFitEntireStack(b, res, targets) {
-			if crafted == 0 {
+			if crafted == 0 || mutatedThisIter {
 				return fmt.Errorf("insufficient inventory space for crafted result")
 			}
 			break
@@ -732,6 +742,9 @@ func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controlla
 			return err
 		}
 		if rem, _ := b.Item(resSlot); !rem.Empty() {
+			if crafted == 0 || mutatedThisIter {
+				return fmt.Errorf("insufficient inventory space for crafted result")
+			}
 			break
 		}
 		drained, err := s.drainRemainingCraftResults(b, resRef)

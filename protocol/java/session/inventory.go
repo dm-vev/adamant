@@ -50,6 +50,7 @@ type sessionExtras struct {
 	hudUpdates          map[hud.Element]bool
 	debugShapes         map[debug.Shape]struct{}
 	inputLocks          map[input.Lock]bool
+	passengers          map[int32][]int32
 }
 
 func (s *Session) extras() *sessionExtras {
@@ -62,6 +63,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.hudUpdates = make(map[hud.Element]bool)
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
+		s.extrasState.passengers = make(map[int32][]int32)
 	})
 	return &s.extrasState
 }

@@ -97,27 +97,25 @@ func (s *Session) applyPlayerMove(c Controllable, hasPos bool, newPos mgl64.Vec3
 	if c == nil {
 		return nil
 	}
+	riding := isRidingEntity(c)
 	s.teleportMu.Lock()
 	awaiting := s.awaitingTeleport
 	pos := s.lastPos
 	rot := s.lastRot
-	if !awaiting {
-		if hasPos {
-			pos = newPos
-			s.lastPos = pos
-		}
-		if hasRot {
-			rot = newRot
-			s.lastRot = rot
-		}
-		s.onGround = flags&v777.MoveFlagOnGround != 0
-	}
-	onGround := s.onGround
 	s.teleportMu.Unlock()
 
 	if awaiting {
 		return nil
 	}
+	if hasPos {
+		pos = newPos
+	} else if riding {
+		pos = c.Position()
+	}
+	if hasRot {
+		rot = newRot
+	}
+	onGround := flags&v777.MoveFlagOnGround != 0
 
 	s.moving.Store(true)
 	defer s.moving.Store(false)
@@ -132,12 +130,25 @@ func (s *Session) applyPlayerMove(c Controllable, hasPos bool, newPos mgl64.Vec3
 		Swimming:     c.Swimming(),
 		Crawling:     c.Crawling(),
 		Gliding:      c.Gliding(),
+		Riding:       riding,
 	})
-	s.moving.Store(false)
 
-	if res == client.MoveRefused {
-		s.CorrectMove(c, c.Position(), mgl64.Vec3{}, 0)
+	s.teleportMu.Lock()
+	if !s.awaitingTeleport {
+		switch res {
+		case client.MoveApplied:
+			if riding {
+				s.lastPos = c.Position()
+			} else {
+				s.lastPos = pos
+			}
+			s.lastRot = rot
+			s.onGround = onGround
+		case client.MoveIgnored:
+			s.onGround = onGround
+		}
 	}
+	s.teleportMu.Unlock()
 	return nil
 }
 
