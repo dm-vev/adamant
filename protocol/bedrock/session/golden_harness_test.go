@@ -1094,6 +1094,13 @@ func readWire(id uint32, fields []byte) (pk proto.Packet, ok bool) {
 	}
 	if goldenProtocol.SameLayout(id) {
 		pk = decode(versions.Model())
+		if pk == nil {
+			if wirePk := decode(goldenProtocol); wirePk != nil {
+				if pks := goldenProtocol.In(wirePk); len(pks) == 1 {
+					pk = pks[0]
+				}
+			}
+		}
 	} else if wirePk := decode(goldenProtocol); wirePk != nil {
 		if pks := goldenProtocol.In(wirePk); len(pks) == 1 {
 			pk = pks[0]

@@ -653,9 +653,9 @@ func (c *Conn) login() error {
 func (c *Conn) loginProxied(t proxy.Token) error {
 	c.comp = bedrock.None{}
 	c.b.EnableCompression(c.comp)
-	p, _, ok := c.l.protocol(t.Protocol)
+	p, status, ok := c.l.protocol(t.Protocol)
 	if !ok {
-		_ = c.WritePacket(&mc.PlayStatusPacket{Status: mc.PlayStatusLoginFailedClient})
+		_ = c.WritePacket(&mc.PlayStatusPacket{Status: status})
 		_ = c.Flush()
 		return fmt.Errorf("netconn: proxied client speaks protocol %d, not one of %s", t.Protocol, c.l.allowed())
 	}
@@ -784,6 +784,7 @@ func (c *Conn) sendPacks() error {
 		queue   []*resource.Pack
 		current *resource.Pack
 		offset  uint64
+		buf     []byte
 	)
 	next := func() error {
 		if len(queue) == 0 {
@@ -835,12 +836,14 @@ func (c *Conn) sendPacks() error {
 			if pk.ChunkIndex < 0 || current == nil || current.UUID().String() != id || uint64(pk.ChunkIndex)*packChunkSize != offset {
 				return fmt.Errorf("netconn: unexpected request for chunk %d of resource pack %s", pk.ChunkIndex, pk.UUID)
 			}
-			data := make([]byte, packChunkSize)
-			n, err := current.ReadAt(data, int64(offset))
+			if buf == nil {
+				buf = make([]byte, packChunkSize)
+			}
+			n, err := current.ReadAt(buf, int64(offset))
 			if err != nil && n == 0 {
 				return fmt.Errorf("netconn: read resource pack: %w", err)
 			}
-			_ = c.WritePacket(&mc.ResourcePackChunkDataPacket{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: offset, Data: data[:n]})
+			_ = c.WritePacket(&mc.ResourcePackChunkDataPacket{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: offset, Data: buf[:n]})
 			if err := c.Flush(); err != nil {
 				return err
 			}
@@ -854,15 +857,20 @@ func (c *Conn) sendPacks() error {
 }
 
 // packs returns the resource packs a client asks for by UUID, with or
-// without a version.
+// without a version, deduplicated in request order.
 func (l *Listener) packs(ids []string) ([]*resource.Pack, error) {
 	var out []*resource.Pack
+	seen := make(map[*resource.Pack]struct{}, len(ids))
 	for _, id := range ids {
 		uuid, version, _ := strings.Cut(id, "_")
 		found := false
 		for _, pack := range l.cfg.ResourcePacks {
 			if pack.UUID().String() == uuid && (version == "" || version == pack.Version()) {
-				out, found = append(out, pack), true
+				if _, dup := seen[pack]; !dup {
+					seen[pack] = struct{}{}
+					out = append(out, pack)
+				}
+				found = true
 				break
 			}
 		}

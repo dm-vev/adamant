@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"math"
 	"sync/atomic"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
@@ -189,8 +190,18 @@ func (h *InventoryTransactionHandler) handleUseItemTransaction(data *mc.UseItemT
 		if err != nil {
 			return err
 		}
+		clicked := vec32To64(data.ClickedPosition)
+		for _, v := range clicked {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("invalid clicked position %v", data.ClickedPosition)
+			}
+			if v < -0.5000001 || v > 1.5000001 {
+				s.conf.Log.Debug("ignoring out-of-range clicked position", "pos", data.ClickedPosition)
+				return h.resendHeldSlot(s)
+			}
+		}
 		s.clientActs(c)
-		c.UseItemOnBlock(pos, face, vec32To64(data.ClickedPosition))
+		c.UseItemOnBlock(pos, face, clicked)
 	case mc.UseItemActionClickAir:
 		c.UseItem()
 	default:

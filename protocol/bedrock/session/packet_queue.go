@@ -132,8 +132,13 @@ func (s *Session) EndBatch() {
 // batch, again while more were queued meanwhile. One flusher at a time has
 // a session.
 func (s *Session) flush() {
+	var reuse []proto.Packet
 	for {
 		s.packetsMu.Lock()
+		if reuse != nil && !s.closing.Load() {
+			s.flushSpare = reuse
+		}
+		reuse = nil
 		batch := s.pendingPackets
 		if len(batch) == 0 || s.closing.Load() {
 			s.flushing = false
@@ -157,7 +162,7 @@ func (s *Session) flush() {
 		}
 		clear(batch)
 		if cap(batch) <= maxKeptBatch {
-			s.flushSpare = batch[:0]
+			reuse = batch[:0]
 		}
 		if err != nil {
 			s.conf.Log.Debug("write session packets: " + err.Error())
@@ -231,8 +236,12 @@ func (s *Session) logPacketPanic(pk proto.Packet, r any) {
 func (s *Session) clearPacketQueue() {
 	s.packetsMu.Lock()
 	defer s.packetsMu.Unlock()
+	clear(s.pendingPackets)
 	s.pendingPackets = nil
+	clear(s.heldPackets)
 	s.heldPackets = nil
+	clear(s.flushSpare)
+	s.flushSpare = nil
 }
 
 // flushers write the packets queued for sessions to their connections: a

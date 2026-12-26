@@ -21,9 +21,13 @@ import (
 // client that asks without end cannot grow the queue: the send buffer of
 // the connection bounds it then.
 const (
-	chunkTick          = time.Second / 20
-	chunkCompression   = 3
-	maxQueuedSubChunks = 16 << 10
+	chunkTick              = time.Second / 20
+	chunkCompression       = 3
+	maxQueuedSubChunks     = 16 << 10
+	maxHardQueuedSubChunks = 32 << 10
+	maxSubChunkQueueLen    = 256
+	maxSubChunkPerTick     = 4 * maxSubChunkOffsets
+	maxChunkTransactions   = 8
 )
 
 // sendQueue is a connection that tells what it queued for its client: the
@@ -67,14 +71,35 @@ func (s *Session) chunkRoom(room int) int {
 
 // sendSubChunks answers the sub-chunk requests queued, oldest first, while
 // the chunks of the tick leave room, and past maxQueuedSubChunks whatever
-// the room.
+// the room, bounded per tick and by maxChunkTransactions when caching.
 func (s *Session) sendSubChunks(tx *world.Tx, room int) {
-	for len(s.subChunkQueue) > 0 && (s.subChunkOffsets > maxQueuedSubChunks || s.chunkRoom(room) > 0) {
+	answered := 0
+	cacheEnabled := s.conn.ClientCacheEnabled()
+	for len(s.subChunkQueue) > 0 && answered < maxSubChunkPerTick {
+		if cacheEnabled {
+			s.blobMu.Lock()
+			openTx := len(s.openChunkTransactions)
+			s.blobMu.Unlock()
+			if openTx >= maxChunkTransactions {
+				break
+			}
+		}
+		if s.subChunkOffsets <= maxQueuedSubChunks && s.chunkRoom(room) <= 0 {
+			break
+		}
 		pk := s.subChunkQueue[0]
 		s.subChunkQueue[0] = nil
 		s.subChunkQueue = s.subChunkQueue[1:]
 		s.subChunkOffsets -= len(pk.Offsets)
+		if s.subChunkOffsets < 0 {
+			s.subChunkOffsets = 0
+		}
+		answered += len(pk.Offsets)
 		s.chunkBytes += s.answerSubChunks(pk, tx)
+	}
+	if len(s.subChunkQueue) == 0 {
+		s.subChunkQueue = s.subChunkQueue[:0]
+		s.subChunkOffsets = 0
 	}
 }
 
@@ -139,9 +164,14 @@ func (s *Session) updateCongestion(tx *world.Tx) {
 	stale := s.stale
 	s.stale = nil
 	s.staleMu.Unlock()
+	var dead []*world.EntityHandle
 	for h := range stale {
 		e, ok := h.Entity(tx)
-		if !ok || s.entityHidden(e) {
+		if !ok {
+			dead = append(dead, h)
+			continue
+		}
+		if s.entityHidden(e) {
 			continue
 		}
 		s.entityMutex.RLock()
@@ -161,5 +191,22 @@ func (s *Session) updateCongestion(tx *world.Tx) {
 			s.writePacket(&mc.SetActorMotionPacket{EntityRuntimeID: id, Velocity: vec64To32(v.Velocity())})
 		}
 		staleShown.Inc()
+	}
+	if len(dead) > 0 {
+		s.entityMutex.Lock()
+		for _, h := range dead {
+			if id, ok := s.entityRuntimeIDs[h]; ok {
+				delete(s.entityRuntimeIDs, h)
+				delete(s.entities, id)
+				delete(s.deathAnimations, id)
+				delete(s.justShown, h)
+			}
+			delete(s.farEntities, h)
+		}
+		s.hidesFar.Store(len(s.farEntities) > 0)
+		s.entityMutex.Unlock()
+		for _, h := range dead {
+			s.forgetMoveThrottle(h)
+		}
 	}
 }

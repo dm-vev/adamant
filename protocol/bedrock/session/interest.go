@@ -138,9 +138,32 @@ func (s *Session) updateInterest(tx *world.Tx, pos mgl64.Vec3) {
 		s.interestShown = shown
 	}
 	n := len(s.interestShown)
+	var deadShown []*world.EntityHandle
 	for _, re := range s.interestShown[part*n/interestRound : (part+1)*n/interestRound] {
-		if e, ok := re.h.Entity(tx); ok && !withinRangeOf(e, re.r, pos, interestMargin) && !s.entityHidden(e) {
+		e, ok := re.h.Entity(tx)
+		if !ok {
+			deadShown = append(deadShown, re.h)
+			continue
+		}
+		if !withinRangeOf(e, re.r, pos, interestMargin) && !s.entityHidden(e) {
 			s.hideFar(e)
+		}
+	}
+	if len(deadShown) > 0 {
+		s.entityMutex.Lock()
+		for _, h := range deadShown {
+			if id, ok := s.entityRuntimeIDs[h]; ok {
+				delete(s.entityRuntimeIDs, h)
+				delete(s.entities, id)
+				delete(s.deathAnimations, id)
+				delete(s.justShown, h)
+			}
+			delete(s.farEntities, h)
+		}
+		s.hidesFar.Store(len(s.farEntities) > 0)
+		s.entityMutex.Unlock()
+		for _, h := range deadShown {
+			s.forgetMoveThrottle(h)
 		}
 	}
 	if part == interestRound-1 {
@@ -157,7 +180,12 @@ func (s *Session) updateInterest(tx *world.Tx, pos mgl64.Vec3) {
 	}
 	s.entityMutex.RUnlock()
 	for _, h := range far {
-		if e, ok := h.Entity(tx); ok && withinRange(e, pos, 0) {
+		e, ok := h.Entity(tx)
+		if !ok {
+			s.forgetFar(h)
+			continue
+		}
+		if withinRange(e, pos, 0) {
 			s.showNear(e)
 		}
 	}

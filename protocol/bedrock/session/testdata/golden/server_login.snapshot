@@ -257,10 +257,10 @@
     | 795f6e616d65080576616c75650e4b6e6f776c6564676520426f6f6b000000
 >> BiomeDefinitionList id=122 len=7667
     sha256 24159753c6f89d7b663e41f4ef5fc33d2ff323ee32982b43c04c44bf94adafa7
->> CreativeContent id=145 len=72595
-    sha256 c2e05a2829601a5f9598d872e5c5dffa372819927d16670d5e91482ac77a2249
->> CraftingData id=52 len=923041 normalised
-    sha256 e5ce0915d8335e39ff8f746383b8f9de9a006a374800879ad5957551dac97386
+>> CreativeContent id=145 len=72574
+    sha256 9d6a19a37228a2fd46de0d4addbf13e12f7fc0040b28c8cff0de18569da1ab06
+>> CraftingData id=52 len=923659 normalised
+    sha256 c5db5af7cf1e4376e1a3211a4db55335cd0d2f1a8842b24bccbb5bf2e715f5a5
 >> TrimData id=302 len=1269
     TrimDataPacket
       Patterns: []v2193.TrimPattern (18)
@@ -815,20 +815,18 @@
     | 01020223c2a772c2a765256d756c7469706c617965722e706c617965722e6a6f
     | 696e6564c2a77201064d656d626572000000
 -- Member
->> AvailableCommands id=76 len=739
+>> AvailableCommands id=76 len=513
     AvailableCommandsPacket
-      EnumValues: ["players" "list" "tell" "w" "msg" "value" "tm" "teammsg" "enable" "use"]
+      EnumValues: ["players" "list" "tell" "w" "msg" "tm" "teammsg" "use"]
       ChainedSubcommandValues: []
       Suffixes: []
-      Enums: []v2193.CommandEnum (6)
+      Enums: []v2193.CommandEnum (4)
         [0] {Type:"listAliases" ValueIndices:[0 1]}
         [1] {Type:"msgAliases" ValueIndices:[2 3 4]}
-        [2] {Type:"SubCommandvalue" ValueIndices:[5]}
-        [3] {Type:"teammsgAliases" ValueIndices:[6 7]}
-        [4] {Type:"SubCommandenable" ValueIndices:[8]}
-        [5] {Type:"SubCommanduse" ValueIndices:[9]}
+        [2] {Type:"teammsgAliases" ValueIndices:[5 6]}
+        [3] {Type:"SubCommanduse" ValueIndices:[7]}
       ChainedSubcommands: []
-      Commands: []v2193.Command (8)
+      Commands: []v2193.Command (6)
         [0] Command
           Name: "about"
           Description: "Displays Adamant core and build information."
@@ -862,68 +860,40 @@
           ChainedSubcommandOffsets: []
           Overloads: [{Chaining:false Parameters:[{Name:"targets" Type:1048584 Optional:false Options:0} {Name:"message" Type:1048646 Optional:false Options:0}]}]
         [4] Command
-          Name: "random"
-          Description: "Generate a random value."
-          Flags: 0
-          PermissionLevel: 0
-          AliasesOffset: 4294967295
-          ChainedSubcommandOffsets: []
-          Overloads: []v2193.CommandOverload (1)
-            [0] CommandOverload
-              Chaining: false
-              Parameters: [{Name:"value" Type:3145730 Optional:false Options:0} {Name:"min" Type:1048577 Optional:false Options:0} {Name:"max" Type:1048577 Optional:false Options:0}]
-        [5] Command
-          Name: "status"
-          Description: "Displays server performance statistics."
-          Flags: 0
-          PermissionLevel: 0
-          AliasesOffset: 4294967295
-          ChainedSubcommandOffsets: []
-          Overloads: [{Chaining:false Parameters:[]}]
-        [6] Command
           Name: "teammsg"
           Description: "Send a message to your team."
           Flags: 0
           PermissionLevel: 0
-          AliasesOffset: 3
+          AliasesOffset: 2
           ChainedSubcommandOffsets: []
           Overloads: [{Chaining:false Parameters:[{Name:"message" Type:1048646 Optional:false Options:0}]}]
-        [7] Command
+        [5] Command
           Name: "trigger"
           Description: "commands.trigger.description"
           Flags: 0
           PermissionLevel: 0
           AliasesOffset: 4294967295
           ChainedSubcommandOffsets: []
-          Overloads: []v2193.CommandOverload (2)
-            [0] {Chaining:false Parameters:[{Name:"enable" Type:3145732 Optional:false Options:0} {Name:"objective" Type:1048632 Optional:false Options:0}]}
-            [1] {Chaining:false Parameters:[{Name:"use" Type:3145733 Optional:false Options:0} {Name:"objective" Type:1048632 Optional:false Options:0}]}
+          Overloads: [{Chaining:false Parameters:[{Name:"use" Type:3145731 Optional:false Options:0} {Name:"objective" Type:1048632 Optional:false Options:0}]}]
       DynamicEnums: []
       Constraints: []
-    | 0a07706c6179657273046c6973740474656c6c0177036d73670576616c756502
-    | 746d077465616d6d736706656e61626c65037573650000060b6c697374416c69
-    | 617365730200000000010000000a6d7367416c69617365730302000000030000
-    | 00040000000f537562436f6d6d616e6476616c756501050000000e7465616d6d
-    | 7367416c696173657302060000000700000010537562436f6d6d616e64656e61
-    | 626c6501080000000d537562436f6d6d616e6475736501090000000008056162
-    | 6f75742c446973706c617973204164616d616e7420636f726520616e64206275
-    | 696c6420696e666f726d6174696f6e2e000003616e79ffffffff00010000046c
-    | 69737419636f6d6d616e64732e6c6973742e6465736372697074696f6e000003
-    | 616e790000000000010000026d6517636f6d6d616e64732e6d652e6465736372
-    | 697074696f6e000003616e79ffffffff0001000106616374696f6e4600100000
-    | 00036d736719636f6d6d616e64732e74656c6c2e6465736372697074696f6e00
-    | 0003616e7901000000000100020774617267657473080010000000076d657373
-    | 6167654600100000000672616e646f6d1847656e657261746520612072616e64
-    | 6f6d2076616c75652e000003616e79ffffffff000100030576616c7565020030
-    | 000000036d696e010010000000036d6178010010000000067374617475732744
-    | 6973706c6179732073657276657220706572666f726d616e6365207374617469
-    | 73746963732e000003616e79ffffffff00010000077465616d6d73671c53656e
-    | 642061206d65737361676520746f20796f7572207465616d2e000003616e7903
-    | 00000000010001076d65737361676546001000000007747269676765721c636f
-    | 6d6d616e64732e747269676765722e6465736372697074696f6e000003616e79
-    | ffffffff0002000206656e61626c65040030000000096f626a65637469766538
-    | 0010000000000203757365050030000000096f626a6563746976653800100000
-    | 000000
+    | 0807706c6179657273046c6973740474656c6c0177036d736702746d07746561
+    | 6d6d7367037573650000040b6c697374416c6961736573020000000001000000
+    | 0a6d7367416c6961736573030200000003000000040000000e7465616d6d7367
+    | 416c69617365730205000000060000000d537562436f6d6d616e647573650107
+    | 00000000060561626f75742c446973706c617973204164616d616e7420636f72
+    | 6520616e64206275696c6420696e666f726d6174696f6e2e000003616e79ffff
+    | ffff00010000046c69737419636f6d6d616e64732e6c6973742e646573637269
+    | 7074696f6e000003616e790000000000010000026d6517636f6d6d616e64732e
+    | 6d652e6465736372697074696f6e000003616e79ffffffff0001000106616374
+    | 696f6e460010000000036d736719636f6d6d616e64732e74656c6c2e64657363
+    | 72697074696f6e000003616e7901000000000100020774617267657473080010
+    | 000000076d657373616765460010000000077465616d6d73671c53656e642061
+    | 206d65737361676520746f20796f7572207465616d2e000003616e7902000000
+    | 00010001076d65737361676546001000000007747269676765721c636f6d6d61
+    | 6e64732e747269676765722e6465736372697074696f6e000003616e79ffffff
+    | ff0001000203757365030030000000096f626a65637469766538001000000000
+    | 00
 >> UpdateAttributes id=29 len=158
     UpdateAttributesPacket
       EntityRuntimeID: 1

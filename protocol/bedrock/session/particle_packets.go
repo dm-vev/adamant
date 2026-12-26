@@ -50,7 +50,7 @@ func (s *Session) particlePackets(pos mgl64.Vec3, p world.Particle, out func(pro
 		})
 	case particle.DispenserSmoke:
 		direction := cube.Pos{}.Side(pa.Face)
-		s.writePacket(&mc.LevelEventPacket{
+		out(&mc.LevelEventPacket{
 			EventType: mc.LevelEventParticlesShoot,
 			Position:  vec64To32(pos),
 			EventData: int32(direction[0] + 1 + (direction[2]+1)*3),

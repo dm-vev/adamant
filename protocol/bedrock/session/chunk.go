@@ -78,8 +78,8 @@ func (s *Session) ViewSubChunks(centre world.SubChunkPos, offsets []mc.SubChunkO
 	}
 	size := 0
 	for _, offset := range offsets {
-		ind := int16(centre.Y()) + int16(offset[1]) - int16(r[0])>>4
-		if ind < 0 || ind > int16(r.Height()>>4) {
+		ind := int64(centre.Y()) + int64(offset[1]) - int64(r[0])>>4
+		if ind < 0 || ind >= int64(r.Height()>>4) {
 			entries = append(entries, mc.SubChunkEntry{Result: mc.SubChunkResultIndexOutOfBounds, Offset: offset})
 			continue
 		}
@@ -91,7 +91,11 @@ func (s *Session) ViewSubChunks(centre world.SubChunkPos, offsets []mc.SubChunkO
 			entries = append(entries, mc.SubChunkEntry{Result: mc.SubChunkResultChunkNotFound, Offset: offset})
 			continue
 		}
-		entry := s.subChunkEntry(offset, ind, col, transaction)
+		if ind >= int64(len(col.Sub())) {
+			entries = append(entries, mc.SubChunkEntry{Result: mc.SubChunkResultIndexOutOfBounds, Offset: offset})
+			continue
+		}
+		entry := s.subChunkEntry(offset, int16(ind), col, transaction)
 		size += len(entry.RawPayload.Val)
 		entries = append(entries, entry)
 	}
@@ -213,18 +217,26 @@ func (s *Session) sendBlobHashes(pos world.ChunkPos, dim world.Dimension, col *w
 	c := col.Chunk
 	if subChunkRequests {
 		biomes := s.tables().networkBiomePayload(col)
-		if hash := xxhash.Sum64(biomes); s.trackBlob(hash, biomes) {
-			s.writePacket(&mc.LevelChunkPacket{
-				Dimension:     s.dimensionID(dim),
-				SubChunkCount: 0,
-				Position:      mc.ChunkPos(pos),
-				SubChunkLimit: proto.Some(int32(c.HighestFilledSubChunk())),
-				BlobHashes:    []uint64{hash},
-				RawPayload:    []byte{0},
-				CacheEnabled:  true,
-			})
+		hash := xxhash.Sum64(biomes)
+		s.blobMu.Lock()
+		if len(s.blobs) >= maxPendingBlobs {
+			s.blobMu.Unlock()
+			s.conf.Log.Error("too many blobs pending", "n", maxPendingBlobs)
+			s.CloseConnection()
 			return
 		}
+		s.blobs[hash] = biomes
+		s.openChunkTransactions = append(s.openChunkTransactions, map[uint64]struct{}{hash: {}})
+		s.blobMu.Unlock()
+		s.writePacket(&mc.LevelChunkPacket{
+			Dimension:     s.dimensionID(dim),
+			SubChunkCount: 0,
+			Position:      mc.ChunkPos(pos),
+			SubChunkLimit: proto.Some(int32(c.HighestFilledSubChunk())),
+			BlobHashes:    []uint64{hash},
+			RawPayload:    []byte{0},
+			CacheEnabled:  true,
+		})
 		return
 	}
 

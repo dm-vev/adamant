@@ -47,9 +47,13 @@ func (b BlockActorDataHandler) handleJigsaw(pk *mc.BlockActorDataPacket, pos cub
 		s.conf.Log.Debug("no jigsaw at position of jigsaw block actor data", "pos", pos.String())
 		return nil
 	}
+	decoded, ok := j.DecodeNBT(pk.NBTData).(block.Jigsaw)
+	if !ok {
+		return fmt.Errorf("invalid jigsaw block actor data")
+	}
 	// The player checks the reach and the operator again and writes the
 	// jigsaw.
-	return c.EditJigsaw(pos, j.DecodeNBT(pk.NBTData).(block.Jigsaw))
+	return c.EditJigsaw(pos, decoded)
 }
 
 // handleSign handles the BlockActorData packet sent when editing a sign and validates the expected sign variant.

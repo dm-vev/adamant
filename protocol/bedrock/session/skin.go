@@ -20,17 +20,32 @@ import (
 // geometry that is no JSON is left out. Every skin a session holds goes to
 // other clients as one they can read, whatever a client sent.
 
+const (
+	maxSkinGeometryLen = 256 << 10
+	maxSkinPlayFabLen  = 64
+	maxSkinFullIDLen   = 256
+)
+
+func clampString(s string, maxLen int) string {
+	if len(s) > maxLen {
+		return ""
+	}
+	return s
+}
+
 // ClientSkin returns the skin of the client data of a login.
 func ClientSkin(data login.ClientData) skin.Skin {
 	pix, _ := base64.StdEncoding.DecodeString(data.SkinData)
 	s := skin.FromPixels(data.SkinImageWidth, data.SkinImageHeight, pix, data.PersonaSkin)
-	if geometry, err := base64.StdEncoding.DecodeString(data.SkinGeometry); err == nil && json.Valid(geometry) {
-		s.Model = geometry
+	if len(data.SkinGeometry) <= base64.StdEncoding.EncodedLen(maxSkinGeometryLen) {
+		if geometry, err := base64.StdEncoding.DecodeString(data.SkinGeometry); err == nil && len(geometry) <= maxSkinGeometryLen && json.Valid(geometry) {
+			s.Model = geometry
+		}
 	}
 	patch, _ := base64.StdEncoding.DecodeString(data.SkinResourcePatch)
 	s.ModelConfig, _ = skin.DecodeModelConfig(patch)
-	s.PlayFabID = data.PlayFabID
-	s.FullID = data.SkinID
+	s.PlayFabID = clampString(data.PlayFabID, maxSkinPlayFabLen)
+	s.FullID = clampString(data.SkinID, maxSkinFullIDLen)
 
 	capePix, _ := base64.StdEncoding.DecodeString(data.CapeData)
 	s.Cape = skin.CapeFromPixels(data.CapeImageWidth, data.CapeImageHeight, capePix)
@@ -50,12 +65,12 @@ func ClientSkin(data login.ClientData) skin.Skin {
 // protocolToSkin returns the skin a PlayerSkin packet carries.
 func protocolToSkin(sk mc.Skin) skin.Skin {
 	s := skin.FromPixels(int(sk.SkinImageWidth), int(sk.SkinImageHeight), sk.SkinData, sk.PersonaSkin)
-	if json.Valid(sk.SkinGeometry) {
+	if len(sk.SkinGeometry) <= maxSkinGeometryLen && json.Valid(sk.SkinGeometry) {
 		s.Model = append([]byte(nil), sk.SkinGeometry...)
 	}
 	s.ModelConfig, _ = skin.DecodeModelConfig(sk.SkinResourcePatch)
-	s.PlayFabID = sk.PlayFabID
-	s.FullID = sk.FullID
+	s.PlayFabID = clampString(sk.PlayFabID, maxSkinPlayFabLen)
+	s.FullID = clampString(sk.FullID, maxSkinFullIDLen)
 
 	s.Cape = skin.CapeFromPixels(int(sk.CapeImageWidth), int(sk.CapeImageHeight), sk.CapeData)
 	for _, a := range sk.Animations {
@@ -129,16 +144,16 @@ func skinToProtocol(s skin.Skin, engine string) mc.Skin {
 		capeBounds, capePix = image.Rectangle{}, nil
 	}
 
-	fullID := s.FullID
+	fullID := clampString(s.FullID, maxSkinFullIDLen)
 	if fullID == "" {
 		fullID = uuid.New().String()
 	}
 	model := s.Model
-	if len(model) == 0 {
+	if len(model) == 0 || len(model) > maxSkinGeometryLen {
 		model = []byte("{}")
 	}
 	return mc.Skin{
-		PlayFabID:                 s.PlayFabID,
+		PlayFabID:                 clampString(s.PlayFabID, maxSkinPlayFabLen),
 		SkinID:                    uuid.New().String(),
 		SkinResourcePatch:         s.ModelConfig.Encode(),
 		SkinImageWidth:            uint32(bounds.Dx()),
@@ -168,15 +183,19 @@ func fills(b image.Rectangle, pix []byte) bool {
 // newListEntry returns the PlayerList packet adding the player of the
 // session with a skin, for every session.
 func (s *Session) newListEntry(sk skin.Skin) *netconn.Shared {
+	return s.newListEntryWithSkin(clampString(sk.PlayFabID, maxSkinPlayFabLen), skinToProtocol(sk, s.primary().Version))
+}
+
+func (s *Session) newListEntryWithSkin(playFabID string, protoSkin mc.Skin) *netconn.Shared {
 	return &netconn.Shared{Packet: &mc.PlayerListPacket{Entries: []mc.PlayerListEntry{{
 		ActionType:     mc.PlayerListActionAdd,
 		UUID:           s.ent.UUID(),
 		EntityUniqueID: s.ent.UniqueID(),
 		Username:       s.conn.IdentityData().DisplayName,
 		XUID:           s.conn.IdentityData().XUID,
-		PlayFabID:      sk.PlayFabID,
+		PlayFabID:      playFabID,
 		BuildPlatform:  int32(mc.DeviceUnknown),
-		Skin:           skinToProtocol(sk, s.primary().Version),
+		Skin:           protoSkin,
 	}}}}
 }
 
@@ -197,8 +216,9 @@ func (s *Session) ShowSkin(sk skin.Skin) {
 	if s == nop {
 		return
 	}
-	s.listEntry.Store(s.newListEntry(sk))
-	pk := &netconn.Shared{Packet: &mc.PlayerSkinPacket{UUID: s.ent.UUID(), Skin: skinToProtocol(sk, s.primary().Version)}}
+	protoSkin := skinToProtocol(sk, s.primary().Version)
+	s.listEntry.Store(s.newListEntryWithSkin(protoSkin.PlayFabID, protoSkin))
+	pk := &netconn.Shared{Packet: &mc.PlayerSkinPacket{UUID: s.ent.UUID(), Skin: protoSkin}}
 	for _, p := range s.roster().Players() {
 		if other, ok := p.Client.(*Session); ok {
 			other.writePacket(pk)

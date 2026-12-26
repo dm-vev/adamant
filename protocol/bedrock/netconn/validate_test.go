@@ -2,9 +2,11 @@ package netconn
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/login"
+	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 )
 
 // TestValidateClientData keeps the client data of logins to the rules
@@ -92,5 +94,21 @@ func TestValidateIdentity(t *testing.T) {
 		if err := ValidateIdentity(tc.id); (err == nil) != tc.ok {
 			t.Errorf("%s: ValidateIdentity = %v, want ok %v", name, err, tc.ok)
 		}
+	}
+}
+
+func TestOverLimitMasksSubClientBits(t *testing.T) {
+	c := &Conn{}
+	var buf [binary.MaxVarintLen64]byte
+	// Set sub-client header bit (bit 10) on IDPlayerSkin (burst size 5).
+	n := binary.PutUvarint(buf[:], uint64(mc.IDPlayerSkin)|(1<<10))
+	raw := buf[:n]
+	for range 5 {
+		if c.overLimit(raw) {
+			t.Fatal("overLimit rejected packet within burst")
+		}
+	}
+	if !c.overLimit(raw) {
+		t.Fatal("overLimit failed to rate-limit packet with sub-client header bits set")
 	}
 }

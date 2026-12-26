@@ -16,7 +16,7 @@ import (
 )
 
 // TestTablesOf2193 checks the tables of the clients of 2193, now that the
-// game holds the blocks of 2225: the states of redstone wire, fire and
+// game holds the blocks of 2259: the states of redstone wire, fire and
 // chorus plants hash without their connections, and are read back as those
 // connected to no side; the three blocks 2193 lacks hash as their
 // fallbacks, read back as those; every other state hashes as the game's;
@@ -53,13 +53,61 @@ func TestTablesOf2193(t *testing.T) {
 			wantName, want = "minecraft:pointed_dripstone", map[string]any{"dripstone_thickness": "tip", "hanging": uint8(1)}
 		case "minecraft:brittle_ice":
 			wantName, want = "minecraft:ice", map[string]any{}
+		case "minecraft:calcite_double_slab":
+			wantName, want = "minecraft:diorite_double_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:calcite_pillar":
+			wantName, want = "minecraft:calcite", map[string]any{}
+		case "minecraft:calcite_slab":
+			wantName, want = "minecraft:diorite_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:calcite_stairs":
+			wantName, want = "minecraft:diorite_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": uint8(0), "weirdo_direction": int32(0)}
+		case "minecraft:calcite_wall":
+			wantName, want = "minecraft:diorite_wall", map[string]any{"wall_connection_type_east": "none", "wall_connection_type_north": "none", "wall_connection_type_south": "none", "wall_connection_type_west": "none", "wall_post_bit": uint8(0)}
+		case "minecraft:chiseled_packed_ice":
+			wantName, want = "minecraft:packed_ice", map[string]any{}
+		case "minecraft:chiseled_soulshale":
+			wantName, want = "minecraft:chiseled_tuff", map[string]any{}
+		case "minecraft:packed_ice_brick_double_slab":
+			wantName, want = "minecraft:prismarine_double_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:packed_ice_brick_slab":
+			wantName, want = "minecraft:prismarine_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:packed_ice_brick_stairs":
+			wantName, want = "minecraft:prismarine_bricks_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": uint8(0), "weirdo_direction": int32(0)}
+		case "minecraft:packed_ice_brick_wall":
+			wantName, want = "minecraft:prismarine_wall", map[string]any{"wall_connection_type_east": "none", "wall_connection_type_north": "none", "wall_connection_type_south": "none", "wall_connection_type_west": "none", "wall_post_bit": uint8(0)}
+		case "minecraft:packed_ice_bricks":
+			wantName, want = "minecraft:packed_ice", map[string]any{}
+		case "minecraft:polished_calcite":
+			wantName, want = "minecraft:polished_diorite", map[string]any{}
+		case "minecraft:polished_calcite_brick_double_slab":
+			wantName, want = "minecraft:diorite_double_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:polished_calcite_brick_slab":
+			wantName, want = "minecraft:diorite_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:polished_calcite_brick_stairs":
+			wantName, want = "minecraft:diorite_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": uint8(0), "weirdo_direction": int32(0)}
+		case "minecraft:polished_calcite_brick_wall":
+			wantName, want = "minecraft:diorite_wall", map[string]any{"wall_connection_type_east": "none", "wall_connection_type_north": "none", "wall_connection_type_south": "none", "wall_connection_type_west": "none", "wall_post_bit": uint8(0)}
+		case "minecraft:polished_calcite_bricks":
+			wantName, want = "minecraft:polished_diorite", map[string]any{}
+		case "minecraft:polished_calcite_double_slab":
+			wantName, want = "minecraft:polished_diorite_double_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:polished_calcite_slab":
+			wantName, want = "minecraft:polished_diorite_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:polished_calcite_stairs":
+			wantName, want = "minecraft:polished_diorite_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": uint8(0), "weirdo_direction": int32(0)}
+		case "minecraft:polished_calcite_wall":
+			wantName, want = "minecraft:diorite_wall", map[string]any{"wall_connection_type_east": "none", "wall_connection_type_north": "none", "wall_connection_type_south": "none", "wall_connection_type_west": "none", "wall_post_bit": uint8(0)}
+		case "minecraft:snow_brick_double_slab":
+			wantName, want = "minecraft:diorite_double_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:snow_brick_slab":
+			wantName, want = "minecraft:diorite_slab", map[string]any{"minecraft:vertical_half": "bottom"}
+		case "minecraft:snow_brick_stairs":
+			wantName, want = "minecraft:diorite_stairs", map[string]any{"minecraft:corner": "none", "upside_down_bit": uint8(0), "weirdo_direction": int32(0)}
+		case "minecraft:snow_brick_wall":
+			wantName, want = "minecraft:diorite_wall", map[string]any{"wall_connection_type_east": "none", "wall_connection_type_north": "none", "wall_connection_type_south": "none", "wall_connection_type_west": "none", "wall_post_bit": uint8(0)}
+		case "minecraft:snow_bricks":
+			wantName, want = "minecraft:snow", map[string]any{}
 		default:
-			if strings.Contains(name, "calcite_") || strings.Contains(name, "polished_calcite") ||
-				strings.Contains(name, "packed_ice_brick") || strings.Contains(name, "snow_brick") ||
-				name == "minecraft:chiseled_packed_ice" || name == "minecraft:chiseled_soulshale" {
-				changed[name]++
-				continue
-			}
 			wantRID, _ := game.hashToRuntimeID(game.hash[rid])
 			if h.hash[rid] != game.hash[rid] {
 				t.Fatalf("%s %v hashes otherwise in 2193", name, props)

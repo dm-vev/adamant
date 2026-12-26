@@ -175,14 +175,20 @@ func TestProxiedPlayersAdmittedAsClients(t *testing.T) {
 }
 
 // TestProxiedProtocols checks the protocol of a proxied player is one the
-// listener allows, refused as outdated otherwise, newer or older, as it
-// was before the listener allowed more than one.
+// listener allows, refused as outdated otherwise (client for older/gap, server for newer).
 func TestProxiedProtocols(t *testing.T) {
 	l := listen(t, Config{Protocols: []*versions.Protocol{oldProtocol(), fakeProtocol}})
 	link := proxyLink(t, l)
-	for _, n := range []int32{v2193.Protocol - 1, 2250, fakeProtocol.Number + 1} {
-		if st := readUntil(t, openProxied(t, link, "Refused", n), v2193.IDPlayStatus).(*v2193.PlayStatusPacket); st.Status != v2193.PlayStatusLoginFailedClient {
-			t.Errorf("status %d for protocol %d", st.Status, n)
+	for _, tc := range []struct {
+		n    int32
+		want int32
+	}{
+		{v2193.Protocol - 1, v2193.PlayStatusLoginFailedClient},
+		{2250, v2193.PlayStatusLoginFailedClient},
+		{fakeProtocol.Number + 1, v2193.PlayStatusLoginFailedServer},
+	} {
+		if st := readUntil(t, openProxied(t, link, "Refused", tc.n), v2193.IDPlayStatus).(*v2193.PlayStatusPacket); st.Status != tc.want {
+			t.Errorf("status %d for protocol %d, want %d", st.Status, tc.n, tc.want)
 		}
 	}
 	accepted := make(chan *Conn, 1)

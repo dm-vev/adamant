@@ -347,7 +347,11 @@ func (conf Config) New(conn Conn) *Session {
 		conf.Roster = new(client.Roster)
 	}
 	conf.Interceptors = slices.Clone(conf.Interceptors)
-	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", conn.IdentityData().DisplayName, "uuid", conn.IdentityData().Identity, "raddr", conn.RemoteAddr().String())
+	var raddr string
+	if addr := conn.RemoteAddr(); addr != nil {
+		raddr = addr.String()
+	}
+	conf.Log = logging.Sub(conf.Log, logging.Session).With("name", conn.IdentityData().DisplayName, "uuid", conn.IdentityData().Identity, "raddr", raddr)
 
 	s := &Session{}
 	*s = Session{
@@ -523,7 +527,10 @@ func (s *Session) receive(pk proto.Packet, cost int) {
 	if s.inboxClosed {
 		return
 	}
-	if len(s.inbox) == maxInbox || cost > maxInboxCost-s.inboxCost {
+	if cost < 0 {
+		cost = 0
+	}
+	if len(s.inbox) >= maxInbox || cost > maxInboxCost-s.inboxCost {
 		inboxCut.Inc()
 		s.conf.Log.Debug("client sends more than the world of its player handles", "packets", len(s.inbox), "bytes", s.inboxCost)
 		s.inboxClosed = true
@@ -592,18 +599,137 @@ func (s *Session) Close(tx *world.Tx) {
 	// entity runtime IDs.
 	if s.ent != nil {
 		run(func() { s.unlist(s.controlled()) })
-		run(func() {
-			s.entityMutex.Lock()
-			clear(s.entityRuntimeIDs)
-			clear(s.entities)
-			clear(s.deathAnimations)
-			s.entityMutex.Unlock()
-		})
 	}
-	run(s.clearMoveThrottle)
+	s.clearState(run)
 	if panicValue != nil {
 		panic(panicValue)
 	}
+}
+
+func (s *Session) clearState(run func(func())) {
+	run(func() {
+		s.entityMutex.Lock()
+		clear(s.entityRuntimeIDs)
+		clear(s.entities)
+		clear(s.deathAnimations)
+		clear(s.hiddenEntities)
+		clear(s.farEntities)
+		clear(s.justShown)
+		s.hidesEntities.Store(false)
+		s.hidesFar.Store(false)
+		s.entityMutex.Unlock()
+		clear(s.interestShown)
+		s.interestShown = nil
+		clear(s.interestFar)
+		s.interestFar = nil
+	})
+	run(func() {
+		s.staleMu.Lock()
+		clear(s.stale)
+		s.stale = nil
+		s.staleMu.Unlock()
+	})
+	run(func() {
+		s.blockUpdatesMu.Lock()
+		clear(s.blockUpdates)
+		s.blockUpdates = nil
+		s.blockUpdatesMu.Unlock()
+	})
+	run(func() {
+		s.blobMu.Lock()
+		clear(s.blobs)
+		s.blobs = nil
+		clear(s.openChunkTransactions)
+		s.openChunkTransactions = nil
+		s.blobMu.Unlock()
+	})
+	run(func() {
+		clear(s.subChunkQueue)
+		s.subChunkQueue = nil
+		s.subChunkOffsets = 0
+	})
+	run(func() {
+		s.bossBarMu.Lock()
+		clear(s.bossBarIDs)
+		s.bossBarIDs = nil
+		s.bossBarMu.Unlock()
+	})
+	run(func() {
+		clear(s.recipes)
+		s.recipes = nil
+		clear(s.javaRecipeIDs)
+		s.javaRecipeIDs = nil
+	})
+	run(func() {
+		s.hudMu.Lock()
+		clear(s.hudUpdates)
+		s.hudUpdates = nil
+		clear(s.hiddenHud)
+		s.hiddenHud = nil
+		s.hudMu.Unlock()
+	})
+	run(func() {
+		s.debugShapesMu.Lock()
+		clear(s.debugShapes)
+		s.debugShapes = nil
+		clear(s.debugShapeUpdates)
+		s.debugShapeUpdates = nil
+		s.debugShapesMu.Unlock()
+	})
+	run(func() {
+		s.inboxMu.Lock()
+		s.inboxClosed = true
+		clear(s.inbox)
+		s.inbox = nil
+		s.inboxCost = 0
+		clear(s.inboxSpare)
+		s.inboxSpare = nil
+		s.inboxMu.Unlock()
+	})
+	run(func() {
+		s.clearPacketQueue()
+	})
+	run(s.clearHandlerState)
+	run(s.clearMoveThrottle)
+}
+
+func (s *Session) clearHandlerState() {
+	if s.handlers == nil {
+		return
+	}
+	if h, ok := s.handlers[mc.IDItemStackRequest].(*ItemStackRequestHandler); ok && h != nil {
+		for _, m := range h.changes {
+			clear(m)
+		}
+		clear(h.changes)
+		h.changes = nil
+		clear(h.responseChanges)
+		h.responseChanges = nil
+		clear(h.recordedResp)
+		h.recordedResp = nil
+	}
+	if h, ok := s.handlers[mc.IDModalFormResponse].(*ModalFormResponseHandler); ok && h != nil {
+		h.mu.Lock()
+		clear(h.forms)
+		h.forms = nil
+		clear(h.order)
+		h.order = nil
+		h.mu.Unlock()
+	}
+	if h, ok := s.handlers[mc.IDNPCRequest].(*NPCRequestHandler); ok && h != nil {
+		h.mu.Lock()
+		h.dialogue = nil
+		h.entityRuntimeID = 0
+		h.entityUniqueID = 0
+		h.mu.Unlock()
+	}
+	if h, ok := s.handlers[mc.IDMapInfoRequest].(*MapInfoRequestHandler); ok && h != nil {
+		h.mu.Lock()
+		clear(h.sent)
+		h.sent = nil
+		h.mu.Unlock()
+	}
+	clear(s.handlers)
 }
 
 // controlled returns the Controllable the inventories of the session were
@@ -796,11 +922,25 @@ func (s *Session) handleInbox(packets []received, tx *world.Tx, c Controllable) 
 	return false, false
 }
 
-// takeInbox takes the packets of the inbox for the world to handle, giving
-// back the memory they took, and reports whether the connection closed.
+const maxInboxDrainPerTick = 512
+
+// takeInbox takes up to maxInboxDrainPerTick packets of the inbox for the world
+// to handle, giving back the memory they took, and reports whether the
+// connection closed.
 func (s *Session) takeInbox() (packets []received, closed bool) {
 	s.inboxMu.Lock()
 	defer s.inboxMu.Unlock()
+	if len(s.inbox) > maxInboxDrainPerTick {
+		packets = make([]received, maxInboxDrainPerTick)
+		copy(packets, s.inbox[:maxInboxDrainPerTick])
+		for i := range maxInboxDrainPerTick {
+			s.inboxCost = max(0, s.inboxCost-max(packets[i].cost, 0))
+		}
+		rem := copy(s.inbox, s.inbox[maxInboxDrainPerTick:])
+		clear(s.inbox[rem:])
+		s.inbox = s.inbox[:rem]
+		return packets, s.inboxClosed
+	}
 	packets, closed = s.inbox, s.inboxClosed
 	s.inbox, s.inboxCost = s.inboxSpare, 0
 	s.inboxSpare = nil
@@ -812,12 +952,38 @@ func (s *Session) requeue(packets []received) {
 	if len(packets) == 0 {
 		return
 	}
-	s.inboxMu.Lock()
-	s.inbox = append(append([]received(nil), packets...), s.inbox...)
+	addedCost := 0
 	for _, r := range packets {
-		s.inboxCost += r.cost
+		c := r.cost
+		if c < 0 {
+			c = 0
+		}
+		if c > maxInboxCost-addedCost {
+			addedCost = maxInboxCost + 1
+			break
+		}
+		addedCost += c
 	}
-	s.inboxMu.Unlock()
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	if s.inboxClosed {
+		return
+	}
+	if len(packets) > maxInbox-len(s.inbox) || addedCost > maxInboxCost-s.inboxCost {
+		inboxCut.Inc()
+		s.conf.Log.Debug("client requeue exceeds inbox limits", "packets", len(s.inbox)+len(packets), "bytes", s.inboxCost+addedCost)
+		s.inboxClosed = true
+		clear(s.inbox)
+		s.inbox = nil
+		s.inboxCost = 0
+		go s.CloseConnection()
+		return
+	}
+	requeued := make([]received, len(packets)+len(s.inbox))
+	copy(requeued, packets)
+	copy(requeued[len(packets):], s.inbox)
+	s.inbox = requeued
+	s.inboxCost += addedCost
 }
 
 // closeControllable closes the Controllable of a session whose connection
@@ -923,13 +1089,14 @@ func (s *Session) loadChunks(tx *world.Tx) {
 	s.sendSubChunks(tx, room)
 	if s.chunkRoom(room) > 0 {
 		s.blobMu.Lock()
-		const maxChunkTransactions = 8
 		toLoad := maxChunkTransactions - len(s.openChunkTransactions)
 		s.blobMu.Unlock()
 		if toLoad > 4 {
 			toLoad = 4
 		}
-		s.chunkLoader.Load(tx, toLoad)
+		if toLoad > 0 {
+			s.chunkLoader.Load(tx, toLoad)
+		}
 	}
 	s.chunkBytes = 0
 }

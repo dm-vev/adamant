@@ -74,7 +74,6 @@ func (s *Session) ViewEntity(e world.Entity) {
 		return
 	}
 	var runtimeID uint64
-
 	s.entityMutex.Lock()
 	if id, ok := s.entityRuntimeIDs[e.H()]; ok {
 		// Reuse existing runtime IDs to avoid duplicate entities and stale mappings.
@@ -121,10 +120,7 @@ func (s *Session) ViewEntity(e world.Entity) {
 			AbilityData:     s.abilityData(v, s.entityUniqueID(e)),
 		})
 		if !actualPlayer {
-			s.writePacket(&mc.PlayerListPacket{Entries: []mc.PlayerListEntry{{
-				ActionType: mc.PlayerListActionRemove,
-				UUID:       v.UUID(),
-			}}})
+			s.writePacket(&mc.PlayerListPacket{Entries: []mc.PlayerListEntry{{ActionType: mc.PlayerListActionRemove, UUID: v.UUID()}}})
 		}
 		// The skin of a player of a session is in the player list already, as
 		// BDS has it: AddPlayer goes without a PlayerSkin.
@@ -135,10 +131,14 @@ func (s *Session) ViewEntity(e world.Entity) {
 	case *entity.Ent:
 		switch e.H().Type() {
 		case entity.ItemType:
+			ib, ok := v.Behaviour().(*entity.ItemBehaviour)
+			if !ok {
+				return
+			}
 			s.writePacket(&mc.AddItemActorPacket{
 				EntityUniqueID:  s.entityUniqueID(e),
 				EntityRuntimeID: runtimeID,
-				Item:            instanceFromItem(s.tables(), v.Behaviour().(*entity.ItemBehaviour).Item()),
+				Item:            instanceFromItem(s.tables(), ib.Item()),
 				Position:        vec64To32(entityNetworkPosition(e, v.Position())),
 				Velocity:        vec64To32(v.Velocity()),
 				EntityMetadata:  toMetadata(metadata),
@@ -147,16 +147,16 @@ func (s *Session) ViewEntity(e world.Entity) {
 		case entity.TextType:
 			metadata[mc.EntityDataKeyVariant] = int32(s.blockHash(block.Air{}))
 		case entity.FallingBlockType:
-			metadata[mc.EntityDataKeyVariant] = int32(s.blockHash(v.Behaviour().(*entity.FallingBlockBehaviour).Block()))
+			if fb, ok := v.Behaviour().(*entity.FallingBlockBehaviour); ok {
+				metadata[mc.EntityDataKeyVariant] = int32(s.blockHash(fb.Block()))
+			}
 		}
 	}
 	id := networkID(e.H().Type())
-
 	var vel mgl64.Vec3
 	if v, ok := e.(interface{ Velocity() mgl64.Vec3 }); ok {
 		vel = v.Velocity()
 	}
-
 	s.writePacket(&mc.AddActorPacket{
 		EntityUniqueID:   s.entityUniqueID(e),
 		EntityRuntimeID:  runtimeID,
@@ -223,7 +223,10 @@ func mobHealthPacket(id uint64, e world.Entity, meta *entityTypeMeta, caps metaC
 	} else if e.H().Type().EncodeEntity() == "minecraft:player" {
 		return nil
 	}
-	h := e.(mobHealth)
+	h, ok := e.(mobHealth)
+	if !ok {
+		return nil
+	}
 	maxHealth := float32(h.MaxHealth())
 	p := &singleAttrPacket{
 		pk: mc.UpdateAttributesPacket{EntityRuntimeID: id},
@@ -848,8 +851,10 @@ func (s *Session) ViewEntityStateShared(e world.Entity, b *world.Broadcast) {
 	var beh entity.Behaviour
 	var behCaps metaCaps
 	if caps.hi&capBehaviour != 0 {
-		beh = e.(behaviourHolder).Behaviour()
-		behCaps = metaCapsOf(beh)
+		if bh, ok := e.(behaviourHolder); ok {
+			beh = bh.Behaviour()
+			behCaps = metaCapsOf(beh)
+		}
 	}
 	st := newSharedEntityStateShell(e, caps, beh, behCaps)
 	if st.isPrivateFor(s) {
@@ -884,30 +889,42 @@ func newSharedEntityStateShell(e world.Entity, caps metaCaps, beh entity.Behavio
 
 func (st *sharedEntityState) collectSessionRefsFrom(e any, lo uint64) {
 	if lo&capWither != 0 {
-		for _, h := range e.(witherMeta).HeadTargets() {
-			if h != nil {
-				st.alwaysPrivate = true
-				break
+		if wm, ok := e.(witherMeta); ok {
+			for _, h := range wm.HeadTargets() {
+				if h != nil {
+					st.alwaysPrivate = true
+					break
+				}
 			}
 		}
 	}
 	if lo&capOwned != 0 {
-		st.addRefHandle(e.(owned).Owner())
+		if ow, ok := e.(owned); ok {
+			st.addRefHandle(ow.Owner())
+		}
 	}
 	if lo&capLeashed != 0 {
-		if id := e.(leashed).HolderLeashID(); id != 0 && int(st.leashCount) < len(st.leashIDs) {
-			st.leashIDs[st.leashCount] = id
-			st.leashCount++
+		if l, ok := e.(leashed); ok {
+			if id := l.HolderLeashID(); id != 0 && int(st.leashCount) < len(st.leashIDs) {
+				st.leashIDs[st.leashCount] = id
+				st.leashCount++
+			}
 		}
 	}
 	if lo&capBeamTarget != 0 {
-		st.addRefHandle(e.(beamTargetMeta).BeamTargetHandle())
+		if bt, ok := e.(beamTargetMeta); ok {
+			st.addRefHandle(bt.BeamTargetHandle())
+		}
 	}
 	if lo&capShootTarget != 0 {
-		st.addRefHandle(e.(shootTargetMeta).ShootTargetHandle())
+		if sh, ok := e.(shootTargetMeta); ok {
+			st.addRefHandle(sh.ShootTargetHandle())
+		}
 	}
 	if lo&capTongueTarget != 0 {
-		st.addRefHandle(e.(tongueTargetMeta).TongueTargetHandle())
+		if tt, ok := e.(tongueTargetMeta); ok {
+			st.addRefHandle(tt.TongueTargetHandle())
+		}
 	}
 }
 

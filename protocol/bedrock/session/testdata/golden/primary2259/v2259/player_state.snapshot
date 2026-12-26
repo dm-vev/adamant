@@ -500,10 +500,10 @@
       EntityRuntimeID: 1
       Attributes: []v2259.Attribute (2)
         [0] {Min:0 Max:2.1474836e+09 Value:0 DefaultMin:0 DefaultMax:2.1474836e+09 Default:0 Name:"minecraft:player.level" Modifiers:[]}
-        [1] {Min:0 Max:1 Value:0.9370039 DefaultMin:0 DefaultMax:1 Default:0 Name:"minecraft:player.experience" Modifiers:[]}
+        [1] {Min:0 Max:1 Value:0.87298334 DefaultMin:0 DefaultMax:1 Default:0 Name:"minecraft:player.experience" Modifiers:[]}
       Tick: 0
     | 0102000000000000004f00000000000000000000004f00000000166d696e6563
-    | 726166743a706c617965722e6c6576656c00000000000000803f7ddf6f3f0000
+    | 726166743a706c617965722e6c6576656c00000000000000803fd67b5f3f0000
     | 00000000803f000000001b6d696e6563726166743a706c617965722e65787065
     | 7269656e63650000
 >> UpdateAttributes id=29 len=104

@@ -188,7 +188,7 @@ func (s *Session) clearThrottledClose(h *world.EntityHandle) world.MoveParts {
 // and whose interval has since elapsed without a newer update.
 func (s *Session) tickMoveThrottle() {
 	now := s.moveTick.Add(1)
-	if !s.hasPendingThrottled.Load() {
+	if !s.hasThrottled.Load() && !s.hasPendingThrottled.Load() {
 		return
 	}
 	s.moveThrottleMu.Lock()

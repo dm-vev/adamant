@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"net"
+	"time"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
@@ -13,27 +14,40 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+const disconnectWriteTimeout = 250 * time.Millisecond
+
 // Disconnect disconnects the client and ultimately closes the session. The message passed is shown to the
 // client as the reason, written with bedrocktext.Inline, so that a translation without arguments is
 // translated by the client; a message that renders empty disconnects the client with no screen.
 func (s *Session) Disconnect(message text.Text) {
-	if s != nop {
-		msg := bedrocktext.Inline(message)
-		var pk proto.Packet = &mc.DisconnectPacket{
-			HideDisconnectionScreen: msg == "",
-			Message:                 msg,
+	if s == nop {
+		return
+	}
+	msg := bedrocktext.Inline(message)
+	var pk proto.Packet = &mc.DisconnectPacket{
+		HideDisconnectionScreen: msg == "",
+		Message:                 msg,
+	}
+	if s.hasOutInterceptors.Load() {
+		var ok bool
+		if pk, ok = s.runOutInterceptors(pk); !ok || pk == nil {
+			return
 		}
-		if s.hasOutInterceptors.Load() {
-			var ok bool
-			if pk, ok = s.runOutInterceptors(pk); !ok || pk == nil {
-				return
-			}
-		}
+	}
+	if s.connWriteMu.TryLock() {
+		_ = s.conn.WritePacket(pk)
+		_ = s.conn.Flush()
+		s.connWriteMu.Unlock()
+		return
+	}
+	timer := time.AfterFunc(disconnectWriteTimeout, s.CloseConnection)
+	go func() {
+		defer timer.Stop()
 		s.connWriteMu.Lock()
 		_ = s.conn.WritePacket(pk)
 		_ = s.conn.Flush()
 		s.connWriteMu.Unlock()
-	}
+	}()
 }
 
 // SendDialogue sends an NPC dialogue to the client of the connection. The Submit method of the dialogue is
@@ -154,15 +168,24 @@ func (s *Session) SendForm(f form.Form) {
 	}
 	id := h.currentID.Add(1)
 
+	const maxActiveForms = 10
 	h.mu.Lock()
-	if len(h.forms) > 10 {
-		s.conf.Log.Debug("SendForm: more than 10 active forms: dropping an existing one")
-		for k := range h.forms {
-			delete(h.forms, k)
-			break
+	if h.forms == nil {
+		h.forms = make(map[uint32]form.Form)
+	}
+	for len(h.forms) >= maxActiveForms && len(h.order) > 0 {
+		oldest := h.order[0]
+		h.order = h.order[1:]
+		if _, exists := h.forms[oldest]; exists {
+			s.conf.Log.Debug("SendForm: more than 10 active forms: dropping oldest one", "id", oldest)
+			delete(h.forms, oldest)
 		}
 	}
+	if len(h.order) == 0 {
+		h.order = h.order[:0]
+	}
 	h.forms[id] = f
+	h.order = append(h.order, id)
 	h.mu.Unlock()
 
 	s.writePacket(&mc.ModalFormRequestPacket{

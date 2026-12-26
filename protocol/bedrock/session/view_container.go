@@ -84,6 +84,14 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 	// A menu replaces the screen of the inventory, which the client then
 	// does not close by its own window.
 	s.resetInventory("a menu opens")
+	var mountEntity world.Entity
+	if m.Kind() == menu.Entity && m.ContainerKind() == entity.ContainerMount {
+		var ok bool
+		mountEntity, ok = m.Entity().Entity(tx)
+		if !ok {
+			return
+		}
+	}
 	nextID := s.nextWindowID()
 	if m.Kind() != menu.Lectern {
 		s.menu.Store(m)
@@ -95,7 +103,6 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 	pos := m.Pos()
 	switch m.Kind() {
 	case menu.Entity:
-		e, _ := m.Entity().Entity(tx)
 		if m.ContainerKind() == entity.ContainerMount {
 			// BDS opens the inventory of a mount with UpdateEquip, which names the
 			// slots of its screen, and no ContainerOpen.
@@ -103,7 +110,7 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 				WindowID:                nextID,
 				WindowType:              containerType,
 				EntityUniqueID:          s.handleUniqueID(m.Entity()),
-				SerialisedInventoryData: mountEquipDataOf(e),
+				SerialisedInventoryData: mountEquipDataOf(mountEntity),
 			})
 		} else {
 			s.writePacket(&mc.ContainerOpenPacket{

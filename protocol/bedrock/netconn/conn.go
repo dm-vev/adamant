@@ -547,8 +547,12 @@ var packetLimits = [...]struct {
 }{
 	{[]uint32{mc.IDRequestNetworkSettings, mc.IDClientToServerHandshake}, 0.0013, 1},
 	{[]uint32{mc.IDText, mc.IDBookEdit}, 10, 50},
-	{[]uint32{mc.IDPlayerSkin}, 10, 50},
+	{[]uint32{mc.IDPlayerSkin}, 1, 5},
 	{[]uint32{mc.IDPositionTrackingDBClientRequest}, 20, 60},
+	{[]uint32{mc.IDInventoryTransaction}, 50, 100},
+	{[]uint32{mc.IDMapInfoRequest}, 10, 64},
+	{[]uint32{mc.IDRequestChunkRadius}, 1, 5},
+	{[]uint32{mc.IDSubChunkRequest}, 120, 320},
 }
 
 // limitGroup maps a packet ID to its group in packetLimits plus one, zero
@@ -556,7 +560,9 @@ var packetLimits = [...]struct {
 var limitGroup = func() (m [1024]uint8) {
 	for i, l := range packetLimits {
 		for _, id := range l.ids {
-			m[id] = uint8(i + 1)
+			if id < uint32(len(m)) {
+				m[id] = uint8(i + 1)
+			}
 		}
 	}
 	return m
@@ -575,7 +581,11 @@ func (c *Conn) overLimit(raw []byte) bool {
 	if n <= 0 {
 		return false
 	}
-	g := limitGroup[id&0x3ff]
+	id &= 0x3ff
+	if id >= uint64(len(limitGroup)) {
+		return false
+	}
+	g := limitGroup[id]
 	if g == 0 {
 		return false
 	}
@@ -761,9 +771,9 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 		if item.Name == "minecraft:shield" {
 			c.shieldID.Store(int32(item.RuntimeID))
 			// Items of the generated codecs find the shield by a process-wide
-			// ID, in the codecs of the protocol of the client and those of
-			// the model, which code the packets of the same layout.
-			versions.SetShieldID(c.protocol(), int32(item.RuntimeID))
+			// ID per protocol; set each protocol's own codec once without
+			// overwriting newer protocols on every login.
+			setProtocolShieldIDOnce(c.protocol(), int32(item.RuntimeID))
 		}
 	}
 	c.runtimeID = data.EntityRuntimeID
@@ -818,6 +828,35 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 				return fmt.Errorf("netconn: client initialised runtime ID %d, not %d", pk.EntityRuntimeID, c.runtimeID)
 			}
 			return nil
+		}
+	}
+}
+
+// shieldIDSet records which protocol numbers have had their own shield ID set.
+// shieldIDFallback records protocol numbers that only hold a fallback shield ID
+// from an older protocol whose SameLayout packets share a newer codec.
+var (
+	shieldIDSet      sync.Map
+	shieldIDFallback sync.Map
+)
+
+func setProtocolShieldIDOnce(p *versions.Protocol, id int32) {
+	if p == nil {
+		return
+	}
+	if _, loaded := shieldIDSet.LoadOrStore(p.Number, true); loaded {
+		if _, wasFallback := shieldIDFallback.LoadAndDelete(p.Number); !wasFallback {
+			return
+		}
+	}
+	versions.SetShieldID(p, id)
+	for _, other := range versions.All() {
+		if other.Number <= p.Number {
+			continue
+		}
+		if _, loaded := shieldIDSet.LoadOrStore(other.Number, true); !loaded {
+			shieldIDFallback.Store(other.Number, true)
+			versions.SetShieldID(other, id)
 		}
 	}
 }

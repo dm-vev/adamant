@@ -30,22 +30,35 @@ type blockUpdateData struct {
 	actors            []map[string]any
 	afterPackets      []proto.Packet
 	after             *cube.Pos
+	isBell            bool
+	bellShape         uint8
+	prior             []blockUpdateData
 }
 
 func (s *Session) enqueueBlockUpdate(pos cube.Pos, b world.Block, layer int) {
+	flags := uint32(mc.BlockUpdateNetwork)
+	if _, bell := b.(block.Bell); bell {
+		flags |= mc.BlockUpdateNeighbours
+	}
+	s.enqueueBlockUpdateWithFlags(pos, b, layer, flags)
+}
+
+func (s *Session) enqueueBlockUpdateWithFlags(pos cube.Pos, b world.Block, layer int, flags uint32) {
+	bell, isBell := b.(block.Bell)
 	update := blockUpdateData{
 		pos:       mc.BlockPos{int32(pos[0]), int32(pos[1]), int32(pos[2])},
 		runtimeID: s.blockHash(b),
 		layer:     uint32(layer),
-		flags:     mc.BlockUpdateNetwork,
+		flags:     flags,
+		isBell:    isBell,
 	}
-	if _, bell := b.(block.Bell); bell {
-		update.flags |= mc.BlockUpdateNeighbours
+	if isBell {
+		update.bellShape = bell.Attach.Uint8()<<2 | uint8(bell.Facing)
 	}
 	if v, ok := clientBlockActor(b); ok {
 		if updater, ok := v.(world.UpdateNBTer); ok {
 			update.nbt = s.clientUpdateNBT(updater.UpdateNBT())
-			if _, bell := b.(block.Bell); bell && update.nbt != nil {
+			if isBell && update.nbt != nil {
 				update.nbt = clientActorNBT(update.nbt, pos)
 			}
 		} else if nbtData := v.EncodeNBT(); nbtData["id"] != nil {
@@ -63,6 +76,15 @@ func (s *Session) enqueueBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 		s.blockUpdatesMu.Unlock()
 		s.logBlockUpdateDrop()
 		return
+	}
+	// Preserve intermediate bell attachment changes and bell state/actor
+	// updates before removal, while still coalescing repeated same-shape
+	// bell ring toggles.
+	if exists && !previous.actorOnly && previous.isBell && (!isBell || update.bellShape != previous.bellShape) && len(previous.prior) < maxBlockUpdatesPerTick {
+		prior := previous.prior
+		previous.prior = nil
+		previous.afterPackets = nil
+		update.prior = append(prior, previous)
 	}
 	// The newer state supersedes actor data, but an already queued sound
 	// still belongs to the earlier accepted interaction and must be heard.
@@ -84,11 +106,14 @@ func (s *Session) flushBlockUpdates() {
 
 	sent := 0
 	var visiting map[blockUpdateKey]bool
-	var send func(blockUpdateKey)
-	send = func(key blockUpdateKey) {
+	var send func(blockUpdateKey) bool
+	send = func(key blockUpdateKey) bool {
 		update, ok := updates[key]
-		if !ok || sent >= maxBlockUpdatesPerTick || (visiting != nil && visiting[key]) {
-			return
+		if !ok || sent >= maxBlockUpdatesPerTick {
+			return false
+		}
+		if visiting != nil && visiting[key] {
+			return true
 		}
 		if update.after != nil {
 			if visiting == nil {
@@ -96,41 +121,26 @@ func (s *Session) flushBlockUpdates() {
 			}
 			visiting[key] = true
 			parent := blockUpdateKey{pos: *update.after}
-			send(parent)
-			_, pending := updates[parent]
+			cycled := send(parent)
 			delete(visiting, key)
-			if pending {
-				return
+			if cycled {
+				update.after = nil
+				updates[key] = update
+			} else if _, pending := updates[parent]; pending {
+				return false
 			}
 		}
-		if sent >= maxBlockUpdatesPerTick {
-			return
+		cost := blockUpdateEntryPacketCount(&update)
+		if sent > 0 && sent+cost > maxBlockUpdatesPerTick {
+			return false
 		}
-		if !update.actorOnly {
-			s.writePacket(&mc.UpdateBlockPacket{
-				Position:          update.pos,
-				NewBlockRuntimeID: update.runtimeID,
-				Flags:             update.flags,
-				Layer:             update.layer,
-			})
-			if update.repeatBlockUpdate {
-				s.writePacket(&mc.UpdateBlockPacket{Position: update.pos, NewBlockRuntimeID: update.runtimeID, Flags: mc.BlockUpdateNeighbours, Layer: update.layer})
-			}
-			if update.nbt != nil {
-				s.writePacket(&mc.BlockActorDataPacket{
-					Position: update.pos,
-					NBTData:  update.nbt,
-				})
-			}
+		for _, prev := range update.prior {
+			s.writeBlockUpdateData(&prev)
 		}
-		for _, data := range update.actors {
-			s.writePacket(&mc.BlockActorDataPacket{Position: update.pos, NBTData: data})
-		}
-		for _, p := range update.afterPackets {
-			s.writePacket(p)
-		}
-		sent++
+		s.writeBlockUpdateData(&update)
+		sent += cost
 		delete(updates, key)
+		return false
 	}
 	for key := range updates {
 		send(key)
@@ -153,6 +163,10 @@ func (s *Session) flushBlockUpdates() {
 		for key, update := range updates {
 			// Updates enqueued during this flush describe newer world state.
 			if _, newer := s.blockUpdates[key]; !newer {
+				if len(s.blockUpdates) >= maxPendingBlockUpdates {
+					s.logBlockUpdateDrop()
+					continue
+				}
 				s.blockUpdates[key] = update
 			}
 		}
@@ -205,6 +219,10 @@ func (s *Session) enqueueBellRingUpdate(pos cube.Pos, bell block.Bell) {
 		// neighbour-only update remains, followed by the actor pair.
 		update = blockUpdateData{pos: mc.BlockPos{int32(pos[0]), int32(pos[1]), int32(pos[2])}, runtimeID: s.blockHash(bell), flags: mc.BlockUpdateNeighbours}
 	} else {
+		if update.actorOnly {
+			update.actorOnly = false
+			update.runtimeID = s.blockHash(bell)
+		}
 		update.flags = mc.BlockUpdateNetwork | mc.BlockUpdateNeighbours
 		update.repeatBlockUpdate = true
 	}
@@ -262,9 +280,61 @@ func (s *Session) enqueueBlockActorUpdate(pos, parent cube.Pos, data map[string]
 		s.logBlockUpdateDrop()
 		return
 	}
-	update.after = &parent
+	if pos != parent {
+		update.after = &parent
+	} else {
+		update.after = nil
+	}
 	update.actors = append(update.actors, data)
 	s.blockUpdates[key] = update
+}
+
+func blockUpdateEntryPacketCount(update *blockUpdateData) int {
+	n := blockUpdateDataPacketCount(update)
+	for i := range update.prior {
+		n += blockUpdateDataPacketCount(&update.prior[i])
+	}
+	return n
+}
+
+func blockUpdateDataPacketCount(update *blockUpdateData) int {
+	n := 0
+	if !update.actorOnly {
+		n++
+		if update.repeatBlockUpdate {
+			n++
+		}
+		if update.nbt != nil {
+			n++
+		}
+	}
+	return n + len(update.actors) + len(update.afterPackets)
+}
+
+func (s *Session) writeBlockUpdateData(update *blockUpdateData) {
+	if !update.actorOnly {
+		s.writePacket(&mc.UpdateBlockPacket{
+			Position:          update.pos,
+			NewBlockRuntimeID: update.runtimeID,
+			Flags:             update.flags,
+			Layer:             update.layer,
+		})
+		if update.repeatBlockUpdate {
+			s.writePacket(&mc.UpdateBlockPacket{Position: update.pos, NewBlockRuntimeID: update.runtimeID, Flags: mc.BlockUpdateNeighbours, Layer: update.layer})
+		}
+		if update.nbt != nil {
+			s.writePacket(&mc.BlockActorDataPacket{
+				Position: update.pos,
+				NBTData:  update.nbt,
+			})
+		}
+	}
+	for _, data := range update.actors {
+		s.writePacket(&mc.BlockActorDataPacket{Position: update.pos, NBTData: data})
+	}
+	for _, p := range update.afterPackets {
+		s.writePacket(p)
+	}
 }
 
 func (s *Session) logBlockUpdateDrop() {

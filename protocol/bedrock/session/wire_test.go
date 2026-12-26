@@ -22,8 +22,8 @@ var otherProtocol = &versions.Protocol{Codec: codec.Codec{Number: 2300, Version:
 
 // TestTablesArePerProtocolAndRegistry checks the tables of a protocol and a
 // registry are built once and those of a protocol without data are its own:
-// its item IDs, and block hashes of its own, as 2193 and 2259 name some
-// blocks otherwise than the game, which holds the blocks of 2225. That
+// its item IDs, and block hashes of its own, as 2193 and 2225 name some
+// blocks otherwise than the game, which holds the blocks of 2259. That
 // protocol and a protocol without data name the blocks as the game does.
 func TestTablesArePerProtocolAndRegistry(t *testing.T) {
 	br := world.DefaultBlockRegistry

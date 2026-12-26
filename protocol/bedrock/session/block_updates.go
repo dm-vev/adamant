@@ -5,6 +5,7 @@ import (
 
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/protocol/bedrock/netconn"
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -44,20 +45,43 @@ func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 		return
 	}
 	if len(u.Updates) > 0 {
+		var reenqueue []world.BlockUpdate
+		var remaining []world.BlockUpdate
 		s.blockUpdatesMu.Lock()
 		if len(s.blockUpdates) > 0 {
-			var reenqueue []world.BlockUpdate
-			for _, update := range u.Updates {
+			for i, update := range u.Updates {
 				if _, pending := s.blockUpdates[blockUpdateKey{pos: update.Pos, layer: uint8(update.Layer)}]; pending {
+					if len(reenqueue) == 0 && i > 0 {
+						remaining = append(remaining, u.Updates[:i]...)
+					}
 					reenqueue = append(reenqueue, update)
+				} else if len(reenqueue) > 0 {
+					remaining = append(remaining, update)
 				}
 			}
-			s.blockUpdatesMu.Unlock()
+		}
+		s.blockUpdatesMu.Unlock()
+		if len(reenqueue) > 0 {
 			for _, update := range reenqueue {
-				s.enqueueBlockUpdate(update.Pos, update.Block, update.Layer)
+				if update.NotifyNeighbours {
+					s.enqueueBlockUpdateWithFlags(update.Pos, update.Block, update.Layer, mc.BlockUpdateNetwork|mc.BlockUpdateNeighbours)
+				} else {
+					s.enqueueBlockUpdate(update.Pos, update.Block, update.Layer)
+				}
 			}
-		} else {
-			s.blockUpdatesMu.Unlock()
+			if len(remaining) == 0 {
+				return
+			}
+			mine := blockUpdatePackets(s.tables(), remaining)
+			for _, pk := range mine.packets {
+				s.writePacket(pk)
+			}
+			for _, a := range mine.actors {
+				if data := s.blockActorUpdateNBT(a.Pos, a.Block); data != nil {
+					s.writePacket(&mc.BlockActorDataPacket{Position: blockPos(a.Pos), NBTData: data})
+				}
+			}
+			return
 		}
 	}
 	shared, _ := u.Shared.(*sharedBlockUpdates)
@@ -116,7 +140,7 @@ func blockUpdatePackets(w *wireTables, updates []world.BlockUpdate) *sharedBlock
 			pks[i] = mc.UpdateBlockPacket{
 				Position:          blockPos(u.Pos),
 				NewBlockRuntimeID: hashes.blockID(br, u.Block),
-				Flags:             mc.BlockUpdateNetwork,
+				Flags:             blockUpdateFlags(u),
 				Layer:             uint32(u.Layer),
 			}
 			sharedVals[i].Packet = &pks[i]
@@ -188,7 +212,7 @@ func blockUpdatePacketsGrouped(br world.BlockRegistry, hashes *blockHashes, upda
 			singlePks[singleIdx] = mc.UpdateBlockPacket{
 				Position:          blockPos(u.Pos),
 				NewBlockRuntimeID: hashes.blockID(br, u.Block),
-				Flags:             mc.BlockUpdateNetwork,
+				Flags:             blockUpdateFlags(u),
 				Layer:             uint32(u.Layer),
 			}
 			sharedVals[sharedIdx].Packet = &singlePks[singleIdx]
@@ -216,7 +240,7 @@ func blockUpdatePacketsGrouped(br world.BlockRegistry, hashes *blockHashes, upda
 		entry := mc.BlockChangeEntry{
 			BlockPos:       blockPos(u.Pos),
 			BlockRuntimeID: hashes.blockID(br, u.Block),
-			Flags:          mc.BlockUpdateNetwork,
+			Flags:          blockUpdateFlags(u),
 			// BDS sends -1: the change syncs no entity.
 			SyncedUpdateEntityUniqueID: math.MaxUint64,
 		}
@@ -249,6 +273,16 @@ func countGroupedBlockPackets(stack []subChunkUpdateGroup, overflow map[cube.Pos
 	return total, singles
 }
 
+func blockUpdateFlags(u world.BlockUpdate) uint32 {
+	if u.NotifyNeighbours {
+		return mc.BlockUpdateNetwork | mc.BlockUpdateNeighbours
+	}
+	if _, bell := u.Block.(block.Bell); bell {
+		return mc.BlockUpdateNetwork | mc.BlockUpdateNeighbours
+	}
+	return mc.BlockUpdateNetwork
+}
+
 // blockActorUpdateNBT returns the block actor data a client is sent with a
 // change to a block at pos, or nil for a block without one.
 func (s *Session) blockActorUpdateNBT(pos cube.Pos, b world.Block) map[string]any {
@@ -257,7 +291,11 @@ func (s *Session) blockActorUpdateNBT(pos cube.Pos, b world.Block) map[string]an
 		return nil
 	}
 	if updater, ok := v.(world.UpdateNBTer); ok {
-		return s.clientUpdateNBT(updater.UpdateNBT())
+		nbt := s.clientUpdateNBT(updater.UpdateNBT())
+		if _, bell := b.(block.Bell); bell && nbt != nil {
+			return clientActorNBT(nbt, pos)
+		}
+		return nbt
 	}
 	if data := v.EncodeNBT(); data["id"] != nil {
 		return clientActorNBT(data, pos)

@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
@@ -32,6 +33,22 @@ func (StructureBlockUpdateHandler) Handle(p proto.Packet, s *Session, tx *world.
 		return nil
 	}
 	settings := pk.Settings
+	integrity := float64(settings.Integrity)
+	if math.IsNaN(integrity) || math.IsInf(integrity, 0) {
+		return fmt.Errorf("invalid structure block integrity %v", settings.Integrity)
+	}
+	if integrity < 0 {
+		integrity = 0
+	} else if integrity > 100 {
+		integrity = 100
+	}
+	animSeconds := float64(settings.AnimationDuration)
+	if math.IsNaN(animSeconds) || math.IsInf(animSeconds, 0) {
+		return fmt.Errorf("invalid structure block animation duration %v", settings.AnimationDuration)
+	}
+	if animSeconds < 0 {
+		animSeconds = 0
+	}
 	edit := block.StructureBlockEdit{
 		Mode:                block.StructureBlockMode(pk.StructureBlockType),
 		Name:                pk.StructureName,
@@ -42,10 +59,10 @@ func (StructureBlockUpdateHandler) Handle(p proto.Packet, s *Session, tx *world.
 		RemoveBlocks:        settings.IgnoreBlocks,
 		Rotation:            settings.Rotation,
 		Mirror:              settings.Mirror,
-		Integrity:           settings.Integrity,
+		Integrity:           float32(integrity),
 		Seed:                int64(settings.Seed),
 		AnimationMode:       settings.AnimationMode,
-		AnimationSeconds:    settings.AnimationDuration,
+		AnimationSeconds:    float32(animSeconds),
 		RedstoneSaveMode:    pk.RedstoneSaveMode,
 		LastTouchedPlayerID: settings.LastEditingPlayerUniqueID,
 	}

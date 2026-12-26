@@ -26,6 +26,7 @@ type ItemStackRequestHandler struct {
 
 	changes         map[byte]map[byte]changeInfo
 	responseChanges map[int32]map[*inventory.Inventory]map[byte]responseChange
+	recordedResp    []respUndo
 
 	// batch is the batch of server/menu that the request being handled
 	// runs as. Its journal holds the changes the response reports and that
@@ -37,6 +38,16 @@ type ItemStackRequestHandler struct {
 	current       time.Time
 	ignoreDestroy bool
 }
+
+type respUndo struct {
+	reqID   int32
+	inv     *inventory.Inventory
+	slot    byte
+	hadPrev bool
+	prev    responseChange
+}
+
+const maxResponseChanges = 256
 
 // responseChange represents a change in a specific item stack response. It holds the timestamp of the
 // response which is used to get rid of changes that the client will have received.
@@ -94,19 +105,24 @@ func (h *ItemStackRequestHandler) Handle(p proto.Packet, s *Session, tx *world.T
 // handleRequest resolves a single item stack request from the client: each
 // action is dispatched by concrete type via handleAction.
 func (h *ItemStackRequestHandler) handleRequest(req mc.ItemStackRequest, s *Session, tx *world.Tx, c Controllable) (err error) {
+	h.current = time.Now()
 	h.currentRequest = req.RequestID
 	h.multiCraft, h.autoCraft = nil, nil
+	clear(h.recordedResp)
+	h.recordedResp = h.recordedResp[:0]
 	h.batch = c.BeginMenu(s.nameSlot)
 	defer func() {
 		h.multiCraft, h.autoCraft = nil, nil
+		h.ignoreDestroy = false
 		if err != nil {
 			h.reject(req.RequestID, s, refusalStatus(err))
 			return
 		}
+		clear(h.recordedResp)
+		h.recordedResp = h.recordedResp[:0]
 		h.batch.Commit()
 		h.batch = nil
 		h.resolve(req.RequestID, s)
-		h.ignoreDestroy = false
 	}()
 
 	for _, action := range req.Actions {
@@ -356,6 +372,9 @@ func (h *ItemStackRequestHandler) craftDynamic(timesCrafted int) error {
 func (h *ItemStackRequestHandler) handleMultiConsume(a *mc.ConsumeStackRequestAction, s *Session, tx *world.Tx) error {
 	batch := h.multiCraft.batch
 	inputs := batch.Inputs()
+	if len(inputs) == 0 {
+		return fmt.Errorf("multi recipe has no crafting inputs")
+	}
 	inputSlot := int(a.Source.Slot) - inputs[0].Index
 	if inputSlot < 0 || inputSlot >= len(inputs) {
 		return fmt.Errorf("multi recipe consumed slot outside the crafting grid")
@@ -630,7 +649,7 @@ func (h *ItemStackRequestHandler) verifySlot(slot mc.StackRequestSlotInfo, s *Se
 	if err := h.tryAcknowledgeChanges(s, tx, slot); err != nil {
 		return err
 	}
-	if len(h.responseChanges) > 256 {
+	if len(h.responseChanges) > maxResponseChanges {
 		return fmt.Errorf("too many unacknowledged request slot changes")
 	}
 	inv, ok := s.invByID(int32(slot.Container.ContainerID), tx)
@@ -729,21 +748,11 @@ func (h *ItemStackRequestHandler) tryAcknowledgeChanges(s *Session, tx *world.Tx
 
 // itemInSlot looks for the item in the slot as indicated by the slot info passed.
 func (h *ItemStackRequestHandler) itemInSlot(slot mc.StackRequestSlotInfo, s *Session, tx *world.Tx) (item.Stack, error) {
-	inv, ok := s.invByID(int32(slot.Container.ContainerID), tx)
+	ref, ok := s.ref(slot, tx)
 	if !ok {
-		return item.Stack{}, fmt.Errorf("unable to find container with ID %v", slot.Container.ContainerID)
+		return item.Stack{}, fmt.Errorf("unable to find container with ID %v slot %v", slot.Container.ContainerID, slot.Slot)
 	}
-
-	sl := int(slot.Slot)
-	if inv == s.offHand {
-		sl = 0
-	}
-
-	i, err := inv.Item(sl)
-	if err != nil {
-		return i, err
-	}
-	return i, nil
+	return ref.Slot.Inv.Item(ref.Slot.Index)
 }
 
 // recordChange records that the slot of the container ID passed, of the
@@ -773,6 +782,12 @@ func (h *ItemStackRequestHandler) recordChange(container, slot byte, inv *invent
 	}
 	byInv := h.responseChanges[h.currentRequest]
 	if byInv == nil {
+		if len(h.responseChanges) >= maxResponseChanges {
+			h.pruneResponseChanges(h.currentRequest)
+			if len(h.responseChanges) >= maxResponseChanges {
+				return
+			}
+		}
 		byInv = respInvMapPool.Get().(map[*inventory.Inventory]map[byte]responseChange)
 		h.responseChanges[h.currentRequest] = byInv
 	}
@@ -781,9 +796,40 @@ func (h *ItemStackRequestHandler) recordChange(container, slot byte, inv *invent
 		bySlot = respSlotMapPool.Get().(map[byte]responseChange)
 		byInv[inv] = bySlot
 	}
+	prev, hadPrev := bySlot[slot]
+	h.recordedResp = append(h.recordedResp, respUndo{
+		reqID:   h.currentRequest,
+		inv:     inv,
+		slot:    slot,
+		hadPrev: hadPrev,
+		prev:    prev,
+	})
 	bySlot[slot] = responseChange{
 		id:        respSlot.StackNetworkID,
 		timestamp: h.current,
+	}
+}
+
+func (h *ItemStackRequestHandler) pruneResponseChanges(excludeReq int32) {
+	for requestID, containerChanges := range h.responseChanges {
+		if requestID == excludeReq {
+			continue
+		}
+		for newInv, changes := range containerChanges {
+			for slotIndex, val := range changes {
+				if h.current.Sub(val.timestamp) > time.Second*5 {
+					delete(changes, slotIndex)
+				}
+			}
+			if len(changes) == 0 {
+				delete(containerChanges, newInv)
+				respSlotMapPool.Put(changes)
+			}
+		}
+		if len(containerChanges) == 0 {
+			delete(h.responseChanges, requestID)
+			respInvMapPool.Put(containerChanges)
+		}
 	}
 }
 
@@ -908,6 +954,38 @@ func (h *ItemStackRequestHandler) reject(id int32, s *Session, status uint8) {
 	// once ends up with what it held before the request.
 	h.batch.Rollback()
 	h.batch = nil
+	for i := len(h.recordedResp) - 1; i >= 0; i-- {
+		u := h.recordedResp[i]
+		byInv := h.responseChanges[u.reqID]
+		if !u.hadPrev {
+			if byInv != nil {
+				if bySlot := byInv[u.inv]; bySlot != nil {
+					delete(bySlot, u.slot)
+					if len(bySlot) == 0 {
+						delete(byInv, u.inv)
+						respSlotMapPool.Put(bySlot)
+					}
+				}
+				if len(byInv) == 0 {
+					delete(h.responseChanges, u.reqID)
+					respInvMapPool.Put(byInv)
+				}
+			}
+			continue
+		}
+		if byInv == nil {
+			byInv = respInvMapPool.Get().(map[*inventory.Inventory]map[byte]responseChange)
+			h.responseChanges[u.reqID] = byInv
+		}
+		bySlot := byInv[u.inv]
+		if bySlot == nil {
+			bySlot = respSlotMapPool.Get().(map[byte]responseChange)
+			byInv[u.inv] = bySlot
+		}
+		bySlot[u.slot] = u.prev
+	}
+	clear(h.recordedResp)
+	h.recordedResp = h.recordedResp[:0]
 	for _, m := range h.changes {
 		clear(m)
 	}

@@ -154,10 +154,13 @@ func readFallbacks(file string, p int32, dst map[string]BlockState) {
 	}
 	for _, f := range dst {
 		for k, v := range f.States {
-			// JSON numbers of states are bytes, as the properties of
-			// fallbacks are.
-			if n, ok := v.(float64); ok {
-				f.States[k] = uint8(n)
+			switch val := v.(type) {
+			case map[string]any:
+				f.States[k] = schemaValue(p, val)
+			case float64:
+				// Untyped JSON numbers of states are bytes, as the byte
+				// properties of fallbacks are.
+				f.States[k] = uint8(val)
 			}
 		}
 	}

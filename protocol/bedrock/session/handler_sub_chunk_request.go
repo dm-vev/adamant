@@ -14,6 +14,27 @@ type SubChunkRequestHandler struct{}
 // Handle ...
 func (*SubChunkRequestHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, _ Controllable) error {
 	pk := p.(*mc.SubChunkRequestPacket)
+	if len(pk.Offsets) == 0 {
+		return nil
+	}
+	remaining := maxHardQueuedSubChunks - s.subChunkOffsets
+	if remaining <= 0 || len(s.subChunkQueue) >= maxSubChunkQueueLen {
+		if s.conf.Log != nil {
+			s.conf.Log.Debug("dropping sub-chunk request: queue limit reached", "queued_offsets", s.subChunkOffsets, "queued_requests", len(s.subChunkQueue))
+		}
+		return nil
+	}
+	offsets := pk.Offsets
+	if len(offsets) > remaining {
+		offsets = offsets[:remaining]
+	}
+	parts := (len(offsets) + maxSubChunkOffsets - 1) / maxSubChunkOffsets
+	if avail := maxSubChunkQueueLen - len(s.subChunkQueue); parts > avail {
+		offsets = offsets[:avail*maxSubChunkOffsets]
+	}
+	cur := *pk
+	cur.Offsets = offsets
+	pk = &cur
 	for len(pk.Offsets) > maxSubChunkOffsets {
 		part, rest := *pk, *pk
 		part.Offsets, rest.Offsets = pk.Offsets[:maxSubChunkOffsets:maxSubChunkOffsets], pk.Offsets[maxSubChunkOffsets:]

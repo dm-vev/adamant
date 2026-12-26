@@ -15,8 +15,16 @@ import (
 	"golang.org/x/text/language"
 )
 
-// versionChar matches the characters of a version of the game.
-var versionChar = regexp.MustCompile("[0-9.]").MatchString
+// versionChar matches a version string consisting only of dots and digits.
+var versionChar = regexp.MustCompile("^[0-9.]+$").MatchString
+
+const (
+	maxSkinDimension      = 2048
+	maxSkinPixelBytes     = maxSkinDimension * maxSkinDimension * 4
+	maxAnimatedImages     = 32
+	maxSkinGeometryBytes  = 256 << 10
+	maxResourcePatchBytes = 64 << 10
+)
 
 // ValidateIdentity holds the identity of a Bedrock login to the form of its
 // IDs, as gophertunnel kept it to: an XUID that parses as an int64 or none,
@@ -58,10 +66,18 @@ func ValidateClientData(data login.ClientData) error {
 	if err := validateServerAddress(data.ServerAddress); err != nil {
 		return err
 	}
-	if err := base64Length(data.SkinData, data.SkinImageHeight*data.SkinImageWidth*4); err != nil {
+	skinLen, err := imageByteLen(data.SkinImageWidth, data.SkinImageHeight)
+	if err != nil {
+		return fmt.Errorf("SkinData dimensions invalid: %w", err)
+	}
+	if err := base64Length(data.SkinData, skinLen); err != nil {
 		return fmt.Errorf("SkinData is invalid: %w", err)
 	}
-	if err := base64Length(data.CapeData, data.CapeImageHeight*data.CapeImageWidth*4); err != nil {
+	capeLen, err := imageByteLen(data.CapeImageWidth, data.CapeImageHeight)
+	if err != nil {
+		return fmt.Errorf("CapeData dimensions invalid: %w", err)
+	}
+	if err := base64Length(data.CapeData, capeLen); err != nil {
 		return fmt.Errorf("CapeData is invalid: %w", err)
 	}
 	for _, c := range data.PlayFabID {
@@ -69,25 +85,43 @@ func ValidateClientData(data login.ClientData) error {
 			return fmt.Errorf("PlayFabID must consist of hex characters, got %v", data.PlayFabID)
 		}
 	}
+	if len(data.AnimatedImageData) > maxAnimatedImages {
+		return fmt.Errorf("AnimatedImageData count %d exceeds maximum %d", len(data.AnimatedImageData), maxAnimatedImages)
+	}
 	for _, anim := range data.AnimatedImageData {
-		if err := base64Length(anim.Image, anim.ImageHeight*anim.ImageWidth*4); err != nil {
+		animLen, err := imageByteLen(anim.ImageWidth, anim.ImageHeight)
+		if err != nil {
+			return fmt.Errorf("invalid animated image dimensions: %w", err)
+		}
+		if err := base64Length(anim.Image, animLen); err != nil {
 			return fmt.Errorf("invalid animated image data: %w", err)
 		}
 		if anim.Type < 0 || anim.Type > 3 {
 			return fmt.Errorf("invalid animation type: %v", anim.Type)
 		}
 	}
+	if len(data.SkinGeometry) > base64.StdEncoding.EncodedLen(maxSkinGeometryBytes) {
+		return fmt.Errorf("SkinGeometry exceeds maximum size")
+	}
 	if geometry, err := base64.StdEncoding.DecodeString(data.SkinGeometry); err != nil {
 		return fmt.Errorf("SkinGeometry was not a valid base64 string: %w", err)
+	} else if len(geometry) > maxSkinGeometryBytes {
+		return fmt.Errorf("SkinGeometry exceeds maximum size")
 	} else if len(geometry) != 0 {
 		var m map[string]any
 		if err := json.Unmarshal(geometry, &m); err != nil {
 			return fmt.Errorf("SkinGeometry base64 decoded was not a valid JSON string: %w", err)
 		}
 	}
+	if len(data.SkinResourcePatch) > base64.StdEncoding.EncodedLen(maxResourcePatchBytes) {
+		return fmt.Errorf("SkinResourcePatch exceeds maximum size")
+	}
 	patch, err := base64.StdEncoding.DecodeString(data.SkinResourcePatch)
 	if err != nil {
 		return fmt.Errorf("SkinResourcePatch was not a valid base64 string: %w", err)
+	}
+	if len(patch) > maxResourcePatchBytes {
+		return fmt.Errorf("SkinResourcePatch exceeds maximum size")
 	}
 	var m map[string]any
 	if err := json.Unmarshal(patch, &m); err != nil {
@@ -138,8 +172,28 @@ func validateServerAddress(addr string) error {
 	return nil
 }
 
+// imageByteLen computes w*h*4 while guarding against negative, excessive, or overflowing dimensions.
+func imageByteLen(w, h int) (int, error) {
+	if w < 0 || h < 0 {
+		return 0, fmt.Errorf("negative dimensions %dx%d", w, h)
+	}
+	if w > maxSkinDimension || h > maxSkinDimension {
+		return 0, fmt.Errorf("dimensions %dx%d exceed maximum %d", w, h, maxSkinDimension)
+	}
+	if w == 0 || h == 0 {
+		return 0, nil
+	}
+	if h > maxSkinPixelBytes/4/w {
+		return 0, fmt.Errorf("dimensions %dx%d overflow maximum byte size", w, h)
+	}
+	return w * h * 4, nil
+}
+
 // base64Length decodes base64 data and checks it is of the length passed.
 func base64Length(data string, length int) error {
+	if len(data) > base64.StdEncoding.EncodedLen(length) {
+		return fmt.Errorf("invalid encoded size: got %v, max %v", len(data), base64.StdEncoding.EncodedLen(length))
+	}
 	b, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
 		return fmt.Errorf("decode base64 data: %w", err)

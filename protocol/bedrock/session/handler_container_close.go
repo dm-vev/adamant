@@ -33,8 +33,10 @@ func (h *ContainerCloseHandler) Handle(p proto.Packet, s *Session, tx *world.Tx,
 			s.closeUnknown(c, 0)
 		}
 	case byte(s.openedWindowID.Load()):
-		answer.ContainerType = byte(s.openedContainerID.Load())
-		c.CloseMenu(true)
+		if s.menu.Load() != nil {
+			answer.ContainerType = byte(s.openedContainerID.Load())
+			c.CloseMenu(true)
+		}
 	case anyWindow:
 		answer.WindowID, answer.ContainerType = s.closeWhatIsOpen(c)
 	default:

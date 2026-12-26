@@ -18,7 +18,14 @@ func (w *wireTables) knowsEnumOption(enum, option string) bool {
 	if !strings.Contains(option, ":") {
 		option = "minecraft:" + option
 	}
-	return bedrockdata.KnowsBlock(w.proto.Number, option)
+	if !bedrockdata.KnowsBlock(w.proto.Number, option) {
+		return false
+	}
+	if enum == "Item" && strings.HasPrefix(option, "minecraft:") {
+		_, ok := w.vanilla.Items()[option]
+		return ok
+	}
+	return true
 }
 
 // dropUnknownEnumOptions removes from a packet the options of its enums

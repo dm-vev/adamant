@@ -90,6 +90,26 @@ func TestWriteOracles(t *testing.T) {
 // as one string that compares.
 type state string
 
+func formatStateValue(v any) string {
+	switch x := v.(type) {
+	case uint8:
+		return fmt.Sprintf("byte:%d", x)
+	case int8:
+		return fmt.Sprintf("byte:%d", uint8(x))
+	case int32:
+		return fmt.Sprintf("int:%d", x)
+	case bool:
+		if x {
+			return "byte:1"
+		}
+		return "byte:0"
+	case string:
+		return "str:" + x
+	default:
+		return fmt.Sprintf("%T:%v", v, v)
+	}
+}
+
 func stateOf(name string, props map[string]any) state {
 	keys := make([]string, 0, len(props))
 	for k := range props {
@@ -99,7 +119,7 @@ func stateOf(name string, props map[string]any) state {
 	var b strings.Builder
 	b.WriteString(name)
 	for _, k := range keys {
-		fmt.Fprintf(&b, " %s=%v", k, props[k])
+		fmt.Fprintf(&b, " %s=%s", k, formatStateValue(props[k]))
 	}
 	return state(b.String())
 }
@@ -260,7 +280,7 @@ func upgrade(t *testing.T, s state, schema upgradeSchema) state {
 				t.Fatalf("a value of kind %s", kind)
 			}
 		}
-		extra = append(extra, fmt.Sprintf("%s=%v", k, val))
+		extra = append(extra, fmt.Sprintf("%s=%s", k, formatStateValue(val)))
 	}
 	parts := slices.Concat(strings.Fields(string(s))[1:], extra)
 	sort.Strings(parts)
@@ -376,13 +396,31 @@ func TestRecipesAndCreativeOfBDS(t *testing.T) {
 }
 
 // parseState returns the name and properties of a state of a palette, as
-// stateOf wrote them: the values of properties as strings.
-func parseState(s state) (string, map[string]string) {
+// stateOf wrote them, preserving each property's NBT value type.
+func parseState(s state) (string, map[string]any) {
 	parts := strings.Fields(string(s))
-	props := make(map[string]string, len(parts)-1)
+	props := make(map[string]any, len(parts)-1)
 	for _, p := range parts[1:] {
 		k, v, _ := strings.Cut(p, "=")
-		props[k] = v
+		kind, raw, ok := strings.Cut(v, ":")
+		if !ok {
+			props[k] = v
+			continue
+		}
+		switch kind {
+		case "byte":
+			var n uint8
+			_, _ = fmt.Sscanf(raw, "%d", &n)
+			props[k] = n
+		case "int":
+			var n int32
+			_, _ = fmt.Sscanf(raw, "%d", &n)
+			props[k] = n
+		case "str":
+			props[k] = raw
+		default:
+			props[k] = v
+		}
 	}
 	return parts[0], props
 }
@@ -407,11 +445,7 @@ func TestMapStateTo2193(t *testing.T) {
 	changed, canonical := map[string]int{}, map[string]int{}
 	for s := range game {
 		name, props := parseState(s)
-		in := make(map[string]any, len(props))
-		for k, v := range props {
-			in[k] = v
-		}
-		outName, out := bedrockdata.MapState(2193, name, in)
+		outName, out := bedrockdata.MapState(2193, name, props)
 		down := stateOf(outName, out)
 		if !older[down] && name != "minecraft:chalkboard" {
 			t.Errorf("%s is %s in 2193, no state of its palette", s, down)
@@ -453,11 +487,7 @@ func TestBlockStepDownTo2193(t *testing.T) {
 	fallen := map[string]bool{}
 	for _, s := range palette(t, 2225) {
 		name, props := parseState(s)
-		in := make(map[string]any, len(props))
-		for k, v := range props {
-			in[k] = v
-		}
-		outName, out := step.Down(name, in)
+		outName, out := step.Down(name, props)
 		if _, ok := step.Fallbacks[name]; ok {
 			fallen[name] = true
 		}
@@ -489,11 +519,7 @@ func TestMapStateTo2168And2169(t *testing.T) {
 		}
 		for s := range game {
 			name, props := parseState(s)
-			in := make(map[string]any, len(props))
-			for k, v := range props {
-				in[k] = v
-			}
-			outName, out := bedrockdata.MapState(p, name, in)
+			outName, out := bedrockdata.MapState(p, name, props)
 			down := stateOf(outName, out)
 			if !older[down] && name != "minecraft:chalkboard" {
 				t.Errorf("%d: %s maps to %s, no state of 26.40 palette", p, s, down)
@@ -527,11 +553,7 @@ func TestMapStateTo2259(t *testing.T) {
 	}
 	for s := range game {
 		name, props := parseState(s)
-		in := make(map[string]any, len(props))
-		for k, v := range props {
-			in[k] = v
-		}
-		outName, out := bedrockdata.MapState(2225, name, in)
+		outName, out := bedrockdata.MapState(2225, name, props)
 		down := stateOf(outName, out)
 		if !older[down] && name != "minecraft:chalkboard" {
 			t.Errorf("2225: %s maps to %s, no state of 26.60 palette", s, down)

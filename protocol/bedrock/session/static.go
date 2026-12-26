@@ -123,29 +123,26 @@ func newRecipeData(w *wireTables, all []recipe.Recipe) *recipeData {
 				RecipeNetworkID: networkID,
 			})
 		case recipe.Potion:
-			inputRuntimeID, inputMeta, _ := w.itemRuntimeID(i.Input()[0].(item.Stack).Item())
-			reagentRuntimeID, reagentMeta, _ := w.itemRuntimeID(i.Input()[1].(item.Stack).Item())
-			outputRuntimeID, outputMeta, _ := w.itemRuntimeID(i.Output()[0].Item())
-
-			potionRecipes = append(potionRecipes, mc.PotionRecipe{
-				InputPotionID:        inputRuntimeID,
-				InputPotionMetadata:  int32(inputMeta),
-				ReagentItemID:        reagentRuntimeID,
-				ReagentItemMetadata:  int32(reagentMeta),
-				OutputPotionID:       outputRuntimeID,
-				OutputPotionMetadata: int32(outputMeta),
-			})
+			inID, inMeta, ok1 := w.itemRuntimeID(i.Input()[0].(item.Stack).Item())
+			reID, reMeta, ok2 := w.itemRuntimeID(i.Input()[1].(item.Stack).Item())
+			outID, outMeta, ok3 := w.itemRuntimeID(i.Output()[0].Item())
+			if ok1 && ok2 && ok3 {
+				potionRecipes = append(potionRecipes, mc.PotionRecipe{
+					InputPotionID: inID, InputPotionMetadata: int32(inMeta),
+					ReagentItemID: reID, ReagentItemMetadata: int32(reMeta),
+					OutputPotionID: outID, OutputPotionMetadata: int32(outMeta),
+				})
+			}
 
 		case recipe.PotionContainerChange:
-			inputRuntimeID, _, _ := w.itemRuntimeID(i.Input()[0].(item.Stack).Item())
-			reagentRuntimeID, _, _ := w.itemRuntimeID(i.Input()[1].(item.Stack).Item())
-			outputRuntimeID, _, _ := w.itemRuntimeID(i.Output()[0].Item())
-
-			potionContainerChange = append(potionContainerChange, mc.PotionContainerChangeRecipe{
-				InputItemID:   inputRuntimeID,
-				ReagentItemID: reagentRuntimeID,
-				OutputItemID:  outputRuntimeID,
-			})
+			inID, _, ok1 := w.itemRuntimeID(i.Input()[0].(item.Stack).Item())
+			reID, _, ok2 := w.itemRuntimeID(i.Input()[1].(item.Stack).Item())
+			outID, _, ok3 := w.itemRuntimeID(i.Output()[0].Item())
+			if ok1 && ok2 && ok3 {
+				potionContainerChange = append(potionContainerChange, mc.PotionContainerChangeRecipe{
+					InputItemID: inID, ReagentItemID: reID, OutputItemID: outID,
+				})
+			}
 		}
 	}
 	recipes := mc.CraftingDataPacket{

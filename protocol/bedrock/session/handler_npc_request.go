@@ -27,8 +27,8 @@ func (h *NPCRequestHandler) Handle(p proto.Packet, s *Session, tx *world.Tx, c C
 	dialoguePtr := h.dialogue
 	entityRuntimeID := h.entityRuntimeID
 	h.mu.Unlock()
-	if dialoguePtr == nil || entityRuntimeID == 0 {
-		// Dialogue was closed or replaced before the response arrived.
+	if dialoguePtr == nil || entityRuntimeID == 0 || pk.EntityRuntimeID != entityRuntimeID {
+		// Dialogue was closed or replaced before the response arrived, or targets another entity.
 		return nil
 	}
 	dialogue := *dialoguePtr

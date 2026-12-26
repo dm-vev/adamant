@@ -61,6 +61,13 @@ func TestMeleeHitStopsUpdatingRemovedTarget(t *testing.T) {
 					}
 					p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(player.Type, cfg)).(*player.Player)
 					p.SetHeldItems(item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1).WithEnchantments(item.NewEnchantment(enchantment.FireAspect, 1)), item.Stack{})
+					for i := int64(1); i <= 20; i++ {
+						p.Tick(tx, i)
+					}
+					if critical {
+						tx.SetBlock(cube.Pos{8, 63, 8}, block.Air{}, nil)
+						p.Tick(tx, 21)
+					}
 					cow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: pos.Add(mgl64.Vec3{0, 0, 1})})).(*entity.Cow)
 					if lethal {
 						cow.SetMaxHealth(1)

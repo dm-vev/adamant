@@ -2,6 +2,7 @@ package session
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
@@ -161,7 +162,11 @@ func (s *Session) SendScoreboard(sb *scoreboard.Scoreboard) {
 func fillScoreboardAddEntries(entries []mc.ScoreboardEntry, lines []string, name string) {
 	for k, line := range lines {
 		if len(line) == 0 {
-			line = emptyScoreboardLines[k]
+			if k < len(emptyScoreboardLines) {
+				line = emptyScoreboardLines[k]
+			} else {
+				line = strings.Repeat(" ", k-len(emptyScoreboardLines)+1)
+			}
 			lines[k] = line
 		}
 		entries[k] = mc.ScoreboardEntry{
@@ -243,10 +248,28 @@ func (s *Session) RemoveBossBar() { s.RemoveBossBarID("default") }
 
 // RemoveBossBarID hides only the boss bar identified by id.
 func (s *Session) RemoveBossBarID(id string) {
+	entityID, ok := s.takeBossBarEntityID(id)
+	if !ok {
+		return
+	}
 	s.writePacket(&mc.BossEventPacket{
-		BossEntityUniqueID: s.bossBarEntityID(id),
+		BossEntityUniqueID: entityID,
 		EventType:          mc.BossEventHide,
 	})
+}
+
+func (s *Session) takeBossBarEntityID(id string) (int64, bool) {
+	if id == "default" {
+		return selfEntityRuntimeID, true
+	}
+	s.bossBarMu.Lock()
+	defer s.bossBarMu.Unlock()
+	entityID, ok := s.bossBarIDs[id]
+	if !ok {
+		return 0, false
+	}
+	delete(s.bossBarIDs, id)
+	return entityID, true
 }
 
 func (s *Session) bossBarEntityID(id string) int64 {

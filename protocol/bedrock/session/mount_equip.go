@@ -63,6 +63,9 @@ var mountEquipData = sync.OnceValue(func() map[string][]byte {
 // mountEquipDataOf returns the serialised inventory data of UpdateEquip for
 // the mount passed.
 func mountEquipDataOf(e world.Entity) []byte {
+	if e == nil {
+		return mountEquipData()["saddle"]
+	}
 	switch e.H().Type().EncodeEntity() {
 	case "minecraft:horse", "minecraft:zombie_horse":
 		return mountEquipData()["horse"]

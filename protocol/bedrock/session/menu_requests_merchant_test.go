@@ -150,10 +150,10 @@ func (s *scenario) merchantRequestsScenario() {
 		&mc.ConsumeStackRequestAction{Count: 1, Source: s.again(mc.ContainerTradeTwoIngredientOne, uiTradeInput)})
 	s.request("two emeralds more put in", nil,
 		&mc.PlaceStackRequestAction{Count: 2, Source: s.slot(inv, 0), Destination: inputA()})
-	// The first of the two trades uses the offer up: the second fails, and
-	// the use of the first stays.
+	// Refused trades are validated up front and do not consume the last use.
 	trade("refused: two cookies of the last use", offerLastUse, 2, 2, 13, false)
-	trade("refused: a cookie of the offer used up", offerLastUse, 1, 1, 13, false)
+	trade("the last cookie can still be bought", offerLastUse, 1, 1, 13, true)
+	trade("refused: a cookie of the offer used up", offerLastUse, 1, 1, 14, false)
 	s.step("a locked emerald in the input", func(_ *world.Tx, _ *player.Player) {
 		_, _, _, ui, _ := s.sess.Inventories()
 		_ = ui.SetItem(uiTradeInput, emeralds(3).WithLockMode(item.LockInInventory))

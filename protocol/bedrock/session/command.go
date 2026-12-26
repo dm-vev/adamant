@@ -318,7 +318,9 @@ func (s *Session) resendCommands(
 	return m, false
 }
 
-// enums returns a map of all enums exposed to the Session and records the values those enums currently hold.
+// enums returns a map of dynamic enums exposed to the Session and records the
+// values those enums currently hold. Static enums are sent once with
+// AvailableCommands and are not polled each second.
 func (s *Session) enums(co Controllable) (map[string]cmd.Enum, map[string][]string) {
 	enums, enumValues := make(map[string]cmd.Enum), make(map[string][]string)
 	for alias, c := range cmd.Commands() {
@@ -326,6 +328,9 @@ func (s *Session) enums(co Controllable) (map[string]cmd.Enum, map[string][]stri
 			for _, params := range c.Params(co) {
 				for _, paramInfo := range params {
 					if enum, ok := paramInfo.Value.(cmd.Enum); ok {
+						if dyn, ok := enum.(cmd.DynamicEnum); !ok || !dyn.Dynamic() {
+							continue
+						}
 						enums[enum.Type()] = enum
 						enumValues[enum.Type()] = enum.Options(co)
 					}
@@ -336,8 +341,8 @@ func (s *Session) enums(co Controllable) (map[string]cmd.Enum, map[string][]stri
 	return enums, enumValues
 }
 
-// resendEnums checks the options of the enums passed against the values that were previously recorded. If they do not
-// match, and the enum is in softEnums, the enum is resent via UpdateSoftEnum. If the enum is not yet in softEnums,
+// resendEnums checks the options of dynamic enums passed against the values that were previously recorded. If they do
+// not match, and the enum is in softEnums, the enum is resent via UpdateSoftEnum. If the enum is not yet in softEnums,
 // it is added and the full AvailableCommands packet is resent.
 func (s *Session) resendEnums(
 	enums map[string]cmd.Enum,
@@ -347,6 +352,9 @@ func (s *Session) resendEnums(
 	c Controllable,
 ) map[string]map[int]cmd.Runnable {
 	for name, enum := range enums {
+		if dyn, ok := enum.(cmd.DynamicEnum); !ok || !dyn.Dynamic() {
+			continue
+		}
 		valuesBefore := before[name]
 		values := enum.Options(c)
 		before[name] = values

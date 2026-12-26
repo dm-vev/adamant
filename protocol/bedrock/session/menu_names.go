@@ -2,6 +2,7 @@ package session
 
 import (
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -51,7 +52,8 @@ func (s *Session) nameSlot(sl menu.Slot, r menu.Role) menu.Name {
 // ref returns the slot a slot of an item stack request names, with the
 // name the client gave it: the inventory as invByID finds it, the off hand
 // at index 0 whatever slot the client names it by. It reports false for a
-// container that is not there.
+// container that is not there or a slot index outside the container's valid
+// slots for the currently open menu.
 func (s *Session) ref(slot mc.StackRequestSlotInfo, tx *world.Tx) (menu.Ref, bool) {
 	inv, ok := s.invByID(int32(slot.Container.ContainerID), tx)
 	if !ok {
@@ -61,5 +63,75 @@ func (s *Session) ref(slot mc.StackRequestSlotInfo, tx *world.Tx) (menu.Ref, boo
 	if inv == s.offHand {
 		index = 0
 	}
+	if !s.validSlot(slot.Container.ContainerID, inv, index) {
+		return menu.Ref{}, false
+	}
 	return menu.Ref{Slot: menu.Slot{Inv: inv, Index: index}, Name: slotName(slot.Container.ContainerID, slot.Slot)}, true
+}
+
+func (s *Session) validSlot(containerID byte, inv *inventory.Inventory, index int) bool {
+	if index < 0 || index >= inv.Size() {
+		return false
+	}
+	if inv == s.inv {
+		if containerID == mc.ContainerHotBar {
+			return index < 9
+		}
+		return true
+	}
+	if inv != s.ui {
+		return true
+	}
+	return s.validUISlot(containerID, index)
+}
+
+func (s *Session) validUISlot(containerID byte, index int) bool {
+	switch containerID {
+	case mc.ContainerCursor:
+		return index == menu.UICursor
+	case mc.ContainerCreatedOutput:
+		return index == menu.UIResult
+	case mc.ContainerCraftingInput:
+		if s.menu.Load() != nil && s.openedContainerID.Load() == uint32(mc.ContainerTypeWorkbench) {
+			return index >= menu.UICraftingLarge && index < menu.UICraftingLarge+9
+		}
+		return index >= menu.UICraftingSmall && index < menu.UICraftingSmall+4
+	case mc.ContainerTradeIngredientOne, mc.ContainerTradeIngredientTwo,
+		mc.ContainerTradeTwoIngredientOne, mc.ContainerTradeTwoIngredientTwo:
+		return index == menu.UITradeInputA || index == menu.UITradeInputB
+	case mc.ContainerBeaconPayment:
+		return index == menu.UIBeaconPayment
+	case mc.ContainerAnvilInput:
+		return index == menu.UIAnvilInput
+	case mc.ContainerAnvilMaterial:
+		return index == menu.UIAnvilMaterial
+	case mc.ContainerSmithingTableInput:
+		return index == menu.UISmithingInput
+	case mc.ContainerSmithingTableMaterial:
+		return index == menu.UISmithingMaterial
+	case mc.ContainerSmithingTableTemplate:
+		return index == menu.UISmithingTemplate
+	case mc.ContainerLoomInput:
+		return index == menu.UILoomBanner
+	case mc.ContainerLoomDye:
+		return index == menu.UILoomDye
+	case mc.ContainerLoomMaterial:
+		return index == menu.UILoomPattern
+	case mc.ContainerCartographyInput:
+		return index == menu.UICartographyInput
+	case mc.ContainerCartographyAdditional:
+		return index == menu.UICartographyAdditional
+	case mc.ContainerStonecutterInput:
+		return index == menu.UIStonecutterInput
+	case mc.ContainerGrindstoneInput:
+		return index == menu.UIGrindstoneFirst
+	case mc.ContainerGrindstoneAdditional:
+		return index == menu.UIGrindstoneSecond
+	case mc.ContainerEnchantingInput:
+		return index == menu.UIEnchantingInput
+	case mc.ContainerEnchantingMaterial:
+		return index == menu.UIEnchantingLapis
+	default:
+		return false
+	}
 }

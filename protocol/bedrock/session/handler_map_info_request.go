@@ -3,23 +3,98 @@ package session
 import (
 	"fmt"
 	"image/color"
+	"sync"
+	"time"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 )
 
-// MapInfoRequestHandler returns the persistent map texture and fixed decorations requested by a client.
-type MapInfoRequestHandler struct{}
+const (
+	mapInfoRequestCooldown = time.Second
+	maxTrackedMapInfoSent  = 256
+)
 
-func (*MapInfoRequestHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, c Controllable) error {
+// MapInfoRequestHandler returns the persistent map texture and fixed decorations requested by a client.
+type MapInfoRequestHandler struct {
+	mu   sync.Mutex
+	sent map[int64]time.Time
+}
+
+func (h *MapInfoRequestHandler) Handle(p proto.Packet, s *Session, tx *world.Tx, c Controllable) error {
 	request := p.(*mc.MapInfoRequestPacket)
+	now := time.Now()
+	h.mu.Lock()
+	if last, alreadySent := h.sent[request.MapID]; alreadySent && now.Sub(last) < mapInfoRequestCooldown {
+		h.mu.Unlock()
+		return nil
+	}
+	h.mu.Unlock()
+	if !holdsMap(c, request.MapID) && !nearbyMapFrame(s, tx, c, request.MapID) {
+		return nil
+	}
+	h.mu.Lock()
+	if last, alreadySent := h.sent[request.MapID]; alreadySent && now.Sub(last) < mapInfoRequestCooldown {
+		h.mu.Unlock()
+		return nil
+	}
+	if h.sent == nil {
+		h.sent = make(map[int64]time.Time)
+	}
+	if _, alreadySent := h.sent[request.MapID]; !alreadySent && len(h.sent) >= maxTrackedMapInfoSent {
+		for id, ts := range h.sent {
+			if now.Sub(ts) >= mapInfoRequestCooldown {
+				delete(h.sent, id)
+			}
+		}
+		if len(h.sent) >= maxTrackedMapInfoSent {
+			clear(h.sent)
+		}
+	}
+	h.sent[request.MapID] = now
+	h.mu.Unlock()
+
 	data, err := c.ExploreMap(request.MapID)
 	if err != nil {
 		return fmt.Errorf("update map %d: %w", request.MapID, err)
 	}
 	data.ForceFullTexture = true
 	return s.ViewMapData(data)
+}
+
+func nearbyMapFrame(s *Session, tx *world.Tx, c Controllable, mapID int64) bool {
+	if tx == nil {
+		return false
+	}
+	playerPos := c.Position()
+	maxDist := float64(max(int(s.chunkRadius.Load()), 4)*16 + 32)
+	maxDistSq := maxDist * maxDist
+	var found bool
+	tx.Maps().ForEachFrame(func(pos cube.Pos, frame world.MapFrameInfo) {
+		if found || !frame.HasNativeID || frame.NativeID != mapID {
+			return
+		}
+		if pos.Vec3Centre().Sub(playerPos).LenSqr() <= maxDistSq {
+			found = true
+		}
+	})
+	return found
+}
+
+func holdsMap(c Controllable, mapID int64) bool {
+	hasMap := func(stack item.Stack) bool {
+		m, ok := stack.Item().(item.FilledMap)
+		return ok && m.HasNativeID && m.NativeID == mapID
+	}
+	mainHand, offHand := c.HeldItems()
+	if hasMap(mainHand) || hasMap(offHand) {
+		return true
+	}
+	_, ok := c.Inventory().FirstFunc(hasMap)
+	return ok
 }
 
 // ViewMapData sends a texture update, tracked objects and fixed decorations to a client.

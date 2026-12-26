@@ -73,13 +73,13 @@ func (h PlayerAuthInputHandler) handleMovement(pk *mc.PlayerAuthInputPacket, s *
 	}
 	if !m.AwaitingTeleport {
 		// The player steers what it rides rather than move itself.
-		m.Riding = c.SteerVehicle(float64(pk.MoveVector[0]), float64(pk.MoveVector[1]), m.Jumping)
+		m.Riding = c.SteerVehicle(float64(clampMoveComponent(pk.MoveVector[0])), float64(clampMoveComponent(pk.MoveVector[1])), m.Jumping)
 	}
 
 	// Mark client-originated movement so we don't echo it back to the same client.
 	s.moving.Store(true)
+	defer s.moving.Store(false)
 	res := c.ClientMove(m)
-	s.moving.Store(false)
 	if res == client.MoveDeferred {
 		if m.Acknowledged {
 			// The acknowledgement comes again with the packet.
@@ -100,8 +100,8 @@ func clientMove(pk *mc.PlayerAuthInputPacket, pos mgl64.Vec3, s *Session) client
 		HeadYaw:        float64(pk.HeadYaw),
 		Tick:           pk.Tick,
 		Arrived:        s.handlingArrived,
-		Input:          mgl64.Vec2{float64(pk.MoveVector[0]), float64(pk.MoveVector[1])},
-		ClientVelocity: vec32To64(pk.Delta),
+		Input:          mgl64.Vec2{float64(clampMoveComponent(pk.MoveVector[0])), float64(clampMoveComponent(pk.MoveVector[1]))},
+		ClientVelocity: mgl64.Vec3{float64(finiteOrZero(pk.Delta[0])), float64(finiteOrZero(pk.Delta[1])), float64(finiteOrZero(pk.Delta[2]))},
 		Sprinting:      flags.Has(mc.InputFlagSprinting),
 		Sneaking:       flags.Has(mc.InputFlagSneaking),
 		Jumping:        flags.Has(mc.InputFlagJumping) || flags.Has(mc.InputFlagJumpDown),
@@ -112,14 +112,35 @@ func clientMove(pk *mc.PlayerAuthInputPacket, pos mgl64.Vec3, s *Session) client
 		ClaimsGround:   flags.Has(mc.InputFlagVerticalCollision),
 		Loading:        s.changingDimension.Load(),
 	}
-	if pk.InteractYaw != 0 || pk.InteractPitch != 0 {
-		m.Aim = cube.Rotation{float64(pk.InteractYaw), float64(pk.InteractPitch)}.Vec3()
+	iYaw, iPitch := finiteOrZero(pk.InteractYaw), finiteOrZero(pk.InteractPitch)
+	if iYaw != 0 || iPitch != 0 {
+		m.Aim = cube.Rotation{float64(iYaw), float64(iPitch)}.Vec3()
 	}
 	if camera := vec32To64(pk.CameraOrientation); camera.Len() > 0.5 && camera.Len() < 1.5 {
 		m.Camera = camera.Normalize()
 	}
 	return m
 }
+
+func finiteOrZero(v float32) float32 {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return 0
+	}
+	return v
+}
+
+func clampMoveComponent(v float32) float32 {
+	v = finiteOrZero(v)
+	if v < -1 {
+		return -1
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+const maxPlayerBlockActions = 64
 
 // clampToWorld clamps a position a client sends to the bounds of a world,
 // as Java clamps it: 30 million blocks out horizontally, 20 million
@@ -170,7 +191,10 @@ func (h PlayerAuthInputHandler) handleActions(pk *mc.PlayerAuthInputPacket, s *S
 		defer s.inTransaction.Store(false)
 
 		// As of 1.18 this is now used for sending item stack requests such as when mining a block.
-		sh := s.handlers[mc.IDItemStackRequest].(*ItemStackRequestHandler)
+		sh, ok := s.handlers[mc.IDItemStackRequest].(*ItemStackRequestHandler)
+		if !ok || sh == nil {
+			return fmt.Errorf("item stack request handler not registered")
+		}
 		if err := sh.handleRequest(request, s, tx, c); err != nil {
 			// Item stacks being out of sync isn't uncommon, so don't error. Just debug the error and let the
 			// revert do its work.
@@ -267,6 +291,9 @@ func (h PlayerAuthInputHandler) handleUseItemData(data mc.PlayerInventoryAction,
 
 // handleBlockActions handles a slice of mc.PlayerBlockAction present in a PlayerAuthInput packet.
 func (h PlayerAuthInputHandler) handleBlockActions(a []mc.PlayerBlockAction, s *Session, tx *world.Tx, c Controllable) error {
+	if len(a) > maxPlayerBlockActions {
+		return fmt.Errorf("too many block actions: %d", len(a))
+	}
 	for _, action := range a {
 		if err := handlePlayerAction(action.Action, action.Face, action.BlockPos, selfEntityRuntimeID, s, c); err != nil {
 			return err

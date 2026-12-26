@@ -133,7 +133,17 @@ func TestInboxMemoryBound(t *testing.T) {
 	if n, cost, cut := s.inboxState(); cut || n != maxInbox {
 		t.Fatalf("ordinary traffic: %d packets of %d bytes, cut %v", n, cost, cut)
 	}
-	packets, _ := s.takeInbox()
+	var packets []received
+	for {
+		batch, _ := s.takeInbox()
+		if len(batch) == 0 {
+			break
+		}
+		if len(batch) > maxInboxDrainPerTick {
+			t.Fatalf("takeInbox drained %d packets > cap %d", len(batch), maxInboxDrainPerTick)
+		}
+		packets = append(packets, batch...)
+	}
 	if n, cost, _ := s.inboxState(); n != 0 || cost != 0 || len(packets) != maxInbox {
 		t.Fatalf("took %d packets, left %d of %d bytes", len(packets), n, cost)
 	}

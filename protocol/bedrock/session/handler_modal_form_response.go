@@ -15,6 +15,7 @@ import (
 type ModalFormResponseHandler struct {
 	mu        sync.Mutex
 	forms     map[uint32]form.Form
+	order     []uint32
 	currentID atomic.Uint32
 }
 
@@ -25,6 +26,14 @@ func (h *ModalFormResponseHandler) Handle(p proto.Packet, _ *Session, tx *world.
 	h.mu.Lock()
 	f, ok := h.forms[pk.FormID]
 	delete(h.forms, pk.FormID)
+	if ok {
+		for i, oid := range h.order {
+			if oid == pk.FormID {
+				h.order = append(h.order[:i], h.order[i+1:]...)
+				break
+			}
+		}
+	}
 	h.mu.Unlock()
 
 	resp, exists := pk.ResponseData.Value()

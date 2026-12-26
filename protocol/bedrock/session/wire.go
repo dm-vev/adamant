@@ -23,7 +23,7 @@ import (
 // The tables of a protocol and a registry are built once, by tablesOf, and
 // shared by their sessions.
 //
-// The game holds the blocks of 2225, whose clients name the content of the
+// The game holds the blocks of 2259, whose clients name the content of the
 // game as the game does: their tables are those of the game. The tables of
 // a protocol that names some of it otherwise, as 2193 names the blocks
 // 1.26.60 changed, map the game's content into that protocol's here, and
@@ -205,20 +205,32 @@ func buildProtocolHashes(p int32, br chunk.BlockRegistry) *blockHashes {
 	return h
 }
 
+// asByte returns v as a uint8 if it is a TAG_Byte representation (bool, uint8,
+// or int8).
+func asByte(v any) (uint8, bool) {
+	switch x := v.(type) {
+	case bool:
+		if x {
+			return 1, true
+		}
+		return 0, true
+	case uint8:
+		return x, true
+	case int8:
+		return uint8(x), true
+	}
+	return 0, false
+}
+
 // sameValue reports whether two values of block properties are the same,
-// treating NBT TAG_Byte representations (uint8 and bool) as equal.
+// treating NBT TAG_Byte representations (uint8, int8, and bool) as equal.
 func sameValue(a, b any) bool {
 	if a == b {
 		return true
 	}
-	if ab, ok := a.(bool); ok {
-		if bu, ok := b.(uint8); ok {
-			return (ab && bu == 1) || (!ab && bu == 0)
-		}
-	}
-	if au, ok := a.(uint8); ok {
-		if bb, ok := b.(bool); ok {
-			return (bb && au == 1) || (!bb && au == 0)
+	if ab, ok := asByte(a); ok {
+		if bb, ok := asByte(b); ok {
+			return ab == bb
 		}
 	}
 	return false
