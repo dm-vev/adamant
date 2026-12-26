@@ -288,9 +288,12 @@ func canonicalMetadata(v any) any {
 	return v
 }
 
+// metadataEntryCost is the memory charged per entity metadata map entry.
+const metadataEntryCost = 64
+
 func readMetadata(r *wire.Reader, x *Metadata) {
 	n := int(r.Varuint32())
-	if !r.List(n) {
+	if !r.List(n) || !r.Alloc(n*metadataEntryCost) {
 		return
 	}
 	m := make(Metadata, n)

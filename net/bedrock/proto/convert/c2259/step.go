@@ -28,6 +28,9 @@ func Up(pk proto.Packet) []proto.Packet {
 
 // Down converts a packet of 2259 to the packets of 2225 that carry it.
 func Down(pk proto.Packet) []proto.Packet {
+	if !downValues(pk) {
+		return nil
+	}
 	if Same(pk.ID()) {
 		return []proto.Packet{pk}
 	}
@@ -38,4 +41,4 @@ func Down(pk proto.Packet) []proto.Packet {
 }
 
 // DownKeeps reports whether Down returns a packet of 2259 as it is.
-func DownKeeps(pk proto.Packet) bool { return Same(pk.ID()) }
+func DownKeeps(pk proto.Packet) bool { return Same(pk.ID()) && downValues(pk) }

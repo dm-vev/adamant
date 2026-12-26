@@ -497,7 +497,7 @@ func (e Encoding) readCompound(r *wire.Reader, depth int) map[string]any {
 // bytes an element.
 func (e Encoding) count(r *wire.Reader, min int) int {
 	n := e.readInt(r)
-	if n < 0 || int(n)*min > r.Len() {
+	if n < 0 || int(n) > r.Len()/min {
 		r.Fail(wire.ErrShort)
 		return 0
 	}
@@ -612,7 +612,16 @@ func (e Encoding) readListElements(r *wire.Reader, et byte, n, depth int) any {
 // readArray reads the payload of an array tag: into a Go array if it is
 // short, as callers take it, or else into a slice of a type of the tag.
 func (e Encoding) readArray(r *wire.Reader, t byte) any {
-	n := e.count(r, 1)
+	min := 1
+	if e == LittleEndian {
+		switch t {
+		case tagIntArray:
+			min = 4
+		case tagLongArray:
+			min = 8
+		}
+	}
+	n := e.count(r, min)
 	if n > maxArray {
 		r.Fail(wire.ErrTooLong)
 		return nil

@@ -497,6 +497,10 @@ func (c *Conn) ReadPacket() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		now := time.Now()
+		if err := c.meterWire(now, len(msg)); err != nil {
+			return nil, err
+		}
 		body, err := c.decode(msg)
 		if err != nil {
 			return nil, err
@@ -513,7 +517,7 @@ func (c *Conn) ReadPacket() ([]byte, error) {
 			c.pending = c.pending[:0]
 			return nil, err
 		}
-		if err := c.meter(len(c.pending), len(body)); err != nil {
+		if err := c.meterRest(now, len(c.pending), len(body), len(msg)); err != nil {
 			clear(c.pending)
 			c.pending = c.pending[:0]
 			return nil, err
@@ -540,6 +544,10 @@ func (c *Conn) ReadPacket() ([]byte, error) {
 func (c *Conn) HandleBatch(msg []byte, f func(packet []byte) error) error {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
+	now := time.Now()
+	if err := c.meterWire(now, len(msg)); err != nil {
+		return err
+	}
 	body, err := c.decode(msg)
 	if err != nil {
 		return err
@@ -562,7 +570,7 @@ func (c *Conn) HandleBatch(msg []byte, f func(packet []byte) error) error {
 	if err != nil {
 		return err
 	}
-	if err := c.meter(len(split), len(body)); err != nil {
+	if err := c.meterRest(now, len(split), len(body), len(msg)); err != nil {
 		return err
 	}
 	for _, p := range split {
@@ -587,14 +595,30 @@ func (c *Conn) TakePending() [][]byte {
 	return p
 }
 
-// meter takes a batch of n packets and size bytes from the rates.
-func (c *Conn) meter(n, size int) error {
+// meterWire charges one packet and the compressed wire bytes of a batch
+// before decoding, so rate-limited peers cannot force inflation work.
+func (c *Conn) meterWire(now time.Time, wireSize int) error {
 	if c.cfg.PacketRate == 0 && c.cfg.ByteRate == 0 {
 		return nil
 	}
-	now := time.Now()
-	if c.cfg.PacketRate > 0 && !c.inPackets.take(now, n, c.cfg.PacketRate, c.cfg.PacketBurst) ||
-		c.cfg.ByteRate > 0 && !c.inBytes.take(now, size, c.cfg.ByteRate, c.cfg.ByteBurst) {
+	if c.cfg.PacketRate > 0 && !c.inPackets.take(now, 1, c.cfg.PacketRate, c.cfg.PacketBurst) ||
+		c.cfg.ByteRate > 0 && !c.inBytes.take(now, wireSize, c.cfg.ByteRate, c.cfg.ByteBurst) {
+		rateLimited.Inc()
+		return ErrRateLimited
+	}
+	return nil
+}
+
+// meterRest charges the packets and decompressed bytes of a batch beyond
+// what meterWire already charged.
+func (c *Conn) meterRest(now time.Time, n, size, wireSize int) error {
+	if c.cfg.PacketRate == 0 && c.cfg.ByteRate == 0 {
+		return nil
+	}
+	extraPackets := max(0, n-1)
+	extraBytes := max(0, size-wireSize)
+	if c.cfg.PacketRate > 0 && extraPackets > 0 && !c.inPackets.take(now, extraPackets, c.cfg.PacketRate, c.cfg.PacketBurst) ||
+		c.cfg.ByteRate > 0 && extraBytes > 0 && !c.inBytes.take(now, extraBytes, c.cfg.ByteRate, c.cfg.ByteBurst) {
 		rateLimited.Inc()
 		return ErrRateLimited
 	}
@@ -620,8 +644,6 @@ func (c *Conn) decode(msg []byte) ([]byte, error) {
 		return msg[1:], nil
 	case c.readAlg.Algorithm():
 		return c.readAlg.Decompress(nil, msg[1:], c.cfg.MaxBatch)
-	case AlgorithmFlate:
-		return Flate{}.Decompress(nil, msg[1:], c.cfg.MaxBatch)
 	}
 	return nil, errAlgorithm
 }

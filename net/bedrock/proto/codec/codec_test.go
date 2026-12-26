@@ -190,3 +190,21 @@ func TestEncode(t *testing.T) {
 		t.Fatal("c2259 does not keep SetTime")
 	}
 }
+
+func TestSetShieldIDDoesNotMutateNewerCodecs(t *testing.T) {
+	origV2168, origV2259 := V2168.SetShieldID, V2259.SetShieldID
+	defer func() {
+		V2168.SetShieldID = origV2168
+		V2259.SetShieldID = origV2259
+	}()
+	var got2168, got2259 int32
+	V2168.SetShieldID = func(id int32) { got2168 = id }
+	V2259.SetShieldID = func(id int32) { got2259 = id }
+	SetShieldID(V2168, 42)
+	if got2168 != 42 {
+		t.Fatalf("V2168 shield ID = %d, want 42", got2168)
+	}
+	if got2259 != 0 {
+		t.Fatalf("V2259 shield ID mutated to %d when setting V2168", got2259)
+	}
+}

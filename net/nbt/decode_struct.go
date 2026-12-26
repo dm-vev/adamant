@@ -183,6 +183,9 @@ func (d *Decoder) decodeByteArrayPtr(ptr unsafe.Pointer, f *structField) error {
 	if length < 0 {
 		return BufferOverrunError{Op: "ByteArray"}
 	}
+	if err := d.checkArrayBudget(length, 1); err != nil {
+		return err
+	}
 	if int(length) == f.arrayLen {
 		if err := d.r.readInto(unsafe.Slice((*byte)(ptr), f.arrayLen)); err != nil {
 			return BufferOverrunError{Op: "ByteArray"}
@@ -199,6 +202,13 @@ func (d *Decoder) decodeInt32ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 	n, err := d.readInt32()
 	if err != nil || n < 0 {
 		return BufferOverrunError{Op: "Int32Slice"}
+	}
+	elemSize := int64(4)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return err
 	}
 	if int(n) == f.arrayLen {
 		dst := unsafe.Slice((*int32)(ptr), f.arrayLen)
@@ -232,6 +242,13 @@ func (d *Decoder) decodeInt64ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 	n, err := d.readInt32()
 	if err != nil || n < 0 {
 		return BufferOverrunError{Op: "Int64Slice"}
+	}
+	elemSize := int64(8)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return err
 	}
 	if int(n) == f.arrayLen {
 		dst := unsafe.Slice((*int64)(ptr), f.arrayLen)
@@ -280,6 +297,9 @@ func (d *Decoder) decodeFastSlice(ptr unsafe.Pointer, f *structField) error {
 		if err != nil || length < 0 {
 			return BufferOverrunError{Op: "ByteSlice"}
 		}
+		if err := d.checkArrayBudget(length, 1); err != nil {
+			return err
+		}
 		if length == 0 {
 			setEmptyFastSlice(ptr, f)
 			d.depth--
@@ -289,16 +309,28 @@ func (d *Decoder) decodeFastSlice(ptr unsafe.Pointer, f *structField) error {
 		if err != nil {
 			return BufferOverrunError{Op: "ByteSlice"}
 		}
-		if f.fastKind == fastSliceByte {
+		switch f.fastKind {
+		case fastSliceByte:
 			*(*[]byte)(ptr) = b
+			d.depth--
+			return nil
+		case fastSliceBool:
+			out := make([]bool, len(b))
+			for i, v := range b {
+				if v > 1 {
+					return InvalidTypeError{Off: d.r.offset(), FieldType: f.typ.Elem(), Field: f.name, TagType: listType}
+				}
+				out[i] = v == 1
+			}
+			*(*[]bool)(ptr) = out
 			d.depth--
 			return nil
 		}
 		return InvalidTypeError{Off: d.r.offset(), FieldType: f.typ.Elem(), Field: f.name, TagType: listType}
 	case tagInt32:
-		b, err := d.readInt32Slice()
+		b, err := d.readInt32ListChecked()
 		if err != nil {
-			return BufferOverrunError{Op: "Int32Slice"}
+			return err
 		}
 		if f.fastKind == fastSliceInt32 {
 			*(*[]int32)(ptr) = b
@@ -307,9 +339,9 @@ func (d *Decoder) decodeFastSlice(ptr unsafe.Pointer, f *structField) error {
 		}
 		return InvalidTypeError{Off: d.r.offset(), FieldType: f.typ.Elem(), Field: f.name, TagType: listType}
 	case tagInt64:
-		b, err := d.readInt64Slice()
+		b, err := d.readInt64ListChecked()
 		if err != nil {
-			return BufferOverrunError{Op: "Int64Slice"}
+			return err
 		}
 		if f.fastKind == fastSliceInt64 {
 			*(*[]int64)(ptr) = b
@@ -365,6 +397,9 @@ func (d *Decoder) decodeFastSlicePayload(ptr unsafe.Pointer, f *structField, lis
 	if length == 0 {
 		setEmptyFastSlice(ptr, f)
 		return nil
+	}
+	if err := d.consumeElements(int(length)); err != nil {
+		return err
 	}
 	switch f.fastKind {
 	case fastSliceAny:
@@ -630,6 +665,12 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 		if err != nil {
 			return err
 		}
+		if length < 0 {
+			return BufferOverrunError{Op: "ByteArray"}
+		}
+		if err := d.checkArrayBudget(length, 1); err != nil {
+			return err
+		}
 		b, err := d.r.fixed(int64(length))
 		if err != nil {
 			return BufferOverrunError{Op: "ByteArray"}
@@ -643,7 +684,16 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 				copy(unsafe.Slice((*byte)(val.Addr().UnsafePointer()), val.Cap()), b)
 				return nil
 			}
+			reflect.Copy(val, reflect.ValueOf(b))
+			return nil
+		case k == reflect.Slice && val.Type() == byteArrayType:
+			val.Set(reflect.ValueOf(ByteArray(b)))
+			return nil
 		case isAny(val):
+			if len(b) > maxReflectArrayLen {
+				val.Set(reflect.ValueOf(ByteArray(b)))
+				return nil
+			}
 		default:
 			return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type(), Field: tagName, TagType: t}
 		}
@@ -651,7 +701,7 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 		reflect.Copy(value, reflect.ValueOf(b))
 		val.Set(value)
 	case tagInt32Array:
-		s, err := d.readInt32Slice()
+		s, err := d.readInt32ListChecked()
 		if err != nil {
 			return err
 		}
@@ -664,7 +714,16 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 				copy(unsafe.Slice((*int32)(val.Addr().UnsafePointer()), val.Cap()), s)
 				return nil
 			}
+			reflect.Copy(val, reflect.ValueOf(s))
+			return nil
+		case k == reflect.Slice && val.Type() == int32ArrayType:
+			val.Set(reflect.ValueOf(Int32Array(s)))
+			return nil
 		case isAny(val):
+			if len(s) > maxReflectArrayLen {
+				val.Set(reflect.ValueOf(Int32Array(s)))
+				return nil
+			}
 		default:
 			return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type(), Field: tagName, TagType: t}
 		}
@@ -672,7 +731,7 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 		reflect.Copy(value, reflect.ValueOf(s))
 		val.Set(value)
 	case tagInt64Array:
-		s, err := d.readInt64Slice()
+		s, err := d.readInt64ListChecked()
 		if err != nil {
 			return err
 		}
@@ -685,7 +744,16 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 				copy(unsafe.Slice((*int64)(val.Addr().UnsafePointer()), val.Cap()), s)
 				return nil
 			}
+			reflect.Copy(val, reflect.ValueOf(s))
+			return nil
+		case k == reflect.Slice && val.Type() == int64ArrayType:
+			val.Set(reflect.ValueOf(Int64Array(s)))
+			return nil
 		case isAny(val):
+			if len(s) > maxReflectArrayLen {
+				val.Set(reflect.ValueOf(Int64Array(s)))
+				return nil
+			}
 		default:
 			return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type(), Field: tagName, TagType: t}
 		}
@@ -723,6 +791,9 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		if err != nil || length < 0 {
 			return BufferOverrunError{Op: "ByteSlice"}
 		}
+		if err := d.checkArrayBudget(length, 1); err != nil {
+			return err
+		}
 		if length == 0 {
 			val.Set(reflect.MakeSlice(sliceType, 0, 0))
 			break
@@ -734,13 +805,22 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		switch {
 		case k == reflect.Slice && val.Type().Elem() == byteType, isAny(val):
 			val.Set(reflect.ValueOf(b))
+		case k == reflect.Slice && val.Type().Elem().Kind() == reflect.Bool:
+			out := make([]bool, len(b))
+			for i, v := range b {
+				if v > 1 {
+					return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type().Elem(), Field: tagName, TagType: listType}
+				}
+				out[i] = v == 1
+			}
+			val.Set(reflect.ValueOf(out))
 		default:
 			return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type().Elem(), Field: tagName, TagType: listType}
 		}
 	case tagInt32:
-		b, err := d.readInt32Slice()
+		b, err := d.readInt32ListChecked()
 		if err != nil {
-			return BufferOverrunError{Op: "Int32Slice"}
+			return err
 		}
 		switch {
 		case k == reflect.Slice && val.Type().Elem() == int32Type, isAny(val):
@@ -749,9 +829,9 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 			return InvalidTypeError{Off: d.r.offset(), FieldType: val.Type().Elem(), Field: tagName, TagType: listType}
 		}
 	case tagInt64:
-		b, err := d.readInt64Slice()
+		b, err := d.readInt64ListChecked()
 		if err != nil {
-			return BufferOverrunError{Op: "Int64Slice"}
+			return err
 		}
 		switch {
 		case k == reflect.Slice && val.Type().Elem() == int64Type, isAny(val):
@@ -767,6 +847,9 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		n, err := d.r.capacity(int64(length))
 		if err != nil {
 			return BufferOverrunError{Op: "Slice"}
+		}
+		if err := d.consumeElements(int(length)); err != nil {
+			return err
 		}
 		v := reflect.MakeSlice(sliceType, n, n)
 		for i := 0; i < int(length); i++ {

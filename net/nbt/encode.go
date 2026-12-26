@@ -37,6 +37,7 @@ func NewEncoderWithEncoding(w io.Writer, encoding Encoding) *Encoder {
 // Encode encodes an object to NBT and writes it to the NBT output stream of the encoder. See the Marshal
 // docs for the conversion from Go types to NBT tags and special struct tags.
 func (e *Encoder) Encode(v any) error {
+	e.depth = 0
 	e.encKind = encodingKindOf(e.Encoding)
 	return e.marshalAny(v, "")
 }
@@ -379,6 +380,21 @@ func (e *Encoder) marshalAnySliceOrReflect(v any, tagName string) error {
 			return err
 		}
 		return e.encodeByteSlice(val)
+	case ByteArray:
+		if err := e.writeTag(tagByteArray, tagName); err != nil {
+			return err
+		}
+		return e.encodeByteArray(val)
+	case Int32Array:
+		if err := e.writeTag(tagInt32Array, tagName); err != nil {
+			return err
+		}
+		return e.encodeInt32Array(val)
+	case Int64Array:
+		if err := e.writeTag(tagInt64Array, tagName); err != nil {
+			return err
+		}
+		return e.encodeInt64Array(val)
 	case []bool:
 		if err := e.writeTag(tagSlice, tagName); err != nil {
 			return err
@@ -412,6 +428,9 @@ func (e *Encoder) writeBool(b bool) error {
 }
 
 func (e *Encoder) encodeMapAny(m map[string]any) error {
+	if e.depth >= maximumNestingDepth {
+		return MaximumDepthReachedError{}
+	}
 	e.depth++
 	for k, v := range m {
 		if err := e.marshalAny(v, k); err != nil {
@@ -423,6 +442,9 @@ func (e *Encoder) encodeMapAny(m map[string]any) error {
 }
 
 func (e *Encoder) writeSliceHeader(listType tagType, length int) error {
+	if e.depth >= maximumNestingDepth {
+		return MaximumDepthReachedError{}
+	}
 	if err := e.w.writeByte(byte(listType)); err != nil {
 		return FailedWriteError{Off: e.w.offset(), Op: "WriteSlice", Err: err}
 	}
@@ -447,6 +469,12 @@ func tagFromAny(v any) tagType {
 		return tagString
 	case map[string]any:
 		return tagStruct
+	case ByteArray:
+		return tagByteArray
+	case Int32Array:
+		return tagInt32Array
+	case Int64Array:
+		return tagInt64Array
 	case []any, []map[string]any, []byte, []bool, []int16, []int32, []int64, []float32, []float64, []string:
 		return tagSlice
 	default:
@@ -537,6 +565,12 @@ func (e *Encoder) encodeAny(v any, tagName string) error {
 		return e.encodeSliceMapAny(val)
 	case []byte:
 		return e.encodeByteSlice(val)
+	case ByteArray:
+		return e.encodeByteArray(val)
+	case Int32Array:
+		return e.encodeInt32Array(val)
+	case Int64Array:
+		return e.encodeInt64Array(val)
 	case []bool:
 		return e.encodeBoolSlice(val)
 	case []int16:
@@ -581,6 +615,42 @@ func (e *Encoder) encodeByteSlice(s []byte) error {
 		}
 	}
 	e.depth--
+	return nil
+}
+
+func (e *Encoder) encodeByteArray(s ByteArray) error {
+	if err := e.writeInt32(int32(len(s))); err != nil {
+		return err
+	}
+	if len(s) > 0 {
+		if err := e.w.writeBytes(s); err != nil {
+			return FailedWriteError{Op: "WriteByteArray", Off: e.w.offset(), Err: err}
+		}
+	}
+	return nil
+}
+
+func (e *Encoder) encodeInt32Array(s Int32Array) error {
+	if err := e.writeInt32(int32(len(s))); err != nil {
+		return err
+	}
+	for _, x := range s {
+		if err := e.writeInt32(x); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Encoder) encodeInt64Array(s Int64Array) error {
+	if err := e.writeInt32(int32(len(s))); err != nil {
+		return err
+	}
+	for _, x := range s {
+		if err := e.writeInt64(x); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

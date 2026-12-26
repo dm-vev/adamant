@@ -199,6 +199,23 @@ func TestArrayBound(t *testing.T) {
 	if _, err := Read(wire.NewReader(w.B)); !errors.Is(err, wire.ErrTooLong) {
 		t.Fatalf("read an array of %d: %v", maxArray+1, err)
 	}
+	// LittleEndian readArray must check remaining bytes against 4*n / 8*n.
+	for _, tc := range []struct {
+		tag  byte
+		mult int
+	}{{tagIntArray, 4}, {tagLongArray, 8}} {
+		var lw wire.Writer
+		lw.Uint8(tagCompound)
+		_ = LittleEndian.writeString(&lw, "")
+		lw.Uint8(tc.tag)
+		_ = LittleEndian.writeString(&lw, "a")
+		LittleEndian.writeInt(&lw, 10)
+		lw.Bytes(make([]byte, 10*tc.mult-1))
+		lw.Uint8(tagEnd)
+		if _, err := ReadEncoded(wire.NewReader(lw.B), LittleEndian); !errors.Is(err, wire.ErrShort) {
+			t.Fatalf("LittleEndian tag %d truncated array: got %v, want wire.ErrShort", tc.tag, err)
+		}
+	}
 }
 
 // arrays returns network NBT of a compound of arrays of a tag, of zeros, of

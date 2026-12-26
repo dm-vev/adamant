@@ -129,3 +129,12 @@ func fixUpDataStoreRemoval(in *v2225.DataStoreRemoval, out *v2259.DataStoreRemov
 func fixDownDataStoreRemoval(in *v2259.DataStoreRemoval, out *v2225.DataStoreRemoval) {
 	out.DataStoreName = in.VariableName
 }
+
+// downValues returns false for a packet of 2259 that holds a value of an
+// enum 2225 has not, which it leaves out.
+func downValues(pk proto.Packet) bool {
+	if e, ok := pk.(*v2259.LevelSoundEventPacket); ok {
+		return e.SoundType != v2259.SoundEventRecordFlurry
+	}
+	return true
+}

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"slices"
 	"strings"
@@ -40,12 +41,24 @@ type jws struct {
 	sig    []byte
 }
 
+// Bounds on base64-encoded JWS header and signature segments.
+const (
+	maxJWSHeader    = 4 << 10
+	maxJWSSignature = 2 << 10
+)
+
 // parseJWS splits a compact JWS signed with one of algs. Its signature is
 // not checked yet.
 func parseJWS(s string, algs ...string) (*jws, error) {
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("login: JWS of %d parts", len(parts))
+	}
+	if len(parts[0]) > maxJWSHeader {
+		return nil, errors.New("login: JWS header too large")
+	}
+	if len(parts[2]) > maxJWSSignature {
+		return nil, errors.New("login: JWS signature too large")
 	}
 	header, err := b64decode(parts[0])
 	if err != nil {
@@ -175,8 +188,8 @@ func (d *date) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	v, err := f.Float64()
-	if err != nil {
-		return err
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < -0x1p63 || v >= 0x1p63 {
+		return errors.New("login: time of a JWT is out of range")
 	}
 	*d = date(v)
 	return nil

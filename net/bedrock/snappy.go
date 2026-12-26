@@ -68,7 +68,7 @@ func compressSnappyRaw(dst, src []byte) []byte {
 }
 
 func appendSnappySegmentBody(out []byte, pos int, src []byte) int {
-	if len(src) < minMatch {
+	if len(src) < minMatch || len(src) >= 1<<30 {
 		if len(src) > 0 {
 			pos = emitSnappyLiteral(out, pos, src)
 		}
@@ -203,14 +203,19 @@ func (Snappy) Decompress(dst, src []byte, limit int) ([]byte, error) {
 		return nil, errSnappyCorrupt
 	}
 	start := len(dst)
-	dst = slices.Grow(dst, dLen)[:start+dLen]
-	if err := decompressSnappy(dst[start:start+dLen], src[hdr:]); err != nil {
+	body := src[hdr:]
+	if dLen > 0 && cap(dst)-start < dLen {
+		est := min(dLen, max(len(body)*2, 256), 64<<10)
+		dst = slices.Grow(dst, est)
+	}
+	dst, err := decompressSnappy(dst, start, dLen, body)
+	if err != nil {
 		return nil, err
 	}
 	return dst, nil
 }
 
-func decompressSnappy(out, src []byte) error {
+func decompressSnappy(dst []byte, start, dLen int, src []byte) ([]byte, error) {
 	d, s := 0, 0
 	for s < len(src) {
 		tag := src[s]
@@ -219,46 +224,51 @@ func decompressSnappy(out, src []byte) error {
 		switch tag & 0x03 {
 		case snappyTagLiteral:
 			n, next, ok := decodeSnappyLiteralLen(tag, src, s)
-			if !ok || n > uint64(len(out)-d) || n > uint64(len(src)-next) {
-				return errSnappyCorrupt
+			if !ok || n > uint64(dLen-d) || n > uint64(len(src)-next) {
+				return nil, errSnappyCorrupt
 			}
 			ln := int(n)
-			copy(out[d:], src[next:next+ln])
+			dst = append(dst, src[next:next+ln]...)
 			d += ln
 			s = next + ln
 			continue
 		case snappyTagCopy1:
 			if len(src)-s < 2 {
-				return errSnappyCorrupt
+				return nil, errSnappyCorrupt
 			}
 			length = 4 + int(tag>>2&0x7)
 			offset = uint64(uint32(tag&0xe0)<<3 | uint32(src[s+1]))
 			s += 2
 		case snappyTagCopy2:
 			if len(src)-s < 3 {
-				return errSnappyCorrupt
+				return nil, errSnappyCorrupt
 			}
 			length = 1 + int(tag>>2)
 			offset = uint64(binary.LittleEndian.Uint16(src[s+1:]))
 			s += 3
 		case snappyTagCopy4:
 			if len(src)-s < 5 {
-				return errSnappyCorrupt
+				return nil, errSnappyCorrupt
 			}
 			length = 1 + int(tag>>2)
 			offset = uint64(binary.LittleEndian.Uint32(src[s+1:]))
 			s += 5
 		}
-		if offset == 0 || offset > uint64(d) || length > len(out)-d {
-			return errSnappyCorrupt
+		if offset == 0 || offset > uint64(d) || length > dLen-d {
+			return nil, errSnappyCorrupt
 		}
-		snappyCopyBack(out, d, int(offset), length)
+		if cap(dst)-len(dst) < length {
+			grow := min(dLen-d, max(length, d, 512))
+			dst = slices.Grow(dst, grow)
+		}
+		dst = dst[:len(dst)+length]
+		snappyCopyBack(dst[start:start+d+length], d, int(offset), length)
 		d += length
 	}
-	if d != len(out) {
-		return errSnappyCorrupt
+	if d != dLen {
+		return nil, errSnappyCorrupt
 	}
-	return nil
+	return dst, nil
 }
 
 func decodeSnappyLiteralLen(tag byte, src []byte, s int) (uint64, int, bool) {

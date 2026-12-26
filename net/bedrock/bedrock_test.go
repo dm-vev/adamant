@@ -433,3 +433,32 @@ func TestFramingVarintBoundariesAndPendingReuse(t *testing.T) {
 		}
 	}
 }
+
+func TestRateLimitBeforeDecodeAndUnnegotiatedFlate(t *testing.T) {
+	// Rate-limited peer sending a compressed bomb must fail with ErrRateLimited
+	// before decode inflates it to ErrTooLarge.
+	var bomb bytes.Buffer
+	w, _ := flate.NewWriter(&bomb, flate.BestCompression)
+	_, _ = w.Write(make([]byte, 2<<20))
+	_ = w.Close()
+	a, b := pipes()
+	cb := NewConn(b, Config{MaxBatch: 1 << 10, ByteRate: 1, ByteBurst: 1024})
+	cb.EnableCompression(Flate{})
+	// Drain burst with a plain batch, then send the compressed bomb.
+	_ = a.Send(append([]byte{noneByte}, make([]byte, 1023)...))
+	_, _ = cb.ReadPacket()
+	_ = a.Send(append([]byte{byte(AlgorithmFlate)}, bomb.Bytes()...))
+	if _, err := cb.ReadPacket(); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("rate-limited compressed bomb: got %v, want ErrRateLimited", err)
+	}
+
+	// Unnegotiated flate batch on a Snappy-configured connection must fail.
+	a2, b2 := pipes()
+	cb2 := NewConn(b2, Config{})
+	cb2.EnableCompression(Snappy{})
+	flateBatch, _ := EncodeBatch(Flate{}, packet(9, bytes.Repeat([]byte("abc"), 200)))
+	_ = a2.Send(flateBatch)
+	if _, err := cb2.ReadPacket(); !errors.Is(err, errAlgorithm) {
+		t.Fatalf("unnegotiated flate batch: got %v, want errAlgorithm", err)
+	}
+}

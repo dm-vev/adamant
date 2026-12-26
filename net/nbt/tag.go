@@ -69,11 +69,40 @@ func (t tagType) IsValid() bool {
 	}
 }
 
+// ByteArray represents an NBT TAG_ByteArray payload decoded into any when its
+// length exceeds maxReflectArrayLen. Encoding it writes TAG_ByteArray rather
+// than TAG_List.
+type ByteArray []byte
+
+// Int32Array represents an NBT TAG_IntArray payload decoded into any when its
+// length exceeds maxReflectArrayLen. Encoding it writes TAG_IntArray rather
+// than TAG_List.
+type Int32Array []int32
+
+// Int64Array represents an NBT TAG_LongArray payload decoded into any when its
+// length exceeds maxReflectArrayLen. Encoding it writes TAG_LongArray rather
+// than TAG_List.
+type Int64Array []int64
+
+var (
+	byteArrayType  = reflect.TypeFor[ByteArray]()
+	int32ArrayType = reflect.TypeFor[Int32Array]()
+	int64ArrayType = reflect.TypeFor[Int64Array]()
+)
+
 // tagFromType matches a reflect.Type with a tag type that can hold its value. If none is found, math.MaxUint8
 // is returned.
 func tagFromType(p reflect.Type) tagType {
 	if p == nil {
 		return tagEnd
+	}
+	switch p {
+	case byteArrayType:
+		return tagByteArray
+	case int32ArrayType:
+		return tagInt32Array
+	case int64ArrayType:
+		return tagInt64Array
 	}
 	switch p.Kind() {
 	case reflect.Uint8, reflect.Bool:

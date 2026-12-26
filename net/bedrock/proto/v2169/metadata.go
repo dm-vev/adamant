@@ -21,33 +21,38 @@ func NewMetadata() Metadata {
 
 // SetFlag sets the flag of an index in the flags of a key.
 func (m Metadata) SetFlag(key uint32, index uint8) {
-	v := m[key]
 	switch key {
 	case EntityDataKeyPlayerFlags:
-		m[key] = v.(byte) | 1<<index
+		v, _ := m[key].(byte)
+		m[key] = v | 1<<index
 	default:
-		m[key] = v.(int64) | 1<<int64(index)
+		v, _ := m[key].(int64)
+		m[key] = v | 1<<int64(index)
 	}
 }
 
 // UnsetFlag unsets the flag of an index in the flags of a key.
 func (m Metadata) UnsetFlag(key uint32, index uint8) {
-	v := m[key]
 	switch key {
 	case EntityDataKeyPlayerFlags:
-		m[key] = v.(byte) &^ (1 << index)
+		if v, ok := m[key].(byte); ok {
+			m[key] = v &^ (1 << index)
+		}
 	default:
-		m[key] = v.(int64) &^ (1 << int64(index))
+		if v, ok := m[key].(int64); ok {
+			m[key] = v &^ (1 << int64(index))
+		}
 	}
 }
 
 // Flag reports whether the flag of an index in the flags of a key is set.
 func (m Metadata) Flag(key uint32, index uint8) bool {
-	v := m[key]
 	switch key {
 	case EntityDataKeyPlayerFlags:
-		return v.(byte)&(1<<index) != 0
+		v, _ := m[key].(byte)
+		return v&(1<<index) != 0
 	default:
-		return v.(int64)&(1<<int64(index)) != 0
+		v, _ := m[key].(int64)
+		return v&(1<<int64(index)) != 0
 	}
 }

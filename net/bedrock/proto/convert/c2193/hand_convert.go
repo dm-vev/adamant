@@ -271,18 +271,33 @@ func downStackRequestAction(in *v2193.StackRequestAction) v2169.StackRequestActi
 func upTransactionData(d v2169.InventoryTransactionData) v2193.InventoryTransactionData {
 	switch d := d.(type) {
 	case *v2169.NormalTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := upNormalTransactionData(d)
 		return &x
 	case *v2169.MismatchTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := upMismatchTransactionData(d)
 		return &x
 	case *v2169.UseItemTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := upUseItemTransactionData(d)
 		return &x
 	case *v2169.UseItemOnEntityTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := upUseItemOnEntityTransactionData(d)
 		return &x
 	case *v2169.ReleaseItemTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := upReleaseItemTransactionData(d)
 		return &x
 	}
@@ -292,18 +307,33 @@ func upTransactionData(d v2169.InventoryTransactionData) v2193.InventoryTransact
 func downTransactionData(d v2193.InventoryTransactionData) v2169.InventoryTransactionData {
 	switch d := d.(type) {
 	case *v2193.NormalTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := downNormalTransactionData(d)
 		return &x
 	case *v2193.MismatchTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := downMismatchTransactionData(d)
 		return &x
 	case *v2193.UseItemTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := downUseItemTransactionData(d)
 		return &x
 	case *v2193.UseItemOnEntityTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := downUseItemOnEntityTransactionData(d)
 		return &x
 	case *v2193.ReleaseItemTransactionData:
+		if d == nil {
+			return nil
+		}
 		x := downReleaseItemTransactionData(d)
 		return &x
 	}
@@ -311,7 +341,11 @@ func downTransactionData(d v2193.InventoryTransactionData) v2169.InventoryTransa
 }
 
 func upInventoryTransactionPacket(in *v2169.InventoryTransactionPacket) *v2193.InventoryTransactionPacket {
-	out := &v2193.InventoryTransactionPacket{LegacyRequestID: in.LegacyRequestID, TransactionData: upTransactionData(in.TransactionData)}
+	td := upTransactionData(in.TransactionData)
+	if td == nil {
+		td = &v2193.NormalTransactionData{}
+	}
+	out := &v2193.InventoryTransactionPacket{LegacyRequestID: in.LegacyRequestID, TransactionData: td}
 	if in.LegacySetItemSlots != nil {
 		out.LegacySetItemSlots = make([]v2193.LegacySetItemSlot, len(in.LegacySetItemSlots))
 		for i := range in.LegacySetItemSlots {
@@ -328,7 +362,11 @@ func upInventoryTransactionPacket(in *v2169.InventoryTransactionPacket) *v2193.I
 }
 
 func downInventoryTransactionPacket(in *v2193.InventoryTransactionPacket) *v2169.InventoryTransactionPacket {
-	out := &v2169.InventoryTransactionPacket{LegacyRequestID: in.LegacyRequestID, TransactionData: downTransactionData(in.TransactionData)}
+	td := downTransactionData(in.TransactionData)
+	if td == nil {
+		td = &v2169.NormalTransactionData{}
+	}
+	out := &v2169.InventoryTransactionPacket{LegacyRequestID: in.LegacyRequestID, TransactionData: td}
 	if in.LegacySetItemSlots != nil {
 		out.LegacySetItemSlots = make([]v2169.LegacySetItemSlot, len(in.LegacySetItemSlots))
 		for i := range in.LegacySetItemSlots {

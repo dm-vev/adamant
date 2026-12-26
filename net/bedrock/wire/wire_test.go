@@ -183,6 +183,10 @@ func TestAlloc(t *testing.T) {
 	if r.Alloc(2) {
 		t.Fatal("charged 2 to a bound of 1")
 	}
+	r = NewReader(nil)
+	if r.Alloc(-1) || !errors.Is(r.Err(), ErrAlloc) {
+		t.Fatalf("negative Alloc: got %v, want ErrAlloc", r.Err())
+	}
 }
 
 // TestSlice makes the slice of a list within the bounds of a Reader, with

@@ -195,3 +195,126 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, data []byte) { decodeAll(data) })
 }
+
+func TestHardeningLargeArraysAndLimits(t *testing.T) {
+	// Arrays longer than maxReflectArrayLen decode as slices instead of reflect.ArrayOf.
+	big := struct {
+		B [300]byte  `nbt:"b"`
+		I [300]int32 `nbt:"i"`
+		L [300]int64 `nbt:"l"`
+	}{}
+	raw, err := MarshalEncoding(big, BigEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := UnmarshalEncoding(raw, &decoded, BigEndian); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["b"].(ByteArray); !ok {
+		t.Fatalf("byte array >256 decoded as %T, want ByteArray", decoded["b"])
+	}
+	if _, ok := decoded["i"].(Int32Array); !ok {
+		t.Fatalf("int32 array >256 decoded as %T, want Int32Array", decoded["i"])
+	}
+	if _, ok := decoded["l"].(Int64Array); !ok {
+		t.Fatalf("int64 array >256 decoded as %T, want Int64Array", decoded["l"])
+	}
+	// Re-encoding decoded ByteArray/Int32Array/Int64Array must preserve array tags.
+	reencoded, err := MarshalEncoding(decoded, BigEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundtrip struct {
+		B [300]byte  `nbt:"b"`
+		I [300]int32 `nbt:"i"`
+		L [300]int64 `nbt:"l"`
+	}
+	if err := UnmarshalEncoding(reencoded, &roundtrip, BigEndian); err != nil {
+		t.Fatalf("round-trip large arrays into fixed array struct failed: %v", err)
+	}
+
+	// NetworkBigEndian enforces maximumNetworkOffset.
+	var huge bytes.Buffer
+	huge.WriteByte(byte(tagStruct))
+	huge.Write([]byte{byte(tagByteArray), 0, 1, 'a'})
+	size := maximumNetworkOffset + 16
+	huge.Write([]byte{byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)})
+	huge.Write(make([]byte, size))
+	huge.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(huge.Bytes(), new(map[string]any), NetworkBigEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkBigEndian >4MiB: got %v, want MaximumBytesReadError", err)
+	}
+
+	// MaxElements stops empty-compound list heap amplification.
+	var bomb bytes.Buffer
+	bomb.WriteByte(byte(tagStruct))
+	bomb.Write([]byte{byte(tagSlice), 0, 1, 'x', byte(tagStruct), 0, 0, 0, 100})
+	bomb.Write(make([]byte, 100)) // 100 empty compounds (TAG_End)
+	bomb.WriteByte(byte(tagEnd))
+	dec := NewDecoderWithEncoding(bytes.NewReader(bomb.Bytes()), NetworkBigEndian)
+	dec.MaxElements = 50
+	var out map[string]any
+	if err := dec.Decode(&out); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("MaxElements bomb: got %v, want ErrMaxElements", err)
+	}
+}
+
+func TestBoolSliceAndEncodeGuards(t *testing.T) {
+	type withBools struct {
+		Flags []bool `nbt:"flags"`
+	}
+	in := withBools{Flags: []bool{true, false, true, true, false}}
+	raw, err := MarshalEncoding(in, LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out withBools
+	if err := UnmarshalEncoding(raw, &out, LittleEndian); err != nil {
+		t.Fatalf("decode []bool failed: %v", err)
+	}
+	if len(out.Flags) != len(in.Flags) {
+		t.Fatalf("got %d bools, want %d", len(out.Flags), len(in.Flags))
+	}
+	for i := range in.Flags {
+		if out.Flags[i] != in.Flags[i] {
+			t.Fatalf("flag[%d] = %v, want %v", i, out.Flags[i], in.Flags[i])
+		}
+	}
+
+	// Nil pointer and nil interface element in slice return errors instead of panicking.
+	var nilPtr *int32
+	if _, err := Marshal(map[string]any{"p": nilPtr}); err == nil {
+		t.Fatal("expected error encoding nil pointer")
+	}
+	if _, err := Marshal(map[string]any{"s": []any{nil}}); err == nil {
+		t.Fatal("expected error encoding []any{nil}")
+	}
+	// Cyclic slice terminates with MaximumDepthReachedError instead of overflowing stack.
+	cyc := []any{nil}
+	cyc[0] = cyc
+	if _, err := Marshal(map[string]any{"c": cyc}); !errors.As(err, new(MaximumDepthReachedError)) {
+		t.Fatalf("cyclic slice: got %v, want MaximumDepthReachedError", err)
+	}
+
+	// MaxElements is enforced on primitive lists and arrays.
+	arrData, err := MarshalEncoding(map[string]any{"b": ByteArray(make([]byte, 64))}, LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := NewDecoderWithEncoding(bytes.NewReader(arrData), LittleEndian)
+	dec.MaxElements = 32
+	if err := dec.Decode(new(map[string]any)); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("ByteArray MaxElements: got %v, want ErrMaxElements", err)
+	}
+
+	listData, err := MarshalEncoding(map[string]any{"i": make([]int32, 64)}, LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec2 := NewDecoderWithEncoding(bytes.NewReader(listData), LittleEndian)
+	dec2.MaxElements = 32
+	if err := dec2.Decode(new(map[string]any)); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("[]int32 MaxElements: got %v, want ErrMaxElements", err)
+	}
+}

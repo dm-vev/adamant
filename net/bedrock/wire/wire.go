@@ -178,6 +178,10 @@ func (r *Reader) Alloc(n int) bool {
 	if r.err != nil {
 		return false
 	}
+	if n < 0 {
+		r.Fail(ErrAlloc)
+		return false
+	}
 	if r.MaxAlloc > 0 && n > r.MaxAlloc-r.alloc {
 		r.Fail(ErrAlloc)
 		return false
@@ -426,7 +430,15 @@ func (r *Reader) Count(max int) int {
 // bytes. It returns nil, failing r, for a list that does not fit.
 func Slice[T any](r *Reader, n int) []T {
 	var v T
-	if !r.List(n) || !r.Alloc(n*int(unsafe.Sizeof(v))) {
+	if !r.List(n) {
+		return nil
+	}
+	size := int(unsafe.Sizeof(v))
+	if size > 0 && n > math.MaxInt/size {
+		r.Fail(ErrAlloc)
+		return nil
+	}
+	if !r.Alloc(n * size) {
 		return nil
 	}
 	return make([]T, n)

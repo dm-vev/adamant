@@ -61,6 +61,12 @@ func (s *dumpState) encodeTagType(val any) string {
 		return "TAG_Double"
 	case string:
 		return "TAG_String"
+	case ByteArray:
+		return "TAG_ByteArray"
+	case Int32Array:
+		return "TAG_IntArray"
+	case Int64Array:
+		return "TAG_LongArray"
 	}
 	t := reflect.TypeOf(val)
 	switch t.Kind() {
@@ -109,6 +115,34 @@ func (s *dumpState) encodeTagValue(val any) string {
 		return strconv.FormatFloat(v, 'g', -1, 64)
 	case string:
 		return v
+	case ByteArray:
+		b := strings.Builder{}
+		for i, by := range v {
+			b.WriteString("0x")
+			b.WriteString(string([]byte{hexTable[by>>4], hexTable[by&0x0f]}))
+			if i != len(v)-1 {
+				b.WriteByte(' ')
+			}
+		}
+		return b.String()
+	case Int32Array:
+		b := strings.Builder{}
+		for i, x := range v {
+			b.WriteString(strconv.FormatInt(int64(x), 10))
+			if i != len(v)-1 {
+				b.WriteByte(' ')
+			}
+		}
+		return b.String()
+	case Int64Array:
+		b := strings.Builder{}
+		for i, x := range v {
+			b.WriteString(strconv.FormatInt(x, 10))
+			if i != len(v)-1 {
+				b.WriteByte(' ')
+			}
+		}
+		return b.String()
 	}
 	t := reflect.TypeOf(val)
 	reflectVal := reflect.ValueOf(val)

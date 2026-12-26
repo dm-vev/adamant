@@ -2,6 +2,7 @@ package nbt
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/bits"
@@ -9,6 +10,14 @@ import (
 	"sync"
 	"unsafe"
 )
+
+// maxReflectArrayLen bounds the length passed to reflect.ArrayOf so untrusted
+// inputs cannot permanently leak array types in the Go runtime type cache.
+// Longer NBT arrays are decoded as slices when targeting any.
+const maxReflectArrayLen = 256
+
+// ErrMaxElements is returned when a Decoder exceeds its configured MaxElements budget.
+var ErrMaxElements = errors.New("nbt: maximum element count exceeded")
 
 // Decoder reads NBT objects from an NBT input stream.
 type Decoder struct {
@@ -20,11 +29,148 @@ type Decoder struct {
 	// technically invalid, but some implementations do this to represent an
 	// empty NBT tree.
 	AllowZero bool
+	// MaxElements, when positive, bounds the total number of tags and list
+	// elements decoded by a single Decode call to stop heap amplification from
+	// lists of empty compounds.
+	MaxElements int
 
 	r        offsetReader
 	depth    int
+	elements int
 	encKind  encodingKind
 	strCache *stringCache
+}
+
+func (d *Decoder) consumeElements(n int) error {
+	if d.MaxElements <= 0 {
+		return nil
+	}
+	if n < 0 || d.elements > d.MaxElements-n {
+		return ErrMaxElements
+	}
+	d.elements += n
+	return nil
+}
+
+func (d *Decoder) isNetworkEncoding() bool {
+	return d.encKind == encNetworkLittleEndian || d.encKind == encNetworkBigEndian
+}
+
+func (d *Decoder) checkNetworkBytes(n int64) error {
+	if !d.isNetworkEncoding() {
+		return nil
+	}
+	off := d.r.offset()
+	if off >= maximumNetworkOffset || n > maximumNetworkOffset-off {
+		return MaximumBytesReadError{}
+	}
+	return nil
+}
+
+func (d *Decoder) checkArrayBudget(length int32, elemSize int64) error {
+	if length < 0 {
+		return BufferOverrunError{Op: "Array"}
+	}
+	if err := d.checkNetworkBytes(int64(length) * elemSize); err != nil {
+		return err
+	}
+	return d.consumeElements(int(length))
+}
+
+func (d *Decoder) readInt32ListChecked() ([]int32, error) {
+	n, err := d.readInt32()
+	if err != nil || n < 0 {
+		return nil, BufferOverrunError{Op: "Int32Slice"}
+	}
+	elemSize := int64(4)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return nil, err
+	}
+	return d.readInt32SlicePayload(n)
+}
+
+func (d *Decoder) readInt32SlicePayload(n int32) ([]int32, error) {
+	if d.encKind == encNetworkLittleEndian {
+		c, err := d.r.capacity(int64(n))
+		if err != nil {
+			return nil, BufferOverrunError{Op: "Int32Slice"}
+		}
+		m := make([]int32, 0, c)
+		for range n {
+			x, err := d.readInt32()
+			if err != nil {
+				return nil, BufferOverrunError{Op: "Int32Slice"}
+			}
+			m = append(m, x)
+		}
+		return m, nil
+	}
+	b, err := d.r.fixed(int64(n) * 4)
+	if err != nil {
+		return nil, BufferOverrunError{Op: "Int32Slice"}
+	}
+	s := make([]int32, int(n))
+	if d.encKind == encBigEndian || d.encKind == encNetworkBigEndian {
+		for i := range s {
+			s[i] = int32(binary.BigEndian.Uint32(b[i*4:]))
+		}
+	} else {
+		for i := range s {
+			s[i] = int32(binary.LittleEndian.Uint32(b[i*4:]))
+		}
+	}
+	return s, nil
+}
+
+func (d *Decoder) readInt64ListChecked() ([]int64, error) {
+	n, err := d.readInt32()
+	if err != nil || n < 0 {
+		return nil, BufferOverrunError{Op: "Int64Slice"}
+	}
+	elemSize := int64(8)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return nil, err
+	}
+	return d.readInt64SlicePayload(n)
+}
+
+func (d *Decoder) readInt64SlicePayload(n int32) ([]int64, error) {
+	if d.encKind == encNetworkLittleEndian {
+		c, err := d.r.capacity(int64(n))
+		if err != nil {
+			return nil, BufferOverrunError{Op: "Int64Slice"}
+		}
+		m := make([]int64, 0, c)
+		for range n {
+			x, err := d.readInt64()
+			if err != nil {
+				return nil, BufferOverrunError{Op: "Int64Slice"}
+			}
+			m = append(m, x)
+		}
+		return m, nil
+	}
+	b, err := d.r.fixed(int64(n) * 8)
+	if err != nil {
+		return nil, BufferOverrunError{Op: "Int64Slice"}
+	}
+	s := make([]int64, int(n))
+	if d.encKind == encBigEndian || d.encKind == encNetworkBigEndian {
+		for i := range s {
+			s[i] = int64(binary.BigEndian.Uint64(b[i*8:]))
+		}
+	} else {
+		for i := range s {
+			s[i] = int64(binary.LittleEndian.Uint64(b[i*8:]))
+		}
+	}
+	return s, nil
 }
 
 type stringCache struct {
@@ -86,6 +232,8 @@ func (d *Decoder) Decode(v any) error {
 	if v == nil {
 		return NonPointerTypeError{ActualType: nil}
 	}
+	d.depth = 0
+	d.elements = 0
 	d.encKind = encodingKindOf(d.Encoding)
 	switch dst := v.(type) {
 	case *map[string]any:
@@ -159,7 +307,9 @@ func UnmarshalEncoding(data []byte, v any, encoding Encoding) error {
 	s := decodeStatePool.Get().(*decodeState)
 	s.dec.Encoding = encoding
 	s.dec.AllowZero = false
+	s.dec.MaxElements = 0
 	s.dec.depth = 0
+	s.dec.elements = 0
 	s.dec.r.off = 0
 	s.dec.r.initSlice(data)
 	err := s.dec.Decode(v)
@@ -514,6 +664,12 @@ func (d *Decoder) unmarshalByteArrayAny() (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if length < 0 {
+		return nil, BufferOverrunError{Op: "ByteArray"}
+	}
+	if err := d.checkArrayBudget(length, 1); err != nil {
+		return nil, err
+	}
 	switch length {
 	case 0:
 		return [0]byte{}, nil
@@ -536,6 +692,13 @@ func (d *Decoder) unmarshalByteArrayAny() (any, error) {
 			return a, nil
 		}
 	}
+	if int(length) > maxReflectArrayLen {
+		b, err := d.r.fixed(int64(length))
+		if err != nil {
+			return nil, BufferOverrunError{Op: "ByteArray"}
+		}
+		return ByteArray(b), nil
+	}
 	if d.r.hasBytes(int64(length)) {
 		arr := reflect.New(reflect.ArrayOf(int(length), byteType))
 		_ = d.r.readInto(unsafe.Slice((*byte)(arr.UnsafePointer()), int(length)))
@@ -554,6 +717,13 @@ func (d *Decoder) unmarshalInt32ArrayAny() (any, error) {
 	n, err := d.readInt32()
 	if err != nil || n < 0 {
 		return nil, BufferOverrunError{Op: "Int32Slice"}
+	}
+	elemSize := int64(4)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return nil, err
 	}
 	if n == 4 {
 		var a [4]int32
@@ -579,9 +749,29 @@ func (d *Decoder) unmarshalInt32ArrayAny() (any, error) {
 			}
 			s = append(s, x)
 		}
+		if len(s) > maxReflectArrayLen {
+			return Int32Array(s), nil
+		}
 		value := reflect.New(reflect.ArrayOf(len(s), int32Type)).Elem()
 		reflect.Copy(value, reflect.ValueOf(s))
 		return value.Interface(), nil
+	}
+	if int(n) > maxReflectArrayLen {
+		b, err := d.r.fixed(int64(n) * 4)
+		if err != nil {
+			return nil, BufferOverrunError{Op: "Int32Slice"}
+		}
+		s := make([]int32, int(n))
+		if d.encKind == encBigEndian || d.encKind == encNetworkBigEndian {
+			for i := range s {
+				s[i] = int32(binary.BigEndian.Uint32(b[i*4:]))
+			}
+		} else {
+			for i := range s {
+				s[i] = int32(binary.LittleEndian.Uint32(b[i*4:]))
+			}
+		}
+		return Int32Array(s), nil
 	}
 	if d.r.hasBytes(int64(n) * 4) {
 		arr := reflect.New(reflect.ArrayOf(int(n), int32Type))
@@ -621,6 +811,13 @@ func (d *Decoder) unmarshalInt64ArrayAny() (any, error) {
 	if err != nil || n < 0 {
 		return nil, BufferOverrunError{Op: "Int64Slice"}
 	}
+	elemSize := int64(8)
+	if d.encKind == encNetworkLittleEndian {
+		elemSize = 1
+	}
+	if err := d.checkArrayBudget(n, elemSize); err != nil {
+		return nil, err
+	}
 	if n == 2 {
 		var a [2]int64
 		for i := range a {
@@ -645,9 +842,29 @@ func (d *Decoder) unmarshalInt64ArrayAny() (any, error) {
 			}
 			s = append(s, x)
 		}
+		if len(s) > maxReflectArrayLen {
+			return Int64Array(s), nil
+		}
 		value := reflect.New(reflect.ArrayOf(len(s), int64Type)).Elem()
 		reflect.Copy(value, reflect.ValueOf(s))
 		return value.Interface(), nil
+	}
+	if int(n) > maxReflectArrayLen {
+		b, err := d.r.fixed(int64(n) * 8)
+		if err != nil {
+			return nil, BufferOverrunError{Op: "Int64Slice"}
+		}
+		s := make([]int64, int(n))
+		if d.encKind == encBigEndian || d.encKind == encNetworkBigEndian {
+			for i := range s {
+				s[i] = int64(binary.BigEndian.Uint64(b[i*8:]))
+			}
+		} else {
+			for i := range s {
+				s[i] = int64(binary.LittleEndian.Uint64(b[i*8:]))
+			}
+		}
+		return Int64Array(s), nil
 	}
 	if d.r.hasBytes(int64(n) * 8) {
 		arr := reflect.New(reflect.ArrayOf(int(n), int64Type))
@@ -701,6 +918,9 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 		if err != nil || length < 0 {
 			return nil, BufferOverrunError{Op: "ByteSlice"}
 		}
+		if err := d.checkArrayBudget(length, 1); err != nil {
+			return nil, err
+		}
 		if length == 0 {
 			d.depth--
 			return emptyAnySlice, nil
@@ -712,16 +932,16 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 		d.depth--
 		return b, nil
 	case tagInt32:
-		s, err := d.readInt32Slice()
+		s, err := d.readInt32ListChecked()
 		if err != nil {
-			return nil, BufferOverrunError{Op: "Int32Slice"}
+			return nil, err
 		}
 		d.depth--
 		return s, nil
 	case tagInt64:
-		s, err := d.readInt64Slice()
+		s, err := d.readInt64ListChecked()
 		if err != nil {
-			return nil, BufferOverrunError{Op: "Int64Slice"}
+			return nil, err
 		}
 		d.depth--
 		return s, nil
@@ -747,6 +967,9 @@ func (d *Decoder) unmarshalGenericSliceAny(listType tagType, length int32) ([]an
 	n, err := d.r.capacity(int64(length))
 	if err != nil {
 		return nil, BufferOverrunError{Op: "Slice"}
+	}
+	if err := d.consumeElements(int(length)); err != nil {
+		return nil, err
 	}
 	s := make([]any, 0, n)
 	switch listType {
@@ -809,8 +1032,11 @@ func (d *Decoder) tag() (t tagType, tagName string, err error) {
 	if d.depth >= maximumNestingDepth {
 		return 0, "", MaximumDepthReachedError{}
 	}
-	if d.r.offset() >= maximumNetworkOffset && d.encKind == encNetworkLittleEndian {
+	if d.r.offset() >= maximumNetworkOffset && (d.encKind == encNetworkLittleEndian || d.encKind == encNetworkBigEndian) {
 		return 0, "", MaximumBytesReadError{}
+	}
+	if err := d.consumeElements(1); err != nil {
+		return 0, "", err
 	}
 	tagTypeByte, err := d.r.readByte()
 	if err != nil {
@@ -833,8 +1059,11 @@ func (d *Decoder) tagInterned() (t tagType, tagName string, err error) {
 	if d.depth >= maximumNestingDepth {
 		return 0, "", MaximumDepthReachedError{}
 	}
-	if d.r.offset() >= maximumNetworkOffset && d.encKind == encNetworkLittleEndian {
+	if d.r.offset() >= maximumNetworkOffset && (d.encKind == encNetworkLittleEndian || d.encKind == encNetworkBigEndian) {
 		return 0, "", MaximumBytesReadError{}
+	}
+	if err := d.consumeElements(1); err != nil {
+		return 0, "", err
 	}
 	tagTypeByte, err := d.r.readByte()
 	if err != nil {
@@ -855,8 +1084,11 @@ func (d *Decoder) tagBytes() (t tagType, tagName []byte, err error) {
 	if d.depth >= maximumNestingDepth {
 		return 0, nil, MaximumDepthReachedError{}
 	}
-	if d.r.offset() >= maximumNetworkOffset && d.encKind == encNetworkLittleEndian {
+	if d.r.offset() >= maximumNetworkOffset && (d.encKind == encNetworkLittleEndian || d.encKind == encNetworkBigEndian) {
 		return 0, nil, MaximumBytesReadError{}
+	}
+	if err := d.consumeElements(1); err != nil {
+		return 0, nil, err
 	}
 	tagTypeByte, err := d.r.readByte()
 	if err != nil {

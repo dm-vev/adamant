@@ -26,6 +26,9 @@ var discoveryURL = "https://client.discovery.minecraft-services.net/api/v1.0/dis
 // names a key not held fetches them again.
 const keyRefresh = 30 * time.Minute
 
+// defaultHTTPClient bounds outbound requests when callers pass a nil client.
+var defaultHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 // Keys verify the multiplayer tokens the authorization service of the game
 // signs for players logged in with Xbox Live: they hold the issuer of the
 // service, the algorithms it signs with and the keys it publishes.
@@ -51,10 +54,10 @@ type signingKey struct {
 
 // Discover finds the authorization service the game of a version logs in
 // with and returns the keys of its tokens. The client makes the requests,
-// those for the keys later too; nil means http.DefaultClient.
+// those for the keys later too; nil uses a default client with a 10s timeout.
 func Discover(ctx context.Context, client *http.Client, version string) (*Keys, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient
 	}
 	var d struct {
 		Result struct {
@@ -80,10 +83,10 @@ func Discover(ctx context.Context, client *http.Client, version string) (*Keys, 
 // NewKeys returns the keys of the tokens of an authorization service by its
 // issuer, reading where it publishes them and how it signs from its OpenID
 // configuration and fetching its keys before logins begin. The client makes
-// the requests; nil means http.DefaultClient.
+// the requests; nil uses a default client with a 10s timeout.
 func NewKeys(ctx context.Context, client *http.Client, issuer string) (*Keys, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient
 	}
 	u, err := url.Parse(issuer)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -205,7 +208,8 @@ func (k *Keys) verifySignature(ctx context.Context, t *jws) error {
 	if t.verifyAny(keys) {
 		return nil
 	}
-	if len(keys) == 0 || t.kid != "" && !slices.ContainsFunc(keys, func(s signingKey) bool { return s.id == t.kid }) && time.Since(fetched) >= keyRefresh {
+	stale := fetched.IsZero() || time.Since(fetched) >= keyRefresh
+	if stale && (len(keys) == 0 || t.kid != "" && !slices.ContainsFunc(keys, func(s signingKey) bool { return s.id == t.kid })) {
 		keys, err := k.fetch(ctx, fetched)
 		if err != nil {
 			return fmt.Errorf("login: keys of the authorization service: %w", err)
@@ -255,7 +259,11 @@ func (k *Keys) fetch(ctx context.Context, after time.Time) ([]signingKey, error)
 		}
 	}
 	k.mu.Lock()
-	k.keys, k.fetched = keys, time.Now()
+	if len(keys) > 0 || len(k.keys) == 0 {
+		k.keys = keys
+	}
+	k.fetched = time.Now()
+	keys = k.keys
 	k.mu.Unlock()
 	return keys, nil
 }

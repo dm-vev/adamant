@@ -54,6 +54,15 @@ func TestResourcePackStackAndAudio(t *testing.T) {
 	if downConcurrent.PlaybackType != "ConcurrentMusic" {
 		t.Fatalf("PlaybackType down %q", downConcurrent.PlaybackType)
 	}
+
+	flurry := &v2259.LevelSoundEventPacket{SoundType: v2259.SoundEventRecordFlurry}
+	if got := Down(flurry); len(got) != 0 || DownKeeps(flurry) {
+		t.Fatalf("record.flurry down=%v keeps=%v, want dropped", got, DownKeeps(flurry))
+	}
+	bounce := &v2259.LevelSoundEventPacket{SoundType: v2259.SoundEventRecordBounce}
+	if got := Down(bounce); len(got) != 1 || got[0] != bounce || !DownKeeps(bounce) {
+		t.Fatalf("record.bounce down=%v keeps=%v, want kept", got, DownKeeps(bounce))
+	}
 }
 
 func TestSkinTextDisconnectAndStackActions(t *testing.T) {

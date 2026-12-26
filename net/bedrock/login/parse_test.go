@@ -405,6 +405,48 @@ func TestParseRequest(t *testing.T) {
 	if req, err := parseRequest(part(part(nil, uint32(len(legacy)), legacy), 1, []byte("d"))); err != nil || len(req.chain) != 1 || req.chain[0] != "a" || req.clientData != "d" {
 		t.Fatalf("chain at the top: %+v, %v", req, err)
 	}
+	// Duplicate keys in request envelope or Certificate wrapper are rejected.
+	for name, head := range map[string][]byte{
+		"duplicate Token":       []byte(`{"Token":"a","Token":"b"}`),
+		"duplicate Certificate": []byte(`{"Certificate":"{\"chain\":[]}","Certificate":"{\"chain\":[]}"}`),
+		"duplicate chain":       []byte(`{"Certificate":"{\"chain\":[],\"chain\":[]}"}`),
+	} {
+		if _, err := parseRequest(part(part(nil, uint32(len(head)), head), 0, nil)); err == nil {
+			t.Errorf("%s: parsed", name)
+		}
+	}
+	// Out-of-range float timestamp rejected in date.UnmarshalJSON.
+	var d date
+	for _, raw := range []string{`1e30`, `-1e30`, `9223372036854775808`, `1e309`} {
+		if err := d.UnmarshalJSON([]byte(raw)); err == nil {
+			t.Errorf("date(%s): accepted", raw)
+		}
+	}
+	// Oversized JWS header and signature rejected.
+	if _, err := parseJWS(strings.Repeat("a", maxJWSHeader+1)+".e30.sig", es384); err == nil {
+		t.Error("oversized JWS header accepted")
+	}
+	if _, err := parseJWS("e30.e30."+strings.Repeat("a", maxJWSSignature+1), es384); err == nil {
+		t.Error("oversized JWS signature accepted")
+	}
+}
+
+func TestParseChainRequiresMojangExp(t *testing.T) {
+	client, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	mojang, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	xbox, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	old := mojangKey
+	mojangKey = &mojang.PublicKey
+	defer func() { mojangKey = old }()
+	pub := func(k *ecdsa.PrivateKey) string { s, _ := MarshalPublicKey(&k.PublicKey); return s }
+	now := time.Now()
+	extra := map[string]any{"XUID": "2535400000000001", "identity": NewUUID(), "displayName": "Steve"}
+	tok0, _ := sign(client, pub(client), map[string]any{"identityPublicKey": pub(mojang), "exp": now.Add(time.Hour).Unix()})
+	tok1NoExp, _ := sign(mojang, pub(mojang), map[string]any{"identityPublicKey": pub(xbox), "iss": "Mojang"})
+	tok2, _ := sign(xbox, pub(xbox), map[string]any{"extraData": extra, "identityPublicKey": pub(client), "iss": "Mojang", "exp": now.Add(time.Hour).Unix()})
+	if _, _, _, err := parseChain([]string{tok0, tok1NoExp, tok2}, now); err == nil {
+		t.Fatal("Mojang chain token without exp was accepted")
+	}
 }
 
 func FuzzParse(f *testing.F) {

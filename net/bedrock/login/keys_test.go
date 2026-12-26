@@ -106,3 +106,40 @@ func TestVerifyIssued(t *testing.T) {
 		t.Error("a Login took a token for another audience")
 	}
 }
+
+func TestKeysEmptyRefreshBackoff(t *testing.T) {
+	s := newAuthService(t)
+	var fetches int
+	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches++
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	defer jwks.Close()
+	keys := &Keys{issuer: s.URL + "/", jwksURL: jwks.URL, algs: []string{rs256}, client: defaultHTTPClient}
+	if _, err := keys.fetch(context.Background(), time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	tok := signRS256(t, s.key, s.kid, s.claims(now, "client-key"))
+	if _, err := keys.verify(context.Background(), tok, now); err == nil {
+		t.Fatal("verified with empty keys")
+	}
+	if fetches != 1 {
+		t.Fatalf("expected backoff when len(keys)==0 after first fetch, got %d fetches", fetches)
+	}
+	// Existing keys are retained when a subsequent refresh returns empty.
+	realKeys, err := NewKeys(context.Background(), nil, s.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realKeys.jwksURL = jwks.URL
+	realKeys.mu.Lock()
+	realKeys.fetched = realKeys.fetched.Add(-keyRefresh)
+	realKeys.mu.Unlock()
+	if _, err := realKeys.verify(context.Background(), tok, now); err != nil {
+		t.Fatalf("old key dropped on empty refresh: %v", err)
+	}
+	if got, _ := realKeys.held(); len(got) == 0 {
+		t.Fatal("empty refresh wiped existing keys")
+	}
+}

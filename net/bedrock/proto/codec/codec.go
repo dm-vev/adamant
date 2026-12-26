@@ -394,17 +394,10 @@ func ByNumber(n int32) (*Codec, bool) {
 	return nil, false
 }
 
-// SetShieldID sets the network ID of the shield for the codecs a
-// connection of a protocol encodes and decodes with: those of the protocol,
-// if it has codecs of its own, and those of the model, which code the
-// packets of the same layout.
+// SetShieldID sets the network ID of the shield for the codecs of protocol c
+// only, without mutating newer protocol codecs.
 func SetShieldID(c *Codec, id int32) {
 	if c.SetShieldID != nil {
 		c.SetShieldID(id)
-	}
-	for _, other := range all {
-		if other.Number > c.Number && other.SetShieldID != nil {
-			other.SetShieldID(id)
-		}
 	}
 }

@@ -9,10 +9,13 @@ import (
 
 // marshalReflect encodes a reflect.Value with a tag name passed to its NBT representation.
 func (e *Encoder) marshalReflect(val reflect.Value, tagName string) error {
-	if val.Kind() == reflect.Interface {
-		val = val.Elem()
+	if !val.IsValid() {
+		return IncompatibleTypeError{Type: nil, ValueName: tagName}
 	}
-	if val.Kind() == reflect.Pointer {
+	for val.Kind() == reflect.Interface || val.Kind() == reflect.Pointer {
+		if val.IsNil() {
+			return IncompatibleTypeError{Type: val.Type(), ValueName: tagName}
+		}
 		val = val.Elem()
 	}
 	t := tagFromType(val.Type())
@@ -27,11 +30,16 @@ func (e *Encoder) marshalReflect(val reflect.Value, tagName string) error {
 
 // encodeReflect encodes the payload of a reflect.Value without writing the tag header.
 func (e *Encoder) encodeReflect(val reflect.Value, tagName string) error {
-	kind := val.Kind()
-	if kind == reflect.Interface {
-		val = val.Elem()
-		kind = val.Kind()
+	if !val.IsValid() {
+		return IncompatibleTypeError{Type: nil, ValueName: tagName}
 	}
+	for val.Kind() == reflect.Interface || val.Kind() == reflect.Pointer {
+		if val.IsNil() {
+			return IncompatibleTypeError{Type: val.Type(), ValueName: tagName}
+		}
+		val = val.Elem()
+	}
+	kind := val.Kind()
 	switch kind {
 	case reflect.Uint8:
 		return e.w.writeByte(byte(val.Uint()))
@@ -52,13 +60,21 @@ func (e *Encoder) encodeReflect(val reflect.Value, tagName string) error {
 	case reflect.Array:
 		return e.encodeArrayReflect(val)
 	case reflect.Slice:
+		switch val.Type() {
+		case byteArrayType:
+			return e.encodeByteArray(val.Interface().(ByteArray))
+		case int32ArrayType:
+			return e.encodeInt32Array(val.Interface().(Int32Array))
+		case int64ArrayType:
+			return e.encodeInt64Array(val.Interface().(Int64Array))
+		}
 		return e.encodeSliceReflect(val, tagName)
 	case reflect.Struct:
 		return e.encodeStructReflect(val)
 	case reflect.Map:
 		return e.encodeMapReflect(val, tagName)
 	}
-	return nil
+	return IncompatibleTypeError{Type: val.Type(), ValueName: tagName}
 }
 
 func (e *Encoder) encodeArrayReflect(val reflect.Value) error {
@@ -121,7 +137,11 @@ func (e *Encoder) encodeSliceReflect(val reflect.Value, tagName string) error {
 		if val.Len() == 0 {
 			elemType = nil
 		} else {
-			elemType = val.Index(0).Elem().Type()
+			first := val.Index(0)
+			if first.IsNil() {
+				return IncompatibleTypeError{Type: val.Type(), ValueName: tagName}
+			}
+			elemType = first.Elem().Type()
 		}
 	}
 	listType := tagFromType(elemType)
@@ -159,6 +179,9 @@ func (e *Encoder) encodeSliceReflect(val reflect.Value, tagName string) error {
 }
 
 func (e *Encoder) encodeStructReflect(val reflect.Value) error {
+	if e.depth >= maximumNestingDepth {
+		return MaximumDepthReachedError{}
+	}
 	e.depth++
 	info := getStructInfo(val.Type())
 	if val.CanAddr() {
@@ -175,6 +198,9 @@ func (e *Encoder) encodeStructReflect(val reflect.Value) error {
 }
 
 func (e *Encoder) encodeMapReflect(val reflect.Value, tagName string) error {
+	if e.depth >= maximumNestingDepth {
+		return MaximumDepthReachedError{}
+	}
 	e.depth++
 	if val.Type().Key().Kind() != reflect.String {
 		return IncompatibleTypeError{Type: val.Type(), ValueName: tagName}

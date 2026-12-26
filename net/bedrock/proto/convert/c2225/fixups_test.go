@@ -206,6 +206,25 @@ func TestTransactionHands(t *testing.T) {
 	roundTrip(t, &v2193.InventoryTransactionPacket{LegacyRequestID: -2, LegacySetItemSlots: []v2193.LegacySetItemSlot{{ContainerID: 1, Slots: []byte{3}}},
 		Actions:         []v2193.InventoryAction{{SourceType: 2, InventorySlot: 1, NewItem: v2193.ItemInstance{StackNetworkID: 3, Stack: v2193.ItemStack{NetworkID: 5, Count: 1}}}},
 		TransactionData: &v2193.NormalTransactionData{}})
+	// Nil and typed-nil TransactionData must not panic or produce typed-nil packets.
+	for _, pk := range []proto.Packet{
+		&v2193.InventoryTransactionPacket{},
+		&v2193.InventoryTransactionPacket{TransactionData: (*v2193.UseItemTransactionData)(nil)},
+	} {
+		out := one(t, Up, to, pk).(*v2225.InventoryTransactionPacket)
+		if _, ok := out.TransactionData.(*v2225.NormalTransactionData); !ok {
+			t.Fatalf("nil TransactionData up: %T", out.TransactionData)
+		}
+	}
+	for _, pk := range []proto.Packet{
+		&v2225.InventoryTransactionPacket{},
+		&v2225.InventoryTransactionPacket{TransactionData: (*v2225.UseItemTransactionData)(nil)},
+	} {
+		out := one(t, Down, from, pk).(*v2193.InventoryTransactionPacket)
+		if _, ok := out.TransactionData.(*v2193.NormalTransactionData); !ok {
+			t.Fatalf("nil TransactionData down: %T", out.TransactionData)
+		}
+	}
 }
 
 // TestNewFields checks the fields 2225 adds take the zero value going up,

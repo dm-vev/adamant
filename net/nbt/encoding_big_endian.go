@@ -354,10 +354,10 @@ func (littleEndian) Float64(r *offsetReader) (float64, error) {
 // String ...
 func (e littleEndian) String(r *offsetReader) (string, error) {
 	strLen, err := e.Int16(r)
-	if err != nil {
+	if err != nil || strLen < 0 {
 		return "", BufferOverrunError{Op: "String"}
 	}
-	s, err := r.readOwnedString(int(uint16(strLen)))
+	s, err := r.readOwnedString(int(strLen))
 	if err != nil {
 		return "", BufferOverrunError{Op: "String"}
 	}
@@ -367,10 +367,10 @@ func (e littleEndian) String(r *offsetReader) (string, error) {
 // stringBytes reads a string into a temporary slice valid until the next read on r.
 func (e littleEndian) stringBytes(r *offsetReader) ([]byte, error) {
 	strLen, err := e.Int16(r)
-	if err != nil {
+	if err != nil || strLen < 0 {
 		return nil, BufferOverrunError{Op: "String"}
 	}
-	b, err := r.readTempBytes(int(uint16(strLen)))
+	b, err := r.readTempBytes(int(strLen))
 	if err != nil {
 		return nil, BufferOverrunError{Op: "String"}
 	}
@@ -380,7 +380,7 @@ func (e littleEndian) stringBytes(r *offsetReader) ([]byte, error) {
 // Int32Slice ...
 func (e littleEndian) Int32Slice(r *offsetReader) ([]int32, error) {
 	n, err := e.Int32(r)
-	if err != nil {
+	if err != nil || n < 0 {
 		return nil, BufferOverrunError{Op: "Int32Slice"}
 	}
 	b, err := r.fixed(int64(n) * 4)
@@ -400,7 +400,7 @@ func (e littleEndian) Int32Slice(r *offsetReader) ([]int32, error) {
 // Int64Slice ...
 func (e littleEndian) Int64Slice(r *offsetReader) ([]int64, error) {
 	n, err := e.Int32(r)
-	if err != nil {
+	if err != nil || n < 0 {
 		return nil, BufferOverrunError{Op: "Int64Slice"}
 	}
 	b, err := r.fixed(int64(n) * 8)

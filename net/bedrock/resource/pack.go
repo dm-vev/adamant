@@ -46,11 +46,15 @@ func ReadPath(name string) (*Pack, error) {
 		}
 		return compile(content)
 	}
-	content, err := os.ReadFile(name)
+	if info.Size() > maxPack {
+		return nil, errors.New("resource pack too large")
+	}
+	f, err := os.Open(name)
 	if err != nil {
 		return nil, fmt.Errorf("read resource pack file content: %w", err)
 	}
-	return compile(content)
+	defer f.Close()
+	return Read(f)
 }
 
 // Read reads a pack from a zip archive read from r.
@@ -163,6 +167,14 @@ func stripJSONC(s []byte) []byte {
 		inComment, singleLine, canStart, canEnd bool
 	)
 	for _, c := range s {
+		if canStart && !inComment && !quote {
+			if c == '*' || c == '/' {
+				inComment, singleLine, canStart = true, c == '/', false
+				continue
+			}
+			out = append(out, '/')
+			canStart = false
+		}
 		if c == '\\' || escaped {
 			if !inComment {
 				out = append(out, c)
@@ -178,7 +190,7 @@ func stripJSONC(s []byte) []byte {
 		}
 		if c == '\n' {
 			if singleLine {
-				inComment, canStart = false, false
+				inComment, singleLine, canStart = false, false, false
 			}
 			continue
 		}
@@ -191,22 +203,23 @@ func stripJSONC(s []byte) []byte {
 			case c == '*' && !singleLine:
 				canEnd = true
 			case canEnd && c == '/' && !singleLine:
-				inComment, canStart = false, false
+				inComment, canStart, canEnd = false, false, false
 			default:
 				canEnd = false
 			}
 			continue
 		}
-		switch {
-		case canStart && (c == '*' || c == '/'):
-			inComment, singleLine = true, c == '/'
-		case c == '/':
+		switch c {
+		case '/':
 			canStart = true
-		case c == '#':
+		case '#':
 			inComment, singleLine = true, true
 		default:
 			out = append(out, c)
 		}
+	}
+	if canStart {
+		out = append(out, '/')
 	}
 	return out
 }
@@ -274,6 +287,9 @@ func (pack *Pack) Len() int { return pack.content.Len() }
 // DataChunkCount returns how many chunks of length bytes the pack is sent
 // in.
 func (pack *Pack) DataChunkCount(length int) int {
+	if length <= 0 {
+		return 0
+	}
 	return (pack.Len() + length - 1) / length
 }
 
@@ -306,7 +322,14 @@ func (pack *Pack) ReadFile(filePath string) ([]byte, error) {
 				return nil, fmt.Errorf("failed to open file %s: %w", filePath, err)
 			}
 			defer rc.Close()
-			return io.ReadAll(rc)
+			data, err := io.ReadAll(io.LimitReader(rc, maxPack+1))
+			if err != nil {
+				return nil, fmt.Errorf("failed to read file %s: %w", filePath, err)
+			}
+			if len(data) > maxPack {
+				return nil, errors.New("resource pack file too large")
+			}
+			return data, nil
 		}
 	}
 	return nil, fmt.Errorf("file %s not found in the resource pack", filePath)

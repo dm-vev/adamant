@@ -117,25 +117,29 @@ func parseRequest(b []byte) (connectionRequest, error) {
 	if err != nil {
 		return connectionRequest{}, fmt.Errorf("login: certificate: %w", err)
 	}
+	hm, err := object(head)
+	if err != nil {
+		return connectionRequest{}, fmt.Errorf("login: certificate: %w", err)
+	}
 	var j struct {
 		Certificate        string
 		AuthenticationType uint8
 		Token              string
 		// Chain is where requests of older versions held the chain.
-		Chain []string `json:"chain"`
+		Chain []string
 	}
-	if err := json.Unmarshal(head, &j); err != nil {
+	if err := members(hm, "Certificate", &j.Certificate, "AuthenticationType", &j.AuthenticationType, "Token", &j.Token, "chain", &j.Chain); err != nil {
 		return connectionRequest{}, fmt.Errorf("login: certificate: %w", err)
 	}
 	req := connectionRequest{chain: j.Chain, token: j.Token}
 	if j.Certificate != "" {
-		var cert struct {
-			Chain []string `json:"chain"`
-		}
-		if err := json.Unmarshal([]byte(j.Certificate), &cert); err != nil {
+		cm, err := object([]byte(j.Certificate))
+		if err != nil {
 			return connectionRequest{}, fmt.Errorf("login: certificate: %w", err)
 		}
-		req.chain = cert.Chain
+		if err := members(cm, "chain", &req.chain); err != nil {
+			return connectionRequest{}, fmt.Errorf("login: certificate: %w", err)
+		}
 	}
 	if j.AuthenticationType == guest {
 		return connectionRequest{}, errors.New("login: guests may not log in")
@@ -292,8 +296,13 @@ func chainToken(t *jws, key *ecdsa.PublicKey, now time.Time, mojang bool) (map[s
 	if err := c.valid(now); err != nil {
 		return nil, nil, err
 	}
-	if mojang && c.issuer != "Mojang" {
-		return nil, nil, fmt.Errorf("issued by %q, not Mojang", c.issuer)
+	if mojang {
+		if c.issuer != "Mojang" {
+			return nil, nil, fmt.Errorf("issued by %q, not Mojang", c.issuer)
+		}
+		if c.expiry == nil {
+			return nil, nil, errors.New("missing exp claim")
+		}
 	}
 	if raw, ok := m["identityPublicKey"]; ok {
 		var s string

@@ -163,6 +163,33 @@ func TestSnappyConnRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSnappyDecompressIncremental(t *testing.T) {
+	var s Snappy
+	// Claim 4 MiB uncompressed with ~200 KiB body that fails on the very first tag.
+	body := make([]byte, 200<<10)
+	body[0] = snappyTagCopy1 // zero offset -> immediate errSnappyCorrupt
+	src := append(binary.AppendUvarint(nil, 4<<20), body...)
+	if _, err := s.Decompress(nil, src, 8<<20); !errors.Is(err, errSnappyCorrupt) {
+		t.Fatalf("got %v, want errSnappyCorrupt", err)
+	}
+	allocs := testing.AllocsPerRun(5, func() {
+		_, _ = s.Decompress(nil, src, 8<<20)
+	})
+	if allocs > 2 {
+		t.Fatalf("corrupt snappy allocated %v times, want <= 2", allocs)
+	}
+	// Verify valid >64 KiB round-trip grows incrementally without error.
+	large := bytes.Repeat([]byte("incremental-snappy-grow!"), 6000)
+	c, err := s.Compress(nil, large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Decompress(nil, c, len(large))
+	if err != nil || !bytes.Equal(got, large) {
+		t.Fatalf("large incremental round-trip: len=%d err=%v", len(got), err)
+	}
+}
+
 func FuzzSnappy(f *testing.F) {
 	f.Add([]byte("hello snappy hello snappy"))
 	f.Fuzz(func(t *testing.T, in []byte) {

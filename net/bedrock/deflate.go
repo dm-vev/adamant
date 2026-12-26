@@ -43,7 +43,7 @@ func fixedDeflateBlock(dst, src []byte, final bool) []byte {
 	}
 	var nbits uint = 3
 
-	if len(src) < minMatch {
+	if len(src) < minMatch || len(src) >= 1<<30 {
 		pos, bits, nbits = emitLiterals(out, pos, bits, nbits, src)
 		return finishFixedDeflate(out, pos, bits, nbits, final)
 	}
@@ -186,6 +186,9 @@ type matcher struct {
 var matchers sync.Pool
 
 func (m *matcher) start(n int) {
+	if n < 0 || n >= 1<<30 {
+		panic("bedrock: matcher input too large")
+	}
 	if m.next > 1<<30-n {
 		clear(m.table[:])
 		m.next = 0

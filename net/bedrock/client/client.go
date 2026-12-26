@@ -51,6 +51,13 @@ type Config struct {
 	Protocol *codec.Codec
 }
 
+const (
+	maxDeferredPackets = 4096
+	maxDeferredBytes   = 16 << 20
+	maxDecodeList      = 1 << 16
+	maxDecodeAlloc     = 64 << 20
+)
+
 // Conn is a client spawned in a server.
 type Conn struct {
 	nn    *nethernet.Conn
@@ -62,7 +69,8 @@ type Conn struct {
 	converted []proto.Packet
 
 	// deferred holds the packets read during the spawn, read first.
-	deferred [][]byte
+	deferred      [][]byte
+	deferredBytes int
 	// items is the item registry the server sent during the spawn.
 	items []mc.ItemEntry
 
@@ -233,14 +241,14 @@ func (c *Conn) join(cfg Config, request []byte) error {
 				}
 			}
 			if started {
-				c.deferred = append(c.deferred, raw)
+				err = c.deferPacket(raw)
 			}
 		case *mc.StartGamePacket:
 			c.game, started = *pk, true
 			err = c.send(&mc.RequestChunkRadiusPacket{ChunkRadius: cfg.ChunkRadius, MaxChunkRadius: uint8(min(cfg.ChunkRadius, 255))})
 		default:
 			if started {
-				c.deferred = append(c.deferred, raw)
+				err = c.deferPacket(raw)
 			}
 		}
 		if err != nil {
@@ -283,6 +291,15 @@ func (e *DecodeError) Error() string {
 
 func (e *DecodeError) Unwrap() error { return e.Err }
 
+func (c *Conn) deferPacket(raw []byte) error {
+	if len(c.deferred) >= maxDeferredPackets || len(raw) > maxDeferredBytes-c.deferredBytes {
+		return errors.New("client: too many packets before spawn")
+	}
+	c.deferred = append(c.deferred, raw)
+	c.deferredBytes += len(raw)
+	return nil
+}
+
 // decode decodes a packet of the protocol of the client as the packets of
 // the model that carry it, none if the model has no such packet.
 func (c *Conn) decode(raw []byte) ([]proto.Packet, error) {
@@ -291,6 +308,8 @@ func (c *Conn) decode(raw []byte) ([]proto.Packet, error) {
 		return nil, err
 	}
 	r := wire.NewReader(body)
+	r.MaxList = maxDecodeList
+	r.MaxAlloc = maxDecodeAlloc
 	pks := c.proto.Decode(h.ID, r)
 	if pks == nil && r.Err() == nil {
 		return nil, &DecodeError{ID: h.ID, Err: errors.New("unknown packet")}
@@ -318,7 +337,13 @@ func (c *Conn) ReadPacket() (proto.Packet, error) {
 	for len(c.converted) == 0 {
 		var raw []byte
 		if len(c.deferred) > 0 {
-			raw, c.deferred = c.deferred[0], c.deferred[1:]
+			raw = c.deferred[0]
+			c.deferred[0] = nil
+			c.deferred = c.deferred[1:]
+			c.deferredBytes -= len(raw)
+			if len(c.deferred) == 0 {
+				c.deferred = nil
+			}
 		} else {
 			var err error
 			if raw, err = c.b.ReadPacket(); err != nil {
@@ -332,7 +357,11 @@ func (c *Conn) ReadPacket() (proto.Packet, error) {
 		c.converted = append(c.converted, pks...)
 	}
 	pk := c.converted[0]
+	c.converted[0] = nil
 	c.converted = c.converted[1:]
+	if len(c.converted) == 0 {
+		c.converted = c.converted[:0]
+	}
 	if d, ok := pk.(*mc.DisconnectPacket); ok {
 		_ = c.Close()
 		return nil, DisconnectError(d.Message)
