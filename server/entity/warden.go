@@ -968,24 +968,26 @@ func (a *angerManagement) tick(tx *world.Tx, r *vanilla.Random, valid func(world
 	a.sort(tx)
 }
 
+func compareAngerSuspect(x, y *angerSuspect) int {
+	if ax, ay := wardenAngry(x.anger), wardenAngry(y.anger); ax != ay {
+		if ax {
+			return -1
+		}
+		return 1
+	}
+	if px, py := x.h.Type().EncodeEntity() == "minecraft:player", y.h.Type().EncodeEntity() == "minecraft:player"; px != py {
+		if px {
+			return -1
+		}
+		return 1
+	}
+	return y.anger - x.anger
+}
+
 // sort ports AngerManagement.sortAndUpdateHighestAnger.
 func (a *angerManagement) sort(tx *world.Tx) {
 	a.highestAnger = 0
-	slices.SortStableFunc(a.suspects, func(x, y *angerSuspect) int {
-		if ax, ay := wardenAngry(x.anger), wardenAngry(y.anger); ax != ay {
-			if ax {
-				return -1
-			}
-			return 1
-		}
-		if px, py := x.h.Type().EncodeEntity() == "minecraft:player", y.h.Type().EncodeEntity() == "minecraft:player"; px != py {
-			if px {
-				return -1
-			}
-			return 1
-		}
-		return y.anger - x.anger
-	})
+	slices.SortStableFunc(a.suspects, compareAngerSuspect)
 	for _, s := range a.suspects {
 		a.highestAnger = max(a.highestAnger, s.anger)
 	}
@@ -1003,17 +1005,18 @@ func (a *angerManagement) increaseAnger(e world.Entity, increment int) int {
 	s := a.find(e)
 	if s == nil {
 		anger := min(150, increment+max(0, min(150, a.byUUID[e.H().UUID()])))
+		cand := &angerSuspect{h: e.H(), anger: anger}
 		if len(a.suspects) >= maxWardenSuspects {
 			a.sort(nil)
 			if len(a.suspects) >= maxWardenSuspects {
 				last := a.suspects[len(a.suspects)-1]
-				if last.anger >= anger {
+				if compareAngerSuspect(cand, last) >= 0 {
 					return 0
 				}
 				a.suspects = a.suspects[:len(a.suspects)-1]
 			}
 		}
-		s = &angerSuspect{h: e.H(), anger: anger}
+		s = cand
 		delete(a.byUUID, e.H().UUID())
 		a.suspects = append(a.suspects, s)
 	} else {

@@ -478,7 +478,7 @@ type oceanBehaviour struct {
 	dropChances                                                                     map[string]float64
 	beamTarget                                                                      *world.EntityHandle
 	rider                                                                           *world.EntityHandle
-	riderRestored                                                                   bool
+	nextRiderRestore                                                                int64
 	vehicleStrafe, vehicleForward                                                   float64
 	attackCooldown                                                                  int
 	swim                                                                            mgl64.Vec3
@@ -869,7 +869,7 @@ func (m *oceanMob) Mount(tx *world.Tx, passenger world.Entity) bool {
 	if !ok || r.Riding() != nil {
 		return false
 	}
-	b.rider, b.riderRestored = passenger.H(), true
+	b.rider, b.nextRiderRestore = passenger.H(), tx.CurrentTick()+20
 	seatRider(r, m)
 	m.viewLink(tx, passenger.H(), true)
 	return true
@@ -905,10 +905,11 @@ func (b *oceanBehaviour) currentRider(e *Ent, tx *world.Tx) world.Entity {
 		}
 		b.rider = nil
 	}
-	if b.riderRestored {
+	now := tx.CurrentTick()
+	if now < b.nextRiderRestore && b.nextRiderRestore-now <= 20 {
 		return nil
 	}
-	b.riderRestored = true
+	b.nextRiderRestore = now + 20
 	for passenger := range tx.EntitiesWithin(cube.Box(-4, -4, -4, 4, 4, 4).Translate(e.Position())) {
 		r, ok := passenger.(Rider)
 		if !ok || r.Riding() != e.H() {

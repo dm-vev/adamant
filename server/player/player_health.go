@@ -320,6 +320,7 @@ func (p *Player) clearCombatMemory() {
 	p.lastDamageSource = nil
 	p.lastHurtBy = nil
 	p.lastHurtMob = nil
+	p.immuneUntilTick, p.lastDamage = 0, 0
 }
 
 // expireCombatMemory drops expired combat handles so closed entities are not retained.
@@ -857,7 +858,9 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 		if living, ok := attacker.(entity.Living); ok {
 			living.KnockBack(p.Position(), 0.5, 0.4)
 		}
-		if other, ok := attacker.(interface{ HeldItems() (item.Stack, item.Stack) }); ok {
+		if other, ok := attacker.(interface {
+			HeldItems() (item.Stack, item.Stack)
+		}); ok {
 			held, _ := other.HeldItems()
 			if _, axe := held.Item().(item.Axe); axe {
 				p.SetBlockingDelay(time.Second * 5)
@@ -868,10 +871,36 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 	if dmg >= 3 {
 		damage := int(math.Ceil(dmg))
 		held, other := p.HeldItems()
-		if _, ok := held.Item().(item.Shield); ok {
-			p.SetHeldItems(p.damageItem(held, damage), other)
+		_, heldShield := held.Item().(item.Shield)
+		_, otherShield := other.Item().(item.Shield)
+		if p.usingItem && p.usingOffHand && otherShield {
+			damaged := p.damageItem(other, damage)
+			p.SetHeldItems(held, damaged)
+			if damaged.Empty() {
+				p.cancelItemUse()
+			} else {
+				p.usingStack = damaged
+			}
+		} else if heldShield {
+			damaged := p.damageItem(held, damage)
+			p.SetHeldItems(damaged, other)
+			if p.usingItem && !p.usingOffHand {
+				if damaged.Empty() {
+					p.cancelItemUse()
+				} else {
+					p.usingStack = damaged
+				}
+			}
 		} else {
-			p.SetHeldItems(held, p.damageItem(other, damage))
+			damaged := p.damageItem(other, damage)
+			p.SetHeldItems(held, damaged)
+			if p.usingItem && p.usingOffHand {
+				if damaged.Empty() {
+					p.cancelItemUse()
+				} else {
+					p.usingStack = damaged
+				}
+			}
 		}
 	}
 	return true

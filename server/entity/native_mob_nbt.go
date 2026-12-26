@@ -180,7 +180,11 @@ func encodeNativeMobItems(items []nativeMobItem, key string) []any {
 		}
 		raw["Name"] = item.Name
 		raw["Count"] = item.Count
-		raw["Damage"] = item.Damage
+		if item.Damage >= -1<<15 && item.Damage <= 1<<15-1 {
+			raw["Damage"] = int16(item.Damage)
+		} else {
+			raw["Damage"] = item.Damage
+		}
 		raw["WasPickedUp"] = item.WasPickedUp
 		if key == "ChestItems" && item.Slot != nil {
 			raw["Slot"] = byte(*item.Slot)

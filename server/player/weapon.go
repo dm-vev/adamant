@@ -70,10 +70,13 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 			return
 		}
 		target := hitEntity.Entity()
-		if target == nil || start.Sub(hit.Position()).Len() < 1.875 {
+		if target == nil {
 			return
 		}
 		seen[target.H()] = struct{}{}
+		if start.Sub(hit.Position()).Len() < 1.875 {
+			continue
+		}
 		p.kineticRecent[target.H()] = currentTick
 		targetLiving := target.(entity.Living)
 		targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
@@ -164,9 +167,6 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 		}
 		living := target.(entity.Living)
 		damage := held.AttackDamage()
-		if sharpness, ok := held.Enchantment(enchantment.Sharpness); ok {
-			damage += enchantment.Sharpness.Addend(sharpness.Level())
-		}
 		if strength, ok := p.Effect(effect.Strength); ok {
 			damage += 3 * float64(strength.Level())
 		}
@@ -175,6 +175,9 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 		}
 		if damage < 0 {
 			damage = 0
+		}
+		if sharpness, ok := held.Enchantment(enchantment.Sharpness); ok {
+			damage += enchantment.Sharpness.Addend(sharpness.Level())
 		}
 		force, height, critical := 0.4, 0.0, false
 		if !p.dispatchAttackEntityEvent(target, &force, &height, &critical) {

@@ -463,17 +463,26 @@ func (p *Player) CloseMenu(clientRequested bool) {
 	p.closeMenu(p.tx, clientRequested)
 }
 
+// CloseMenuInTx closes the menu the player has open using tx, if any.
+func (p *Player) CloseMenuInTx(tx *world.Tx, clientRequested bool) {
+	p.closeMenu(tx, clientRequested)
+}
+
 // closeMenu closes the menu the player has open in tx, if any: the client
 // is shown the close first, and the menu then releases what it held, such
 // as the viewer of a chest or the trade of a villager.
 func (p *Player) closeMenu(tx *world.Tx, clientRequested bool) {
+	menuWorld := p.menuWorld
 	p.menuWorld = nil
 	m := p.menu.Swap(nil)
 	if m == nil {
 		return
 	}
 	p.client().CloseMenu(m, clientRequested)
-	if m.Kind() == menu.Virtual && tx != nil && !tx.Closed() {
+	if tx == nil || tx.Closed() || (menuWorld != nil && tx.World() != menuWorld) {
+		return
+	}
+	if m.Kind() == menu.Virtual {
 		for _, pos := range m.VirtualPositions() {
 			p.client().ViewBlockUpdate(pos, tx.Block(pos), 0)
 			if liq, ok := tx.Liquid(pos); ok {

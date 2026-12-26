@@ -174,6 +174,8 @@ func (p *Player) groundAt(pos mgl64.Vec3) bool {
 // by margin to its sides and reaching depth below its feet.
 func (p *Player) groundWithin(pos mgl64.Vec3, margin, depth float64) bool {
 	box := Type.BBox(p).Translate(pos).GrowVec3(mgl64.Vec3{margin, 0, margin}).Extend(mgl64.Vec3{0, -depth, 0})
+	maxY := min(box.Max()[1], pos[1]+0.05)
+	box = cube.Box(box.Min()[0], box.Min()[1], box.Min()[2], box.Max()[0], maxY, box.Max()[2])
 	low, high := cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())
 	if p.chunksFailed(low, high) {
 		// The blocks of a chunk that failed to load are not the ground the

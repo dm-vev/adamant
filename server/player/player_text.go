@@ -3,6 +3,7 @@ package player
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
@@ -151,7 +152,10 @@ func (p *Player) ExecuteCommand(commandLine string) {
 // isRestrictedMsgSelector reports whether commandLine invokes /msg, /tell or
 // /w with a target selector or nbt= filter in its target argument.
 func isRestrictedMsgSelector(commandLine string) bool {
-	fields := strings.Fields(commandLine)
+	trimmed := strings.TrimSpace(commandLine)
+	trimmed = strings.TrimPrefix(trimmed, "/")
+	trimmed = strings.TrimLeftFunc(trimmed, unicode.IsSpace)
+	fields := strings.Fields(trimmed)
 	if len(fields) < 2 {
 		return false
 	}

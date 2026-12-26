@@ -472,7 +472,7 @@ func newValidateNearbyPoiAny(match func(world.POI) bool, mem memoryType) *oneSho
 func newValidateNearbyPoi(_ *villagerBehaviour, match func(world.POI) bool, mem memoryType) *oneShot {
 	var nextCheck int64
 	return newOneShot([]memoryCondition{{mem, memPresent}}, func(m *Mob, br *brain, time int64) bool {
-		if time < nextCheck {
+		if time < nextCheck && nextCheck-time <= 20 {
 			return false
 		}
 		nextCheck = time + 20
@@ -513,7 +513,7 @@ func villagerSleepsIn(tx *world.Tx, pos cube.Pos) bool {
 func newPoiCompetitorScan(b *villagerBehaviour) *oneShot {
 	var nextCheck int64
 	return newOneShot([]memoryCondition{{memJobSite, memPresent}, {memNearestLivingEntities, memPresent}}, func(m *Mob, br *brain, time int64) bool {
-		if time < nextCheck {
+		if time < nextCheck && nextCheck-time <= 20 {
 			return false
 		}
 		nextCheck = time + 20
@@ -745,7 +745,7 @@ func newYieldJobSite(b *villagerBehaviour, speed float64) *oneShot {
 	var nextCheck int64
 	return newOneShot([]memoryCondition{{memPotentialJobSite, memPresent}, {memJobSite, memAbsent}, {memNearestLivingEntities, memPresent},
 		{memWalkTarget, memRegistered}, {memLookTarget, memRegistered}}, func(m *Mob, br *brain, time int64) bool {
-		if time < nextCheck {
+		if time < nextCheck && nextCheck-time <= 20 {
 			return false
 		}
 		nextCheck = time + 20
@@ -2381,8 +2381,7 @@ func (b *villagerBehaviour) pickUpItems(m *Mob) {
 		if !ok || !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) || !b.wantsToPickUp(m, stack) {
 			continue
 		}
-		left, _ := b.inventory.AddItem(stack)
-		taken := stack.Count() - left
+		taken, _ := b.inventory.AddItem(stack)
 		if taken <= 0 {
 			continue
 		}

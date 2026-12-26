@@ -277,6 +277,9 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 		if !ok {
 			return nil, nil
 		}
+		if living, ok := e.(Living); ok && living.Dead() {
+			return nil, nil
+		}
 		if tr, ok := e.(Traveller); ok {
 			latest = capturePortalTravelOrigin(tr)
 		}
@@ -284,6 +287,9 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 		if !ok {
 			held = true
 			return nil, nil
+		}
+		if closer, ok := e.(interface{ CloseMenuInTx(*world.Tx, bool) }); ok {
+			closer.CloseMenuInTx(tx, false)
 		}
 		return transfer.Remove(tx, e), nil
 	})

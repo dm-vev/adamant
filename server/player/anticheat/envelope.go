@@ -183,7 +183,7 @@ func horizontalAllowance(s State) float64 {
 		carry = friction(s.PrevFriction) * AirDrag
 	}
 	jump := 0.0
-	if (s.Ground || s.PrevGround) && s.Rises {
+	if (s.Ground || (s.PrevGround && s.PrevVertical <= 1e-6)) && s.Rises {
 		jump = SprintJumpBoost
 	}
 	return s.PrevHorizontal*carry + accel + jump + math.Hypot(s.Impulse[0], s.Impulse[2])

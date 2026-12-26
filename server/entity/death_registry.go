@@ -35,17 +35,28 @@ type worldRecentDeaths struct {
 	head  int
 }
 
-var recentDeathsKey = ecs.NewKey[*worldRecentDeaths]("entity:recent_deaths")
+var (
+	recentDeathsMu  sync.RWMutex
+	recentDeathsKey = ecs.NewKey[*worldRecentDeaths]("entity:recent_deaths")
+)
 
 func ensureWorldRecentDeaths(tx *world.Tx) *worldRecentDeaths {
 	if tx == nil || tx.World() == nil {
 		return nil
 	}
 	comps := tx.World().Components()
+	recentDeathsMu.RLock()
+	r, ok := ecs.Get(comps, recentDeathsKey)
+	recentDeathsMu.RUnlock()
+	if ok {
+		return r
+	}
+	recentDeathsMu.Lock()
+	defer recentDeathsMu.Unlock()
 	if r, ok := ecs.Get(comps, recentDeathsKey); ok {
 		return r
 	}
-	r := &worldRecentDeaths{byID: make(map[uuid.UUID]entityDeath)}
+	r = &worldRecentDeaths{byID: make(map[uuid.UUID]entityDeath)}
 	ecs.Set(comps, recentDeathsKey, r)
 	return r
 }
@@ -89,7 +100,9 @@ func recentDeath(tx *world.Tx, id uuid.UUID) (entityDeath, bool) {
 	if tx == nil || tx.World() == nil {
 		return entityDeath{}, false
 	}
+	recentDeathsMu.RLock()
 	r, ok := ecs.Get(tx.World().Components(), recentDeathsKey)
+	recentDeathsMu.RUnlock()
 	if !ok {
 		return entityDeath{}, false
 	}

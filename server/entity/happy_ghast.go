@@ -107,18 +107,18 @@ const (
 )
 
 type happyGhastBehaviour struct {
-	health      *HealthManager
-	effects     *EffectManager
-	ai          MobAI
-	br          *brain
-	ghastMove   ghastMoveControl
-	speed       float64
-	age         int
-	breeding    breeding
-	harness     bool
-	harnessName string
-	riders      [4]*world.EntityHandle
-	passengersRestored bool
+	health               *HealthManager
+	effects              *EffectManager
+	ai                   MobAI
+	br                   *brain
+	ghastMove            ghastMoveControl
+	speed                float64
+	age                  int
+	breeding             breeding
+	harness              bool
+	harnessName          string
+	riders               [4]*world.EntityHandle
+	nextPassengerRestore int64
 	// strafe, forward and jumping are the input of the player steering the
 	// happy ghast.
 	strafe, forward float64
@@ -169,9 +169,10 @@ func (b *happyGhastBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	if b.age < 0 {
 		b.ai.EyeHeight = .46875
 	}
-	if !b.passengersRestored {
-		b.passengersRestored = true
-		if b.harness {
+	if b.harness && !b.hasRiders() {
+		now := tx.CurrentTick()
+		if now >= b.nextPassengerRestore || b.nextPassengerRestore-now > 20 {
+			b.nextPassengerRestore = now + 20
 			b.restoreRiders(e, tx)
 		}
 	}

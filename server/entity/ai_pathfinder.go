@@ -903,11 +903,20 @@ func ensureSharedPathCache(tx *world.Tx) *sharedPathCache {
 	if w == nil {
 		return nil
 	}
-	if c, ok := ecs.Get(w.Components(), sharedPathCacheKey); ok {
+	comps := w.Components()
+	recentDeathsMu.RLock()
+	c, ok := ecs.Get(comps, sharedPathCacheKey)
+	recentDeathsMu.RUnlock()
+	if ok {
 		return c
 	}
-	c := &sharedPathCache{}
-	ecs.Set(w.Components(), sharedPathCacheKey, c)
+	recentDeathsMu.Lock()
+	defer recentDeathsMu.Unlock()
+	if c, ok := ecs.Get(comps, sharedPathCacheKey); ok {
+		return c
+	}
+	c = &sharedPathCache{}
+	ecs.Set(comps, sharedPathCacheKey, c)
 	return c
 }
 
@@ -917,7 +926,9 @@ func sharedPathCacheFor(pw pathWorld) *sharedPathCache {
 		return ensureSharedPathCache(w)
 	case *world.ReadView:
 		if wr := w.World(); wr != nil {
+			recentDeathsMu.RLock()
 			c, _ := ecs.Get(wr.Components(), sharedPathCacheKey)
+			recentDeathsMu.RUnlock()
 			return c
 		}
 	}

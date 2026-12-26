@@ -95,7 +95,7 @@ type mountBehaviour struct {
 	health                           *HealthManager
 	effects                          *EffectManager
 	passengers                       [2]*world.EntityHandle
-	passengersRestored               bool
+	nextPassengerRestore             int64
 	strafe, forward                  float64
 	direction                        mgl64.Vec3
 	dashCooldown                     int
@@ -124,9 +124,10 @@ type mountBehaviour struct {
 
 func (b *mountBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	m := &Mount{Ent: e}
-	if !b.passengersRestored {
-		b.passengersRestored = true
-		if b.passengers[0] == nil || (b.camel() && b.passengers[1] == nil) {
+	if b.passengers[0] == nil || (b.camel() && b.passengers[1] == nil) {
+		now := tx.CurrentTick()
+		if now >= b.nextPassengerRestore || b.nextPassengerRestore-now > 20 {
+			b.nextPassengerRestore = now + 20
 			b.restorePassengers(e, tx)
 		}
 	}
@@ -207,7 +208,7 @@ func (b *mountBehaviour) updatePassengers(e *Ent, tx *world.Tx) {
 func (b *mountBehaviour) restorePassengers(e *Ent, tx *world.Tx) {
 	// Entity.Riding is persisted on the passenger; rebuilding local seat links
 	// from that authoritative relationship restores the mount after reload.
-	box := cube.Box(-2, 0, -2, 2, 3, 2).Translate(e.Position())
+	box := cube.Box(-2, -1, -2, 2, 3, 2).Translate(e.Position())
 	for rider := range tx.EntitiesWithin(box) {
 		r, ok := rider.(Rider)
 		if !ok || r.Riding() != e.H() {

@@ -207,7 +207,10 @@ func (p *Player) UseItem() {
 		return
 	}
 	if p.usingItem {
-		if p.itemUseMatches(i) {
+		if p.usingOffHand && p.usingStack.Equal(left) {
+			return
+		}
+		if !p.usingOffHand && p.itemUseMatches(i) {
 			// Use packets may be repeated while an item is held. Completion is handled by Tick.
 			return
 		}
@@ -221,25 +224,33 @@ func (p *Player) UseItem() {
 		}
 	}
 
+	mainHandActed := false
 	if _, ok := it.(item.Releasable); ok {
 		if !p.canRelease() {
 			return
 		}
 		p.startItemUse(i)
+		mainHandActed = true
 	}
 	switch usable := it.(type) {
 	case item.Chargeable:
-		p.useChargeable(i, usable)
+		if p.useChargeable(i, usable) {
+			mainHandActed = true
+		}
 	case item.KineticWeapon:
 		p.useKineticWeapon(i, it)
+		mainHandActed = true
 	case item.Usable:
-		p.useUsable(i, left, usable)
+		if p.useUsable(i, left, usable) {
+			mainHandActed = true
+		}
 	case item.Consumable:
 		if p.canConsume(usable) {
 			p.startItemUse(i)
+			mainHandActed = true
 		}
 	}
-	if !p.usingItem && i.Empty() {
+	if !p.usingItem && !mainHandActed {
 		if _, offShield := left.Item().(item.Shield); offShield {
 			p.startOffHandShieldUse(left)
 		}
@@ -248,17 +259,20 @@ func (p *Player) UseItem() {
 
 // useChargeable uses a chargeable item i in the air, such as a crossbow: it releases the charge it holds, or
 // starts to charge.
-func (p *Player) useChargeable(i item.Stack, usable item.Chargeable) {
+func (p *Player) useChargeable(i item.Stack, usable item.Chargeable) bool {
 	useCtx := p.useContext()
 	if usable.ReleaseCharge(p, p.tx, useCtx) {
 		p.handleUseContext(useCtx)
 		p.updateState()
-		return
+		return true
 	}
+	acted := false
 	if usable.CanCharge(p, p.tx, useCtx) {
 		p.startItemUse(i)
+		acted = true
 	}
 	p.handleUseContext(useCtx)
+	return acted
 }
 
 // useKineticWeapon starts the use of a kinetic weapon i, a spear, which plays the sound of its use.
@@ -275,11 +289,11 @@ func (p *Player) useKineticWeapon(i item.Stack, it world.Item) {
 
 // useUsable uses a usable item i in the air, such as a snowball. left is the item in the off hand. An item that
 // does nothing may still be consumed, as a milk bucket is.
-func (p *Player) useUsable(i, left item.Stack, usable item.Usable) {
+func (p *Player) useUsable(i, left item.Stack, usable item.Usable) bool {
 	it := i.Item()
 	if _, cooldown := it.(item.Cooldown); !cooldown && p.refuseFastUse(it) {
 		p.resyncInventory()
-		return
+		return true
 	}
 	useCtx := p.useContext()
 	if !usable.Use(p.tx, p, useCtx) {
@@ -287,8 +301,9 @@ func (p *Player) useUsable(i, left item.Stack, usable item.Usable) {
 		// bucket that is not pouring anything.
 		if consumable, ok := it.(item.Consumable); ok && p.canConsume(consumable) {
 			p.startItemUse(i)
+			return true
 		}
-		return
+		return false
 	}
 	if _, ok := it.(item.FishingRod); ok {
 		event := world.GameEventItemInteractFinish
@@ -302,6 +317,7 @@ func (p *Player) useUsable(i, left item.Stack, usable item.Usable) {
 	p.SwingArm()
 	p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
 	p.addNewItem(useCtx)
+	return true
 }
 
 // ReleaseItem makes the Player release the item it is currently using. This is only applicable for items that

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/menu"
@@ -39,10 +40,29 @@ type menuState struct {
 // BlockReach, and of an entity that of EntityReach, while the check is on.
 // Without it, a creative player that opened a chest from 10 blocks had it
 // closed in the same tick, which it saw as the chest not opening.
+func isBlockContainerMenu(k menu.Kind) bool {
+	switch k {
+	case menu.Generic, menu.Furnace, menu.BlastFurnace, menu.Smoker, menu.BrewingStand, menu.Hopper, menu.Crafter:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Player) checkMenuReach() {
 	m := p.Menu()
+	if m == nil || m.Kind() == menu.Virtual {
+		return
+	}
+	if m.Entity() == nil && isBlockContainerMenu(m.Kind()) {
+		c, ok := p.tx.Block(m.Pos()).(block.Container)
+		if !ok || c.Inventory(p.tx, m.Pos()) != m.Inventory() {
+			p.closeMenu(p.tx, false)
+			return
+		}
+	}
 	ac := p.anticheat()
-	if m == nil || m.Kind() == menu.Virtual || !p.checks(ac, anticheat.Menu) {
+	if !p.checks(ac, anticheat.Menu) {
 		return
 	}
 	eyes := entity.EyePosition(p)
