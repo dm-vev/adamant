@@ -206,6 +206,14 @@ func (b *backups) close() {
 	b.cancel(errServerClosing)
 	b.wg.Wait()
 	<-b.done
+	b.mu.Lock()
+	h := b.hold
+	b.hold = nil
+	folder := b.srv.conf.Backup.Folder
+	b.mu.Unlock()
+	if h != nil && folder != "" {
+		_ = os.RemoveAll(filepath.Join(folder, holdFolder))
+	}
 }
 
 // run makes a backup every BackupConfig.Interval, from the end of the last
@@ -556,6 +564,9 @@ func (b *backups) adminFiles() []string {
 	}
 	if srv.known != nil {
 		paths = append(paths, srv.known.path)
+	}
+	if srv.roles != nil && srv.roles.file != "" {
+		paths = append(paths, srv.roles.file)
 	}
 	paths = slices.DeleteFunc(paths, func(p string) bool { return p == "" })
 	if len(paths) > 0 {

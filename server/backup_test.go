@@ -154,14 +154,23 @@ func backedUp(t *testing.T, dir string, pos cube.Pos, id uint64) (alice, inChest
 // unfinished backup after a start.
 func TestBackupRetentionAndSpace(t *testing.T) {
 	dir := t.TempDir()
-	conf := backupConfig(t, dir, BackupConfig{Keep: 3})
-	jt := newJoinTest(t, conf.PlayerProvider, conf)
-	jt.start()
-	srv := jt.srv
-	defer srv.Close()
+	folder := filepath.Join(dir, "backups")
 	clock := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
-	srv.backups.now = func() time.Time { return clock }
-	folder := conf.Backup.Folder
+	start := func(bc BackupConfig) *Server {
+		t.Helper()
+		bc.Folder = folder
+		conf := backupConfig(t, dir, bc)
+		jt := newJoinTest(t, conf.PlayerProvider, conf)
+		jt.start()
+		jt.srv.backups.now = func() time.Time { return clock }
+		return jt.srv
+	}
+	srv := start(BackupConfig{Keep: 3})
+	defer func() {
+		if srv != nil {
+			_ = srv.Close()
+		}
+	}()
 	foreign := []string{"notes.txt", "copied-by-hand"}
 	if err := os.MkdirAll(filepath.Join(folder, foreign[1]), 0755); err != nil {
 		t.Fatal(err)
@@ -194,7 +203,8 @@ func TestBackupRetentionAndSpace(t *testing.T) {
 		t.Fatalf("Keep = 3 keeps the backups of hours %v, want 05, 04, 03", got)
 	}
 
-	srv.conf.Backup.MaxAge = 90 * time.Minute
+	_ = srv.Close()
+	srv = start(BackupConfig{Keep: 3, MaxAge: 90 * time.Minute})
 	if err := backup(); err != nil {
 		t.Fatal(err)
 	}
@@ -207,11 +217,13 @@ func TestBackupRetentionAndSpace(t *testing.T) {
 		t.Fatalf("a day later MaxAge keeps %v, want the newest only", got)
 	}
 
-	srv.conf.Backup.MaxAge, srv.conf.Backup.Keep = 0, 2
+	_ = srv.Close()
+	srv = start(BackupConfig{Keep: 2})
 	if err := backup(); err != nil {
 		t.Fatal(err)
 	}
-	srv.conf.Backup.MinFreeSpace = 1 << 30
+	_ = srv.Close()
+	srv = start(BackupConfig{Keep: 2, MinFreeSpace: 1 << 30})
 	srv.backups.free = func(string) (uint64, bool, error) { return 1<<30 - 1, true, nil }
 	err := backup()
 	if err == nil || !strings.Contains(err.Error(), "backup refused") || !strings.Contains(err.Error(), "under MinFreeSpace 1.0 GiB") {
@@ -312,12 +324,15 @@ func TestBackupCancelledByClose(t *testing.T) {
 func TestBackupsOff(t *testing.T) {
 	jt := newJoinTest(t, nil, Config{})
 	jt.start()
-	defer jt.srv.Close()
 	if _, err := jt.srv.Backup(context.Background(), Actor{}, ""); !errors.Is(err, ErrBackupsOff) {
 		t.Errorf("no folder: %v", err)
 	}
-	jt.srv.conf.Backup.Folder = t.TempDir()
-	if _, err := jt.srv.Backup(context.Background(), Actor{}, ""); err == nil || !strings.Contains(err.Error(), "cannot copy its world") {
+	_ = jt.srv.Close()
+
+	jt2 := newJoinTest(t, nil, Config{Backup: BackupConfig{Folder: t.TempDir()}})
+	jt2.start()
+	defer jt2.srv.Close()
+	if _, err := jt2.srv.Backup(context.Background(), Actor{}, ""); err == nil || !strings.Contains(err.Error(), "cannot copy its world") {
 		t.Errorf("no mcdb world: %v", err)
 	}
 	if got := backupReason("  Hello, World / 2!  "); got != "hello-world-2" {
@@ -528,28 +543,43 @@ func TestBackupAudited(t *testing.T) {
 	srv := jt.srv
 	clock := time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC)
 	srv.backups.now = func() time.Time { return clock }
-	backup := func(by Actor, reason string) (BackupInfo, error) {
+	backup := func(s *Server, by Actor, reason string) (BackupInfo, error) {
 		clock = clock.Add(time.Hour)
-		return srv.Backup(context.Background(), by, reason)
+		return s.Backup(context.Background(), by, reason)
 	}
-	first, err := backup(Actor{Kind: ActorRemote, Name: "remote:panel"}, "")
+	first, err := backup(srv, Actor{Kind: ActorRemote, Name: "remote:panel"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := backup(Actor{Kind: ActorServer, Name: "Server"}, "autosave")
+	second, err := backup(srv, Actor{Kind: ActorServer, Name: "Server"}, "autosave")
 	if err != nil {
 		t.Fatal(err)
-	}
-	srv.conf.Backup.MinFreeSpace = 1 << 30
-	srv.backups.free = func(string) (uint64, bool, error) { return 1 << 20, true, nil }
-	if _, err := backup(Actor{Kind: ActorConsole, Name: "Console"}, ""); err == nil {
-		t.Fatal("a backup on a full disk was not refused")
-	}
-	srv.conf.Backup.Folder = ""
-	if _, err := backup(Actor{}, "plugin"); !errors.Is(err, ErrBackupsOff) {
-		t.Fatalf("a backup with backups off: %v", err)
 	}
 	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	fullDir := t.TempDir()
+	fullConf := backupConfig(t, fullDir, BackupConfig{Keep: 1, MinFreeSpace: 1 << 30})
+	fullJT := newJoinTest(t, fullConf.PlayerProvider, fullConf)
+	fullJT.srv.backups.free = func(string) (uint64, bool, error) { return 1 << 20, true, nil }
+	fullJT.start()
+	if _, err := backup(fullJT.srv, Actor{Kind: ActorConsole, Name: "Console"}, ""); err == nil {
+		t.Fatal("a backup on a full disk was not refused")
+	}
+	if err := fullJT.srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	offDir := t.TempDir()
+	offConf := backupConfig(t, offDir, BackupConfig{})
+	offConf.Backup.Folder = ""
+	offJT := newJoinTest(t, offConf.PlayerProvider, offConf)
+	offJT.start()
+	if _, err := backup(offJT.srv, Actor{}, "plugin"); !errors.Is(err, ErrBackupsOff) {
+		t.Fatalf("a backup with backups off: %v", err)
+	}
+	if err := offJT.srv.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -561,9 +591,11 @@ func TestBackupAudited(t *testing.T) {
 		output        string
 	}
 	var got []rec
-	for _, r := range readAudit(t, filepath.Join(dir, "audit.log")) {
-		if strings.HasPrefix(r.Action, "backup") {
-			got = append(got, rec{r.Actor.Kind, r.Actor.Token, r.Action, r.Target, r.Result, strings.Join(r.Output, "|")})
+	for _, logDir := range []string{dir, fullDir, offDir} {
+		for _, r := range readAudit(t, filepath.Join(logDir, "audit.log")) {
+			if strings.HasPrefix(r.Action, "backup") {
+				got = append(got, rec{r.Actor.Kind, r.Actor.Token, r.Action, r.Target, r.Result, strings.Join(r.Output, "|")})
+			}
 		}
 	}
 	want := []rec{

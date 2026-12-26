@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dm-vev/adamant/server"
@@ -134,7 +135,7 @@ type levelSource struct {
 
 func (levelSource) Position() mgl64.Vec3              { return mgl64.Vec3{} }
 func (s levelSource) PermissionLevel() cmd.Level      { return s.level }
-func (s levelSource) SendCommandOutput(o *cmd.Output) { *s.out = *o }
+func (s levelSource) SendCommandOutput(o *cmd.Output) { s.out.CopyFrom(o) }
 
 // run runs the command line passed as src and returns its output.
 func run(t *testing.T, level cmd.Level, line string) *cmd.Output {
@@ -177,6 +178,23 @@ func TestOpCannotGrantAboveOwnLevel(t *testing.T) {
 	}
 }
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // TestCommandLevelOverrides checks [Permissions.Commands]: kick = 2 lets a
 // source of level 2 run /kick; teleport = 3, an alias, sets the level of
 // /tp; a name no command has is a warning at Listen naming the closest
@@ -194,7 +212,7 @@ func TestCommandLevelOverrides(t *testing.T) {
 		conf.Log, conf.StrictConfig = log, strict
 		return conf.New()
 	}
-	var logged strings.Builder
+	var logged syncBuffer
 	srv := newServer(false, slog.New(slog.NewTextHandler(&logged, nil)))
 	builtin.Register(srv)
 	t.Cleanup(func() { cmd.SetPermissions(nil) })

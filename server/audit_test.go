@@ -121,7 +121,7 @@ func (a *auditTest) records(t *testing.T) []audit.Record {
 type consoleLike struct{ out *cmd.Output }
 
 func (consoleLike) Position() mgl64.Vec3              { return mgl64.Vec3{} }
-func (c consoleLike) SendCommandOutput(o *cmd.Output) { *c.out = *o }
+func (c consoleLike) SendCommandOutput(o *cmd.Output) { c.out.CopyFrom(o) }
 func (consoleLike) AuditActor() audit.Actor {
 	return audit.Actor{Kind: audit.KindConsole, Name: "Console", Level: 4}
 }

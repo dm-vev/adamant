@@ -46,7 +46,7 @@ protocol/bedrock/session.ModalFormResponseHandler	protocol/bedrock/session.packe
 protocol/bedrock/session.NPCRequestHandler	protocol/bedrock/session.packetHandler	*
 protocol/bedrock/session.PlayerActionHandler	protocol/bedrock/session.packetHandler	*
 protocol/bedrock/session.PlayerAuthInputHandler	protocol/bedrock/session.packetHandler	value
-protocol/bedrock/session.PlayerSkinHandler	protocol/bedrock/session.packetHandler	value
+protocol/bedrock/session.PlayerSkinHandler	protocol/bedrock/session.packetHandler	*
 protocol/bedrock/session.PositionTrackingDBHandler	protocol/bedrock/session.packetHandler	*
 protocol/bedrock/session.RequestAbilityHandler	protocol/bedrock/session.packetHandler	value
 protocol/bedrock/session.RequestChunkRadiusHandler	protocol/bedrock/session.packetHandler	*
@@ -1297,7 +1297,6 @@ server/block.EndPortalFrame	server/item.UsableOnBlock	value
 server/block.EndPortalFrame	server/item.endPortalFrame	value
 server/block.EndPortalFrame	server/world.Block	value
 server/block.EndPortalFrame	server/world.Item	value
-server/block.EndPortalFrame	server/world.NBTer	value
 server/block.EndPortalFrame	server/world.lightEmitter	value
 server/block.EndPortalFrame	server/world/portal.endFrameBlock	value
 server/block.EndRod	server/block.Breakable	value
@@ -3401,6 +3400,7 @@ server/block.railCircuit	server/world.RedstoneCircuitInputChange	value
 server/block.railCircuit	server/world.RedstoneCircuitLateInput	value
 server/block.railCircuit	server/world.RedstoneCircuitPostPublisher	value
 server/block.railCircuit	server/world.RedstoneCircuitState	value
+server/block.repeaterCircuitState	server/world.RedstoneCircuitDirection	value
 server/block.repeaterCircuitState	server/world.RedstoneCircuitState	value
 server/block.replaceable	server/block.Replaceable	value
 server/block.replaceable	server/entity.replaceable	value
@@ -3637,6 +3637,9 @@ server/cmd/builtin.enchantCommand	server/cmd.Runnable	value
 server/cmd/builtin.entityAnchor	server/cmd.Enum	value
 server/cmd/builtin.executeCommand	server/cmd.Requirer	value
 server/cmd/builtin.executeCommand	server/cmd.Runnable	value
+server/cmd/builtin.executeStateSource	server/cmd.Source	value
+server/cmd/builtin.executeStateSource	server/cmd.Target	value
+server/cmd/builtin.executeStateSource	server/cmd.Wrapper	value
 server/cmd/builtin.experienceAddCommand	server/cmd.Requirer	value
 server/cmd/builtin.experienceAddCommand	server/cmd.Runnable	value
 server/cmd/builtin.experienceQueryCommand	server/cmd.Requirer	value
@@ -3726,6 +3729,7 @@ server/cmd/builtin.placeTemplateCommand	server/cmd.Requirer	value
 server/cmd/builtin.placeTemplateCommand	server/cmd.Runnable	value
 server/cmd/builtin.playSoundCommand	server/cmd.Requirer	value
 server/cmd/builtin.playSoundCommand	server/cmd.Runnable	value
+server/cmd/builtin.randomValue	server/cmd.Requirer	value
 server/cmd/builtin.randomValue	server/cmd.Runnable	value
 server/cmd/builtin.recipeGiveCommand	server/cmd.Requirer	value
 server/cmd/builtin.recipeGiveCommand	server/cmd.Runnable	value
@@ -3801,6 +3805,7 @@ server/cmd/builtin.spreadPlayersCommand	server/cmd.Requirer	value
 server/cmd/builtin.spreadPlayersCommand	server/cmd.Runnable	value
 server/cmd/builtin.spreadPlayersUnderCommand	server/cmd.Requirer	value
 server/cmd/builtin.spreadPlayersUnderCommand	server/cmd.Runnable	value
+server/cmd/builtin.statusCommand	server/cmd.Requirer	value
 server/cmd/builtin.statusCommand	server/cmd.Runnable	value
 server/cmd/builtin.stopCommand	server/cmd.Requirer	value
 server/cmd/builtin.stopCommand	server/cmd.Runnable	value
@@ -3882,6 +3887,7 @@ server/cmd/builtin.timeSetValueCommand	server/cmd.Requirer	value
 server/cmd/builtin.timeSetValueCommand	server/cmd.Runnable	value
 server/cmd/builtin.transferCmd	server/cmd.Requirer	value
 server/cmd/builtin.transferCmd	server/cmd.Runnable	value
+server/cmd/builtin.triggerEnable	server/cmd.Requirer	value
 server/cmd/builtin.triggerEnable	server/cmd.Runnable	value
 server/cmd/builtin.triggerUse	server/cmd.Runnable	value
 server/cmd/builtin.versionCmd	server/cmd.Requirer	value
@@ -7517,8 +7523,10 @@ server/entity.frostbiteRangedAttackGoal	server/entity.goalStarter	*
 server/entity.frostbiteRangedAttackGoal	server/entity.goalStopper	*
 server/entity.frostbiteRangedAttackGoal	server/entity.goalTicker	*
 server/entity.frostbiteState	server/entity.Behaviour	*
+server/entity.frostbiteState	server/entity.dispenserWearer	*
 server/entity.frostbiteState	server/entity.effectHolder	*
 server/entity.frostbiteState	server/entity.equipmentHolder	*
+server/entity.frostbiteState	server/entity.lootPicker	*
 server/entity.frostbiteState	server/entity.mobAIBehaviour	*
 server/entity.frostbiteState	server/entity.mobHeadEquipment	*
 server/entity.frostbiteState	server/entity.mobMeleeAttacker	*
@@ -11432,6 +11440,7 @@ server/world/generator/advanced/overworld.modernTerrainSource	server/world.Biome
 server/world/generator/advanced/overworld.modernTerrainSource	server/world/generator/advanced/overworld.ModernFeatureSource	value
 server/world/generator/advanced/overworld.runtimeFeatures	server/world.RuntimeFeatures	*
 server/world/generator/advanced/overworld.strongholdPiece	server/world/generator/advanced/overworld.modernStructurePiece	value
+server/world/mcdb.Commit	server.checkpointPlayerCommit	*
 server/world/mcdb.Commit	server/world.ActorStorer	*
 server/world/mcdb.Commit	server/world.Commit	*
 server/world/mcdb.Commit	server/world.DragonFightProvider	*

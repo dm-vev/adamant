@@ -238,19 +238,34 @@ func (s *Set) levelOf(component string) *slog.LevelVar {
 	return &s.root
 }
 
+const (
+	maxLimiters     = 256
+	otherLimiterKey = "\x00other"
+	maxPooledLine   = 64 << 10
+)
+
 // limiterOf returns the limiter of the lines of a component, nil if the Set
-// limits none.
+// limits none. Unknown components beyond maxLimiters share a single fallback
+// limiter to bound memory usage.
 func (s *Set) limiterOf(component string) *limiter {
 	if s.rate <= 0 {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l, ok := s.limiters[component]
-	if !ok {
-		l = s.newLimiter(component, s.rate)
-		s.limiters[component] = l
+	if l, ok := s.limiters[component]; ok {
+		return l
 	}
+	if _, known := s.levels[component]; !known && len(s.limiters) >= maxLimiters {
+		l, ok := s.limiters[otherLimiterKey]
+		if !ok {
+			l = s.newLimiter("other", s.rate)
+			s.limiters[otherLimiterKey] = l
+		}
+		return l
+	}
+	l := s.newLimiter(component, s.rate)
+	s.limiters[component] = l
 	return l
 }
 
@@ -409,7 +424,9 @@ func (t *textSink) write(ctx context.Context, logger *log.Logger, inner slog.Han
 		// buffer may be reused once it returns.
 		err = logger.Output(4, unsafe.String(unsafe.SliceData(line), len(line)))
 	}
-	*bp = line
-	linePool.Put(bp)
+	if cap(line) <= maxPooledLine {
+		*bp = line
+		linePool.Put(bp)
+	}
 	return err
 }

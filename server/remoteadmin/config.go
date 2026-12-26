@@ -291,7 +291,8 @@ func (c UserConfig) Listen(srv *server.Server, o ListenOptions) (*Listener, erro
 	if err != nil {
 		return nil, fmt.Errorf("remote admin: %w", err)
 	}
-	if hs.TLSConfig != nil {
+	useTLS := hs.TLSConfig != nil
+	if useTLS {
 		ln = tls.NewListener(ln, hs.TLSConfig)
 	}
 	l := &Listener{hs: hs, ln: ln, done: make(chan struct{})}
@@ -301,6 +302,6 @@ func (c UserConfig) Listen(srv *server.Server, o ListenOptions) (*Listener, erro
 			log.Error("Remote admin stopped serving: "+err.Error(), "addr", r.Address)
 		}
 	}()
-	log.Info("Remote admin served.", "addr", ln.Addr().String(), "tls", hs.TLSConfig != nil)
+	log.Info("Remote admin served.", "addr", ln.Addr().String(), "tls", useTLS)
 	return l, nil
 }

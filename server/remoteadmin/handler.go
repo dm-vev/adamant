@@ -362,11 +362,9 @@ func (h *Handler) serveCommand(w http.ResponseWriter, r *http.Request, src *sour
 		writeJSON(w, http.StatusOK, commandAnswer{Output: src.answer(), Pending: true})
 		return
 	}
-	sent := make(chan struct{})
-	go func() { src.pending.Wait(); close(sent) }()
 	pending := false
 	select {
-	case <-sent:
+	case <-src.waitCh():
 	case <-deadline.C:
 		pending = true
 	}

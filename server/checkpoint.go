@@ -11,6 +11,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/logging"
 	"github.com/dm-vev/adamant/server/player"
+	"github.com/dm-vev/adamant/server/player/playerdb"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/mcdb"
 	"github.com/google/uuid"
@@ -146,7 +147,6 @@ func (c *checkpointer) checkpoint(ctx context.Context, reason string) (err error
 	if c.closed {
 		return nil
 	}
-	c.closed = reason == "close"
 	srv := c.srv
 	start := time.Now()
 	stats, reasonAt := &srv.stats, reasonIndex(reason)
@@ -160,86 +160,145 @@ func (c *checkpointer) checkpoint(ctx context.Context, reason string) (err error
 	}()
 	ctx, cancel := context.WithTimeout(ctx, world.CaptureTimeout)
 	defer cancel()
-	worlds := srv.distinctWorlds()
-	// A provider that commits a checkpoint at once (mcdb) takes the writes
-	// of the worlds, and of the players if it keeps them, in one commit.
 	var commit world.Commit
 	if committer, ok := srv.conf.WorldProvider.(world.Committer); ok && !srv.conf.ReadOnlyWorld {
 		commit = committer.BeginCommit()
 	}
-	release, err := world.HoldTransfers(ctx, worlds)
+	release, err := world.HoldTransfers(ctx, srv.distinctWorlds())
 	if err != nil {
-		if commit != nil {
-			commit.Discard()
-		}
-		c.log().Error("Save checkpoint: "+err.Error(), "reason", reason)
+		c.abortCheckpoint(commit, nil, reason, err)
 		return err
 	}
-	cps, err := world.CaptureAllInto(ctx, worlds, commit, srv.capturePlayers)
+	c.closed = reason == "close"
+	cps, err := world.CaptureAllInto(ctx, srv.distinctWorlds(), commit, srv.capturePlayers)
 	release()
-	if len(cps) == 0 && err != nil {
-		if commit != nil {
-			commit.Discard()
-		}
-		c.log().Error("Save checkpoint: "+err.Error(), "reason", reason)
+	if err != nil {
+		c.abortCheckpoint(commit, cps, reason, err)
 		return err
 	}
-	c.id++
 	captured := time.Now()
 	stats.capture.Observe(captured.Sub(start).Seconds())
-	errs := []error{err}
-
 	chunks, settings, paused, werr := writeWorlds(cps)
-	errs = append(errs, werr)
-	players := 0
-	savePlayers := func() {
-		for _, cp := range cps {
-			for _, p := range cp.Extra.([]capturedPlayer) {
-				saved, err := srv.playerSaves.save(srv.conf.PlayerProvider, p, cp.World())
-				if err != nil {
-					c.log().Error("Save player data: "+err.Error(), "key", p.key)
-					errs = append(errs, err)
-				} else if saved {
-					players++
-				}
-			}
-		}
+	if werr != nil {
+		c.abortCheckpoint(commit, cps, reason, werr)
+		return werr
 	}
-	// The players go into the commit if their provider keeps them in the
-	// world database, and are saved after it otherwise.
+	nextID := c.id + 1
 	inCommit := commit != nil && srv.playersInWorld
-	if inCommit {
-		savePlayers()
+	players, err := c.commitCheckpoint(commit, cps, nextID, inCommit, reason)
+	if err != nil {
+		return err
 	}
-	var commitErr error
-	if commit != nil {
-		if commitErr = commit.Commit(c.id); commitErr != nil {
-			c.log().Error("Save checkpoint: "+commitErr.Error(), "reason", reason)
-			errs = append(errs, commitErr)
-		}
-		for _, cp := range cps {
-			cp.Committed(commitErr)
-		}
-	}
+	var errs []error
 	if !inCommit {
-		savePlayers()
-	}
-	if w, ok := srv.conf.WorldProvider.(world.SettingsWriter); ok && settings && commitErr == nil {
-		if err := w.WriteSettings(); err != nil {
-			c.log().Error("Save checkpoint: " + err.Error())
-			errs = append(errs, err)
+		var perr error
+		players, perr = c.saveCapturedPlayers(cps, nil)
+		if perr != nil {
+			errs = append(errs, perr)
 		}
 	}
-	online := map[uuid.UUID]bool{}
-	for _, p := range srv.players.snapshot() {
-		online[srv.dataKey(p.id)] = true
+	if commit != nil || len(errs) == 0 {
+		c.id = nextID
 	}
-	srv.playerSaves.forget(online)
+	if w, ok := srv.conf.WorldProvider.(world.SettingsWriter); ok && settings && len(errs) == 0 {
+		if serr := w.WriteSettings(); serr != nil {
+			c.log().Error("Save checkpoint: " + serr.Error())
+			errs = append(errs, serr)
+		}
+	}
+	c.forgetOfflinePlayers()
 	stats.write.Observe(time.Since(captured).Seconds())
 	stats.lastChunks.Store(int64(chunks))
 	stats.lastPlayers.Store(int64(players))
 	c.log().Debug("Saved checkpoint.", "checkpoint", c.id, "reason", reason, "chunks", chunks, "players", players, "captured", captured.Sub(start), "paused", paused, "written", time.Since(captured))
 	return errors.Join(errs...)
+}
+
+func (c *checkpointer) abortCheckpoint(commit world.Commit, cps []*world.Checkpoint, reason string, err error) {
+	if commit != nil {
+		commit.Discard()
+	}
+	for _, cp := range cps {
+		cp.Committed(err)
+	}
+	c.log().Error("Save checkpoint: "+err.Error(), "reason", reason)
+}
+
+// checkpointPlayerCommit is implemented by world commits (such as *mcdb.Commit)
+// that accept checkpoint-captured online player records without restoring them
+// directly to disk when the commit fails or is discarded.
+type checkpointPlayerCommit interface {
+	SaveCheckpointPlayer(id uuid.UUID, record []byte) error
+}
+
+func (c *checkpointer) saveCapturedPlayers(cps []*world.Checkpoint, commit world.Commit) (int, error) {
+	var cpCommit checkpointPlayerCommit
+	if cc, ok := commit.(checkpointPlayerCommit); ok {
+		if _, ok := c.srv.conf.PlayerProvider.(*playerdb.WorldProvider); ok {
+			cpCommit = cc
+		}
+	}
+	var errs []error
+	players := 0
+	for _, cp := range cps {
+		for _, p := range cp.Extra.([]capturedPlayer) {
+			var (
+				saved bool
+				err   error
+			)
+			if cpCommit != nil {
+				saved, err = c.srv.playerSaves.saveWith(p, func() error {
+					record, err := playerdb.Encode(p.data, cp.World())
+					if err != nil {
+						return err
+					}
+					return cpCommit.SaveCheckpointPlayer(p.key, record)
+				})
+			} else {
+				saved, err = c.srv.playerSaves.save(c.srv.conf.PlayerProvider, p, cp.World())
+			}
+			if err != nil {
+				c.log().Error("Save player data: "+err.Error(), "key", p.key)
+				errs = append(errs, err)
+			} else if saved {
+				players++
+			}
+		}
+	}
+	return players, errors.Join(errs...)
+}
+
+func (c *checkpointer) commitCheckpoint(commit world.Commit, cps []*world.Checkpoint, nextID uint64, inCommit bool, reason string) (int, error) {
+	players := 0
+	if inCommit {
+		var perr error
+		players, perr = c.saveCapturedPlayers(cps, commit)
+		if perr != nil {
+			c.abortCheckpoint(commit, cps, reason, perr)
+			return players, perr
+		}
+	}
+	if commit != nil {
+		if commitErr := commit.Commit(nextID); commitErr != nil {
+			c.log().Error("Save checkpoint: "+commitErr.Error(), "reason", reason)
+			for _, cp := range cps {
+				cp.Committed(commitErr)
+			}
+			return players, commitErr
+		}
+		for _, cp := range cps {
+			cp.Committed(nil)
+		}
+	}
+	return players, nil
+}
+
+func (c *checkpointer) forgetOfflinePlayers() {
+	online := map[uuid.UUID]bool{}
+	for _, p := range c.srv.players.snapshot() {
+		online[c.srv.dataKey(p.id)] = true
+	}
+	c.srv.playerSaves.forget(online)
 }
 
 // writeWorlds writes the worlds captured by a checkpoint and returns the
@@ -326,6 +385,14 @@ func (s *playerSaves) next() uint64 { return s.seq.Add(1) }
 // save saves the player captured through provider, with w, the world it is
 // in, unless a newer snapshot of it was saved. It reports whether it saved.
 func (s *playerSaves) save(provider player.Provider, p capturedPlayer, w *world.World) (bool, error) {
+	return s.saveWith(p, func() error {
+		return provider.Save(p.key, p.data, w)
+	})
+}
+
+// saveWith runs write for the captured player p unless a newer snapshot of it
+// was already saved. It reports whether write ran and succeeded.
+func (s *playerSaves) saveWith(p capturedPlayer, write func() error) (bool, error) {
 	s.mu.Lock()
 	if s.last == nil {
 		s.last = make(map[uuid.UUID]*playerSave)
@@ -342,7 +409,7 @@ func (s *playerSaves) save(provider player.Provider, p capturedPlayer, w *world.
 	if p.seq <= last.written {
 		return false, nil
 	}
-	if err := provider.Save(p.key, p.data, w); err != nil {
+	if err := write(); err != nil {
 		return false, err
 	}
 	last.written = p.seq

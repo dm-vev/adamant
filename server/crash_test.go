@@ -107,8 +107,9 @@ func TestCrashReportAndOrderlyStop(t *testing.T) {
 			t.Errorf("the crash report lacks %q:\n%s", want, report[:min(len(report), 4000)])
 		}
 	}
-	// The stop was in order: Alice was saved as she left, and the world
-	// stored the columns she loaded as it closed.
+	// The stop was in order: wait for Close to finish disconnecting Alice,
+	// saving the final checkpoint, and closing the failed world.
+	_ = jt.srv.Close()
 	if got := players.saved(); !slices.Equal(got, []uuid.UUID{identity.OfflineUUID("Alice")}) {
 		t.Errorf("players saved %v, want Alice once", got)
 	}

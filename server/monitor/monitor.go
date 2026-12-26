@@ -188,7 +188,40 @@ func (s *Service) handler() (http.Handler, []string) {
 		mux.Handle("/debug/pprof/trace", s.auth(http.HandlerFunc(pprof.Trace)))
 		paths = append(paths, "/debug/pprof/")
 	}
-	return mux, paths
+	return s.checkHost(mux), paths
+}
+
+// checkHost rejects HTTP requests whose Host header is neither localhost, an
+// IP literal, nor the configured Monitoring.Address host, preventing DNS
+// rebinding attacks against local debug endpoints.
+func (s *Service) checkHost(h http.Handler) http.Handler {
+	expected := hostOnly(s.conf.Monitoring.Address)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowedHost(r.Host, expected) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func hostOnly(hostport string) string {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	return strings.Trim(host, "[]")
+}
+
+func allowedHost(hostHeader, expectedHost string) bool {
+	host := hostOnly(hostHeader)
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil {
+		return true
+	}
+	return expectedHost != "" && strings.EqualFold(host, expectedHost)
 }
 
 // Serve listens on the address of the table and serves its paths in the

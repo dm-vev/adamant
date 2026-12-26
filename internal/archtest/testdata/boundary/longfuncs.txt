@@ -29,12 +29,11 @@ cmd/vanilla-snbt-export/main.go export 105 tool
 cmd/vanilla-solid-export/main.go generate 227 tool
 protocol/bedrock/session/command.go BuildAvailableCommands 137
 protocol/bedrock/session/self_hud.go debugShapeToProtocol 116
-protocol/bedrock/session/static.go newRecipeData 115
+protocol/bedrock/session/static.go newRecipeData 112
 protocol/bedrock/session/view_entity.go Session.ViewEntity 108
-server/block/explosion.go ExplosionConfig.Explode 138
+server/block/explosion.go ExplosionConfig.Explode 125
 server/block/smelter.go smelter.tickSmelting 117
 server/block/vine.go Vines.RandomTick 116
-server/checkpoint.go checkpointer.checkpoint 101
 server/entity/ai_behaviors.go newMoveToTargetSink 112
 server/entity/ai_behaviors_jump.go newLongJumpToPreferredBlock 111
 server/entity/goat.go newPrepareRamNearestTarget 110
@@ -45,22 +44,19 @@ server/entity/template_spawn_zombie.go prepareZombieVillagerTemplateSpawn 125
 server/item/canonical_nbt.go StackFromStructureNBT 113
 server/item/recipe/vanilla.go registerVanillaRecipes 160
 server/loot/entity_predicate.go matchEntityKey 111
-server/loot/loot.go expand 108
 server/loot/tags.go loadTags 105
-server/menu/multicraft_result.go deriveMultiCraftResult 167
-server/menu/repair.go Tx.Repair 147
-server/menu/trade.go Tx.TakeTrade 115
+server/menu/multicraft_result.go deriveMultiCraftResult 140
+server/menu/repair.go Tx.Repair 126
 server/world/checkpoint.go CaptureAllInto 111
 server/world/game_event.go Tx.EmitGameEvent 101
 server/world/generator/advanced/internal/structure/jigsaw_graph.go JigsawStart.Build 203 port
 server/world/generator/advanced/internal/structure/nbt_adapter.go BlockEntityPayload 225 port
 server/world/generator/advanced/internal/structure/nbt_adapter_structure.go convertStructureBlock 110 port
-server/world/generator/advanced/internal/structure/nbt_decode.go nbtReader.readPayload 112 port
+server/world/generator/advanced/internal/structure/nbt_decode.go nbtReader.readPayload 109 port
 server/world/generator/advanced/nether/material.go Nether.applyNetherMaterial 121 port
 server/world/generator/advanced/nether/structures_fortress_pieces.go netherBridgeNetherStalkRoom.addComponentParts 113 port
 server/world/generator/advanced/nether/structures_portal.go netherPortalStart.place 110 port
 server/world/generator/advanced/overworld/modern_carver.go sampleInt 122 port
-server/world/generator/advanced/overworld/modern_feature.go NewModernFeatures 101 port
 server/world/generator/advanced/overworld/modern_feature.go sampleBlockState 121 port
 server/world/generator/advanced/overworld/modern_feature_cave_fossil.go placeModernFossil 116 port
 server/world/generator/advanced/overworld/modern_feature_cave_geode.go placeModernGeode 239 port
@@ -83,14 +79,12 @@ server/world/generator/advanced/overworld/modern_structure_mineshaft.go mineGrap
 server/world/generator/advanced/overworld/modern_structure_mineshaft.go minePiece.Place 276 port
 server/world/generator/advanced/overworld/modern_structure_ocean_monument.go buildModernMonumentRoomGraph 132 port
 server/world/generator/advanced/overworld/modern_structure_ocean_monument.go modernOceanMonumentPiece.Place 103 port
-server/world/generator/advanced/overworld/modern_structure_ocean_monument_main.go modernOceanMonumentPiece.modernMonumentMainBlocks 363 port
+server/world/generator/advanced/overworld/modern_structure_ocean_monument_main.go modernOceanMonumentPiece.modernMonumentMainBlocks 329 port
 server/world/generator/advanced/overworld/modern_structure_ocean_ruin.go buildModernOceanRuin 102 port
 server/world/generator/advanced/overworld/modern_structure_pyramid.go modernDesertPyramid.Place 344 port
 server/world/generator/advanced/overworld/modern_structure_stronghold.go strongholdPiece.Place 428 port
 server/world/generator/advanced/overworld/modern_surface.go modernSurface.Apply 113 port
 server/world/portal/nether.go CreateNetherPortal 174
-server/world/raid.go Tx.tickRaids 103
-server/world/redstone_circuit.go redstoneEngine.tickCircuits 159
+server/world/redstone_circuit.go redstoneEngine.tickCircuits 115
 server/world/tick.go ticker.tickBlocksRandomly 156
 server/world/tick.go ticker.tickEntityHandle 122
-server/world/tx_blocks.go Tx.buildStructure 113

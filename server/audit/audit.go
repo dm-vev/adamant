@@ -176,8 +176,9 @@ type Log struct {
 	stop                chan struct{}
 	done                chan struct{}
 	// file is the file written, size its size; both are the writer's.
-	file *os.File
-	size int64
+	file          *os.File
+	size          int64
+	rotateRetryAt time.Time
 	// gate, if not nil, is received from before each write, to block the
 	// writer in tests.
 	gate chan struct{}
@@ -287,7 +288,7 @@ func (l *Log) run() {
 			l.write(r)
 			dirty = true
 		case <-sync.C:
-			if dirty {
+			if dirty && l.file != nil {
 				l.fail(l.file.Sync())
 				dirty = false
 			}
@@ -302,8 +303,11 @@ func (l *Log) run() {
 					if n := l.unreported.Swap(0); n > 0 {
 						l.writeLine(Record{Time: l.conf.Now(), Actor: Actor{Kind: KindServer}, Action: "audit-dropped", Count: n})
 					}
-					l.fail(l.file.Sync())
-					l.fail(l.file.Close())
+					if l.file != nil {
+						l.fail(l.file.Sync())
+						l.fail(l.file.Close())
+						l.file = nil
+					}
 					return
 				}
 			}
@@ -332,8 +336,24 @@ func (l *Log) writeLine(r Record) {
 		return
 	}
 	line = append(line, '\n')
-	if l.conf.MaxSize > 0 && l.size > 0 && l.size+int64(len(line)) > l.conf.MaxSize {
-		l.fail(l.rotate(r.Time))
+	if l.conf.MaxSize > 0 && l.size > 0 && l.size+int64(len(line)) > l.conf.MaxSize && !r.Time.Before(l.rotateRetryAt) {
+		if err := l.rotate(r.Time); err != nil {
+			l.fail(err)
+			l.rotateRetryAt = r.Time.Add(time.Second)
+		} else {
+			l.rotateRetryAt = time.Time{}
+		}
+	}
+	if l.file == nil {
+		if r.Time.Before(l.rotateRetryAt) {
+			return
+		}
+		if err := l.open(); err != nil {
+			l.fail(err)
+			l.rotateRetryAt = r.Time.Add(time.Second)
+			return
+		}
+		l.rotateRetryAt = time.Time{}
 	}
 	n, err := l.file.Write(line)
 	l.size += int64(n)
@@ -350,11 +370,24 @@ func (l *Log) rotate(now time.Time) error {
 		return err
 	}
 	if err := l.file.Close(); err != nil {
+		l.file = nil
 		return err
 	}
+	l.file = nil
 	ext := filepath.Ext(l.conf.File)
 	base := strings.TrimSuffix(l.conf.File, ext)
-	rotated := base + "-" + now.UTC().Format("2006-01-02T150405.000Z") + ext
+	stamp := now.UTC().Format("2006-01-02T150405.000Z")
+	rotated := base + "-" + stamp + ext
+	for seq := 1; ; seq++ {
+		if _, err := os.Stat(rotated); os.IsNotExist(err) {
+			break
+		}
+		if seq >= 1000 {
+			rotated = fmt.Sprintf("%s-%s-%d%s", base, stamp, now.UnixNano(), ext)
+			break
+		}
+		rotated = fmt.Sprintf("%s-%s-%d%s", base, stamp, seq, ext)
+	}
 	if err := os.Rename(l.conf.File, rotated); err != nil {
 		// Writing on to the file is better than losing records.
 		if openErr := l.open(); openErr != nil {
@@ -368,11 +401,24 @@ func (l *Log) rotate(now time.Time) error {
 	return l.prune(base, ext)
 }
 
-// prune deletes the oldest rotated files beyond Keep.
+// prune deletes the oldest rotated files beyond Keep without globbing, so
+// paths containing glob metacharacters work safely.
 func (l *Log) prune(base, ext string) error {
-	matches, err := filepath.Glob(base + "-*" + ext)
+	dir := filepath.Dir(l.conf.File)
+	prefix := filepath.Base(base) + "-"
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
+	}
+	var matches []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ext) && len(name) > len(prefix)+len(ext) {
+			matches = append(matches, filepath.Join(dir, name))
+		}
 	}
 	slices.Sort(matches)
 	for len(matches) > l.conf.Keep {

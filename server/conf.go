@@ -489,8 +489,8 @@ func (conf Config) portalDisabledMessage(dim world.Dimension) string {
 		return ""
 	}
 	name := fmt.Sprint(dim)
-	if strings.Contains(conf.PortalDisabledMessage, "%") {
-		return fmt.Sprintf(conf.PortalDisabledMessage, name)
+	if strings.Contains(conf.PortalDisabledMessage, "%s") {
+		return strings.ReplaceAll(conf.PortalDisabledMessage, "%s", name)
 	}
 	return fmt.Sprintf("%s (%s)", conf.PortalDisabledMessage, name)
 }
@@ -1016,6 +1016,14 @@ func (uc UserConfig) Config(log *slog.Logger) (Config, error) {
 		return conf, err
 	}
 	if err := uc.attachAdmission(&conf, whitelistFile, log); err != nil {
+		if conf.PlayerProvider != nil {
+			_ = conf.PlayerProvider.Close()
+			conf.PlayerProvider = nil
+		}
+		if conf.WorldProvider != nil {
+			_ = conf.WorldProvider.Close()
+			conf.WorldProvider = nil
+		}
 		return conf, err
 	}
 	return conf, nil

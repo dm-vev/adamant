@@ -46,9 +46,15 @@ type SaveHold struct {
 
 // saveHold is a save held by HoldSave: done is closed once its files are
 // ready or it failed, and state is then what QuerySave tells.
+type resumeCall struct {
+	done chan struct{}
+	err  error
+}
+
 type saveHold struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	resume *resumeCall
 	state  SaveHold
 }
 
@@ -127,9 +133,6 @@ func (b *backups) prepareHold(ctx context.Context, snap worldSnapshotter, by Act
 			b.log().Warn("The checkpoint before the save hold failed: the copy holds the last checkpoint saved.", "error", err)
 		}
 	}
-	if err := b.checkSpace(snap.Dir()); err != nil {
-		return fail(err)
-	}
 	world := filepath.Join(folder, filepath.Base(snap.Dir()))
 	res, err := snap.Snapshot(ctx, world, mcdb.SnapshotOptions{Verify: conf.Verify})
 	if err != nil {
@@ -194,15 +197,33 @@ func (srv *Server) ResumeSave() error {
 	b := &srv.backups
 	b.mu.Lock()
 	h := b.hold
-	b.hold = nil
-	b.mu.Unlock()
 	if h == nil {
+		b.mu.Unlock()
 		return nil
 	}
+	if h.resume != nil {
+		rc := h.resume
+		b.mu.Unlock()
+		<-rc.done
+		return rc.err
+	}
+	rc := &resumeCall{done: make(chan struct{})}
+	h.resume = rc
+	b.mu.Unlock()
+
 	h.cancel()
 	<-h.done
-	if err := os.RemoveAll(filepath.Join(srv.conf.Backup.Folder, holdFolder)); err != nil {
-		return fmt.Errorf("save resume: %w", err)
+	var err error
+	if remErr := os.RemoveAll(filepath.Join(srv.conf.Backup.Folder, holdFolder)); remErr != nil {
+		err = fmt.Errorf("save resume: %w", remErr)
 	}
-	return nil
+	b.mu.Lock()
+	h.resume = nil
+	if err == nil && b.hold == h {
+		b.hold = nil
+	}
+	b.mu.Unlock()
+	rc.err = err
+	close(rc.done)
+	return err
 }

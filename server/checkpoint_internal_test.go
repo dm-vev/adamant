@@ -53,6 +53,8 @@ func (p *recordingWorld) WriteSettings() error {
 	return nil
 }
 
+func (p *recordingWorld) SaveWorldData(string, []byte) error { return nil }
+
 // recordingPlayers is a player provider that records the players it saves.
 type recordingPlayers struct {
 	player.NopProvider

@@ -39,8 +39,11 @@ import (
 type Server struct {
 	conf Config
 
-	once    sync.Once
-	started atomic.Pointer[time.Time]
+	once     sync.Once
+	doneOnce sync.Once
+	done     chan struct{}
+	closeErr error
+	started  atomic.Pointer[time.Time]
 	// closing is set as the server begins to close, when it is no longer
 	// ready for players.
 	closing atomic.Bool
@@ -130,6 +133,7 @@ func (srv *Server) Listen() {
 	// A problem of the config found only now, as a level set for a command
 	// that no one registered, panics before the server starts.
 	srv.resolveCommandLevels()
+	srv.initDone()
 	t := time.Now()
 	if !srv.started.CompareAndSwap(nil, &t) {
 		panic("start server: already started")
@@ -180,6 +184,15 @@ func (srv *Server) Accept() iter.Seq[*player.Player] {
 				return
 			}
 			srv.players.add(inc.p)
+			if srv.closing.Load() {
+				srv.players.remove(inc.p.handle.UUID())
+				srv.pwg.Done()
+				_ = inc.p.handle.Close()
+				inc.c.Disconnect(srv.conf.ShutdownMessage.F().Text(inc.conf.Locale))
+				inc.c.CloseConnection()
+				srv.players.roster.Unlist(inc.c)
+				continue
+			}
 
 			ret, err := world.Call(context.Background(), inc.w, func(tx *world.Tx) (bool, error) {
 				p := tx.AddEntity(inc.p.handle).(*player.Player)
@@ -567,13 +580,24 @@ func (srv *Server) Close() error {
 		panic("server not yet running")
 	}
 	srv.once.Do(srv.close)
-	return nil
+	return srv.closeErr
 }
 
 // close stops the server, storing player and world data to disk.
 func (srv *Server) close() {
+	var errs []error
 	srv.closing.Store(true)
 	close(srv.idleStop)
+
+	srv.conf.Log.Debug("Closing listeners...")
+	for _, l := range srv.listeners {
+		if err := l.Close(); err != nil {
+			srv.conf.Log.Error("Close listener: " + err.Error())
+			errs = append(errs, fmt.Errorf("close listener: %w", err))
+		}
+	}
+	srv.wg.Wait()
+
 	// A backup running is cancelled, and deletes what it wrote, before the
 	// players leave and the last checkpoint is saved.
 	srv.backups.close()
@@ -588,14 +612,9 @@ func (srv *Server) close() {
 	// before they close, and level.dat with them.
 	srv.checkpoints.close()
 	srv.conf.Log.Debug("Saving checkpoint...")
-	_ = srv.checkpoints.checkpoint(context.Background(), "close")
-
-	srv.conf.Log.Debug("Closing player provider...")
-	if err := srv.conf.PlayerProvider.Close(); err != nil {
-		srv.conf.Log.Error("Close player provider: " + err.Error())
-	}
-	if err := srv.known.close(); err != nil {
-		srv.conf.Log.Error("Write the known players: " + err.Error())
+	if err := srv.checkpoints.checkpoint(context.Background(), "close"); err != nil {
+		srv.conf.Log.Error("Final checkpoint: " + err.Error())
+		errs = append(errs, fmt.Errorf("final checkpoint: %w", err))
 	}
 
 	srv.conf.Log.Debug("Closing worlds...")
@@ -609,19 +628,32 @@ func (srv *Server) close() {
 		}
 		if err := w.Close(); err != nil {
 			srv.conf.Log.Error(fmt.Sprintf("Close dimension %v: ", w.Dimension()) + err.Error())
+			errs = append(errs, fmt.Errorf("close dimension %v: %w", w.Dimension(), err))
 		}
 		closed[w] = struct{}{}
 	}
 
-	srv.conf.Log.Debug("Closing listeners...")
-	for _, l := range srv.listeners {
-		if err := l.Close(); err != nil {
-			srv.conf.Log.Error("Close listener: " + err.Error())
-		}
+	srv.conf.Log.Debug("Closing player provider...")
+	if err := srv.conf.PlayerProvider.Close(); err != nil {
+		srv.conf.Log.Error("Close player provider: " + err.Error())
+		errs = append(errs, fmt.Errorf("close player provider: %w", err))
 	}
+	if err := srv.known.close(); err != nil {
+		srv.conf.Log.Error("Write the known players: " + err.Error())
+		errs = append(errs, fmt.Errorf("write known players: %w", err))
+	}
+
 	srv.conf.Log.Debug("Closing services...")
 	srv.closeServices()
 	srv.closeAudit()
+	srv.closeErr = errors.Join(errs...)
+	close(srv.initDone())
+}
+
+// initDone lazily initializes the done channel closed at the end of close.
+func (srv *Server) initDone() chan struct{} {
+	srv.doneOnce.Do(func() { srv.done = make(chan struct{}) })
+	return srv.done
 }
 
 // listen makes the Server listen for the joins of clients from the Listener
@@ -631,25 +663,35 @@ func (srv *Server) close() {
 func (srv *Server) listen(i int, l Listener) {
 	wg := new(sync.WaitGroup)
 	ctx, cancel := context.WithCancel(context.Background())
+	defer func() {
+		if r := recover(); r != nil {
+			srv.conf.Log.Error("listener accept loop panicked", "listener", i, "panic", r, "stack", string(debug.Stack()))
+		}
+		srv.listening[i].Store(false)
+		// Cancel the context so that any Join.Start is cancelled
+		// rapidly.
+		cancel()
+		// First wait until all connections that are being handled are done
+		// inserting the player into the channel. Afterwards, when we're
+		// sure no more values will be inserted in the players channel, we
+		// can return so the player channel can be closed.
+		wg.Wait()
+		srv.wg.Done()
+	}()
 	for {
 		j, err := l.Accept()
 		if err != nil {
-			srv.listening[i].Store(false)
-			// Cancel the context so that any Join.Start is cancelled
-			// rapidly.
-			cancel()
-			// First wait until all connections that are being handled are done
-			// inserting the player into the channel. Afterwards, when we're
-			// sure no more values will be inserted in the players channel, we
-			// can return so the player channel can be closed.
-			wg.Wait()
-			srv.wg.Done()
 			return
 		}
 
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					srv.conf.Log.Error("player join panicked", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
 			srv.join(ctx, j)
 		}()
 	}
@@ -665,10 +707,11 @@ func (srv *Server) startListening() {
 	}
 }
 
-// wait awaits the closing of all Listeners added to the Server through a call
-// to listen and closed the players channel once that happens.
+// wait awaits the closing of all Listeners and Server.close finishing before
+// logging closure and closing the incoming players channel.
 func (srv *Server) wait() {
 	srv.wg.Wait()
+	<-srv.initDone()
 	srv.conf.Log.Info("Server closed.", "uptime", time.Since(*srv.started.Load()).String())
 	close(srv.incoming)
 }
@@ -794,7 +837,26 @@ func (srv *Server) join(ctx context.Context, j client.Join) {
 		srv.conf.Log.Debug("spawn failed: "+err.Error(), "raddr", login.Addr)
 		return
 	}
-	srv.incoming <- srv.createPlayer(login, c, d, w)
+	srv.queueJoin(j, login, c, d, w)
+}
+
+func (srv *Server) queueJoin(j client.Join, login client.Login, c client.Joining, d player.Config, w *world.World) {
+	if srv.closing.Load() {
+		c.Disconnect(srv.conf.ShutdownMessage.F().Text(login.Locale))
+		c.CloseConnection()
+		srv.players.roster.Unlist(c)
+		return
+	}
+	inc := srv.createPlayer(login, c, d, w)
+	select {
+	case srv.incoming <- inc:
+	case <-srv.idleStop:
+		srv.pwg.Done()
+		_ = inc.p.handle.Close()
+		c.Disconnect(srv.conf.ShutdownMessage.F().Text(login.Locale))
+		c.CloseConnection()
+		srv.players.roster.Unlist(c)
+	}
 }
 
 // welcome welcomes the player p, which just spawned: it subscribes p to the

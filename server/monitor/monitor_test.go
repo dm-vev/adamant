@@ -32,12 +32,43 @@ func newServer(t *testing.T) *server.Server {
 // get serves a GET of path through h, with the token passed if not empty.
 func get(h http.Handler, path, token string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", path, nil)
+	r.Host = "127.0.0.1:6060"
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// TestMonitoringHostCheck verifies DNS-rebinding protection rejects unknown
+// Host headers while allowing loopback, IP literals, and the configured host.
+func TestMonitoringHostCheck(t *testing.T) {
+	c := DefaultConfig()
+	c.Monitoring.Address = "metrics.internal:6060"
+	m := c.Service(Options{Log: slog.New(slog.DiscardHandler)})
+	h, _ := m.handler()
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"localhost:6060", http.StatusOK},
+		{"LOCALHOST", http.StatusOK},
+		{"127.0.0.1:6060", http.StatusOK},
+		{"[::1]:6060", http.StatusOK},
+		{"10.0.0.5:6060", http.StatusOK},
+		{"metrics.internal:6060", http.StatusOK},
+		{"evil.example:6060", http.StatusForbidden},
+		{"evil.example", http.StatusForbidden},
+	} {
+		r := httptest.NewRequest("GET", "/livez", nil)
+		r.Host = tc.host
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("Host %q: got %d, want %d", tc.host, w.Code, tc.want)
+		}
+	}
 }
 
 // TestMonitoringAuth checks the paths of the monitor with a Token: the

@@ -34,7 +34,8 @@ type source struct {
 	out      []Line
 	answered bool
 	// pending counts the outputs a command said will follow (cmd.Deferrer).
-	pending sync.WaitGroup
+	pending int
+	settled chan struct{}
 }
 
 func (s *source) Name() string               { return "remote:" + s.token.name }
@@ -70,9 +71,37 @@ func (s *source) SendCommandOutput(o *cmd.Output) {
 // Defer counts an output that follows the command, and returns the
 // function that says it was sent.
 func (s *source) Defer() func() {
-	s.pending.Add(1)
+	s.mu.Lock()
+	s.pending++
+	s.mu.Unlock()
 	var once sync.Once
-	return func() { once.Do(s.pending.Done) }
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			s.pending--
+			if s.pending == 0 && s.settled != nil {
+				close(s.settled)
+				s.settled = nil
+			}
+			s.mu.Unlock()
+		})
+	}
+}
+
+// waitCh returns a channel closed once all currently pending deferred outputs
+// finish, avoiding sync.WaitGroup reuse races.
+func (s *source) waitCh() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == 0 {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	if s.settled == nil {
+		s.settled = make(chan struct{})
+	}
+	return s.settled
 }
 
 // answer returns the output so far, and logs what comes after.
