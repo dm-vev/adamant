@@ -190,7 +190,36 @@ func TestCaptureSourceAndContextRewrap(t *testing.T) {
 	}
 
 	standIn := standInSource{name: "Alice", pos: mgl64.Vec3{4, 5, 6}, level: LevelGameMaster}
-	if standIn.Name() != "Alice" || standIn.Position() != (mgl64.Vec3{4, 5, 6}) || standIn.PermissionLevel() != LevelGameMaster {
+	if standIn.Name() != "Alice" || standIn.Position() != (mgl64.Vec3{4, 5, 6}) || standIn.PermissionLevel() != LevelGameMaster || standIn.EntityHandle() != nil {
 		t.Fatalf("unexpected standInSource fields: %+v", standIn)
+	}
+}
+
+type testInterceptorSource struct {
+	Source
+	onOutput func(*Output)
+}
+
+func (s testInterceptorSource) Unwrap() Source            { return s.Source }
+func (s testInterceptorSource) OnCommandOutput(o *Output) { s.onOutput(o) }
+func (s testInterceptorSource) SendCommandOutput(o *Output) {
+	s.onOutput(o)
+	s.Source.SendCommandOutput(o)
+}
+
+func TestCaptureSourcePreservesInterceptors(t *testing.T) {
+	base := leveledNamedSource{name: "Console", pos: mgl64.Vec3{1, 2, 3}, level: LevelOwner}
+	var got []int
+	wrapped := testInterceptorSource{
+		Source:   base,
+		onOutput: func(o *Output) { got = append(got, o.Result()) },
+	}
+	ref := captureSource(WithContext(wrapped, ExecutionContext{Position: mgl64.Vec3{5, 6, 7}}))
+	resolved := ref.resolve(nil)
+	out := &Output{}
+	out.SetResult(42)
+	resolved.SendCommandOutput(out)
+	if len(got) != 1 || got[0] != 42 {
+		t.Fatalf("interceptor calls = %v, want [42]", got)
 	}
 }

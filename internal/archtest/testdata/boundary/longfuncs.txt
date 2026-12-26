@@ -32,7 +32,7 @@ protocol/bedrock/session/self_hud.go debugShapeToProtocol 116
 protocol/bedrock/session/static.go newRecipeData 112
 protocol/bedrock/session/view_entity.go Session.ViewEntity 108
 server/block/explosion.go ExplosionConfig.Explode 125
-server/block/smelter.go smelter.tickSmelting 117
+server/block/smelter.go smelter.tickSmelting 116
 server/block/vine.go Vines.RandomTick 116
 server/entity/ai_behaviors.go newMoveToTargetSink 112
 server/entity/ai_behaviors_jump.go newLongJumpToPreferredBlock 111

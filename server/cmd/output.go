@@ -16,13 +16,14 @@ import (
 // and error messages, which the source of a command execution gets sent.
 // Its methods are safe for concurrent use across multi-world /execute forks.
 type Output struct {
-	mu        atomic.Pointer[sync.Mutex]
-	errors    []error
-	messages  []fmt.Stringer
-	result    int
-	resultSet bool
-	inExecute bool
-	hold      *outputHold
+	mu            atomic.Pointer[sync.Mutex]
+	errors        []error
+	messages      []fmt.Stringer
+	result        int
+	resultSet     bool
+	inExecute     bool
+	suppressEmpty bool
+	hold          *outputHold
 }
 
 // lock guards Output fields while keeping Output copyable by value for
@@ -49,7 +50,7 @@ func (o *Output) CopyFrom(src *Output) {
 	su := src.lock()
 	errs := slices.Clone(src.errors)
 	msgs := slices.Clone(src.messages)
-	res, resSet, inExec, hold := src.result, src.resultSet, src.inExecute, src.hold
+	res, resSet, inExec, suppress, hold := src.result, src.resultSet, src.inExecute, src.suppressEmpty, src.hold
 	su()
 
 	ou := o.lock()
@@ -58,6 +59,7 @@ func (o *Output) CopyFrom(src *Output) {
 	o.result = res
 	o.resultSet = resSet
 	o.inExecute = inExec
+	o.suppressEmpty = suppress
 	o.hold = hold
 	ou()
 }
@@ -96,11 +98,29 @@ func (o *Output) acquire(src Source) {
 	h.mu.Unlock()
 }
 
+// SuppressEmpty prevents delivery of this output when no errors, messages, or
+// explicit result were recorded on it. Used when /execute delegates to a nested
+// command so the outer empty output does not overwrite or double-fire output
+// interceptors.
+func (o *Output) SuppressEmpty() {
+	if o == nil {
+		return
+	}
+	defer o.lock()()
+	o.suppressEmpty = true
+}
+
+func (o *Output) isSuppressed() bool {
+	defer o.lock()()
+	return o.suppressEmpty && len(o.errors) == 0 && len(o.messages) == 0 && !o.resultSet
+}
+
 // release decrements the hold count of o and delivers it (and notifies the
 // observer) once the last hold is released.
 func (o *Output) release(tx *world.Tx, src Source) {
 	unlock := o.lock()
 	h := o.hold
+	suppress := o.suppressEmpty && len(o.errors) == 0 && len(o.messages) == 0 && !o.resultSet
 	unlock()
 	if h == nil {
 		return
@@ -116,6 +136,13 @@ func (o *Output) release(tx *world.Tx, src Source) {
 		return
 	}
 	if aborted {
+		later(nil, nil)
+		return
+	}
+	if suppress {
+		if obs != nil {
+			obs(src)
+		}
 		later(nil, nil)
 		return
 	}
@@ -152,6 +179,7 @@ func (o *Output) abort() {
 func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
 	unlock := o.lock()
 	h := o.hold
+	suppress := o.suppressEmpty && len(o.errors) == 0 && len(o.messages) == 0 && !o.resultSet
 	unlock()
 	if h == nil {
 		return false
@@ -167,6 +195,13 @@ func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
 		return true
 	}
 	if aborted {
+		later(nil, nil)
+		return true
+	}
+	if suppress {
+		if onObserve != nil {
+			onObserve(src)
+		}
 		later(nil, nil)
 		return true
 	}

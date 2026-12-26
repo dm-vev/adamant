@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"strconv"
 
@@ -37,10 +38,40 @@ type StructureTemplate struct {
 	entities []map[string]any
 }
 
+// maxStructureTemplateVolume bounds the decoded cell count of a structure
+// template to avoid OOM from crafted .mcstructure files. Bedrock's structure
+// block maximum is 64x384x64 (1,572,864).
+const maxStructureTemplateVolume = 4 * 1024 * 1024
+
+func structureTemplateVolume(size [3]int) (int, bool) {
+	if size[0] < 0 || size[1] < 0 || size[2] < 0 {
+		return 0, false
+	}
+	x, y, z := int64(size[0]), int64(size[1]), int64(size[2])
+	if x == 0 || y == 0 || z == 0 {
+		return 0, true
+	}
+	if x > maxStructureTemplateVolume/y {
+		return 0, false
+	}
+	xy := x * y
+	if xy > maxStructureTemplateVolume/z {
+		return 0, false
+	}
+	return int(xy * z), true
+}
+
 // NewStructureTemplate returns a template of the size passed filled with
 // structure voids.
 func NewStructureTemplate(size [3]int) *StructureTemplate {
-	n := max(size[0], 0) * max(size[1], 0) * max(size[2], 0)
+	x, y, z := int64(max(size[0], 0)), int64(max(size[1], 0)), int64(max(size[2], 0))
+	var n int
+	if x > 0 && y > 0 && z > 0 {
+		if x > math.MaxInt/y || x*y > math.MaxInt/z {
+			panic(fmt.Sprintf("structure template: size %v overflows volume", size))
+		}
+		n = int(x * y * z)
+	}
 	return &StructureTemplate{size: size, blocks: make([]Block, n), liquids: make([]Liquid, n), actors: map[int]map[string]any{}}
 }
 
@@ -181,11 +212,23 @@ func DecodeStructureTemplate(m map[string]any, registry BlockRegistry) (*Structu
 	if !ok || len(size) != 3 || size[0] < 0 || size[1] < 0 || size[2] < 0 {
 		return nil, fmt.Errorf("structure template: invalid size %v", m["size"])
 	}
-	t := NewStructureTemplate([3]int{size[0], size[1], size[2]})
-	if origin, ok := nbtInts(m["structure_world_origin"]); ok && len(origin) == 3 {
-		t.origin = cube.Pos{origin[0], origin[1], origin[2]}
+	n, ok := structureTemplateVolume([3]int{size[0], size[1], size[2]})
+	if !ok {
+		return nil, fmt.Errorf("structure template: size %v exceeds maximum volume %d", size, maxStructureTemplateVolume)
 	}
 	structure, _ := m["structure"].(map[string]any)
+	layers := reflect.ValueOf(structure["block_indices"])
+	if layers.Kind() != reflect.Slice {
+		return nil, fmt.Errorf("structure template: invalid block indices")
+	}
+	layerIndices := make([][]int, 0, min(layers.Len(), 2))
+	for layer := range min(layers.Len(), 2) {
+		indices, ok := nbtInts(layers.Index(layer).Interface())
+		if !ok || len(indices) != n {
+			return nil, fmt.Errorf("structure template: block indices layer %d has %d entries, want %d", layer, len(indices), n)
+		}
+		layerIndices = append(layerIndices, indices)
+	}
 	palettes, _ := structure["palette"].(map[string]any)
 	defaultPalette, _ := palettes["default"].(map[string]any)
 	rawPalette, _ := defaultPalette["block_palette"].([]any)
@@ -202,16 +245,11 @@ func DecodeStructureTemplate(m map[string]any, registry BlockRegistry) (*Structu
 		}
 		palette[i] = registry.BlockByRuntimeIDOrAir(rid)
 	}
-	layers := reflect.ValueOf(structure["block_indices"])
-	if layers.Kind() != reflect.Slice {
-		return nil, fmt.Errorf("structure template: invalid block indices")
+	t := NewStructureTemplate([3]int{size[0], size[1], size[2]})
+	if origin, ok := nbtInts(m["structure_world_origin"]); ok && len(origin) == 3 {
+		t.origin = cube.Pos{origin[0], origin[1], origin[2]}
 	}
-	n := len(t.blocks)
-	for layer := range min(layers.Len(), 2) {
-		indices, ok := nbtInts(layers.Index(layer).Interface())
-		if !ok || len(indices) != n {
-			return nil, fmt.Errorf("structure template: block indices layer %d has %d entries, want %d", layer, len(indices), n)
-		}
+	for layer, indices := range layerIndices {
 		for i, index := range indices {
 			if index < 0 {
 				continue

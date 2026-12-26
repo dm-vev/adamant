@@ -454,56 +454,43 @@ func (a admission) allowAccount(addr string, id client.Identity) (string, bool) 
 		if hit, ok := a.bans.bannedAccount(addr, k); ok {
 			return a.bans.message(hit), false
 		}
-		if pending, ok, err := a.bans.bind(k, id.Name); ok {
-			pn, _ := pending.key.Name()
-			a.logger().Info(fmt.Sprintf("Bound the ban %q to %s (%s).", pn, k, strings.TrimSpace(id.Name)))
-			if err != nil {
-				a.logger().Error("Write the list of the bound entry: "+err.Error(), "entry", "ban")
-			}
-			if hit, ok := a.bans.bannedAccount(addr, k); ok {
-				return a.bans.message(hit), false
-			}
+		a.bindList("ban", a.bans, k, id.Name)
+		if hit, ok := a.bans.bannedAccount(addr, k); ok {
+			return a.bans.message(hit), false
 		}
 	}
-	a.bind(k, id.Name)
-	if a.operators.hasKey(k) {
-		return "", true
+	if a.operators != nil {
+		a.bindList("operator entry", a.operators, k, id.Name)
 	}
 	if a.whitelist != nil {
-		return a.whitelist.allowAccount(k)
+		a.bindList("whitelist entry", a.whitelist, k, id.Name)
+	}
+	if (a.operators == nil || !a.operators.hasKey(k)) && a.whitelist != nil {
+		if msg, ok := a.whitelist.allowAccount(k); !ok {
+			return msg, false
+		}
+	}
+	if a.roles != nil {
+		a.bindList("role", a.roles, k, id.Name)
 	}
 	return "", true
 }
 
-// bind binds the entries the lists hold of the name passed until an
-// account joins with it to the account of the key passed, which did, and
-// logs each.
-func (a admission) bind(k identity.Key, name string) {
-	type binder interface {
-		bind(x identity.Key, name string) (entry, bool, error)
+type entryBinder interface {
+	bind(x identity.Key, name string) (entry, bool, error)
+}
+
+// bindList binds any pending name-keyed entry in list to the account key k and
+// logs the binding.
+func (a admission) bindList(what string, list entryBinder, k identity.Key, name string) {
+	pending, ok, err := list.bind(k, name)
+	if !ok {
+		return
 	}
-	for _, l := range []struct {
-		what string
-		list binder
-		ok   bool
-	}{
-		{"ban", a.bans, a.bans != nil},
-		{"operator entry", a.operators, a.operators != nil},
-		{"whitelist entry", a.whitelist, a.whitelist != nil},
-		{"role", a.roles, a.roles != nil},
-	} {
-		if !l.ok {
-			continue
-		}
-		pending, ok, err := l.list.bind(k, name)
-		if !ok {
-			continue
-		}
-		pn, _ := pending.key.Name()
-		a.logger().Info(fmt.Sprintf("Bound the %s %q to %s (%s).", l.what, pn, k, strings.TrimSpace(name)))
-		if err != nil {
-			a.logger().Error("Write the list of the bound entry: "+err.Error(), "entry", l.what)
-		}
+	pn, _ := pending.key.Name()
+	a.logger().Info(fmt.Sprintf("Bound the %s %q to %s (%s).", what, pn, k, strings.TrimSpace(name)))
+	if err != nil {
+		a.logger().Error("Write the list of the bound entry: "+err.Error(), "entry", what)
 	}
 }
 

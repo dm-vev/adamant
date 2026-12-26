@@ -56,7 +56,11 @@ func (c itemReplaceEntityCommand) Run(src cmd.Source, o *cmd.Output, tx *world.T
 			if !ok {
 				return 0
 			}
-			if err := inv.Inventory().SetItem(slot, stack); err == nil {
+			inventory := inv.Inventory()
+			if inventory == nil {
+				return 0
+			}
+			if err := inventory.SetItem(slot, stack); err == nil {
 				return 1
 			}
 			return 0
@@ -86,6 +90,9 @@ func (c itemModifyEntityCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx
 				return 0
 			}
 			inventory := inv.Inventory()
+			if inventory == nil {
+				return 0
+			}
 			stack, err := inventory.Item(slot)
 			if err != nil || stack.Empty() {
 				return 0

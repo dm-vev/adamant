@@ -241,7 +241,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run /_capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -261,7 +262,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run /_capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -281,7 +283,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -301,7 +304,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -321,6 +325,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run setblock 2 64 2 minecraft:stone
+message: Changed the block at 2, 64, 2
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -340,6 +345,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run setblock 2 64 2 minecraft:stone
+message: Changed the block at 2, 64, 2
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -359,7 +365,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run setblock 2 400 2 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -378,7 +385,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run setblock 2 400 2 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -397,6 +405,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run time query daytime
+message: The time is 1
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -416,6 +425,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run time query daytime
+message: The time is 1
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -435,6 +445,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run data get storage st
+message: {"a":{"b":1},"s":"text","l":[1,2,3]}
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -454,6 +465,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run data get storage st
+message: {"a":{"b":1},"s":"text","l":[1,2,3]}
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -473,7 +485,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run execute as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -494,7 +507,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run execute as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -515,7 +529,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | run execute run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -535,7 +550,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | run execute run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -555,7 +571,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -576,7 +593,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -597,7 +615,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
@@ -619,7 +638,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
@@ -679,7 +699,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=zombie] at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -699,7 +720,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=zombie] at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -719,7 +741,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | at @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -740,7 +763,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | at @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -761,7 +785,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | at @e[distance=..20] positioned ~ ~2 ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(-3.5000,66.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(5.5000,66.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -782,7 +807,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | at @e[distance=..20] positioned ~ ~2 ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(-3.5000,66.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,66.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -940,7 +966,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -979,7 +1006,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1079,7 +1107,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=cow] as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -1100,7 +1129,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=cow] as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -1121,7 +1151,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e at @s as @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
@@ -1143,7 +1174,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e at @s as @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
@@ -1245,7 +1277,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | limit=4 as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
@@ -1267,7 +1300,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | limit=4 as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=zombie position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
@@ -1328,7 +1362,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned 1 2 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(1.0000,2.0000,3.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1348,7 +1383,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned 1 2 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(1.0000,2.0000,3.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1368,7 +1404,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned ~1 ~ ~-1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(1.0000,64.0000,-1.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1388,7 +1425,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned ~1 ~ ~-1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(6.5000,64.0000,4.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1408,7 +1446,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1428,7 +1467,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1448,7 +1488,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned ^ ^ ^2 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,2.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1468,7 +1509,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned ^ ^ ^2 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(3.5304,63.6527,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1608,7 +1650,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1628,7 +1671,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(40.5000,64.0000,0.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1648,7 +1692,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -1669,7 +1714,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(-3.5000,64.0000,2.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -1728,7 +1774,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(-3.5000,64.0000,2.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
@@ -1750,7 +1797,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(-3.5000,64.0000,2.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(40.5000,64.0000,0.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
@@ -1930,7 +1978,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated 90 45 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=90.0000,45.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1950,7 +1999,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated 90 45 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,45.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1970,7 +2020,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated ~10 ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=10.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -1990,7 +2041,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated ~10 ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=100.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2010,7 +2062,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated ~ ~-5.5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,-5.5000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2030,7 +2083,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated ~ ~-5.5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,4.5000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2170,7 +2224,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2190,7 +2245,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated as @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2210,7 +2266,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -2231,7 +2288,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated as @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -2290,7 +2348,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | rotated as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
@@ -2312,7 +2371,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | rotated as @e run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
@@ -2454,7 +2514,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-45.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2474,7 +2535,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-45.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2494,7 +2556,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | facing ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-0.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2514,7 +2577,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | facing ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-0.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2614,7 +2678,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | facing entity @e[type=zombie] feet run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-89.2927,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2634,7 +2699,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | facing entity @e[type=zombie] feet run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-98.1301,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2654,7 +2720,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | facing entity @e[type=zombie] eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-89.2927,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2674,7 +2741,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | facing entity @e[type=zombie] eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-98.1301,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2694,7 +2762,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | facing entity @e[type=cow] eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-45.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=54.4623,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -2715,7 +2784,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | facing entity @e[type=cow] eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-0.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=108.4349,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -2972,7 +3042,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | anchored eyes facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-45.0000,-0.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -2992,7 +3063,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | anchored eyes facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-45.0000,-0.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3012,7 +3084,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | anchored feet facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=-45.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3032,7 +3105,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | anchored feet facing 10 64 10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=-45.0000,-0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3092,7 +3166,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | align xz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3112,7 +3187,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | align xz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.0000,64.0000,5.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3132,7 +3208,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | align y run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3152,7 +3229,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | align y run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3172,7 +3250,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | align xyz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3192,7 +3271,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | align xyz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.0000,64.0000,5.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3212,7 +3292,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | align zyx run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3232,7 +3313,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | align zyx run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.0000,64.0000,5.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3372,7 +3454,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned 1.5 2.5 -3.5 align xyz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(1.0000,2.0000,-4.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3392,7 +3475,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned 1.5 2.5 -3.5 align xyz run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(1.0000,2.0000,-4.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3412,7 +3496,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | anchored eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3432,7 +3517,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | anchored eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3452,7 +3538,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | anchored feet run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3472,7 +3559,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | anchored feet run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3591,7 +3679,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | anchored eyes at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3611,7 +3700,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=zombie] anchored eyes at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3631,7 +3721,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=zombie] anchored eyes at @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(40.5000,64.0000,0.5000) rotation=0.0000,0.0000 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3651,7 +3742,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3671,7 +3763,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.6875,64.0000,0.6875) rotation=90.0000,10.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3691,7 +3784,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in minecraft:the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3711,7 +3805,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in minecraft:the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.6875,64.0000,0.6875) rotation=90.0000,10.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3731,7 +3826,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in minecraft:overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3751,7 +3847,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in minecraft:overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3771,7 +3868,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3791,7 +3889,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3811,7 +3910,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_end positioned ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=end tx world=end
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3831,7 +3931,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_end positioned ~ ~ ~ run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=end tx world=end
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3851,7 +3952,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether positioned 80 64 80 in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(640.0000,64.0000,640.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3871,7 +3973,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether positioned 80 64 80 in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(640.0000,64.0000,640.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3971,7 +4074,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether run execute in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -3991,7 +4095,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether run execute in overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4011,6 +4116,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether run setblock 0 64 0 minecraft:stone
+message: Changed the block at 0, 64, 0
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4030,6 +4136,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether run setblock 0 64 0 minecraft:stone
+message: Changed the block at 0, 64, 0
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4049,7 +4156,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4070,7 +4178,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.6875,64.0000,0.6875) rotation=90.0000,10.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4129,7 +4238,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | in the_nether if dimension the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4149,7 +4259,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | in the_nether if dimension the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.6875,64.0000,0.6875) rotation=90.0000,10.0000 anchor=0 context world=nether tx world=nether
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4629,7 +4740,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4650,7 +4762,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4671,7 +4784,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | summon minecraft:zombie run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4692,7 +4806,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | summon minecraft:zombie run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=zombie position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4793,7 +4908,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | summon cow positioned 7 70 7 summon sheep run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=sheep position=(7.0000,70.0000,7.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4815,7 +4931,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | summon cow positioned 7 70 7 summon sheep run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=sheep position=(7.0000,70.0000,7.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4837,7 +4954,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | positioned 7 70 7 summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(7.0000,70.0000,7.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4858,7 +4976,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | positioned 7 70 7 summon cow run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(7.0000,70.0000,7.0000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4961,7 +5080,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score Fake obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -4981,7 +5101,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score Fake obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5001,7 +5122,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store success score Fake obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5021,7 +5143,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store success score Fake obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5041,7 +5164,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score Fake obj run setblock 0 400 0 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -5060,7 +5184,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score Fake obj run setblock 0 400 0 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -5079,7 +5204,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store success score Fake obj run setblock 0 400 0 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -5098,7 +5224,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store success score Fake obj run setblock 0 400 0 minecraft:stone
-result=1 success=true
+error: Cannot place blocks outside of the world
+result=0 success=false
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
 block (0,64,1) minecraft:dirt map[]
@@ -5117,6 +5244,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store success score Fake obj run setblock 2 64 2 minecraft:stone
+message: Changed the block at 2, 64, 2
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5136,6 +5264,7 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store success score Fake obj run setblock 2 64 2 minecraft:stone
+message: Changed the block at 2, 64, 2
 result=1 success=true
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5155,7 +5284,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score @e[type=cow] obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5176,7 +5306,8 @@ score cow2 obj 7
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score @e[type=cow] obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5237,7 +5368,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score * obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5257,7 +5389,8 @@ score cow obj 7
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score * obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5277,7 +5410,8 @@ score cow obj 7
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score Fake nothing run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5297,7 +5431,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score Fake nothing run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5317,7 +5452,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result score Fake obj store success score Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5337,7 +5473,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result score Fake obj store success score Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5357,7 +5494,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result bossbar bar value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5377,7 +5515,8 @@ score cow obj 3
 bossbar bar value=7 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result bossbar bar value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5397,7 +5536,8 @@ score cow obj 3
 bossbar bar value=7 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result bossbar bar max run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5417,7 +5557,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result bossbar bar max run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5437,7 +5578,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store success bossbar bar value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5457,7 +5599,8 @@ score cow obj 3
 bossbar bar value=1 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store success bossbar bar value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5517,7 +5660,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result bossbar nothing value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5537,7 +5681,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | store result bossbar nothing value run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5597,7 +5742,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | store result storage st a.b int 1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5617,7 +5763,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":7},"l":[1,2,3],"s":"text"}
 === cow | store result storage st a.b int 1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5637,7 +5784,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":7},"l":[1,2,3],"s":"text"}
 === console | store result storage st a.b int 2 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5657,7 +5805,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":14},"l":[1,2,3],"s":"text"}
 === cow | store result storage st a.b int 2 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5677,7 +5826,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":14},"l":[1,2,3],"s":"text"}
 === console | store result storage st a.c double 0.5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5697,7 +5847,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1,"c":3.5},"l":[1,2,3],"s":"text"}
 === cow | store result storage st a.c double 0.5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5717,7 +5868,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1,"c":3.5},"l":[1,2,3],"s":"text"}
 === console | store success storage new x.y.z byte 1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5738,7 +5890,8 @@ bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 storage new {"x":{"y":{"z":1}}}
 === cow | store success storage new x.y.z byte 1 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5759,7 +5912,8 @@ bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 storage new {"x":{"y":{"z":1}}}
 === console | store result storage new top long 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -5780,7 +5934,8 @@ bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 storage new {"top":21}
 === cow | store result storage new top long 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6481,7 +6636,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if entity @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6501,7 +6657,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if entity @e[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6559,7 +6716,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless entity @e[type=nothing] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6579,7 +6737,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless entity @e[type=nothing] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6835,7 +6994,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless entity @e[bad=1] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -6855,7 +7015,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless entity @e[bad=1] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7155,7 +7316,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if entity @e[type=cow] if entity @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7175,7 +7337,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if entity @e[type=cow] if entity @e[type=zombie] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7233,7 +7396,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if entity @e[type=cow] if block 0 64 0 minecraft:stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7253,7 +7417,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if entity @e[type=cow] if block 0 64 0 minecraft:stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7273,7 +7438,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=cow] if entity @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -7294,7 +7460,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=cow] if entity @s run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -7315,7 +7482,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e if entity @s[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -7336,7 +7504,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e if entity @s[type=cow] run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 probe executor=cow2 position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -7357,7 +7526,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if loaded 0 64 0 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7377,7 +7547,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if loaded 0 64 0 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7637,7 +7808,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if block 0 64 0 minecraft:stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7657,7 +7829,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if block 0 64 0 minecraft:stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7677,7 +7850,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if block 0 64 0 stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7697,7 +7871,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if block 0 64 0 stone run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7755,7 +7930,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless block 0 64 0 minecraft:dirt run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -7775,7 +7951,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless block 0 64 0 minecraft:dirt run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8235,7 +8412,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if dimension overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8255,7 +8433,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if dimension overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8275,7 +8454,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if dimension minecraft:overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8295,7 +8475,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if dimension minecraft:overworld run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8353,7 +8534,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless dimension the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8373,7 +8555,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless dimension the_nether run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8633,7 +8816,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless biome 0 64 0 desert run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8653,7 +8837,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless biome 0 64 0 desert run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8833,7 +9018,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if blocks 0 64 0 1 64 0 0 66 0 all run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8853,7 +9039,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if blocks 0 64 0 1 64 0 0 66 0 all run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8873,7 +9060,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if blocks 0 64 0 1 64 0 0 66 0 masked run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -8893,7 +9081,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if blocks 0 64 0 1 64 0 0 66 0 masked run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9549,7 +9738,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj matches 5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9569,7 +9759,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj matches 5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9627,7 +9818,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | unless score Fake obj matches 4 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9647,7 +9839,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | unless score Fake obj matches 4 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9667,7 +9860,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj matches 1..10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9687,7 +9881,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj matches 1..10 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9707,7 +9902,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj matches 5.. run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9727,7 +9923,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj matches 5.. run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9785,7 +9982,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj matches ..5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -9805,7 +10003,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj matches ..5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10415,7 +10614,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj = Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10435,7 +10635,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj = Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10531,7 +10732,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj < Fake other run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10551,7 +10753,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj < Fake other run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10571,7 +10774,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj >= Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10591,7 +10795,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj >= Other obj run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10611,7 +10816,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if score Fake obj <= Fake other run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -10631,7 +10837,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if score Fake obj <= Fake other run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -11251,7 +11458,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=cow] if score @s obj matches 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -11271,7 +11479,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=cow] if score @s obj matches 3 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -11409,7 +11618,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | if entity @e[type=cow] store result score Fake obj if score Fake obj matches 5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=- position=(0.0000,64.0000,0.0000) rotation=0.0000,0.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -11429,7 +11639,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | if entity @e[type=cow] store result score Fake obj if score Fake obj matches 5 run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.5000,64.0000,5.5000) rotation=90.0000,10.0000 anchor=0 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
 block (1,64,0) minecraft:stone map[]
@@ -11449,7 +11660,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === console | as @e[type=cow] at @s positioned ~ ~1 ~ rotated as @s facing entity @e[type=zombie] eyes align xyz anchored eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.0000,65.0000,5.0000) rotation=-98.1301,1.6201 anchor=1 context world=overworld tx world=overworld
 probe executor=cow2 position=(-4.0000,65.0000,2.0000) rotation=-92.6026,1.3006 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]
@@ -11470,7 +11682,8 @@ score cow obj 3
 bossbar bar value=10 max=100
 storage st {"a":{"b":1},"s":"text","l":[1,2,3]}
 === cow | as @e[type=cow] at @s positioned ~ ~1 ~ rotated as @s facing entity @e[type=zombie] eyes align xyz anchored eyes run _capture_probe_
-result=1 success=true
+message: probe
+result=7 success=true
 probe executor=cow position=(5.0000,65.0000,5.0000) rotation=-98.1301,1.6201 anchor=1 context world=overworld tx world=overworld
 probe executor=cow2 position=(-4.0000,65.0000,2.0000) rotation=-92.6026,1.3006 anchor=1 context world=overworld tx world=overworld
 block (0,64,0) minecraft:stone map[]

@@ -522,9 +522,10 @@ type spreadPlayersUnderCommand struct {
 }
 
 const (
-	maxSpreadRange   = 1_000_000
-	maxSpreadPlayers = 1_000
-	maxSpreadWork    = 5_000_000
+	maxSpreadRange          = 1_000_000
+	maxSpreadPlayers        = 1_000
+	maxSpreadWork           = 5_000_000
+	maxSpreadUnloadedProbes = 16
 )
 
 func (spreadPlayersCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
@@ -682,10 +683,12 @@ func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange 
 		p.z = minZ + rand.Float64()*(maxZ-minZ)
 	}
 	positions := make([]spreadPosition, count)
+	ys := make([]int, count)
 	for i := range positions {
 		randomize(&positions[i])
 	}
-	iteration, work, collisions := 0, 0, true
+	heightSpan := max(maxHeight-tx.Range().Min()+1, 1)
+	iteration, work, unloadedProbes, collisions := 0, 0, 0, true
 	for ; iteration < 10000 && work < maxSpreadWork && collisions; iteration++ {
 		collisions = false
 		for i := range positions {
@@ -724,20 +727,32 @@ func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange 
 		}
 		if !collisions {
 			for i := range positions {
-				if _, safe := spreadSpawnY(tx, positions[i], maxHeight); !safe {
+				work += heightSpan
+				if work >= maxSpreadWork {
+					return nil, false
+				}
+				x, z := int(math.Floor(positions[i].x)), int(math.Floor(positions[i].z))
+				if !tx.ChunkLoaded(world.ChunkPos{int32(int64(x) >> 4), int32(int64(z) >> 4)}) {
+					if unloadedProbes >= maxSpreadUnloadedProbes {
+						return nil, false
+					}
+					unloadedProbes++
+				}
+				y, safe := spreadSpawnY(tx, positions[i], maxHeight)
+				ys[i] = y
+				if !safe {
 					randomize(&positions[i])
 					collisions = true
 				}
 			}
 		}
 	}
-	if iteration >= 10000 {
+	if iteration >= 10000 || collisions {
 		return nil, false
 	}
 	dests := make([]mgl64.Vec3, count)
 	for i := range positions {
-		y, _ := spreadSpawnY(tx, positions[i], maxHeight)
-		dests[i] = mgl64.Vec3{math.Floor(positions[i].x) + .5, float64(y), math.Floor(positions[i].z) + .5}
+		dests[i] = mgl64.Vec3{math.Floor(positions[i].x) + .5, float64(ys[i]), math.Floor(positions[i].z) + .5}
 	}
 	return dests, true
 }

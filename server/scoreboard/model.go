@@ -452,6 +452,7 @@ func (m *Model) TeamFor(member string) (Team, bool) {
 	}
 	return Team{}, false
 }
+
 // SetTriggerEnabledFor enables or disables a specific trigger objective for entity.
 func (m *Model) SetTriggerEnabledFor(objective, entity string, enabled bool) {
 	if objective == "" || entity == "" {
@@ -558,8 +559,26 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 	if m.Objectives == nil {
 		m.Objectives = map[string]*Objective{}
 	}
+	for k, o := range m.Objectives {
+		if o == nil {
+			delete(m.Objectives, k)
+			continue
+		}
+		if o.Scores == nil {
+			o.Scores = map[string]int{}
+		}
+	}
 	if m.Teams == nil {
 		m.Teams = map[string]*Team{}
+	}
+	for k, t := range m.Teams {
+		if t == nil {
+			delete(m.Teams, k)
+			continue
+		}
+		if t.Members == nil {
+			t.Members = map[string]bool{}
+		}
 	}
 	if m.Displays == nil {
 		m.Displays = map[string]string{}
@@ -567,11 +586,21 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 	if m.BossBars == nil {
 		m.BossBars = map[string]*BossBar{}
 	}
+	for k, b := range m.BossBars {
+		if b == nil {
+			delete(m.BossBars, k)
+		}
+	}
 	if m.TriggerEnabled == nil {
 		m.TriggerEnabled = map[string]bool{}
 	}
 	if m.ObjectiveTriggers == nil {
 		m.ObjectiveTriggers = map[string]map[string]bool{}
+	}
+	for k, tr := range m.ObjectiveTriggers {
+		if tr == nil {
+			m.ObjectiveTriggers[k] = map[string]bool{}
+		}
 	}
 	m.bumpLocked()
 	return nil

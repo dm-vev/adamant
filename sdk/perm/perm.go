@@ -18,6 +18,8 @@ import (
 	"github.com/dm-vev/adamant/server"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/player"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/google/uuid"
 )
 
 type groupData struct {
@@ -259,8 +261,14 @@ func (s *Store) PlayerHas(p *player.Player, node string) bool {
 	if s == nil || p == nil || node == "" {
 		return false
 	}
+	return s.identityHas(p.UUID(), p.Name(), node)
+}
+
+func (s *Store) identityHas(id uuid.UUID, name, node string) bool {
+	if s == nil || node == "" {
+		return false
+	}
 	node = strings.ToLower(strings.TrimSpace(node))
-	id := p.UUID()
 	s.mu.RLock()
 	val, decided := s.evalSubjectLocked(id.String(), node)
 	srv := s.srv
@@ -268,7 +276,7 @@ func (s *Store) PlayerHas(p *player.Player, node string) bool {
 	if decided {
 		return val
 	}
-	return srv != nil && (srv.PlayerIsOperator(id) || srv.IsOperator(p.Name()))
+	return srv != nil && (srv.PlayerIsOperator(id) || srv.IsOperator(name))
 }
 
 // Require returns a command Allow filter requiring players to hold node.
@@ -281,11 +289,19 @@ func (s *Store) Require(node string) func(cmd.Source) bool {
 			}
 			src = w.Unwrap()
 		}
-		p, ok := src.(*player.Player)
-		if !ok {
-			return true
+		if p, ok := src.(*player.Player); ok {
+			return s.PlayerHas(p, node)
 		}
-		return s.PlayerHas(p, node)
+		if hs, ok := src.(interface{ EntityHandle() *world.EntityHandle }); ok {
+			if h := hs.EntityHandle(); h != nil && h.Type() == player.Type {
+				var name string
+				if nt, ok := src.(cmd.NamedTarget); ok {
+					name = nt.Name()
+				}
+				return s.identityHas(h.UUID(), name, node)
+			}
+		}
+		return true
 	}
 }
 
@@ -406,11 +422,29 @@ func (s *Store) LoadFile(path string) error {
 	defer s.mu.Unlock()
 	s.defaultGroup = snap.DefaultGroup
 	if snap.Groups != nil {
+		for name, g := range snap.Groups {
+			if g == nil {
+				delete(snap.Groups, name)
+				continue
+			}
+			if g.Nodes == nil {
+				g.Nodes = make(map[string]bool)
+			}
+		}
 		s.groups = snap.Groups
 	} else {
 		s.groups = make(map[string]*groupData)
 	}
 	if snap.Subjects != nil {
+		for id, sub := range snap.Subjects {
+			if sub == nil {
+				delete(snap.Subjects, id)
+				continue
+			}
+			if sub.Nodes == nil {
+				sub.Nodes = make(map[string]bool)
+			}
+		}
 		s.subjects = snap.Subjects
 	} else {
 		s.subjects = make(map[string]*subjectData)

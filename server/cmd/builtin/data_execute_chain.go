@@ -521,6 +521,11 @@ func finishConditionalSync(s *executeStep, unless bool, count int, rest []string
 		}
 		return false
 	}
+	if !pass {
+		for i := len(s.stores) - 1; i >= 0; i-- {
+			s.stores[i](false, 0)
+		}
+	}
 	return pass
 }
 
@@ -630,6 +635,9 @@ func executeRun(s *executeStep) bool {
 		runSrc = &storeSource{Source: runSrc, store: st}
 	}
 	runSrc = executeStateSource{Source: runSrc, forks: s.forks, depth: s.depth + 1}
+	if s.out != nil {
+		s.out.SuppressEmpty()
+	}
 	command.Execute(line, cmd.WithContext(runSrc, s.ctx), s.tx)
 	return false
 }

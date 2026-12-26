@@ -165,3 +165,29 @@ func TestStructureEntitiesAreCopied(t *testing.T) {
 		}
 	})
 }
+
+func TestDecodeStructureTemplateRejectsOverflowAndHugeVolume(t *testing.T) {
+	t.Parallel()
+	w := structureTestWorld(t)
+	for _, tc := range []struct {
+		name string
+		size []int32
+	}{
+		{"int_overflow", []int32{1 << 21, 1 << 21, 1 << 21}},
+		{"over_volume_limit", []int32{512, 512, 512}},
+		{"mismatched_indices_before_alloc", []int32{100, 100, 100}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := map[string]any{
+				"size": tc.size,
+				"structure": map[string]any{
+					"block_indices": []any{[]int32{0}},
+					"palette":       map[string]any{"default": map[string]any{"block_palette": []any{}}},
+				},
+			}
+			if _, err := world.DecodeStructureTemplate(m, w.BlockRegistry()); err == nil {
+				t.Fatalf("DecodeStructureTemplate(%v) succeeded, want error", tc.size)
+			}
+		})
+	}
+}

@@ -6673,6 +6673,7 @@ server/cmd	method	Output.Printt	func(t server/player/chat.Translation, a ...any)
 server/cmd	method	Output.Result	func() int
 server/cmd	method	Output.SetResult	func(v int)
 server/cmd	method	Output.Success	func() bool
+server/cmd	method	Output.SuppressEmpty	func()
 server/cmd	method	Output.WithoutMessages	func() *server/cmd.Output
 server/cmd	method	Tally.Feedback	func(o *server/cmd.Output, failed error, single func(who string) string, multiple func(who string) string)
 server/cmd	type	Allower	interface{Allow(src server/cmd.Source) bool}
@@ -6695,7 +6696,7 @@ server/cmd	type	NamedTarget	interface{Name() string; server/cmd.Target}
 server/cmd	type	OneEntity	struct{sel *server/cmd.entitySelector}
 server/cmd	type	OnePlayer	struct{sel *server/cmd.entitySelector}
 server/cmd	type	Optional	struct{val T; set bool}
-server/cmd	type	Output	struct{mu sync/atomic.Pointer[sync.Mutex]; errors []error; messages []fmt.Stringer; result int; resultSet bool; inExecute bool; hold *server/cmd.outputHold}
+server/cmd	type	Output	struct{mu sync/atomic.Pointer[sync.Mutex]; errors []error; messages []fmt.Stringer; result int; resultSet bool; inExecute bool; suppressEmpty bool; hold *server/cmd.outputHold}
 server/cmd	type	ParamDescriber	interface{DescribeParams(src server/cmd.Source) []server/cmd.ParamInfo}
 server/cmd	type	ParamInfo	struct{Name string; Value any; Optional bool; Suffix string}
 server/cmd	type	ParamOption	uint8
@@ -13632,7 +13633,6 @@ server/item	method	Trident.EncodeItem	func() (name string, meta int16)
 server/item	method	Trident.HandEquipped	func() bool
 server/item	method	Trident.MaxCount	func() int
 server/item	method	Trident.Release	func(releaser server/item.Releaser, tx *server/world.Tx, ctx *server/item.UseContext, duration time.Duration)
-server/item	method	Trident.RepairableBy	func(i server/item.Stack) bool
 server/item	method	Trident.Requirements	func() []server/item.Stack
 server/item	method	TropicalFish.AlwaysConsumable	func() bool
 server/item	method	TropicalFish.Consume	func(_ *server/world.Tx, c server/item.Consumer) server/item.Stack
@@ -14390,7 +14390,7 @@ server/menu	type	Owner	interface{CloseMenu(clientRequested bool); Drop(s server/
 server/menu	type	Ref	struct{server/menu.Slot; Name server/menu.Name}
 server/menu	type	Role	uint8
 server/menu	type	Slot	struct{Inv *server/item/inventory.Inventory; Index int}
-server/menu	type	Tx	struct{o server/menu.Opts; changes []server/menu.Change; postCommit []func(); pendingLevelCost int; pendingTradeUses map[int]int; results []server/item.Stack; ended bool; multiCraft *server/menu.MultiCraft; enchanted bool; undo []func()}
+server/menu	type	Tx	struct{o server/menu.Opts; changes []server/menu.Change; postCommit []func(); pendingLevelCost int; pendingTradeUses map[int]int; results []server/item.Stack; ended bool; multiCraft *server/menu.MultiCraft; enchanted bool; pendingMapCraft bool; undo []func()}
 server/menu	type	Viewer	interface{ViewCrafterSlotState(slot int, disabled bool); ViewEnchantmentOptions(options [3]server/menu.EnchantmentOption); ViewTrades(m *server/menu.Menu, merchant server/entity.Merchant, offers []server/entity.MerchantOffer); server/block.ContainerViewer}
 server/menu	type	VirtualKind	uint8
 server/menu	var	ErrSameSlot	error
@@ -17973,7 +17973,7 @@ server/world/mcdb	method	DB.StoreMap	func(data server/world.MapData) error
 server/world/mcdb	method	DB.WriteSettings	func() error
 server/world/mcdb	type	CheckpointRecord	struct{ID uint64; Time time.Time; CurrentTick int64}
 server/world/mcdb	type	ColumnIterator	struct{dbIter github.com/df-mc/goleveldb/leveldb/iterator.Iterator; db *server/world/mcdb.DB; r *server/world/mcdb.IteratorRange; err error; current *server/world/chunk.Column; pos server/world.ChunkPos; dim server/world.Dimension; seen map[server/world/mcdb.dbKey]struct{}}
-server/world/mcdb	type	Commit	struct{db *server/world/mcdb.DB; mu sync.Mutex; ops []server/world/mcdb.commitOp; index map[string]int; keySlabs [][]byte; keySlab []byte; size int; players map[string]bool; settings *server/world.Settings; ticks map[server/world.Dimension]int64; fight map[string]any; done bool; aborted bool; ended sync/atomic.Bool}
+server/world/mcdb	type	Commit	struct{db *server/world/mcdb.DB; mu sync.Mutex; ops []server/world/mcdb.commitOp; index map[string]int; keySlabs [][]byte; keySlab []byte; size int; players map[string]bool; settings *server/world.Settings; ticks map[server/world.Dimension]int64; fight map[string]any; done bool; aborted bool; committed bool; ended sync/atomic.Bool}
 server/world/mcdb	type	Config	struct{Log *log/slog.Logger; LDBOptions *github.com/df-mc/goleveldb/leveldb/opt.Options; Blocks server/world.BlockRegistry}
 server/world/mcdb	type	DB	struct{conf server/world/mcdb.Config; ldb *github.com/df-mc/goleveldb/leveldb.DB; dir string; ldat *server/world/mcdb/leveldat.Data; lmu sync.Mutex; wmu sync.Mutex; emu sync.Mutex; set *server/world.Settings; endFight map[string]any; cmu sync.Mutex; open *server/world/mcdb.Commit; directWrite func(); copiesTables sync/atomic.Bool; closed bool}
 server/world/mcdb	type	IteratorRange	struct{Min server/world.ChunkPos; Max server/world.ChunkPos; Dimension server/world.Dimension}

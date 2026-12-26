@@ -199,22 +199,11 @@ func BlockEntityPayload(state world.BlockState, pos [3]int32, nbt map[string]any
 		data = actor.EncodeNBT()
 		data["x"], data["y"], data["z"] = pos[0], pos[1], pos[2]
 	case "sculk_sensor", "calibrated_sculk_sensor":
-		actor, adapted, err := NativeBlockForState(state)
+		var err error
+		data, err = convertSculkSensor(state, pos, data)
 		if err != nil {
 			return nil, err
 		}
-		if !adapted {
-			return nil, fmt.Errorf("sensor actor has incompatible state %q", state.Name)
-		}
-		source := data
-		data = actor.(world.NBTer).EncodeNBT()
-		canonical := data["adamant:state"].(map[string]any)
-		for _, key := range [...]string{"last_vibration_frequency", "listener"} {
-			if value, exists := source[key]; exists {
-				canonical[key] = value
-			}
-		}
-		data["x"], data["y"], data["z"] = pos[0], pos[1], pos[2]
 	case "mob_spawner":
 		convertSpawner(data)
 	case "sign", "hanging_sign":
@@ -234,6 +223,35 @@ func BlockEntityPayload(state world.BlockState, pos [3]int32, nbt map[string]any
 			return nil, fmt.Errorf("block entity %q: %w", id, err)
 		}
 	}
+	return data, nil
+}
+
+func convertSculkSensor(state world.BlockState, pos [3]int32, source map[string]any) (map[string]any, error) {
+	if state.Name != "minecraft:sculk_sensor" && state.Name != "minecraft:calibrated_sculk_sensor" {
+		return nil, fmt.Errorf("sensor actor has incompatible state %q", state.Name)
+	}
+	actor, adapted, err := NativeBlockForState(state)
+	if err != nil {
+		return nil, err
+	}
+	if !adapted {
+		return nil, fmt.Errorf("sensor actor has incompatible state %q", state.Name)
+	}
+	nbter, ok := actor.(world.NBTer)
+	if !ok {
+		return nil, fmt.Errorf("sensor actor for %q does not implement NBTer", state.Name)
+	}
+	data := nbter.EncodeNBT()
+	canonical, ok := data["adamant:state"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("sensor actor for %q missing adamant:state map", state.Name)
+	}
+	for _, key := range [...]string{"last_vibration_frequency", "listener"} {
+		if value, exists := source[key]; exists {
+			canonical[key] = value
+		}
+	}
+	data["x"], data["y"], data["z"] = pos[0], pos[1], pos[2]
 	return data, nil
 }
 

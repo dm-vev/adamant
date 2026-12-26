@@ -65,29 +65,6 @@ func (c placeTemplateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Errorf("There is no template with id \"%s\"", c.Name)
 		return
 	}
-	size := template.Size()
-	lowX, highX := int64(pos[0])>>4, (int64(pos[0])+int64(size[0]))>>4
-	lowZ, highZ := int64(pos[2])>>4, (int64(pos[2])+int64(size[2]))>>4
-	if lowX > highX {
-		lowX, highX = highX, lowX
-	}
-	if lowZ > highZ {
-		lowZ, highZ = highZ, lowZ
-	}
-	const maxPlaceChunks = 4096
-	dx, dz := highX-lowX+1, highZ-lowZ+1
-	if dx <= 0 || dz <= 0 || dx > maxPlaceChunks || dz > maxPlaceChunks || dx*dz > maxPlaceChunks {
-		o.Error("Template area is too large")
-		return
-	}
-	for x := lowX; x <= highX; x++ {
-		for z := lowZ; z <= highZ; z++ {
-			if !tx.ChunkLoaded(world.ChunkPos{int32(x), int32(z)}) {
-				o.Error("That position is not loaded")
-				return
-			}
-		}
-	}
 	placement := world.StructurePlacement{Integrity: integrity, Seed: int64(c.Seed.LoadOr(0)), KnownShape: c.Strict.LoadOr("") == "strict"}
 	switch c.Rotation.LoadOr("none") {
 	case "clockwise_90":
@@ -102,6 +79,37 @@ func (c placeTemplateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		placement.Mirror = world.StructureMirrorLeftRight
 	case "front_back":
 		placement.Mirror = world.StructureMirrorFrontBack
+	}
+	size := template.Size()
+	if size[0] <= 0 || size[1] <= 0 || size[2] <= 0 {
+		if !tx.ChunkLoaded(world.ChunkPos{int32(int64(pos[0]) >> 4), int32(int64(pos[2]) >> 4)}) {
+			o.Error("That position is not loaded")
+			return
+		}
+	} else {
+		lo, hi := template.TransformedBounds(placement.Mirror, placement.Rotation)
+		lowX, highX := (int64(pos[0])+int64(lo[0]))>>4, (int64(pos[0])+int64(hi[0]))>>4
+		lowZ, highZ := (int64(pos[2])+int64(lo[2]))>>4, (int64(pos[2])+int64(hi[2]))>>4
+		if lowX > highX {
+			lowX, highX = highX, lowX
+		}
+		if lowZ > highZ {
+			lowZ, highZ = highZ, lowZ
+		}
+		const maxPlaceChunks = 4096
+		dx, dz := highX-lowX+1, highZ-lowZ+1
+		if dx <= 0 || dz <= 0 || dx > maxPlaceChunks || dz > maxPlaceChunks || dx*dz > maxPlaceChunks {
+			o.Error("Template area is too large")
+			return
+		}
+		for x := lowX; x <= highX; x++ {
+			for z := lowZ; z <= highZ; z++ {
+				if !tx.ChunkLoaded(world.ChunkPos{int32(x), int32(z)}) {
+					o.Error("That position is not loaded")
+					return
+				}
+			}
+		}
 	}
 	if !tx.PlaceStructure(template, pos, placement) {
 		o.Error("Failed to place template")

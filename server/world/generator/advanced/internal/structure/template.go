@@ -388,13 +388,10 @@ func (r *nbtReader) readMultiPalettes(tagType byte) ([][]world.BlockState, error
 	if err != nil {
 		return nil, err
 	}
-	if count < 0 {
-		return nil, fmt.Errorf("nbt: negative list length %d", count)
+	if err := r.checkListHeader(elemType, count); err != nil {
+		return nil, err
 	}
 	if elemType == nbtTagEnd {
-		if count != 0 {
-			return nil, fmt.Errorf("nbt: non-empty list with end element type")
-		}
 		return make([][]world.BlockState, 0), nil
 	}
 	if elemType != nbtTagList {
@@ -423,13 +420,10 @@ func (r *nbtReader) readPaletteStates(tagType byte, pi int) ([]world.BlockState,
 	if err != nil {
 		return nil, err
 	}
-	if count < 0 {
-		return nil, fmt.Errorf("nbt: negative list length %d", count)
+	if err := r.checkListHeader(elemType, count); err != nil {
+		return nil, err
 	}
 	if elemType == nbtTagEnd {
-		if count != 0 {
-			return nil, fmt.Errorf("nbt: non-empty list with end element type")
-		}
 		return make([]world.BlockState, 0), nil
 	}
 	if elemType != nbtTagCompound {
@@ -596,13 +590,10 @@ func (r *nbtReader) readRawBlocks(tagType byte, dst []rawTemplateBlock) ([]rawTe
 	if err != nil {
 		return nil, err
 	}
-	if count < 0 {
-		return nil, fmt.Errorf("nbt: negative list length %d", count)
+	if err := r.checkListHeader(elemType, count); err != nil {
+		return nil, err
 	}
 	if elemType == nbtTagEnd {
-		if count != 0 {
-			return nil, fmt.Errorf("nbt: non-empty list with end element type")
-		}
 		return dst[:0], nil
 	}
 	if elemType != nbtTagCompound {
@@ -681,13 +672,10 @@ func (r *nbtReader) readTemplateEntities(tagType byte) ([]Entity, error) {
 	if err != nil {
 		return nil, err
 	}
-	if count < 0 {
-		return nil, fmt.Errorf("nbt: negative list length %d", count)
+	if err := r.checkListHeader(elemType, count); err != nil {
+		return nil, err
 	}
 	if elemType == nbtTagEnd {
-		if count != 0 {
-			return nil, fmt.Errorf("nbt: non-empty list with end element type")
-		}
 		return make([]Entity, 0), nil
 	}
 	if elemType != nbtTagCompound {

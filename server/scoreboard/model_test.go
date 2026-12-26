@@ -108,6 +108,38 @@ func TestModelJSONRoundTrip(t *testing.T) {
 	}
 }
 
+func TestModelUnmarshalJSONSanitizesNilEntriesAndMaps(t *testing.T) {
+	var m Model
+	raw := []byte(`{
+		"objectives": {"gone": null, "pts": {"name": "pts", "display_name": "Pts", "criteria": "trigger"}},
+		"teams": {"gone": null, "red": {"name": "red"}},
+		"boss_bars": {"gone": null},
+		"objective_triggers": {"pts": null}
+	}`)
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if _, exists := m.Objectives["gone"]; exists {
+		t.Fatal("nil objective entry was not pruned")
+	}
+	if _, exists := m.Teams["gone"]; exists {
+		t.Fatal("nil team entry was not pruned")
+	}
+	if _, exists := m.BossBars["gone"]; exists {
+		t.Fatal("nil bossbar entry was not pruned")
+	}
+	if err := m.SetScore("pts", "Ada", 5); err != nil {
+		t.Fatalf("SetScore: %v", err)
+	}
+	if err := m.JoinTeam("red", "Ada"); err != nil {
+		t.Fatalf("JoinTeam: %v", err)
+	}
+	m.SetTriggerEnabledFor("pts", "Ada", true)
+	if !m.TriggerIsEnabledFor("pts", "Ada") {
+		t.Fatal("expected trigger to be enabled after sanitizing nil inner map")
+	}
+}
+
 func TestScoreOperation(t *testing.T) {
 	m := NewModel()
 	for _, name := range []string{"a", "b"} {

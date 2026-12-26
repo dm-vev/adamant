@@ -189,6 +189,12 @@ func (cmd Command) Execute(args string, source Source, tx *world.Tx) {
 		if output.finishExecute(tx, onObserve) {
 			return
 		}
+		if output.isSuppressed() {
+			if onObserve != nil {
+				onObserve(nil)
+			}
+			return
+		}
 		source.SendCommandOutput(output)
 		if onObserve != nil {
 			onObserve(nil)

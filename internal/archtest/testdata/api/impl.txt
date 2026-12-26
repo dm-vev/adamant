@@ -123,12 +123,16 @@ server.Server	server/cmd.Permissions	*
 server.Server	server/cmd/builtin.commandObserver	*
 server.Server	server/cmd/builtin.serverAdapter	*
 server.Whitelist	server.Allower	*
+server.Whitelist	server.entryBinder	*
 server.Whitelist	server.migratedList	*
 server.admission	server.Allower	value
 server.admission	server.PlayerLimitBypasser	value
 server.allower	server.Allower	value
+server.banList	server.entryBinder	*
 server.banList	server.migratedList	*
+server.operatorsList	server.entryBinder	*
 server.operatorsList	server.migratedList	*
+server.roleList	server.entryBinder	*
 server.roleList	server.migratedList	*
 server.serverWorlds	server/cmd.Worlds	value
 server.statusProvider	server.StatusProvider	value
@@ -3552,6 +3556,9 @@ server/cmd.OneEntity	server/cmd.Selector	value
 server/cmd.OnePlayer	server/cmd.Selector	value
 server/cmd.Optional	server/cmd.optionalT	value
 server/cmd.Players	server/cmd.Selector	value
+server/cmd.interceptingSource	server/cmd.Source	value
+server/cmd.interceptingSource	server/cmd.Target	value
+server/cmd.interceptingSource	server/cmd.Wrapper	value
 server/cmd.standInSource	server/cmd.Leveled	value
 server/cmd.standInSource	server/cmd.NamedTarget	value
 server/cmd.standInSource	server/cmd.Source	value
@@ -10787,7 +10794,6 @@ server/item.Trident	server/item.Enchantable	value
 server/item.Trident	server/item.HandEquipped	value
 server/item.Trident	server/item.MaxCounter	value
 server/item.Trident	server/item.Releasable	value
-server/item.Trident	server/item.Repairable	value
 server/item.Trident	server/item.Weapon	value
 server/item.Trident	server/world.Item	value
 server/item.TropicalFish	server/item.Consumable	value
