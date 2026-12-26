@@ -75,10 +75,18 @@ func (b *PackBuilder) MinEngineVersion(major, minor, patch int) *PackBuilder {
 	return b
 }
 
+func cleanPackSubPath(raw string) (string, bool) {
+	clean := path.Clean(strings.TrimLeft(strings.ReplaceAll(raw, "\\", "/"), "/"))
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || !fs.ValidPath(clean) {
+		return "", false
+	}
+	return clean, true
+}
+
 // AddFile adds an arbitrary file at relPath inside the pack archive.
 func (b *PackBuilder) AddFile(relPath string, data []byte) *PackBuilder {
-	clean := path.Clean(strings.TrimLeft(strings.ReplaceAll(relPath, "\\", "/"), "/"))
-	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || !fs.ValidPath(clean) {
+	clean, ok := cleanPackSubPath(relPath)
+	if !ok {
 		b.err = fmt.Errorf("sdk/bedrock: invalid pack path %q", relPath)
 		return b
 	}
@@ -103,26 +111,40 @@ func (b *PackBuilder) AddPNG(relPath string, img image.Image) *PackBuilder {
 // AddItemTexture encodes img to textures/items/<key>.png and registers key in
 // textures/item_texture.json.
 func (b *PackBuilder) AddItemTexture(key string, img image.Image) *PackBuilder {
-	if key == "" {
-		b.err = errors.New("sdk/bedrock: empty item texture key")
+	clean, ok := cleanPackSubPath(key)
+	if !ok {
+		b.err = fmt.Errorf("sdk/bedrock: invalid item texture key %q", key)
 		return b
 	}
-	rel := "textures/items/" + key
+	rel := "textures/items/" + clean
+	prevErr := b.err
+	b.err = nil
 	b.AddPNG(rel+".png", img)
-	b.itemTextures[key] = rel
+	if b.err != nil {
+		return b
+	}
+	b.err = prevErr
+	b.itemTextures[clean] = rel
 	return b
 }
 
 // AddBlockTexture encodes img to textures/blocks/<key>.png and registers key in
 // textures/terrain_texture.json.
 func (b *PackBuilder) AddBlockTexture(key string, img image.Image) *PackBuilder {
-	if key == "" {
-		b.err = errors.New("sdk/bedrock: empty block texture key")
+	clean, ok := cleanPackSubPath(key)
+	if !ok {
+		b.err = fmt.Errorf("sdk/bedrock: invalid block texture key %q", key)
 		return b
 	}
-	rel := "textures/blocks/" + key
+	rel := "textures/blocks/" + clean
+	prevErr := b.err
+	b.err = nil
 	b.AddPNG(rel+".png", img)
-	b.blockTextures[key] = rel
+	if b.err != nil {
+		return b
+	}
+	b.err = prevErr
+	b.blockTextures[clean] = rel
 	return b
 }
 
@@ -133,8 +155,18 @@ func (b *PackBuilder) AddSound(eventName, relPath string, soundData []byte) *Pac
 		b.err = errors.New("sdk/bedrock: empty sound event or path")
 		return b
 	}
-	clean := strings.TrimPrefix(path.Clean(strings.ReplaceAll(relPath, "\\", "/")), "/")
+	clean, ok := cleanPackSubPath(relPath)
+	if !ok {
+		b.err = fmt.Errorf("sdk/bedrock: invalid sound path %q", relPath)
+		return b
+	}
+	prevErr := b.err
+	b.err = nil
 	b.AddFile("sounds/"+clean, soundData)
+	if b.err != nil {
+		return b
+	}
+	b.err = prevErr
 	noExt := strings.TrimSuffix(clean, path.Ext(clean))
 	b.sounds[eventName] = append(b.sounds[eventName], "sounds/"+noExt)
 	return b

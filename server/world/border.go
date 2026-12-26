@@ -103,6 +103,11 @@ func (w *World) SetBorderCenter(x, z float64) {
 	if w == nil {
 		return
 	}
+	if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(z) || math.IsInf(z, 0) {
+		return
+	}
+	x = max(-MaxBorderCoordinate, min(MaxBorderCoordinate, x))
+	z = max(-MaxBorderCoordinate, min(MaxBorderCoordinate, z))
 	w.set.Lock()
 	defer w.set.Unlock()
 	w.border.settings.CenterX, w.border.settings.CenterZ = x, z

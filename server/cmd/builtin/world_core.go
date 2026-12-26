@@ -441,9 +441,8 @@ func (b borderCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("world unavailable")
 		return
 	}
-	w := tx.World()
+	w, parts := tx.World(), strings.Fields(string(b.Values))
 	old := w.Border()
-	parts := strings.Fields(string(b.Values))
 	parse := func(i int) (float64, error) {
 		if i >= len(parts) {
 			return 0, fmt.Errorf("missing value")
@@ -487,6 +486,10 @@ func (b borderCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		z, errZ := parse(1)
 		if err != nil || errZ != nil {
 			o.Error("center requires x and z")
+			return
+		}
+		if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(z) || math.IsInf(z, 0) || math.Abs(x) > world.MaxBorderCoordinate || math.Abs(z) > world.MaxBorderCoordinate {
+			o.Errorf("world border center must be between -%d and %d", world.MaxBorderCoordinate, world.MaxBorderCoordinate)
 			return
 		}
 		w.SetBorderCenter(x, z)

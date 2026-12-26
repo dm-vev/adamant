@@ -57,8 +57,8 @@ func (c experienceAddCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 			}
 			if unit == "levels" {
 				cur := p.ExperienceLevel()
-				if cur > math.MaxInt-amount {
-					p.SetExperienceLevel(math.MaxInt)
+				if cur > math.MaxInt32-amount {
+					p.SetExperienceLevel(math.MaxInt32)
 				} else {
 					p.SetExperienceLevel(cur + amount)
 				}
@@ -79,11 +79,11 @@ func (c experienceAddCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	)
 }
 func (c experienceSetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	if c.Amount < 0 {
+	unit, _ := c.Unit.Load()
+	if c.Amount < 0 || unit == "levels" && c.Amount > math.MaxInt32 {
 		o.Errort(cmd.MessageParameterInvalid, c.Amount)
 		return
 	}
-	unit, _ := c.Unit.Load()
 	amount := c.Amount
 	cmd.ForEach(src, o, tx, c.Targets,
 		func(_ *world.Tx, t cmd.Target) int {

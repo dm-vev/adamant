@@ -426,7 +426,7 @@ func (c rideCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 					if !ok {
 						return rideMountResult{invalidVehicle: true}
 					}
-					if vtx == nil || vtx.World() != riderInfo.world {
+					if vtx == nil || vtx.World() != riderInfo.world || riderHandle.World() != vtx.World() {
 						return rideMountResult{diffDim: true}
 					}
 					rider, ok := riderHandle.Entity(vtx)
@@ -613,11 +613,13 @@ func spreadPlayersForEach(src cmd.Source, o *cmd.Output, tx *world.Tx, destWorld
 				}
 				for i, h := range handles {
 					pos := dests[i]
-					if e, ok := h.Entity(dtx); ok {
-						if p, ok := e.(*player.Player); ok {
-							p.Teleport(pos)
+					if h.World() == dtx.World() {
+						if e, ok := h.Entity(dtx); ok {
+							if p, ok := e.(*player.Player); ok {
+								p.Teleport(pos)
+							}
+							continue
 						}
-						continue
 					}
 					h.Do(func(ptx *world.Tx, e world.Entity) {
 						if p, ok := e.(*player.Player); ok {

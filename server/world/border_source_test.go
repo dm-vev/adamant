@@ -111,3 +111,29 @@ func TestWorldBorderMatchesSource(t *testing.T) {
 		t.Fatalf("reloaded border settings=%+v Source=%+v", got, fixture.Codec.Payload)
 	}
 }
+
+func TestSetBorderCenterValidatesBounds(t *testing.T) {
+	t.Parallel()
+	w := Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	w.SetBorderCenter(12, -34)
+	for _, bad := range [][2]float64{
+		{math.NaN(), 0},
+		{0, math.NaN()},
+		{math.Inf(1), 0},
+		{0, math.Inf(-1)},
+	} {
+		w.SetBorderCenter(bad[0], bad[1])
+		b := w.Border()
+		if b.CenterX != 12 || b.CenterZ != -34 {
+			t.Fatalf("SetBorderCenter(%v, %v) mutated center to (%v, %v)", bad[0], bad[1], b.CenterX, b.CenterZ)
+		}
+	}
+
+	w.SetBorderCenter(MaxBorderCoordinate+1000, -MaxBorderCoordinate-1000)
+	b := w.Border()
+	if b.CenterX != MaxBorderCoordinate || b.CenterZ != -MaxBorderCoordinate {
+		t.Fatalf("SetBorderCenter out-of-range got (%v, %v), want (%d, -%d)", b.CenterX, b.CenterZ, MaxBorderCoordinate, MaxBorderCoordinate)
+	}
+}

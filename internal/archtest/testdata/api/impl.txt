@@ -513,6 +513,7 @@ server/block.CactusFlower	server/item.UsableOnBlock	value
 server/block.CactusFlower	server/item.replaceable	value
 server/block.CactusFlower	server/world.Block	value
 server/block.CactusFlower	server/world.Item	value
+server/block.CactusFlower	server/world.NeighbourUpdateTicker	value
 server/block.CactusFlower	server/world.lightDiffuser	value
 server/block.CactusFlower	server/world.replaceableBlock	value
 server/block.Cake	server/block.Activatable	value
@@ -3145,6 +3146,7 @@ server/block.TurtleEgg	server/block.EntityStepper	value
 server/block.TurtleEgg	server/block.LightDiffuser	value
 server/block.TurtleEgg	server/block.Replaceable	value
 server/block.TurtleEgg	server/entity.replaceable	value
+server/block.TurtleEgg	server/item.UsableOnBlock	value
 server/block.TurtleEgg	server/item.replaceable	value
 server/block.TurtleEgg	server/world.Block	value
 server/block.TurtleEgg	server/world.Item	value
@@ -7743,6 +7745,7 @@ server/entity.guardianAttackGoal	server/entity.goalTicker	*
 server/entity.guardianMoveControl	server/entity.mobMoveControl	*
 server/entity.guardianType	server/world.EntityType	value
 server/entity.happyGhastBehaviour	server/entity.Behaviour	*
+server/entity.happyGhastBehaviour	server/entity.dismounter	*
 server/entity.happyGhastBehaviour	server/entity.effectHolder	*
 server/entity.happyGhastBehaviour	server/entity.mobAIBehaviour	*
 server/entity.happyGhastBehaviour	server/entity.mobAfterAiStep	*
@@ -8006,8 +8009,9 @@ server/entity.leashKnot	server/block.portalTraveller	value
 server/entity.leashKnot	server/block.velocityEntity	value
 server/entity.leashKnot	server/cmd.Target	value
 server/entity.leashKnot	server/cmd/builtin.tagTarget	value
-server/entity.leashKnot	server/entity.Attackable	value
+server/entity.leashKnot	server/entity.Attackable	*
 server/entity.leashKnot	server/entity.Flammable	value
+server/entity.leashKnot	server/entity.Interactable	*
 server/entity.leashKnot	server/entity.ItemAcceptor	value
 server/entity.leashKnot	server/entity.Leashable	value
 server/entity.leashKnot	server/entity.Rider	value

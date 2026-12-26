@@ -3,6 +3,7 @@ package bedrock_test
 import (
 	"archive/zip"
 	"bytes"
+	"image"
 	"testing"
 
 	"github.com/dm-vev/adamant/sdk/bedrock"
@@ -49,5 +50,37 @@ func TestPackBuilderAddFilePathValidation(t *testing.T) {
 	}
 	if !found["etc/passwd"] || !found["textures/custom/a.png"] {
 		t.Fatalf("unexpected zip entries: %v", found)
+	}
+}
+
+func TestPackBuilderSubPathValidation(t *testing.T) {
+	t.Parallel()
+
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	invalid := []string{"", ".", "..", "../evil", "a/../../evil", `..\evil`, "/../evil"}
+
+	for _, key := range invalid {
+		b := bedrock.NewPackBuilder("TestPack", "desc").AddItemTexture(key, img)
+		if _, err := b.BuildZip(); err == nil {
+			t.Errorf("AddItemTexture(%q): expected error, got nil", key)
+		}
+		b = bedrock.NewPackBuilder("TestPack", "desc").AddBlockTexture(key, img)
+		if _, err := b.BuildZip(); err == nil {
+			t.Errorf("AddBlockTexture(%q): expected error, got nil", key)
+		}
+		b = bedrock.NewPackBuilder("TestPack", "desc").AddSound("custom.ev", key, []byte("ogg"))
+		if _, err := b.BuildZip(); err == nil {
+			t.Errorf("AddSound(%q): expected error, got nil", key)
+		}
+	}
+
+	// Ensure a rejected AddItemTexture/AddBlockTexture/AddSound does not mutate
+	// registered maps after a prior valid entry.
+	raw, err := bedrock.NewPackBuilder("TestPack", "desc").
+		AddItemTexture("good_item", img).
+		AddItemTexture("../bad_item", img).
+		BuildZip()
+	if err == nil {
+		t.Fatalf("expected error from invalid AddItemTexture, got zip of %d bytes", len(raw))
 	}
 }

@@ -95,6 +95,9 @@ func (c spectateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 						return spectateOutcome{notSpectator: p.Name()}
 					}
 					if ptx != nil && ptx.World() == info.world {
+						if targetHandle.World() != ptx.World() {
+							return spectateOutcome{missingTarget: true}
+						}
 						ent, ok := targetHandle.Entity(ptx)
 						if !ok {
 							return spectateOutcome{missingTarget: true}
@@ -105,6 +108,9 @@ func (c spectateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 					pHandle := p.H()
 					p.TeleportToWorld(ptx, info.world, info.pos)
 					info.world.Do(func(dtx *world.Tx) {
+						if pHandle.World() != dtx.World() || targetHandle.World() != dtx.World() {
+							return
+						}
 						np, ok := pHandle.Entity(dtx)
 						if !ok {
 							return

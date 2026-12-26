@@ -3,6 +3,7 @@ package builtin
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -45,14 +46,17 @@ func (c textCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		in, e1 := strconv.Atoi(parts[0])
 		stay, e2 := strconv.Atoi(parts[1])
 		out, e3 := strconv.Atoi(parts[2])
-		if e1 != nil || e2 != nil || e3 != nil {
+		if e1 != nil || e2 != nil || e3 != nil ||
+			in < 0 || in > math.MaxInt32 ||
+			stay < 0 || stay > math.MaxInt32 ||
+			out < 0 || out > math.MaxInt32 {
 			o.Errorf("Invalid title durations")
 			return
 		}
 		t := title.New("").
-			WithFadeInDuration(time.Duration(in) * time.Millisecond).
-			WithDuration(time.Duration(stay) * time.Millisecond).
-			WithFadeOutDuration(time.Duration(out) * time.Millisecond)
+			WithFadeInDuration(time.Duration(in) * 50 * time.Millisecond).
+			WithDuration(time.Duration(stay) * 50 * time.Millisecond).
+			WithFadeOutDuration(time.Duration(out) * 50 * time.Millisecond)
 		apply = func(p *player.Player) { p.SendTitle(t) }
 	case "title":
 		t := title.New(componentText(raw))
@@ -164,6 +168,21 @@ func renderComponent(v any) string {
 		return b.String()
 	case map[string]any:
 		var b strings.Builder
+		codes := make([]string, 0, 6)
+		if color, ok := x["color"].(string); ok {
+			if c := legacyColor(color); c != "" {
+				codes = append(codes, c)
+			}
+		}
+		for _, pair := range [][2]string{{"bold", "l"}, {"italic", "o"}, {"underlined", "n"}, {"strikethrough", "m"}, {"obfuscated", "k"}} {
+			if on, _ := x[pair[0]].(bool); on {
+				codes = append(codes, pair[1])
+			}
+		}
+		if len(codes) > 0 {
+			b.WriteString("§")
+			b.WriteString(strings.Join(codes, "§"))
+		}
 		// Bedrock wraps its components in rawtext.
 		if raw, ok := x["rawtext"]; ok {
 			b.WriteString(renderComponent(raw))
@@ -185,21 +204,6 @@ func renderComponent(v any) string {
 		}
 		if sc, ok := x["score"].(map[string]any); ok {
 			b.WriteString(fmt.Sprint(sc["value"]))
-		}
-		codes := make([]string, 0, 6)
-		if color, ok := x["color"].(string); ok {
-			if c := legacyColor(color); c != "" {
-				codes = append(codes, c)
-			}
-		}
-		for _, pair := range [][2]string{{"bold", "l"}, {"italic", "o"}, {"underlined", "n"}, {"strikethrough", "m"}, {"obfuscated", "k"}} {
-			if on, _ := x[pair[0]].(bool); on {
-				codes = append(codes, pair[1])
-			}
-		}
-		if len(codes) > 0 {
-			b.WriteString("§")
-			b.WriteString(strings.Join(codes, "§"))
 		}
 		if extra, ok := x["extra"].([]any); ok {
 			for _, e := range extra {
