@@ -226,6 +226,7 @@
   Address = ""
   AuthEnabled = true
   CompressionThreshold = 256
+  Icon = ""
   Message = ""
   PrimaryProtocol = "latest"
   Protocols = ["all"]

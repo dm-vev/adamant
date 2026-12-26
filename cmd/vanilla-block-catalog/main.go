@@ -350,7 +350,7 @@ func canonicalStates(c catalog, worldStates map[string][]blockState, version int
 		}
 		for _, layer := range structure.Structure.BlockIndices {
 			values := reflect.ValueOf(layer)
-			if values.Kind() != reflect.Array || values.Len() != 4096 || values.Type().Elem().Kind() != reflect.Int32 {
+			if (values.Kind() != reflect.Array && values.Kind() != reflect.Slice) || values.Len() != 4096 || values.Type().Elem().Kind() != reflect.Int32 {
 				return nil, fmt.Errorf("invalid structure block-index array: %s", meta.ID)
 			}
 		}

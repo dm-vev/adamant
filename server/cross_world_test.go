@@ -30,6 +30,7 @@ type deferredOutputSource struct {
 	deferred *atomic.Int32
 }
 
+func (s deferredOutputSource) PermissionLevel() cmd.Level      { return cmd.LevelOwner }
 func (s deferredOutputSource) SendCommandOutput(o *cmd.Output) { s.out <- o }
 
 func (s deferredOutputSource) Defer() func() {
@@ -397,6 +398,9 @@ func TestCrossWorldSelectors(t *testing.T) {
 	t.Run("StandInSourceWhenCallerMoves", func(t *testing.T) {
 		netherBlocked := make(chan struct{})
 		unblockNether := make(chan struct{})
+		var unblockOnce sync.Once
+		unblock := func() { unblockOnce.Do(func() { close(unblockNether) }) }
+		t.Cleanup(unblock)
 		tw.srv.Nether().Do(func(*world.Tx) {
 			close(netherBlocked)
 			<-unblockNether
@@ -415,11 +419,12 @@ func TestCrossWorldSelectors(t *testing.T) {
 			},
 		})
 
-		// Run as real *player.Player (Alice) while Nether is paused, then move
-		// Alice to the End before Nether finishes so then gets a stand-in source.
+		// Run as Alice (wrapped with LevelOwner for @a selector) while Nether is
+		// paused, then move Alice to the End before Nether finishes so then gets
+		// a stand-in source.
 		cmdStarted := make(chan struct{})
 		player.Do(tw.alice, func(tx *world.Tx, p *player.Player) {
-			standInCmd.Execute("@a", p, tx)
+			standInCmd.Execute("@a", deferredOutputSource{Player: p, out: make(chan *cmd.Output, 1)}, tx)
 			close(cmdStarted)
 		})
 		<-cmdStarted
@@ -437,7 +442,7 @@ func TestCrossWorldSelectors(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 
-		close(unblockNether)
+		unblock()
 		select {
 		case got := <-thenSrcName:
 			if got != "Alice" {
@@ -538,6 +543,9 @@ func TestWorldTimeout(t *testing.T) {
 
 	netherBlocked := make(chan struct{})
 	unblockNether := make(chan struct{})
+	var unblockOnce sync.Once
+	unblock := func() { unblockOnce.Do(func() { close(unblockNether) }) }
+	t.Cleanup(unblock)
 	tw.srv.Nether().Do(func(*world.Tx) {
 		close(netherBlocked)
 		<-unblockNether
@@ -563,7 +571,7 @@ func TestWorldTimeout(t *testing.T) {
 	}
 
 	// Unblock Nether and flush its queue: Bob's cancelled task must never run.
-	close(unblockNether)
+	unblock()
 	if _, err := world.Call(context.Background(), tw.srv.Nether(), func(*world.Tx) (struct{}, error) {
 		return struct{}{}, nil
 	}); err != nil {

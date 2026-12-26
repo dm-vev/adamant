@@ -298,6 +298,10 @@ func readDamage(m map[string]any, s *Stack) {
 		return
 	}
 	if dmg > 0 {
+		if nbtBool(m, "Unbreakable") && s.MaxDurability() != -1 {
+			*s = s.WithDurability(max(1, s.MaxDurability()-dmg))
+			return
+		}
 		*s = s.Damage(dmg)
 	}
 }
