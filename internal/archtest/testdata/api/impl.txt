@@ -309,6 +309,7 @@ server/block.BeeNest	server/block.Breakable	value
 server/block.BeeNest	server/block.HasFacing	value
 server/block.BeeNest	server/block.comparatorOutputer	value
 server/block.BeeNest	server/entity.beeHome	value
+server/block.BeeNest	server/item.UsableOnBlock	value
 server/block.BeeNest	server/item.bottleFiller	value
 server/block.BeeNest	server/item.carvable	value
 server/block.BeeNest	server/item.honeyHarvester	value
@@ -321,6 +322,7 @@ server/block.Beehive	server/block.Breakable	value
 server/block.Beehive	server/block.HasFacing	value
 server/block.Beehive	server/block.comparatorOutputer	value
 server/block.Beehive	server/entity.beeHome	value
+server/block.Beehive	server/item.UsableOnBlock	value
 server/block.Beehive	server/item.bottleFiller	value
 server/block.Beehive	server/item.carvable	value
 server/block.Beehive	server/item.honeyHarvester	value
@@ -1275,16 +1277,12 @@ server/block.EndBricks	server/world.Item	value
 server/block.EndGateway	server/block.EntityInsider	value
 server/block.EndGateway	server/block.LightDiffuser	value
 server/block.EndGateway	server/block.LightEmitter	value
-server/block.EndGateway	server/block.Replaceable	value
-server/block.EndGateway	server/entity.replaceable	value
-server/block.EndGateway	server/item.replaceable	value
 server/block.EndGateway	server/world.Block	value
 server/block.EndGateway	server/world.Item	value
 server/block.EndGateway	server/world.NBTer	value
 server/block.EndGateway	server/world.TickerBlock	value
 server/block.EndGateway	server/world.lightDiffuser	value
 server/block.EndGateway	server/world.lightEmitter	value
-server/block.EndGateway	server/world.replaceableBlock	value
 server/block.EndPortal	server/block.EntityInsider	value
 server/block.EndPortal	server/block.LightDiffuser	value
 server/block.EndPortal	server/block.LightEmitter	value

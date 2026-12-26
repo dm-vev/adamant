@@ -120,7 +120,6 @@ func (o *Output) isSuppressed() bool {
 func (o *Output) release(tx *world.Tx, src Source) {
 	unlock := o.lock()
 	h := o.hold
-	suppress := o.suppressEmpty && len(o.errors) == 0 && len(o.messages) == 0 && !o.resultSet
 	unlock()
 	if h == nil {
 		return
@@ -139,7 +138,7 @@ func (o *Output) release(tx *world.Tx, src Source) {
 		later(nil, nil)
 		return
 	}
-	if suppress {
+	if o.isSuppressed() {
 		if obs != nil {
 			obs(src)
 		}
@@ -179,7 +178,6 @@ func (o *Output) abort() {
 func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
 	unlock := o.lock()
 	h := o.hold
-	suppress := o.suppressEmpty && len(o.errors) == 0 && len(o.messages) == 0 && !o.resultSet
 	unlock()
 	if h == nil {
 		return false
@@ -198,7 +196,7 @@ func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
 		later(nil, nil)
 		return true
 	}
-	if suppress {
+	if o.isSuppressed() {
 		if onObserve != nil {
 			onObserve(src)
 		}

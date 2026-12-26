@@ -42,8 +42,22 @@ func newReturnCommand() cmd.Command {
 	)
 }
 
+func returnHandler(src cmd.Source) (ReturnCommandHandler, bool) {
+	for src != nil {
+		if h, ok := src.(ReturnCommandHandler); ok {
+			return h, true
+		}
+		w, ok := src.(cmd.Wrapper)
+		if !ok {
+			break
+		}
+		src = w.Unwrap()
+	}
+	return nil, false
+}
+
 func (r returnValueCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
-	h, ok := src.(ReturnCommandHandler)
+	h, ok := returnHandler(src)
 	if !ok {
 		o.Errorf("The return command can only be used while executing a function.")
 		return
@@ -52,7 +66,7 @@ func (r returnValueCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 }
 
 func (returnFailCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
-	h, ok := src.(ReturnCommandHandler)
+	h, ok := returnHandler(src)
 	if !ok {
 		o.Errorf("The return command can only be used while executing a function.")
 		return
@@ -61,7 +75,7 @@ func (returnFailCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 }
 
 func (r returnRunCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
-	h, ok := src.(ReturnCommandHandler)
+	h, ok := returnHandler(src)
 	if !ok {
 		o.Errorf("The return command can only be used while executing a function.")
 		return

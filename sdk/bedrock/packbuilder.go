@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io/fs"
 	"maps"
 	"path"
 	"sort"
@@ -76,8 +77,8 @@ func (b *PackBuilder) MinEngineVersion(major, minor, patch int) *PackBuilder {
 
 // AddFile adds an arbitrary file at relPath inside the pack archive.
 func (b *PackBuilder) AddFile(relPath string, data []byte) *PackBuilder {
-	clean := path.Clean(strings.TrimPrefix(strings.ReplaceAll(relPath, "\\", "/"), "/"))
-	if clean == "." || clean == "" || strings.HasPrefix(clean, "../") {
+	clean := path.Clean(strings.TrimLeft(strings.ReplaceAll(relPath, "\\", "/"), "/"))
+	if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || !fs.ValidPath(clean) {
 		b.err = fmt.Errorf("sdk/bedrock: invalid pack path %q", relPath)
 		return b
 	}

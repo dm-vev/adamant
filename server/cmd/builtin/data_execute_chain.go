@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
@@ -25,7 +26,65 @@ type executeStep struct {
 	out       *cmd.Output
 	tx        *world.Tx
 	forks     *executeForks
+	outcome   *executeOutcome
 	depth     int
+}
+
+// executeOutcome tracks whether an /execute invocation ran any branch (via run
+// or a trailing condition) or recorded output. When all branches terminate
+// silently without producing output, it suppresses the empty default-success
+// Output and notifies enclosing storeSource interceptors with (false, 0).
+type executeOutcome struct {
+	mu     sync.Mutex
+	active int
+	ran    bool
+	src    cmd.Source
+	out    *cmd.Output
+}
+
+func (o *executeOutcome) add() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.active++
+	o.mu.Unlock()
+}
+
+func (o *executeOutcome) markRan() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.ran = true
+	o.mu.Unlock()
+}
+
+func (o *executeOutcome) done() {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.active--
+	finish := o.active == 0 && !o.ran
+	out, src := o.out, o.src
+	o.mu.Unlock()
+	if !finish {
+		return
+	}
+	if out != nil {
+		out.SuppressEmpty()
+	}
+	for src != nil {
+		if st, ok := src.(*storeSource); ok && st.store != nil {
+			st.store(false, 0)
+		}
+		w, ok := src.(cmd.Wrapper)
+		if !ok {
+			break
+		}
+		src = w.Unwrap()
+	}
 }
 
 type executeTargetSnap struct {
@@ -73,7 +132,13 @@ func executeChain(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, s
 }
 
 func executeChainDepth(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []func(bool, int), words []string, out *cmd.Output, tx *world.Tx, forks *executeForks, depth int) {
-	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks, depth: depth}
+	outcome := &executeOutcome{src: src, out: out, active: 1}
+	defer outcome.done()
+	executeChainStep(src, ctx, eyeHeight, stores, words, out, tx, forks, depth, outcome)
+}
+
+func executeChainStep(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []func(bool, int), words []string, out *cmd.Output, tx *world.Tx, forks *executeForks, depth int, outcome *executeOutcome) {
+	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks, outcome: outcome, depth: depth}
 	for len(s.words) > 0 {
 		modifier, ok := executeModifiers[s.words[0]]
 		if !ok {
@@ -90,31 +155,50 @@ func executeChainDepth(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float
 // at is the source with the context of the step.
 func (s *executeStep) at() cmd.Source { return cmd.WithContext(s.src, s.ctx) }
 
+func (s *executeStep) markRan() { s.outcome.markRan() }
+
+func (s *executeStep) suppressEmpty() {
+	if s.out != nil {
+		s.out.SuppressEmpty()
+	}
+}
+
+func (s *executeStep) failStores() {
+	for i := len(s.stores) - 1; i >= 0; i-- {
+		s.stores[i](false, 0)
+	}
+}
+
 func (s *executeStep) error(err any) {
+	s.markRan()
 	s.forks.mu.Lock()
 	s.out.Error(err)
 	s.forks.mu.Unlock()
 }
 
 func (s *executeStep) errorf(format string, a ...any) {
+	s.markRan()
 	s.forks.mu.Lock()
 	s.out.Errorf(format, a...)
 	s.forks.mu.Unlock()
 }
 
 func (s *executeStep) errort(t chat.Translation, a ...any) {
+	s.markRan()
 	s.forks.mu.Lock()
 	s.out.Errort(t, a...)
 	s.forks.mu.Unlock()
 }
 
 func (s *executeStep) printf(format string, a ...any) {
+	s.markRan()
 	s.forks.mu.Lock()
 	s.out.Printf(format, a...)
 	s.forks.mu.Unlock()
 }
 
 func (s *executeStep) setResult(v int) {
+	s.markRan()
 	s.forks.mu.Lock()
 	s.out.SetResult(v)
 	s.forks.mu.Unlock()
@@ -131,6 +215,9 @@ func (s *executeStep) forkTargets(
 	if err != nil {
 		if !silent {
 			s.error(err)
+		} else {
+			s.suppressEmpty()
+			s.failStores()
 		}
 		return false
 	}
@@ -140,8 +227,10 @@ func (s *executeStep) forkTargets(
 	restCopy := slices.Clone(rest)
 	remaining := len(s.words)
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
 
+	outcome.add()
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(rtx *world.Tx, t cmd.Target) executeTargetSnap {
 			snap := executeTargetSnap{pos: t.Position()}
@@ -158,24 +247,44 @@ func (s *executeStep) forkTargets(
 			return snap
 		},
 		func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, rs []cmd.Result[executeTargetSnap]) {
+			defer outcome.done()
 			if len(rs) == 0 {
+				if out != nil {
+					out.SuppressEmpty()
+				}
+				for i := len(stores) - 1; i >= 0; i-- {
+					stores[i](false, 0)
+				}
 				return
 			}
 			if !forks.admit(out, remaining, len(rs)) {
+				outcome.markRan()
 				return
 			}
 			baseSrc := unwrapContextSource(nSrc)
+			ranBranch := false
 			for _, r := range rs {
 				next := baseCtx
 				nextEye := baseEye
 				if !narrow(&next, &nextEye, r) {
 					continue
 				}
+				ranBranch = true
 				nextClean := stripExecuteEntity(next)
 				branchEye := nextEye
+				outcome.add()
 				cmd.InWorld(baseSrc, out, tx, nextClean.World, func(wSrc cmd.Source, wOut *cmd.Output, wTx *world.Tx) {
-					executeChainDepth(unwrapContextSource(wSrc), resolveExecuteCtx(nextClean, wTx), branchEye, stores, restCopy, wOut, wTx, forks, depth)
+					defer outcome.done()
+					executeChainStep(unwrapContextSource(wSrc), resolveExecuteCtx(nextClean, wTx), branchEye, stores, restCopy, wOut, wTx, forks, depth, outcome)
 				})
+			}
+			if !ranBranch {
+				if out != nil {
+					out.SuppressEmpty()
+				}
+				for i := len(stores) - 1; i >= 0; i-- {
+					stores[i](false, 0)
+				}
 			}
 		},
 	)
@@ -350,9 +459,12 @@ func executeIn(s *executeStep) bool {
 	stores := slices.Clone(s.stores)
 	eyeHeight := s.eyeHeight
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
+	outcome.add()
 	cmd.InWorld(s.src, s.out, s.tx, target, func(wSrc cmd.Source, wOut *cmd.Output, wTx *world.Tx) {
-		executeChainDepth(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, stores, rest, wOut, wTx, forks, depth)
+		defer outcome.done()
+		executeChainStep(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, stores, rest, wOut, wTx, forks, depth, outcome)
 	})
 	return false
 }
@@ -373,28 +485,40 @@ func executeOn(s *executeStep) bool {
 	rest := slices.Clone(s.words[2:])
 	if s.ctx.Executor != nil {
 		related := relatedEntities(s.ctx.Executor, relation, s.tx)
+		if len(related) == 0 {
+			s.suppressEmpty()
+			s.failStores()
+			return false
+		}
 		if !s.forks.admit(s.out, len(s.words), len(related)) {
+			s.markRan()
 			return false
 		}
 		for _, e := range related {
 			next := s.ctx
 			next.Executor, next.ExecutorHandle = e, e.H()
-			executeChainDepth(s.src, next, executorEyeHeight(e), s.stores, rest, s.out, s.tx, s.forks, s.depth)
+			executeChainStep(s.src, next, executorEyeHeight(e), s.stores, rest, s.out, s.tx, s.forks, s.depth, s.outcome)
 		}
 		return false
 	}
 	if s.ctx.ExecutorHandle == nil {
+		s.suppressEmpty()
+		s.failStores()
 		return false
 	}
 	sel, err := cmd.ParseEntities("@s", s.at())
 	if err != nil {
+		s.suppressEmpty()
+		s.failStores()
 		return false
 	}
 	baseCtx := stripExecuteEntity(s.ctx)
 	stores := slices.Clone(s.stores)
 	remaining := len(s.words)
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
+	outcome.add()
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(rtx *world.Tx, t cmd.Target) []relatedHandleSnap {
 			e, ok := t.(world.Entity)
@@ -409,18 +533,26 @@ func executeOn(s *executeStep) bool {
 			return snaps
 		},
 		func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, rs []cmd.Result[[]relatedHandleSnap]) {
+			defer outcome.done()
 			if len(rs) == 0 || len(rs[0].Value) == 0 {
+				if out != nil {
+					out.SuppressEmpty()
+				}
+				for i := len(stores) - 1; i >= 0; i-- {
+					stores[i](false, 0)
+				}
 				return
 			}
 			snaps := rs[0].Value
 			if !forks.admit(out, remaining, len(snaps)) {
+				outcome.markRan()
 				return
 			}
 			baseSrc := unwrapContextSource(nSrc)
 			for _, snap := range snaps {
 				next := baseCtx
 				next.Executor, next.ExecutorHandle = nil, snap.handle
-				executeChainDepth(baseSrc, resolveExecuteCtx(next, tx), snap.eyeHeight, stores, rest, out, tx, forks, depth)
+				executeChainStep(baseSrc, resolveExecuteCtx(next, tx), snap.eyeHeight, stores, rest, out, tx, forks, depth, outcome)
 			}
 		},
 	)
@@ -462,17 +594,21 @@ func executeStore(s *executeStep) bool {
 	stores := slices.Clone(s.stores)
 	words := slices.Clone(s.words)
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
 	out := s.out
+	outcome.add()
 	resolveExecuteStoreSink(words[1:], s.src, s.ctx, s.out, s.tx, func(sink func(bool, int), used int, err error, nextSrc cmd.Source, nextTx *world.Tx) {
+		defer outcome.done()
 		if err != nil {
+			outcome.markRan()
 			forks.mu.Lock()
 			out.Error(err)
 			forks.mu.Unlock()
 			return
 		}
 		nextStores := append(slices.Clone(stores), sink)
-		executeChainDepth(nextSrc, resolveExecuteCtx(baseCtx, nextTx), eyeHeight, nextStores, words[1+used:], out, nextTx, forks, depth)
+		executeChainStep(nextSrc, resolveExecuteCtx(baseCtx, nextTx), eyeHeight, nextStores, words[1+used:], out, nextTx, forks, depth, outcome)
 	})
 	return false
 }
@@ -507,11 +643,10 @@ func finishConditionalSync(s *executeStep, unless bool, count int, rest []string
 	}
 	s.words = rest
 	if len(rest) == 0 {
+		s.markRan()
 		if !pass {
 			s.error("Test failed")
-			for i := len(s.stores) - 1; i >= 0; i-- {
-				s.stores[i](false, 0)
-			}
+			s.failStores()
 			return false
 		}
 		s.setResult(count)
@@ -522,9 +657,8 @@ func finishConditionalSync(s *executeStep, unless bool, count int, rest []string
 		return false
 	}
 	if !pass {
-		for i := len(s.stores) - 1; i >= 0; i-- {
-			s.stores[i](false, 0)
-		}
+		s.suppressEmpty()
+		s.failStores()
 	}
 	return pass
 }
@@ -543,16 +677,19 @@ func executeConditionalEntity(s *executeStep, unless bool) bool {
 	eyeHeight := s.eyeHeight
 	stores := slices.Clone(s.stores)
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
+	outcome.add()
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(_ *world.Tx, _ cmd.Target) int { return 1 },
 		func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, rs []cmd.Result[int]) {
+			defer outcome.done()
 			step := &executeStep{
 				src: unwrapContextSource(nSrc), ctx: resolveExecuteCtx(baseCtx, tx),
-				eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, depth: depth,
+				eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, outcome: outcome, depth: depth,
 			}
 			if finishConditionalSync(step, unless, len(rs), rest) {
-				executeChainDepth(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth)
+				executeChainStep(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth, outcome)
 			}
 		},
 	)
@@ -570,12 +707,15 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 	eyeHeight := s.eyeHeight
 	stores := slices.Clone(s.stores)
 	forks := s.forks
+	outcome := s.outcome
 	depth := s.depth
 	wordsCopy := slices.Clone(words)
+	outcome.add()
 	resolveScoreHolders(wordsCopy[1], s.at(), s.out, s.tx, m, func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, holders []string, err error) {
+		defer outcome.done()
 		step := &executeStep{
 			src: unwrapContextSource(nSrc), ctx: resolveExecuteCtx(baseCtx, tx),
-			eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, depth: depth,
+			eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, outcome: outcome, depth: depth,
 		}
 		if err != nil || len(holders) != 1 {
 			step.error(errExecuteSyntax)
@@ -585,7 +725,7 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 		if wordsCopy[3] == "matches" {
 			count := boolCount(exists && scoreRangeMatches(value, wordsCopy[4]))
 			if finishConditionalSync(step, unless, count, wordsCopy[5:]) {
-				executeChainDepth(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth)
+				executeChainStep(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth, outcome)
 			}
 			return
 		}
@@ -598,10 +738,12 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 			step.error(errExecuteSyntax)
 			return
 		}
+		outcome.add()
 		resolveScoreHolders(wordsCopy[4], step.at(), out, tx, m, func(nSrc2 cmd.Source, out2 *cmd.Output, tx2 *world.Tx, others []string, err2 error) {
+			defer outcome.done()
 			step2 := &executeStep{
 				src: unwrapContextSource(nSrc2), ctx: resolveExecuteCtx(baseCtx, tx2),
-				eyeHeight: eyeHeight, stores: stores, out: out2, tx: tx2, forks: forks, depth: depth,
+				eyeHeight: eyeHeight, stores: stores, out: out2, tx: tx2, forks: forks, outcome: outcome, depth: depth,
 			}
 			if err2 != nil || len(others) != 1 {
 				step2.error(errExecuteSyntax)
@@ -610,7 +752,7 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 			other, hasOther := m.Score(wordsCopy[5], others[0])
 			count := boolCount(exists && hasOther && compare(value, other))
 			if finishConditionalSync(step2, unless, count, wordsCopy[6:]) {
-				executeChainDepth(step2.src, step2.ctx, step2.eyeHeight, step2.stores, step2.words, out2, tx2, forks, depth)
+				executeChainStep(step2.src, step2.ctx, step2.eyeHeight, step2.stores, step2.words, out2, tx2, forks, depth, outcome)
 			}
 		})
 	})
@@ -635,9 +777,8 @@ func executeRun(s *executeStep) bool {
 		runSrc = &storeSource{Source: runSrc, store: st}
 	}
 	runSrc = executeStateSource{Source: runSrc, forks: s.forks, depth: s.depth + 1}
-	if s.out != nil {
-		s.out.SuppressEmpty()
-	}
+	s.markRan()
+	s.suppressEmpty()
 	command.Execute(line, cmd.WithContext(runSrc, s.ctx), s.tx)
 	return false
 }
