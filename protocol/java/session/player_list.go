@@ -106,7 +106,18 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 		s.ent.SetController(s)
 	}
 	if s.conn != nil {
-		go s.readPackets()
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if s.conf.Log != nil {
+						s.conf.Log.Error("Java readPackets panicked", "panic", r)
+					}
+					s.connClosed(nil)
+					s.CloseConnection()
+				}
+			}()
+			s.readPackets()
+		}()
 	}
 }
 

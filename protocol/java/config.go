@@ -50,6 +50,10 @@ type UserConfig struct {
 		// StatusOnly is true (or when play is unavailable). An empty value
 		// tells it the server is one of Bedrock Edition.
 		Message string
+		// Icon is the path to a 64×64 PNG server icon shown in the Java
+		// server list. When empty, "server-icon.png" is loaded automatically
+		// if present on disk.
+		Icon string
 	}
 }
 
@@ -93,6 +97,7 @@ func (uc UserConfig) Config() (Config, error) {
 		Primary:              primary,
 		StatusOnly:           uc.Java.StatusOnly,
 		Message:              uc.Java.Message,
+		Icon:                 uc.Java.Icon,
 	}, nil
 }
 
@@ -121,6 +126,9 @@ type Config struct {
 	// empty, it is told that the server is one of Bedrock Edition and of
 	// which version.
 	Message string
+	// Icon is the path to a 64×64 PNG server icon. When empty,
+	// "server-icon.png" is loaded automatically if present on disk.
+	Icon string
 }
 
 func isKeyword(value, keyword string) bool {

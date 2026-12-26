@@ -24,6 +24,9 @@
     "minecraft:blue_wool_stairs": {
       "target": "minecraft:dark_prismarine_stairs"
     },
+    "minecraft:brittle_ice": {
+      "target": "minecraft:frosted_ice"
+    },
     "minecraft:brown_concrete_slab": {
       "target": "minecraft:mud_brick_slab"
     },
@@ -36,8 +39,26 @@
     "minecraft:brown_wool_stairs": {
       "target": "minecraft:dark_oak_stairs"
     },
+    "minecraft:calcite_pillar": {
+      "target": "minecraft:quartz_pillar"
+    },
+    "minecraft:calcite_slab": {
+      "target": "minecraft:diorite_slab"
+    },
+    "minecraft:calcite_stairs": {
+      "target": "minecraft:diorite_stairs"
+    },
+    "minecraft:calcite_wall": {
+      "target": "minecraft:diorite_wall"
+    },
     "minecraft:chiseled_cinnabar": {
       "target": "minecraft:chiseled_red_sandstone"
+    },
+    "minecraft:chiseled_packed_ice": {
+      "target": "minecraft:packed_ice"
+    },
+    "minecraft:chiseled_soulshale": {
+      "target": "minecraft:chiseled_deepslate"
     },
     "minecraft:chiseled_sulfur": {
       "target": "minecraft:chiseled_sandstone"
@@ -102,6 +123,12 @@
     "minecraft:green_wool_stairs": {
       "target": "minecraft:prismarine_brick_stairs"
     },
+    "minecraft:ice_crystal": {
+      "target": "minecraft:amethyst_cluster"
+    },
+    "minecraft:icicle": {
+      "target": "minecraft:pointed_dripstone"
+    },
     "minecraft:light_blue_concrete_slab": {
       "target": "minecraft:warped_slab"
     },
@@ -165,6 +192,18 @@
     "minecraft:orange_wool_stairs": {
       "target": "minecraft:acacia_stairs"
     },
+    "minecraft:packed_ice_brick_slab": {
+      "target": "minecraft:prismarine_brick_slab"
+    },
+    "minecraft:packed_ice_brick_stairs": {
+      "target": "minecraft:prismarine_brick_stairs"
+    },
+    "minecraft:packed_ice_brick_wall": {
+      "target": "minecraft:prismarine_wall"
+    },
+    "minecraft:packed_ice_bricks": {
+      "target": "minecraft:packed_ice"
+    },
     "minecraft:pink_concrete_slab": {
       "target": "minecraft:cherry_slab"
     },
@@ -176,6 +215,30 @@
     },
     "minecraft:pink_wool_stairs": {
       "target": "minecraft:cherry_stairs"
+    },
+    "minecraft:polished_calcite": {
+      "target": "minecraft:polished_diorite"
+    },
+    "minecraft:polished_calcite_brick_slab": {
+      "target": "minecraft:stone_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_stairs": {
+      "target": "minecraft:stone_brick_stairs"
+    },
+    "minecraft:polished_calcite_brick_wall": {
+      "target": "minecraft:stone_brick_wall"
+    },
+    "minecraft:polished_calcite_bricks": {
+      "target": "minecraft:stone_bricks"
+    },
+    "minecraft:polished_calcite_slab": {
+      "target": "minecraft:polished_diorite_slab"
+    },
+    "minecraft:polished_calcite_stairs": {
+      "target": "minecraft:polished_diorite_stairs"
+    },
+    "minecraft:polished_calcite_wall": {
+      "target": "minecraft:diorite_wall"
     },
     "minecraft:polished_cinnabar": {
       "target": "minecraft:smooth_red_sandstone"
@@ -294,6 +357,18 @@
       },
       "target": "minecraft:dead_brain_coral_wall_fan"
     },
+    "minecraft:snow_brick_slab": {
+      "target": "minecraft:smooth_quartz_slab"
+    },
+    "minecraft:snow_brick_stairs": {
+      "target": "minecraft:smooth_quartz_stairs"
+    },
+    "minecraft:snow_brick_wall": {
+      "target": "minecraft:diorite_wall"
+    },
+    "minecraft:snow_bricks": {
+      "target": "minecraft:snow_block"
+    },
     "minecraft:straw_bed": {
       "target": "minecraft:yellow_bed"
     },
@@ -395,6 +470,8 @@
     },
     "minecraft:entity_type": {
       "minecraft:cushion": "minecraft:oak_boat",
+      "minecraft:frostbite": "minecraft:stray",
+      "minecraft:ice_ball": "minecraft:snowball",
       "minecraft:poplar_boat": "minecraft:oak_boat",
       "minecraft:poplar_chest_boat": "minecraft:oak_chest_boat",
       "minecraft:sulfur_cube": "minecraft:slime"
@@ -414,6 +491,7 @@
       "minecraft:blue_cushion": "minecraft:blue_carpet",
       "minecraft:blue_wool_slab": "minecraft:dark_prismarine_slab",
       "minecraft:blue_wool_stairs": "minecraft:dark_prismarine_stairs",
+      "minecraft:brittle_ice": "minecraft:ice",
       "minecraft:brown_concrete_slab": "minecraft:mud_brick_slab",
       "minecraft:brown_concrete_stairs": "minecraft:mud_brick_stairs",
       "minecraft:brown_cushion": "minecraft:brown_carpet",
@@ -423,7 +501,13 @@
       "minecraft:buried_mineshaft_map": "minecraft:filled_map",
       "minecraft:buried_treasure_map": "minecraft:filled_map",
       "minecraft:buried_trial_chambers_map": "minecraft:filled_map",
+      "minecraft:calcite_pillar": "minecraft:quartz_pillar",
+      "minecraft:calcite_slab": "minecraft:diorite_slab",
+      "minecraft:calcite_stairs": "minecraft:diorite_stairs",
+      "minecraft:calcite_wall": "minecraft:diorite_wall",
       "minecraft:chiseled_cinnabar": "minecraft:chiseled_red_sandstone",
+      "minecraft:chiseled_packed_ice": "minecraft:packed_ice",
+      "minecraft:chiseled_soulshale": "minecraft:chiseled_deepslate",
       "minecraft:chiseled_sulfur": "minecraft:chiseled_sandstone",
       "minecraft:cinnabar": "minecraft:red_sandstone",
       "minecraft:cinnabar_brick_slab": "minecraft:red_nether_brick_slab",
@@ -440,6 +524,7 @@
       "minecraft:cyan_wool_stairs": "minecraft:warped_stairs",
       "minecraft:desert_pyramid_map": "minecraft:filled_map",
       "minecraft:desert_village_map": "minecraft:filled_map",
+      "minecraft:frostbite_spawn_egg": "minecraft:stray_spawn_egg",
       "minecraft:gray_concrete_slab": "minecraft:polished_tuff_slab",
       "minecraft:gray_concrete_stairs": "minecraft:polished_tuff_stairs",
       "minecraft:gray_cushion": "minecraft:gray_carpet",
@@ -450,6 +535,9 @@
       "minecraft:green_cushion": "minecraft:green_carpet",
       "minecraft:green_wool_slab": "minecraft:prismarine_brick_slab",
       "minecraft:green_wool_stairs": "minecraft:prismarine_brick_stairs",
+      "minecraft:ice_ball": "minecraft:snowball",
+      "minecraft:ice_crystal": "minecraft:amethyst_cluster",
+      "minecraft:icicle": "minecraft:pointed_dripstone",
       "minecraft:jungle_pyramid_map": "minecraft:filled_map",
       "minecraft:light_blue_concrete_slab": "minecraft:warped_slab",
       "minecraft:light_blue_concrete_stairs": "minecraft:warped_stairs",
@@ -472,6 +560,7 @@
       "minecraft:magenta_wool_slab": "minecraft:purpur_slab",
       "minecraft:magenta_wool_stairs": "minecraft:purpur_stairs",
       "minecraft:music_disc_bounce": "minecraft:music_disc_13",
+      "minecraft:music_disc_flurry": "minecraft:music_disc_13",
       "minecraft:ocean_monument_map": "minecraft:filled_map",
       "minecraft:orange_concrete_slab": "minecraft:waxed_cut_copper_slab",
       "minecraft:orange_concrete_stairs": "minecraft:waxed_cut_copper_stairs",
@@ -479,12 +568,24 @@
       "minecraft:orange_poplar_leaves": "minecraft:oak_leaves",
       "minecraft:orange_wool_slab": "minecraft:acacia_slab",
       "minecraft:orange_wool_stairs": "minecraft:acacia_stairs",
+      "minecraft:packed_ice_brick_slab": "minecraft:prismarine_brick_slab",
+      "minecraft:packed_ice_brick_stairs": "minecraft:prismarine_brick_stairs",
+      "minecraft:packed_ice_brick_wall": "minecraft:prismarine_wall",
+      "minecraft:packed_ice_bricks": "minecraft:packed_ice",
       "minecraft:pink_concrete_slab": "minecraft:cherry_slab",
       "minecraft:pink_concrete_stairs": "minecraft:cherry_stairs",
       "minecraft:pink_cushion": "minecraft:pink_carpet",
       "minecraft:pink_wool_slab": "minecraft:cherry_slab",
       "minecraft:pink_wool_stairs": "minecraft:cherry_stairs",
       "minecraft:plains_village_map": "minecraft:filled_map",
+      "minecraft:polished_calcite": "minecraft:polished_diorite",
+      "minecraft:polished_calcite_brick_slab": "minecraft:stone_brick_slab",
+      "minecraft:polished_calcite_brick_stairs": "minecraft:stone_brick_stairs",
+      "minecraft:polished_calcite_brick_wall": "minecraft:stone_brick_wall",
+      "minecraft:polished_calcite_bricks": "minecraft:stone_bricks",
+      "minecraft:polished_calcite_slab": "minecraft:polished_diorite_slab",
+      "minecraft:polished_calcite_stairs": "minecraft:polished_diorite_stairs",
+      "minecraft:polished_calcite_wall": "minecraft:diorite_wall",
       "minecraft:polished_cinnabar": "minecraft:smooth_red_sandstone",
       "minecraft:polished_cinnabar_slab": "minecraft:smooth_red_sandstone_slab",
       "minecraft:polished_cinnabar_stairs": "minecraft:smooth_red_sandstone_stairs",
@@ -525,6 +626,10 @@
       "minecraft:red_wool_stairs": "minecraft:mangrove_stairs",
       "minecraft:savanna_village_map": "minecraft:filled_map",
       "minecraft:shelf_mushroom": "minecraft:brown_mushroom",
+      "minecraft:snow_brick_slab": "minecraft:smooth_quartz_slab",
+      "minecraft:snow_brick_stairs": "minecraft:smooth_quartz_stairs",
+      "minecraft:snow_brick_wall": "minecraft:diorite_wall",
+      "minecraft:snow_bricks": "minecraft:snow_block",
       "minecraft:snowy_village_map": "minecraft:filled_map",
       "minecraft:straw_bed": "minecraft:yellow_bed",
       "minecraft:stripped_poplar_log": "minecraft:stripped_oak_log",
@@ -556,7 +661,11 @@
       "minecraft:yellow_wool_slab": "minecraft:bamboo_slab",
       "minecraft:yellow_wool_stairs": "minecraft:bamboo_stairs"
     },
+    "minecraft:mob_effect": {
+      "minecraft:freezing": "minecraft:slowness"
+    },
     "minecraft:particle_type": {
+      "minecraft:freezing": "minecraft:snowflake",
       "minecraft:geyser": "minecraft:cloud",
       "minecraft:geyser_base": "minecraft:poof",
       "minecraft:geyser_plume": "minecraft:splash",
@@ -569,12 +678,60 @@
       "minecraft:sulfur_cube_goo": "minecraft:item_slime",
       "minecraft:yellow_poplar_leaves": "minecraft:cherry_leaves"
     },
+    "minecraft:potion": {
+      "minecraft:freezing": "minecraft:slowness",
+      "minecraft:long_freezing": "minecraft:long_slowness"
+    },
     "minecraft:sound_event": {
+      "minecraft:block.blue_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.blue_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.blue_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.blue_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.blue_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.brittle_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.brittle_ice.crack": "minecraft:block.glass.hit",
+      "minecraft:block.brittle_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.brittle_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.brittle_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.brittle_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.chiseled_soulshale.break": "minecraft:block.basalt.break",
+      "minecraft:block.chiseled_soulshale.fall": "minecraft:block.basalt.fall",
+      "minecraft:block.chiseled_soulshale.hit": "minecraft:block.basalt.hit",
+      "minecraft:block.chiseled_soulshale.place": "minecraft:block.basalt.place",
+      "minecraft:block.chiseled_soulshale.step": "minecraft:block.basalt.step",
       "minecraft:block.cinnabar.break": "minecraft:block.stone.break",
       "minecraft:block.cinnabar.fall": "minecraft:block.stone.fall",
       "minecraft:block.cinnabar.hit": "minecraft:block.stone.hit",
       "minecraft:block.cinnabar.place": "minecraft:block.stone.place",
       "minecraft:block.cinnabar.step": "minecraft:block.stone.step",
+      "minecraft:block.frosted_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.frosted_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.frosted_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.frosted_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.frosted_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.ice.ambient": "minecraft:block.amethyst_block.chime",
+      "minecraft:block.ice.break": "minecraft:block.glass.break",
+      "minecraft:block.ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.ice.place": "minecraft:block.glass.place",
+      "minecraft:block.ice.step": "minecraft:block.glass.step",
+      "minecraft:block.ice_crystal.ambient": "minecraft:block.amethyst_block.chime",
+      "minecraft:block.ice_crystal.break": "minecraft:block.amethyst_cluster.break",
+      "minecraft:block.ice_crystal.fall": "minecraft:block.amethyst_cluster.fall",
+      "minecraft:block.ice_crystal.hit": "minecraft:block.amethyst_cluster.hit",
+      "minecraft:block.ice_crystal.place": "minecraft:block.amethyst_cluster.place",
+      "minecraft:block.ice_crystal.step": "minecraft:block.amethyst_cluster.step",
+      "minecraft:block.icicle.break": "minecraft:block.pointed_dripstone.break",
+      "minecraft:block.icicle.fall": "minecraft:block.pointed_dripstone.fall",
+      "minecraft:block.icicle.hit": "minecraft:block.pointed_dripstone.hit",
+      "minecraft:block.icicle.land": "minecraft:block.pointed_dripstone.land",
+      "minecraft:block.icicle.place": "minecraft:block.pointed_dripstone.place",
+      "minecraft:block.icicle.step": "minecraft:block.pointed_dripstone.step",
+      "minecraft:block.packed_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.packed_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.packed_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.packed_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.packed_ice.step": "minecraft:block.glass.step",
       "minecraft:block.poplar_leaves.ambient": "minecraft:block.cherry_leaves.fall",
       "minecraft:block.poplar_leaves.break": "minecraft:block.azalea_leaves.break",
       "minecraft:block.poplar_leaves.fall": "minecraft:block.azalea_leaves.fall",
@@ -615,10 +772,21 @@
       "minecraft:block.sulfur_spike.land": "minecraft:block.pointed_dripstone.land",
       "minecraft:block.sulfur_spike.place": "minecraft:block.pointed_dripstone.place",
       "minecraft:block.sulfur_spike.step": "minecraft:block.pointed_dripstone.step",
+      "minecraft:entity.chicken_picky.step": "minecraft:entity.chicken.step",
       "minecraft:entity.cushion.break": "minecraft:block.wool.break",
       "minecraft:entity.cushion.get_up": "minecraft:block.wool.step",
       "minecraft:entity.cushion.place": "minecraft:block.wool.place",
       "minecraft:entity.cushion.sit": "minecraft:block.wool.step",
+      "minecraft:entity.drowned.converted_to_zombie": "minecraft:entity.husk.converted_to_zombie",
+      "minecraft:entity.frostbite.ambient": "minecraft:entity.stray.ambient",
+      "minecraft:entity.frostbite.converted_to_zombie": "minecraft:entity.husk.converted_to_zombie",
+      "minecraft:entity.frostbite.death": "minecraft:entity.stray.death",
+      "minecraft:entity.frostbite.hurt": "minecraft:entity.stray.hurt",
+      "minecraft:entity.frostbite.step": "minecraft:entity.stray.step",
+      "minecraft:entity.frostbite.throw": "minecraft:entity.snowball.throw",
+      "minecraft:entity.ice_ball.break": "minecraft:block.glass.break",
+      "minecraft:entity.ice_ball.throw": "minecraft:entity.snowball.throw",
+      "minecraft:entity.parrot.imitate.frostbite": "minecraft:entity.parrot.imitate.stray",
       "minecraft:entity.small_sulfur_cube.death": "minecraft:entity.slime.death_small",
       "minecraft:entity.small_sulfur_cube.eat": "minecraft:entity.slime.squish_small",
       "minecraft:entity.small_sulfur_cube.hurt": "minecraft:entity.slime.hurt_small",
@@ -655,13 +823,18 @@
       "minecraft:entity.sulfur_cube.squish": "minecraft:entity.slime.squish",
       "minecraft:entity.sulfur_cube.sticky.hit": "minecraft:entity.slime.squish_small",
       "minecraft:entity.sulfur_cube.sticky.push": "minecraft:entity.slime.squish_small",
+      "minecraft:entity.zombie.converted_to_frostbite": "minecraft:entity.skeleton.converted_to_stray",
+      "minecraft:entity.zombie_nautilus.riding": "minecraft:entity.nautilus.riding",
+      "minecraft:event.mob_effect.freezing": "minecraft:entity.player.hurt_freeze",
       "minecraft:item.bucket.empty_sulfur_cube": "minecraft:item.bucket.empty",
       "minecraft:item.bucket.fill_sulfur_cube": "minecraft:item.bucket.fill",
       "minecraft:music.overworld.sulfur_caves": "minecraft:music.overworld.dripstone_caves",
-      "minecraft:music_disc.bounce": "minecraft:music_disc.13"
+      "minecraft:music_disc.bounce": "minecraft:music_disc.13",
+      "minecraft:music_disc.flurry": "minecraft:music_disc.13"
     },
     "minecraft:worldgen/biome": {
       "minecraft:dappled_forest": "minecraft:forest",
+      "minecraft:ice_caves": "minecraft:frozen_peaks",
       "minecraft:sulfur_caves": "minecraft:dripstone_caves"
     }
   }

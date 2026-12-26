@@ -43,6 +43,17 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 
 	s.menu.Store(m)
 	if m.Kind() == menu.Entity && m.ContainerKind() == entity.ContainerMount {
+		entID := s.allocateEntityID(m.Entity())
+		if entID == 0 {
+			s.menu.Store(nil)
+			s.menuMu.Lock()
+			s.menuTypeID = 0
+			s.menuMu.Unlock()
+			ex.mu.Lock()
+			ex.menuSlotCount = 0
+			ex.mu.Unlock()
+			return
+		}
 		cols := int32(0)
 		if m.Inventory() != nil && m.Inventory().Size() > 2 {
 			cols = int32((m.Inventory().Size() - 2) / 3)
@@ -50,7 +61,7 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 		s.writePacket(&v777.PlayS2CMountScreenOpenPacket{
 			ContainerID:      cid,
 			InventoryColumns: cols,
-			EntityID:         s.allocateEntityID(m.Entity()),
+			EntityID:         entID,
 		})
 	} else {
 		s.writePacket(&v777.PlayS2COpenScreenPacket{
@@ -101,8 +112,16 @@ func (s *Session) CloseMenu(_ *menu.Menu, clientRequested bool) {
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.menuSlotCount = 0
+	ex.dragSlots = nil
+	ex.anvilName = ""
+	ex.selectedTrade = 0
+	ex.selectedStonecutter = 0
+	ex.selectedLoom = -1
 	ex.mu.Unlock()
 
+	if c := s.controlled(); c != nil {
+		c.MoveItemsToInventory()
+	}
 	if !clientRequested && cid > 0 {
 		s.writePacket(&v777.PlayS2CContainerClosePacket{ContainerID: cid})
 	}

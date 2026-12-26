@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -236,8 +237,13 @@ func utf16Len(s string) int32 {
 	return int32(len(utf16.Encode([]rune(s))))
 }
 
+const maxSuggestionCommandLen = 512
+
 func (s *Session) handleCommandSuggestion(pk *v777.PlayC2SCommandSuggestionPacket, _ *world.Tx, c Controllable) {
-	if c == nil {
+	if c == nil || len(pk.Command) > maxSuggestionCommandLen {
+		return
+	}
+	if !s.suggestLimit.allow(time.Now(), 10, 20) {
 		return
 	}
 	rawFull := pk.Command
@@ -272,7 +278,10 @@ func (s *Session) handleCommandSuggestion(pk *v777.PlayC2SCommandSuggestionPacke
 		} else {
 			argIdx--
 			prefix = tokens[len(tokens)-1]
-			byteStart := len(rawFull) - len(prefix)
+			byteStart := strings.LastIndex(rawFull, prefix)
+			if byteStart < 0 {
+				byteStart = max(0, len(rawFull)-len(prefix))
+			}
 			start = utf16Len(rawFull[:byteStart])
 			length = utf16Len(prefix)
 		}

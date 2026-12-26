@@ -1,6 +1,7 @@
 package session
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -12,15 +13,88 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, _ *world.Tx, c Controllable) error {
+func validCursorCoord(v float32) bool {
+	f := float64(v)
+	return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= -0.5000001 && f <= 1.5000001
+}
+
+func isInstantBreakBlock(tx *world.Tx, pos cube.Pos) bool {
+	if tx == nil {
+		return false
+	}
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	if _, isAir := b.(block.Air); isAir {
+		return false
+	}
+	br, ok := b.(block.Breakable)
+	return ok && br.BreakInfo().Hardness == 0
+}
+
+func (s *Session) startShieldBlock(c Controllable, offhand bool) {
+	s.blockingShield.Store(true)
+	s.blockingOffhand.Store(offhand)
+	if !c.Sneaking() {
+		s.shieldForcedSneak.Store(true)
+		c.StartSneaking()
+	}
+	s.ViewEntityState(c)
+}
+
+func (s *Session) stopShieldBlock(c Controllable) bool {
+	if !s.blockingShield.Swap(false) {
+		return false
+	}
+	s.blockingOffhand.Store(false)
+	if s.shieldForcedSneak.Swap(false) && c != nil {
+		c.StopSneaking()
+	}
+	if c != nil {
+		s.ViewEntityState(c)
+	}
+	return true
+}
+
+func (s *Session) swapWithOffhand(c Controllable) {
+	if c.Dead() || !c.GameMode().AllowsInteraction() {
+		return
+	}
+	mainHand, offHand := c.HeldItems()
+	if mainHand.LockMode() == item.LockInSlot || offHand.LockMode() == item.LockInSlot {
+		return
+	}
+	s.stopShieldBlock(c)
+	if s.inv != nil && s.offHand != nil {
+		heldSlot := s.currentHeldSlotIndex()
+		if !s.inv.Accepts(heldSlot, offHand) || !s.offHand.Accepts(0, mainHand) {
+			s.ResyncInventory()
+			return
+		}
+	}
+	c.SetHeldItems(offHand, mainHand)
+}
+
+func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *world.Tx, c Controllable) error {
 	if c == nil {
 		return nil
 	}
 	pos := cube.Pos{int(pk.Pos.X), int(pk.Pos.Y), int(pk.Pos.Z)}
-	face := cube.Face(min(pk.Direction, 5))
+	face := cube.Face(max(0, min(pk.Direction, 5)))
 
 	switch pk.Action {
 	case v777.ActionStartDestroyBlock:
+		if !c.CanReach(pos.Vec3Middle()) {
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
+		if c.GameMode().CreativeInventory() || isInstantBreakBlock(tx, pos) {
+			s.breaking = false
+			c.DestroyBlock(pos)
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
 		s.breaking = true
 		s.breakingPos = pos
 		s.breakingFace = face
@@ -32,6 +106,11 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, _ *worl
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionStopDestroyBlock:
 		s.breaking = false
+		if !c.CanReach(pos.Vec3Middle()) {
+			c.AbortBreaking()
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
 		c.FinishBreaking()
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionDropItem:
@@ -45,10 +124,11 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, _ *worl
 		}
 		_ = c.DropFromInventory(slot, count)
 	case v777.ActionReleaseUseItem:
-		c.ReleaseItem()
+		if !s.stopShieldBlock(c) {
+			c.ReleaseItem()
+		}
 	case v777.ActionSwapItemWithOffhand:
-		mainHand, offHand := c.HeldItems()
-		c.SetHeldItems(offHand, mainHand)
+		s.swapWithOffhand(c)
 	}
 	return nil
 }
@@ -59,9 +139,23 @@ func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, _ *world.Tx, 
 	}
 	if pk.Hand == v777.HandMain {
 		pos := cube.Pos{int(pk.Hit.Pos.X), int(pk.Hit.Pos.Y), int(pk.Hit.Pos.Z)}
+		if !c.CanReach(pos.Vec3Middle()) {
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
+		if !validCursorCoord(pk.Hit.CursorX) || !validCursorCoord(pk.Hit.CursorY) || !validCursorCoord(pk.Hit.CursorZ) {
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
 		face := cube.Face(max(0, min(pk.Hit.Direction, 5)))
 		clickPos := mgl64.Vec3{float64(pk.Hit.CursorX), float64(pk.Hit.CursorY), float64(pk.Hit.CursorZ)}
 		c.UseItemOnBlock(pos, face, clickPos)
+	} else if pk.Hand == v777.HandOff && !c.Dead() && c.GameMode().AllowsInteraction() {
+		if _, offHand := c.HeldItems(); offHand.Item() != nil {
+			if _, isShield := offHand.Item().(item.Shield); isShield {
+				s.startShieldBlock(c, true)
+			}
+		}
 	}
 	s.ackBlockChange(pk.Sequence)
 	return nil
@@ -71,8 +165,20 @@ func (s *Session) handleUseItem(pk *v777.PlayC2SUseItemPacket, _ *world.Tx, c Co
 	if c == nil {
 		return nil
 	}
-	if pk.Hand == v777.HandMain {
-		c.UseItem()
+	if !c.Dead() && c.GameMode().AllowsInteraction() {
+		mainHand, offHand := c.HeldItems()
+		switch pk.Hand {
+		case v777.HandMain:
+			if _, isShield := mainHand.Item().(item.Shield); isShield {
+				s.startShieldBlock(c, false)
+			} else {
+				c.UseItem()
+			}
+		case v777.HandOff:
+			if _, isShield := offHand.Item().(item.Shield); isShield {
+				s.startShieldBlock(c, true)
+			}
+		}
 	}
 	s.ackBlockChange(pk.Sequence)
 	return nil
@@ -131,6 +237,9 @@ func (s *Session) handleSignUpdate(pk *v777.PlayC2SSignUpdatePacket, tx *world.T
 	if c == nil || tx == nil {
 		return nil
 	}
+	if pk.Slot != v777.SignSlotFront && pk.Slot != v777.SignSlotBack {
+		return nil
+	}
 	pos := cube.Pos{int(pk.Pos.X), int(pk.Pos.Y), int(pk.Pos.Z)}
 	if !c.CanReach(pos.Vec3Middle()) {
 		return nil
@@ -156,32 +265,55 @@ func (s *Session) handleSignUpdate(pk *v777.PlayC2SSignUpdatePacket, tx *world.T
 }
 
 func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() || !c.GameMode().AllowsInteraction() {
 		return nil
 	}
 	slot := int(pk.Slot)
+	if (slot < 0 || slot > 35) && slot != 40 {
+		return nil
+	}
+	if len(pk.Pages) > item.MaxBookPages {
+		return nil
+	}
+	for _, page := range pk.Pages {
+		if len(page) > item.MaxBookPageLength || !utf8.ValidString(page) {
+			return nil
+		}
+	}
+	if pk.Title.Set && pk.Title.Val != "" && !item.ValidText(pk.Title.Val, item.MaxBookTitleLength) {
+		return nil
+	}
 	if slot == 40 {
 		s.editOffhandBook(pk, c)
 		return nil
 	}
-	if s.inv != nil {
-		if st, err := s.inv.Item(slot); err == nil {
-			if book, ok := st.Item().(item.BookAndQuill); ok {
-				for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
-					_ = c.EditBook(slot, item.BookEdit{
-						Action: item.BookDeletePage,
-						Page:   p,
-					})
-				}
-			}
+	if s.inv == nil {
+		return nil
+	}
+	st, err := s.inv.Item(slot)
+	if err != nil {
+		return nil
+	}
+	book, ok := st.Item().(item.BookAndQuill)
+	if !ok {
+		return nil
+	}
+	for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
+		if err := c.EditBook(slot, item.BookEdit{
+			Action: item.BookDeletePage,
+			Page:   p,
+		}); err != nil {
+			return nil
 		}
 	}
 	for i, page := range pk.Pages {
-		_ = c.EditBook(slot, item.BookEdit{
+		if err := c.EditBook(slot, item.BookEdit{
 			Action: item.BookReplacePage,
 			Page:   i,
 			Text:   page,
-		})
+		}); err != nil {
+			return nil
+		}
 	}
 	if pk.Title.Set && pk.Title.Val != "" {
 		_ = c.EditBook(slot, item.BookEdit{
@@ -193,9 +325,15 @@ func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c 
 }
 
 func (s *Session) editOffhandBook(pk *v777.PlayC2SEditBookPacket, c Controllable) {
+	if c.Dead() || !c.GameMode().AllowsInteraction() {
+		return
+	}
 	mainSt, offSt := c.HeldItems()
 	book, ok := offSt.Item().(item.BookAndQuill)
 	if !ok || len(pk.Pages) > item.MaxBookPages {
+		return
+	}
+	if pk.Title.Set && pk.Title.Val != "" && !item.ValidText(pk.Title.Val, item.MaxBookTitleLength) {
 		return
 	}
 	for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
@@ -208,9 +346,6 @@ func (s *Session) editOffhandBook(pk *v777.PlayC2SEditBookPacket, c Controllable
 		book = book.SetPage(i, page)
 	}
 	if pk.Title.Set && pk.Title.Val != "" {
-		if !item.ValidText(pk.Title.Val, item.MaxBookTitleLength) {
-			return
-		}
 		offSt = offSt.WithItem(item.WrittenBook{
 			Title:      pk.Title.Val,
 			Author:     c.Name(),

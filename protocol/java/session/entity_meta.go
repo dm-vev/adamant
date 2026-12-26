@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -52,7 +53,50 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 			}
 		}
 	}
+	if p, ok := e.(*entity.Painting); ok {
+		return javaHorizontalDirection(p.Facing())
+	}
 	return 0
+}
+
+// javaHorizontalDirection converts cube.Direction to Java Direction ordinal
+// (North=2, South=3, West=4, East=5). HangingEntity rejects 0 (Down) and 1 (Up).
+func javaHorizontalDirection(d cube.Direction) int32 {
+	switch d {
+	case cube.North:
+		return 2
+	case cube.South:
+		return 3
+	case cube.West:
+		return 4
+	case cube.East:
+		return 5
+	default:
+		return 3
+	}
+}
+
+// paintingVariantName converts a Bedrock motive ID (PascalCase or snake_case)
+// to a Java minecraft:painting_variant registry identifier.
+func paintingVariantName(motive string) string {
+	if motive == "" {
+		return "minecraft:kebab"
+	}
+	motive = strings.TrimPrefix(motive, "minecraft:")
+	var b strings.Builder
+	b.WriteString("minecraft:")
+	runes := []rune(motive)
+	for i, r := range runes {
+		if unicode.IsUpper(r) {
+			if i > 0 && runes[i-1] != '_' && (unicode.IsLower(runes[i-1]) || unicode.IsDigit(runes[i-1]) || (i+1 < len(runes) && unicode.IsLower(runes[i+1]))) {
+				b.WriteByte('_')
+			}
+			b.WriteRune(unicode.ToLower(r))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // buildEntityMetadata builds the protocol-compatible entity data entries (indices 0..20+) for e.
@@ -78,6 +122,8 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		entries = appendArrowMetadata(entries, beh)
 	case "minecraft:area_effect_cloud":
 		entries = appendCloudMetadata(data, entries, beh)
+	case "minecraft:painting":
+		entries = appendPaintingMetadata(data, entries, e)
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)
@@ -250,6 +296,15 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 	var handStates byte
 	if us, ok := e.(interface{ UsingItem() bool }); ok && us.UsingItem() {
 		handStates |= 0x01
+		if uo, ok := e.(interface{ UsingOffHand() bool }); ok && uo.UsingOffHand() {
+			handStates |= 0x02
+		}
+	}
+	if e.H() == s.ent && s.blockingShield.Load() {
+		handStates |= 0x01
+		if s.blockingOffhand.Load() {
+			handStates |= 0x02
+		}
 	}
 	health := float32(living.Health())
 	if living.Dead() || health < 0 {
@@ -319,6 +374,7 @@ var ageableMobIDs = map[string]struct{}{
 var zombieLikeBabyIDs = map[string]struct{}{
 	"minecraft:zombie": {}, "minecraft:husk": {}, "minecraft:drowned": {},
 	"minecraft:zombie_villager": {}, "minecraft:zombified_piglin": {}, "minecraft:zoglin": {},
+	"minecraft:frostbite": {},
 }
 
 func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
@@ -326,9 +382,22 @@ func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.En
 	if entityNoGravity(e) {
 		mobFlags |= 0x01
 	}
+	if ag, ok := e.(interface{ Aggressive() bool }); ok && ag.Aggressive() {
+		mobFlags |= 0x04
+	}
 	entries = append(entries, v777.EntityDataEntry{Index: 15, Serializer: v777.SerByte, Value: mobFlags})
+	cid := world.CanonicalEntityID(e)
+	if cid == "minecraft:witch" {
+		drinking := false
+		if us, ok := e.(interface{ UsingItem() bool }); ok {
+			drinking = us.UsingItem()
+		}
+		entries = append(entries,
+			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: false},
+			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: drinking},
+		)
+	}
 	if baby, ok := e.(interface{ Baby() bool }); ok {
-		cid := world.CanonicalEntityID(e)
 		switch {
 		case cid == "minecraft:piglin":
 			entries = append(entries,
@@ -435,6 +504,28 @@ func appendCloudMetadata(data *javadata.Table, entries []v777.EntityDataEntry, b
 		v777.EntityDataEntry{Index: 8, Serializer: v777.SerFloat, Value: radius},
 		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: false},
 		v777.EntityDataEntry{Index: 10, Serializer: v777.SerParticle, Value: particle},
+	)
+}
+
+func appendPaintingMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	var dir int32 = 3
+	variantName := "minecraft:kebab"
+	if p, ok := e.(*entity.Painting); ok {
+		dir = javaHorizontalDirection(p.Facing())
+		variantName = paintingVariantName(p.Motive().Name)
+	}
+	variantID, ok := data.RegistryID("painting_variant", variantName)
+	if !ok {
+		variantID, _ = data.RegistryID("painting_variant", "minecraft:kebab")
+	}
+	// In 1.21.6+ (including 26.x / v775-v779), HangingEntity.DATA_DIRECTION is
+	// index 8 and Painting.DATA_PAINTING_VARIANT_ID is index 9.
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerDirection, Value: dir},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerPaintingVariant, Value: v777.PaintingVariantHolder{ID: variantID}},
 	)
 }
 

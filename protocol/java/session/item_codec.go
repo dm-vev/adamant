@@ -3,6 +3,7 @@ package session
 import (
 	"image/color"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -404,6 +405,15 @@ func encodeArmorTrimRaw(data *javadata.Table, trim item.ArmourTrim) []byte {
 	return w.B
 }
 
+const (
+	maxDecodedItemCount   = 99
+	maxCustomNameBytes    = 256
+	maxLoreLines          = 32
+	maxLoreLineBytes      = 256
+	maxLegacyNBTDepth     = 16
+	maxLegacyNBTOutBytes  = 1024
+)
+
 // decodeItemStack converts a protocol-aware wire ItemStack into a server item.Stack.
 func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 	if st.Count <= 0 {
@@ -424,7 +434,11 @@ func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 			return item.Stack{}
 		}
 	}
-	s := item.NewStack(it, int(st.Count))
+	count := min(int(st.Count), maxDecodedItemCount)
+	s := item.NewStack(it, count)
+	if maxC := s.MaxCount(); maxC > 0 && s.Count() > maxC {
+		s = item.NewStack(it, maxC)
+	}
 	maxDur := s.MaxDurability()
 	var customMaxDur int
 	maxDmgID, hasMaxDmg := data.DataComponentTypeID("minecraft:max_damage")
@@ -448,14 +462,15 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 	}
 	switch compName {
 	case "minecraft:custom_name", "minecraft:item_name":
-		if name := decodeNBTComponentLegacy(c); name != "" {
+		if name := truncateUTF8Bytes(decodeNBTComponentLegacy(c), maxCustomNameBytes); name != "" {
 			s = s.WithCustomName(name)
 		}
 	case "minecraft:lore":
 		if rawLines, ok := c.Value.([]any); ok {
-			lines := make([]string, 0, len(rawLines))
-			for _, line := range rawLines {
-				lines = append(lines, nbtComponentToLegacy(line))
+			n := min(len(rawLines), maxLoreLines)
+			lines := make([]string, 0, n)
+			for _, line := range rawLines[:n] {
+				lines = append(lines, truncateUTF8Bytes(nbtComponentToLegacy(line), maxLoreLineBytes))
 			}
 			s = s.WithLore(lines...)
 		}
@@ -703,41 +718,77 @@ var legacyColorCodes = map[string]string{
 	"white":        "§f",
 }
 
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	s = s[:maxBytes]
+	for len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}
+
 func nbtComponentToLegacy(v any) string {
+	var b strings.Builder
+	writeNBTComponentLegacy(&b, v, 0, maxLegacyNBTOutBytes)
+	return truncateUTF8Bytes(b.String(), maxLegacyNBTOutBytes)
+}
+
+func writeBounded(b *strings.Builder, s string, maxBytes int) bool {
+	if b.Len() >= maxBytes {
+		return false
+	}
+	rem := maxBytes - b.Len()
+	if len(s) > rem {
+		b.WriteString(truncateUTF8Bytes(s, rem))
+		return false
+	}
+	b.WriteString(s)
+	return true
+}
+
+func writeNBTComponentLegacy(b *strings.Builder, v any, depth, maxBytes int) {
+	if depth > maxLegacyNBTDepth || b.Len() >= maxBytes {
+		return
+	}
 	switch val := v.(type) {
 	case string:
-		return val
+		writeBounded(b, val, maxBytes)
 	case map[string]any:
-		var b strings.Builder
 		if colorName, ok := val["color"].(string); ok {
 			if code, exists := legacyColorCodes[colorName]; exists {
-				b.WriteString(code)
+				if !writeBounded(b, code, maxBytes) {
+					return
+				}
 			}
 		}
-		if nbtBool(val["bold"]) {
-			b.WriteString("§l")
+		if nbtBool(val["bold"]) && !writeBounded(b, "§l", maxBytes) {
+			return
 		}
-		if nbtBool(val["italic"]) {
-			b.WriteString("§o")
+		if nbtBool(val["italic"]) && !writeBounded(b, "§o", maxBytes) {
+			return
 		}
-		if nbtBool(val["underlined"]) {
-			b.WriteString("§n")
+		if nbtBool(val["underlined"]) && !writeBounded(b, "§n", maxBytes) {
+			return
 		}
-		if nbtBool(val["strikethrough"]) {
-			b.WriteString("§m")
+		if nbtBool(val["strikethrough"]) && !writeBounded(b, "§m", maxBytes) {
+			return
 		}
-		if nbtBool(val["obfuscated"]) {
-			b.WriteString("§k")
+		if nbtBool(val["obfuscated"]) && !writeBounded(b, "§k", maxBytes) {
+			return
 		}
 		if t, ok := val["text"].(string); ok {
-			b.WriteString(t)
+			if !writeBounded(b, t, maxBytes) {
+				return
+			}
 		} else if tr, ok := val["translate"].(string); ok {
-			b.WriteString(tr)
+			if !writeBounded(b, tr, maxBytes) {
+				return
+			}
 		}
-		appendExtraLegacy(&b, val["extra"])
-		return b.String()
+		appendExtraLegacy(b, val["extra"], depth+1, maxBytes)
 	}
-	return ""
 }
 
 func nbtBool(v any) bool {
@@ -761,15 +812,24 @@ func nbtBool(v any) bool {
 	}
 }
 
-func appendExtraLegacy(b *strings.Builder, raw any) {
+func appendExtraLegacy(b *strings.Builder, raw any, depth, maxBytes int) {
+	if depth > maxLegacyNBTDepth || b.Len() >= maxBytes {
+		return
+	}
 	switch list := raw.(type) {
 	case []any:
 		for _, elem := range list {
-			b.WriteString(nbtComponentToLegacy(elem))
+			if b.Len() >= maxBytes {
+				return
+			}
+			writeNBTComponentLegacy(b, elem, depth, maxBytes)
 		}
 	case []map[string]any:
 		for _, elem := range list {
-			b.WriteString(nbtComponentToLegacy(elem))
+			if b.Len() >= maxBytes {
+				return
+			}
+			writeNBTComponentLegacy(b, elem, depth, maxBytes)
 		}
 	}
 }

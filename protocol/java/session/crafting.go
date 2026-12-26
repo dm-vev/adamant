@@ -1,8 +1,11 @@
 package session
 
 import (
+	"slices"
 	"sync"
+	"time"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/item/recipe"
@@ -10,33 +13,47 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+const recipeCacheTTL = 5 * time.Second
+
 var blockRecipeCache struct {
 	mu       sync.Mutex
+	built    bool
+	loadedAt time.Time
 	count    int
 	crafting []recipe.Recipe
 	cutter   []recipe.Recipe
 	smithing []recipe.Recipe
 }
 
+func invalidateRecipeCache() {
+	blockRecipeCache.mu.Lock()
+	blockRecipeCache.built = false
+	blockRecipeCache.mu.Unlock()
+}
+
 func recipesForBlock(kind string) []recipe.Recipe {
-	all := recipe.Recipes()
 	blockRecipeCache.mu.Lock()
 	defer blockRecipeCache.mu.Unlock()
-	if blockRecipeCache.count != len(all) {
-		blockRecipeCache.crafting = blockRecipeCache.crafting[:0]
-		blockRecipeCache.cutter = blockRecipeCache.cutter[:0]
-		blockRecipeCache.smithing = blockRecipeCache.smithing[:0]
-		for _, r := range all {
-			switch r.Block() {
-			case "crafting_table":
-				blockRecipeCache.crafting = append(blockRecipeCache.crafting, r)
-			case "stonecutter":
-				blockRecipeCache.cutter = append(blockRecipeCache.cutter, r)
-			case "smithing_table":
-				blockRecipeCache.smithing = append(blockRecipeCache.smithing, r)
+	if !blockRecipeCache.built || time.Since(blockRecipeCache.loadedAt) >= recipeCacheTTL {
+		all := recipe.Recipes()
+		blockRecipeCache.loadedAt = time.Now()
+		blockRecipeCache.built = true
+		if blockRecipeCache.count != len(all) {
+			blockRecipeCache.crafting = blockRecipeCache.crafting[:0]
+			blockRecipeCache.cutter = blockRecipeCache.cutter[:0]
+			blockRecipeCache.smithing = blockRecipeCache.smithing[:0]
+			for _, r := range all {
+				switch r.Block() {
+				case "crafting_table":
+					blockRecipeCache.crafting = append(blockRecipeCache.crafting, r)
+				case "stonecutter":
+					blockRecipeCache.cutter = append(blockRecipeCache.cutter, r)
+				case "smithing_table":
+					blockRecipeCache.smithing = append(blockRecipeCache.smithing, r)
+				}
 			}
+			blockRecipeCache.count = len(all)
 		}
-		blockRecipeCache.count = len(all)
 	}
 	switch kind {
 	case "crafting_table":
@@ -304,6 +321,39 @@ func smithingPreviewStack(r recipe.Recipe, in, mat, tmpl item.Stack) item.Stack 
 	return item.Stack{}
 }
 
+func matchLoomPreview(ui *inventory.Inventory, selected int) (block.BannerPatternType, item.Stack, bool) {
+	if ui == nil || selected < 0 {
+		return block.BannerPatternType{}, item.Stack{}, false
+	}
+	patterns := block.BannerPatternTypes()
+	if selected >= len(patterns) {
+		return block.BannerPatternType{}, item.Stack{}, false
+	}
+	bannerStack := slotItemOrEmpty(ui, menu.UILoomBanner)
+	b, ok := bannerStack.Item().(block.Banner)
+	if !ok || b.Illager || len(b.Patterns) >= 6 {
+		return block.BannerPatternType{}, item.Stack{}, false
+	}
+	dyeStack := slotItemOrEmpty(ui, menu.UILoomDye)
+	d, ok := dyeStack.Item().(item.Dye)
+	if !ok {
+		return block.BannerPatternType{}, item.Stack{}, false
+	}
+	pat := patterns[selected]
+	if reqPat, hasReq := pat.Item(); hasReq {
+		patStack := slotItemOrEmpty(ui, menu.UILoomPattern)
+		bp, ok := patStack.Item().(item.BannerPattern)
+		if !ok || bp.Type != reqPat {
+			return block.BannerPatternType{}, item.Stack{}, false
+		}
+	}
+	b.Patterns = append(slices.Clone(b.Patterns), block.BannerPatternLayer{
+		Type:   pat,
+		Colour: d.Colour,
+	})
+	return pat, bannerStack.Grow(1 - bannerStack.Count()).WithItem(b), true
+}
+
 func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 	if s.ui == nil {
 		return item.Stack{}, false
@@ -326,6 +376,13 @@ func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 		return preview, ok
 	case menu.Smithing:
 		_, preview, ok := matchSmithingRecipe(s.ui)
+		return preview, ok
+	case menu.Loom:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedLoom
+		ex.mu.Unlock()
+		_, preview, ok := matchLoomPreview(s.ui, sel)
 		return preview, ok
 	}
 	return item.Stack{}, false
@@ -358,6 +415,10 @@ func (s *Session) sendCraftingPreviewForUISlot(m *menu.Menu, uiSlot int) {
 		}
 	case menu.Smithing:
 		if uiSlot >= menu.UISmithingInput && uiSlot <= menu.UISmithingTemplate {
+			outSlot = 3
+		}
+	case menu.Loom:
+		if uiSlot >= menu.UILoomBanner && uiSlot <= menu.UILoomPattern {
 			outSlot = 3
 		}
 	}

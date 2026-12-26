@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
@@ -18,27 +19,44 @@ func (s *Session) handleSetCarriedItem(pk *v777.PlayC2SSetCarriedItemPacket, _ *
 		return nil
 	}
 	ex := s.extras()
+	if s.blockingShield.Load() && !s.blockingOffhand.Load() {
+		s.stopShieldBlock(c)
+	}
 	ex.changingHeldSlot.Store(true)
 	defer ex.changingHeldSlot.Store(false)
 	_ = c.SetHeldSlot(int(pk.Slot))
 	return nil
 }
 
+const maxAnvilNameChars = 50
+
 func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *world.Tx, c Controllable) error {
 	if c == nil {
+		return nil
+	}
+	if pk.ContainerID == 0 || s.menu.Load() == nil {
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.dragSlots = nil
+		ex.selectedStonecutter = 0
+		ex.selectedLoom = -1
+		ex.mu.Unlock()
+		c.MoveItemsToInventory()
+		return nil
+	}
+	if pk.ContainerID != s.currentMenuContainerID() {
 		return nil
 	}
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.dragSlots = nil
+	ex.anvilName = ""
+	ex.selectedTrade = 0
 	ex.selectedStonecutter = 0
+	ex.selectedLoom = -1
 	ex.mu.Unlock()
-
-	if pk.ContainerID == 0 || s.menu.Load() == nil {
-		c.MoveItemsToInventory()
-		return nil
-	}
 	c.CloseMenu(true)
+	c.MoveItemsToInventory()
 	return nil
 }
 
@@ -47,7 +65,7 @@ func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotS
 		return nil
 	}
 	m := s.menu.Load()
-	if m == nil || m.Kind() != menu.Crafter {
+	if m == nil || m.Kind() != menu.Crafter || pk.ContainerID <= 0 || pk.ContainerID != s.currentMenuContainerID() {
 		return nil
 	}
 	_ = c.SetCrafterSlotDisabled(m.Pos(), int(pk.SlotID), pk.NewState)
@@ -55,14 +73,27 @@ func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotS
 }
 
 func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx, _ Controllable) error {
+	m := s.menu.Load()
+	if m == nil || m.Kind() != menu.Anvil || !utf8.ValidString(pk.Name) {
+		return nil
+	}
+	name := pk.Name
+	if utf8.RuneCountInString(name) > maxAnvilNameChars {
+		runes := []rune(name)
+		name = string(runes[:maxAnvilNameChars])
+	}
 	ex := s.extras()
 	ex.mu.Lock()
-	ex.anvilName = pk.Name
+	ex.anvilName = name
 	ex.mu.Unlock()
 	return nil
 }
 
 func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, _ *world.Tx, _ Controllable) error {
+	m := s.menu.Load()
+	if m == nil || m.Kind() != menu.Merchant || pk.Item < 0 {
+		return nil
+	}
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.selectedTrade = int(pk.Item)
@@ -123,7 +154,7 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 		return nil
 	}
 	m := s.menu.Load()
-	if m == nil {
+	if m == nil || pk.ContainerID <= 0 || pk.ContainerID != s.currentMenuContainerID() {
 		return nil
 	}
 	switch m.Kind() {
@@ -137,11 +168,27 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 			s.ResyncInventory()
 			return nil
 		}
+		resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
+		inSlot := menu.Slot{Inv: s.ui, Index: menu.UIEnchantingInput}
+		if res, err := b.Item(resSlot); err == nil && !res.Empty() {
+			if err := b.Move(
+				menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)},
+				menu.Ref{Slot: inSlot, Name: s.nameMenuSlot(inSlot, menu.RoleEnchantingInput)},
+				res.Count(),
+			); err != nil {
+				b.Rollback()
+				s.ResyncInventory()
+				return nil
+			}
+		}
 		b.Commit()
 		s.ResyncInventory()
 	case menu.Lectern:
 		_ = c.TurnLecternPage(m.Pos(), int(pk.ButtonID))
 	case menu.Stonecutter:
+		if pk.ButtonID < 0 {
+			return nil
+		}
 		ex := s.extras()
 		ex.mu.Lock()
 		ex.selectedStonecutter = int(pk.ButtonID)
@@ -150,12 +197,10 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 	case menu.Loom:
 		patterns := block.BannerPatternTypes()
 		if pk.ButtonID >= 0 && int(pk.ButtonID) < len(patterns) {
-			b := c.BeginMenu(s.nameMenuSlot)
-			if err := b.Weave(patterns[pk.ButtonID], 1); err != nil {
-				b.Rollback()
-			} else {
-				b.Commit()
-			}
+			ex := s.extras()
+			ex.mu.Lock()
+			ex.selectedLoom = int(pk.ButtonID)
+			ex.mu.Unlock()
 			s.ResyncInventory()
 		}
 	}
@@ -416,6 +461,15 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		if r, _, ok := matchSmithingRecipe(s.ui); ok {
 			return b.Smith(r)
 		}
+	case menu.Loom:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedLoom
+		ex.mu.Unlock()
+		if pat, _, ok := matchLoomPreview(s.ui, sel); ok {
+			return b.Weave(pat, 1)
+		}
+		return fmt.Errorf("no matching loom pattern")
 	case menu.Merchant:
 		ex := s.extras()
 		ex.mu.Lock()
@@ -424,6 +478,47 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		return b.Trade(sel, 1)
 	}
 	return nil
+}
+
+func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview item.Stack, hasPreview bool, craft func(*menu.Tx) error) {
+	if m == nil || m.Kind() == menu.Crafting {
+		offset, size := m.Grid()
+		r, isDyn, p, ok := matchCraftingGrid(s.ui, offset, size, s.blockRegistry())
+		if !ok {
+			return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching crafting recipe") }
+		}
+		if isDyn {
+			return p, true, func(b *menu.Tx) error { return b.CraftDynamic(1) }
+		}
+		return p, true, func(b *menu.Tx) error { return b.Craft(r, 1) }
+	}
+	switch m.Kind() {
+	case menu.Stonecutter:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedStonecutter
+		ex.mu.Unlock()
+		if r, p, ok := matchStonecutterRecipe(s.ui, sel); ok {
+			return p, true, func(b *menu.Tx) error { return b.Cut(r, 1) }
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching stonecutter recipe") }
+	case menu.Smithing:
+		if r, p, ok := matchSmithingRecipe(s.ui); ok {
+			return p, true, func(b *menu.Tx) error { return b.Smith(r) }
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching smithing recipe") }
+	case menu.Loom:
+		ex := s.extras()
+		ex.mu.Lock()
+		sel := ex.selectedLoom
+		ex.mu.Unlock()
+		if pat, p, ok := matchLoomPreview(s.ui, sel); ok {
+			return p, true, func(b *menu.Tx) error { return b.Weave(pat, 1) }
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching loom pattern") }
+	default:
+		return item.Stack{}, false, func(b *menu.Tx) error { return s.prepareMenuResult(b, m, c) }
+	}
 }
 
 func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
@@ -441,12 +536,16 @@ func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable)
 	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
 	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
 	targets := s.quickMoveTargets(m, 0)
+	preview, hasPreview, craft := s.resolveMenuCraftAction(m, c)
 	for crafted := range 64 {
-		if preview, ok := s.previewMenuResult(m); ok && !s.canFitEntireStack(b, preview, targets) {
-			break
-		}
-		if err := s.prepareMenuResult(b, m, c); err != nil {
-			break
+		existing, _ := b.Item(resSlot)
+		if existing.Empty() {
+			if hasPreview && !s.canFitEntireStack(b, preview, targets) {
+				break
+			}
+			if err := craft(b); err != nil {
+				break
+			}
 		}
 		res, err := b.Item(resSlot)
 		if err != nil || res.Empty() {
@@ -545,6 +644,9 @@ func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
 	}
 	for i := 0; i < menuSlots; i++ {
 		if sl, ok := s.openMenuSlotToGameSlot(m, i); ok {
+			if sl.Inv == s.ui && sl.Index == menu.UIResult {
+				continue
+			}
 			out = append(out, sl)
 		}
 	}

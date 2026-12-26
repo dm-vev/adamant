@@ -50,6 +50,7 @@ func ensureOakPlanksRecipe(reg world.BlockRegistry) {
 				item.NewStack(block.Planks{Wood: block.OakWood()}, 4),
 				"crafting_table",
 			))
+			invalidateRecipeCache()
 		}
 	})
 }

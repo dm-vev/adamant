@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -38,6 +39,7 @@ type sessionExtras struct {
 	anvilName           string
 	selectedTrade       int
 	selectedStonecutter int
+	selectedLoom        int
 	dragMode            int8
 	dragSlots           []int16
 	creativeMem         [46]creativeSlotEntry
@@ -52,6 +54,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.lastHealth = 20
 		s.extrasState.lastFood = 20
 		s.extrasState.lastSaturation = 5
+		s.extrasState.selectedLoom = -1
 		s.extrasState.hiddenHud = make(map[hud.Element]bool)
 		s.extrasState.hudUpdates = make(map[hud.Element]bool)
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
@@ -62,6 +65,9 @@ func (s *Session) extras() *sessionExtras {
 
 // ViewInventories binds the player's inventories and returns callbacks to reflect updates to the Java client.
 func (s *Session) ViewInventories(_ *world.Tx, c Controllable, inv menu.Inventories, heldSlot *uint32) client.InventoryViews {
+	if o, ok := c.(interface{ SetAllowAnyOffHand(bool) }); ok {
+		o.SetAllowAnyOffHand(true)
+	}
 	s.inv, s.offHand, s.enderChest, s.ui, s.armour = inv.Main, inv.OffHand, inv.EnderChest, inv.UI, inv.Armour
 	s.heldSlot.Store(heldSlot)
 	ex := s.extras()
@@ -178,6 +184,45 @@ func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras,
 	return encodeItemStack(data, st)
 }
 
+const (
+	maxCreativePatchBytes      = 64 << 10
+	maxCreativePatchComponents = 32
+)
+
+func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	var kept []v777.DataComponent
+	rawTotal := 0
+	for _, c := range patch.Added {
+		if len(kept) >= maxCreativePatchComponents {
+			break
+		}
+		if _, ok := data.DataComponentTypeName(c.TypeID); !ok {
+			continue
+		}
+		if len(c.Raw) > maxCreativePatchBytes-rawTotal {
+			continue
+		}
+		rawTotal += len(c.Raw)
+		kept = append(kept, v777.DataComponent{
+			TypeID: c.TypeID,
+			Value:  c.Value,
+			Raw:    slices.Clone(c.Raw),
+		})
+	}
+	var removed []int32
+	if len(patch.Removed) > 0 {
+		n := min(len(patch.Removed), maxCreativePatchComponents)
+		removed = slices.Clone(patch.Removed[:n])
+	}
+	return v777.DataComponentPatch{
+		Added:   kept,
+		Removed: removed,
+	}
+}
+
 func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.Stack) {
 	if slot < 0 || int(slot) >= 46 {
 		return
@@ -188,6 +233,7 @@ func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.
 		ex.creativeMem[slot] = creativeSlotEntry{}
 	} else {
 		wire.Count = int32(st.Count())
+		wire.Patch = sanitizeCreativeWirePatch(s.table(), wire.Patch)
 		ex.creativeMem[slot] = creativeSlotEntry{wire: wire, stack: st}
 	}
 	ex.mu.Unlock()
@@ -236,7 +282,16 @@ func (s *Session) SendHeldSlot(slot int, _ Controllable, force bool) {
 }
 
 // ResyncInventory resends the full player container (and any open menu container) plus cursor.
+// Calls made while draining client packets in a tick are coalesced to a single resend.
 func (s *Session) ResyncInventory() {
+	if s.inDrain.Load() {
+		s.resyncDirty.Store(true)
+		return
+	}
+	s.flushResyncInventory()
+}
+
+func (s *Session) flushResyncInventory() {
 	data := s.table()
 	ex := s.extras()
 	items := make([]v777.ItemStack, 46)

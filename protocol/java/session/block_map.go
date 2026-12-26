@@ -256,7 +256,11 @@ func buildBlockMap(pm *protoMeta, reg world.BlockRegistry) *blockMap {
 			if rid == airRID {
 				m.wet[i] = resolveNativeBlockState(pm.data, reg, world.NativeState{Block: waterRID, Liquid: airRID}, false)
 			} else {
-				m.wet[i] = resolveNativeBlockState(pm.data, reg, world.NativeState{Block: rid, Liquid: waterRID}, true)
+				wetID := resolveNativeBlockState(pm.data, reg, world.NativeState{Block: rid, Liquid: waterRID}, true)
+				if wetID == 0 && dryID != 0 {
+					wetID = dryID
+				}
+				m.wet[i] = wetID
 			}
 		}
 	}
@@ -321,7 +325,11 @@ func (m *blockMap) mapWaterloggedBlock(b world.Block, waterRID uint32) int32 {
 	}
 	if cs, ok := b.(interface{ CanonicalState() world.BlockState }); ok {
 		st := cs.CanonicalState()
-		return lookupJavaState(m.meta.data, st.Name, st.Properties, m.liquidIsWater(waterRID))
+		wet := m.liquidIsWater(waterRID)
+		if id := lookupJavaState(m.meta.data, st.Name, st.Properties, wet); id != 0 || !wet {
+			return id
+		}
+		return lookupJavaState(m.meta.data, st.Name, st.Properties, false)
 	}
 	rid := m.reg.BlockRuntimeID(b)
 	id, _ := m.mapCell(rid, waterRID, 0)
@@ -359,6 +367,9 @@ func (m *blockMap) resolveRetained(rid, liquidRID, stateID uint32, wet bool) int
 	}
 	ns := world.NativeState{Block: rid, Liquid: liquidRID, StateID: stateID}
 	resolved := resolveNativeBlockState(m.meta.data, m.reg, ns, wet)
+	if wet && resolved == 0 && rid != m.airRID {
+		resolved = resolveNativeBlockState(m.meta.data, m.reg, world.NativeState{Block: rid, Liquid: m.airRID, StateID: stateID}, false)
+	}
 	m.stateIDCache.Store(key, resolved)
 	return resolved
 }
@@ -372,12 +383,78 @@ func resolveNativeBlockState(data *javadata.Table, reg world.BlockRegistry, ns w
 			return id
 		}
 	}
-	if name, _, found := reg.RuntimeIDToState(ns.Block); found {
+	if waterlogged {
+		dryNS := world.NativeState{Block: ns.Block, Liquid: reg.AirRuntimeID(), StateID: ns.StateID}
+		if cs, err := world.CanonicalState(reg, dryNS); err == nil && cs.Name != "" {
+			if id := lookupJavaState(data, cs.Name, cs.Properties, false); id != 0 || cs.Name == "minecraft:air" || cs.Name == "minecraft:cave_air" || cs.Name == "minecraft:void_air" {
+				return id
+			}
+		}
+	}
+	if name, props, found := reg.RuntimeIDToState(ns.Block); found {
+		if clamped := clampGroundLayerProps(name, props); clamped != nil {
+			if id := lookupJavaState(data, name, clamped, waterlogged); id != 0 {
+				return id
+			}
+		}
 		if id, _, _, ok := data.ResolveBlockState(name, nil); ok {
 			return id
 		}
 	}
 	return 0
+}
+
+// clampGroundLayerProps maps Bedrock 0..7 growth values on leaf_litter,
+// pink_petals, and wildflowers to Java's 1..4 segment/flower_amount while
+// preserving cardinal facing.
+func clampGroundLayerProps(name string, rawProps map[string]any) map[string]any {
+	var propKey string
+	switch name {
+	case "minecraft:leaf_litter":
+		propKey = "segment_amount"
+	case "minecraft:pink_petals", "minecraft:wildflowers":
+		propKey = "flower_amount"
+	default:
+		return nil
+	}
+	out := make(map[string]any, 2)
+	if g, ok := rawProps["growth"]; ok {
+		out[propKey] = clampIntRange(toIntValue(g)+1, 1, 4)
+	}
+	if f, ok := rawProps["minecraft:cardinal_direction"]; ok {
+		out["facing"] = f
+	} else if f, ok := rawProps["facing"]; ok {
+		out["facing"] = f
+	}
+	return out
+}
+
+func clampIntRange(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func toIntValue(v any) int {
+	switch x := v.(type) {
+	case int:
+		return x
+	case int32:
+		return int(x)
+	case int64:
+		return int(x)
+	case uint8:
+		return int(x)
+	case string:
+		n, _ := strconv.Atoi(x)
+		return n
+	default:
+		return 0
+	}
 }
 
 func lookupJavaState(data *javadata.Table, name string, rawProps map[string]any, waterlogged bool) int32 {
@@ -389,6 +466,20 @@ func lookupJavaState(data *javadata.Table, name string, rawProps map[string]any,
 	}
 	decoded := world.DecodeStateProperties(rawProps)
 	props := stringifyProperties(decoded)
+	switch name {
+	case "minecraft:leaf_litter":
+		if props != nil {
+			if raw, ok := props["segment_amount"]; ok {
+				props["segment_amount"] = strconv.Itoa(clampIntRange(toIntValue(raw), 1, 4))
+			}
+		}
+	case "minecraft:pink_petals", "minecraft:wildflowers":
+		if props != nil {
+			if raw, ok := props["flower_amount"]; ok {
+				props["flower_amount"] = strconv.Itoa(clampIntRange(toIntValue(raw), 1, 4))
+			}
+		}
+	}
 	if waterlogged {
 		if props == nil {
 			props = make(map[string]string, 1)

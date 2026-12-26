@@ -1,11 +1,18 @@
 package javaadapter
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -286,6 +293,7 @@ type javaStatus struct {
 		Sample      []java.StatusPlayer
 	}
 	Description struct{ Text string }
+	Favicon     string
 }
 
 // queryStatus asks the listener on addr for its status as a client of Java
@@ -332,4 +340,86 @@ func (h testHost) GameVersions() (string, []string) {
 		return "1.26.60", nil
 	}
 	return h.primary, h.joinable
+}
+
+func makeTestPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, color.RGBA{R: uint8(x * 4), G: uint8(y * 4), B: 180, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestFaviconValidationAndStatusResponse(t *testing.T) {
+	dir := t.TempDir()
+	goodPNG := makeTestPNG(t, 64, 64)
+	goodPath := filepath.Join(dir, "good.png")
+	if err := os.WriteFile(goodPath, goodPNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(goodPNG)
+	if got := loadFavicon(goodPath, slog.New(slog.DiscardHandler)); got != wantURI {
+		t.Fatalf("loadFavicon(good) mismatch: len=%d want=%d", len(got), len(wantURI))
+	}
+
+	// Wrong dimensions rejected.
+	badDimPath := filepath.Join(dir, "32x32.png")
+	if err := os.WriteFile(badDimPath, makeTestPNG(t, 32, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadFavicon(badDimPath, slog.New(slog.DiscardHandler)); got != "" {
+		t.Fatalf("loadFavicon(32x32) = %q, want empty", got)
+	}
+
+	// Corrupt PNG rejected.
+	badPNGPath := filepath.Join(dir, "bad.png")
+	if err := os.WriteFile(badPNGPath, []byte("not a png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadFavicon(badPNGPath, slog.New(slog.DiscardHandler)); got != "" {
+		t.Fatalf("loadFavicon(bad) = %q, want empty", got)
+	}
+
+	// Both StatusOnly and playable listeners serve the favicon field.
+	for _, statusOnly := range []bool{false, true} {
+		addr := freeAddr(t)
+		l, err := Config{Address: addr, StatusOnly: statusOnly, Icon: goodPath}.Listener(
+			server.Config{Log: slog.New(slog.DiscardHandler)},
+			testHost{status: server.Status{Name: "IconTest", MaxPlayers: 10}},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := queryStatus(t, addr)
+		_ = l.Close()
+		if st.Favicon != wantURI {
+			t.Fatalf("statusOnly=%t: favicon len=%d, want %d", statusOnly, len(st.Favicon), len(wantURI))
+		}
+	}
+
+	// Listener drops favicon when combined status JSON exceeds Java's 32767-char limit.
+	addr := freeAddr(t)
+	jl, err := java.Listen(addr, func() java.Status {
+		return java.Status{
+			Name:        "Test",
+			Protocol:    777,
+			Description: strings.Repeat("a", 32600),
+			Favicon:     wantURI,
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jl.Close()
+	st := queryStatus(t, addr)
+	if st.Favicon != "" {
+		t.Fatalf("oversized status kept favicon (%d bytes)", len(st.Favicon))
+	}
 }

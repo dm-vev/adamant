@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -29,7 +30,18 @@ import (
 	"golang.org/x/text/language"
 )
 
-const loginConfigTimeout = 30 * time.Second
+const (
+	loginConfigTimeout       = 30 * time.Second
+	maxConcurrentHandshakes  = 64
+	maxConcurrentLoginsPerIP = 8
+	maxIgnoredPackets        = 32
+	maxLoginConfigPacket     = 32 << 10
+	maxC2SPlayPacket         = 1 << 20
+	hasJoinedGlobalRate      = 32.0
+	hasJoinedGlobalBurst     = 64.0
+	hasJoinedPerIPRate       = 4.0
+	hasJoinedPerIPBurst      = 8.0
+)
 
 // Listener implements server.Listener for Java Edition 26.3 (protocol 777),
 // running the Login and Configuration state machines before handing clients
@@ -48,8 +60,20 @@ type Listener struct {
 	once   sync.Once
 	wg     sync.WaitGroup
 
-	slotsMu     sync.Mutex
-	activeSlots int
+	slotsMu      sync.Mutex
+	activeSlots  int
+	handshakeSem chan struct{}
+
+	loginIPMu     sync.Mutex
+	loginByIP     map[string]int
+	hasJoinedMu   sync.Mutex
+	hasJoinedGlob tokenBucket
+	hasJoinedIP   map[string]*ipRateBucket
+}
+
+type ipRateBucket struct {
+	bucket tokenBucket
+	last   time.Time
 }
 
 // Listen starts a Java Edition TCP listener at addr and pre-warms conf.Blocks if set.
@@ -94,8 +118,11 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 		sessions:  sc,
 		ctx:      ctx,
 		cancel:   cancel,
-		ready:    make(chan client.Join, 32),
-		done:     make(chan struct{}),
+		ready:        make(chan client.Join, 32),
+		done:         make(chan struct{}),
+		handshakeSem: make(chan struct{}, maxConcurrentHandshakes),
+		loginByIP:    make(map[string]int),
+		hasJoinedIP:  make(map[string]*ipRateBucket),
 	}
 	l.wg.Add(1)
 	go l.acceptLoop()
@@ -184,6 +211,61 @@ func writeWirePacket(wire *codec.Codec, conn *java.Conn, state codec.State, pk v
 	return wire.WritePacket(conn, state, pk)
 }
 
+func loginRemoteIP(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	s := addr.String()
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		return host
+	}
+	return s
+}
+
+func (l *Listener) acquireLoginIP(ip string) bool {
+	l.loginIPMu.Lock()
+	defer l.loginIPMu.Unlock()
+	if l.loginByIP[ip] >= maxConcurrentLoginsPerIP {
+		return false
+	}
+	l.loginByIP[ip]++
+	return true
+}
+
+func (l *Listener) releaseLoginIP(ip string) {
+	l.loginIPMu.Lock()
+	if n := l.loginByIP[ip]; n <= 1 {
+		delete(l.loginByIP, ip)
+	} else {
+		l.loginByIP[ip] = n - 1
+	}
+	l.loginIPMu.Unlock()
+}
+
+func (l *Listener) allowHasJoined(addr net.Addr) bool {
+	now := time.Now()
+	ip := loginRemoteIP(addr)
+	l.hasJoinedMu.Lock()
+	defer l.hasJoinedMu.Unlock()
+	if len(l.hasJoinedIP) > 256 {
+		for k, v := range l.hasJoinedIP {
+			if now.Sub(v.last) > 2*time.Minute {
+				delete(l.hasJoinedIP, k)
+			}
+		}
+	}
+	if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
+		return false
+	}
+	entry := l.hasJoinedIP[ip]
+	if entry == nil {
+		entry = &ipRateBucket{}
+		l.hasJoinedIP[ip] = entry
+	}
+	entry.last = now
+	return entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst)
+}
+
 func (l *Listener) acceptLoop() {
 	defer l.wg.Done()
 	for {
@@ -191,9 +273,25 @@ func (l *Listener) acceptLoop() {
 		if err != nil {
 			return
 		}
+		select {
+		case l.handshakeSem <- struct{}{}:
+		default:
+			_ = login.Conn.Close()
+			continue
+		}
+		ip := loginRemoteIP(login.Conn.RemoteAddr())
+		if !l.acquireLoginIP(ip) {
+			<-l.handshakeSem
+			_ = login.Conn.Close()
+			continue
+		}
 		l.wg.Add(1)
 		go func() {
-			defer l.wg.Done()
+			defer func() {
+				l.releaseLoginIP(ip)
+				<-l.handshakeSem
+				l.wg.Done()
+			}()
 			l.handleLogin(login)
 		}()
 	}
@@ -201,13 +299,21 @@ func (l *Listener) acceptLoop() {
 
 func (l *Listener) handleLogin(login *java.Login) {
 	conn := login.Conn
-	stopClose := context.AfterFunc(l.ctx, func() { _ = conn.Close() })
-	timeoutTimer := time.AfterFunc(loginConfigTimeout, func() { _ = conn.Close() })
-	handedOff := false
+	conn.SetMaxUncompressedPacket(maxLoginConfigPacket)
+	loginCtx, loginCancel := context.WithTimeout(l.ctx, loginConfigTimeout)
+	var handedOff atomic.Bool
+	stopClose := context.AfterFunc(loginCtx, func() {
+		if !handedOff.Load() {
+			_ = conn.Close()
+		}
+	})
 	defer func() {
-		timeoutTimer.Stop()
+		if r := recover(); r != nil {
+			l.conf.Log.Error("Java handleLogin panicked", "panic", r, "name", login.Name)
+		}
 		stopClose()
-		if !handedOff {
+		loginCancel()
+		if !handedOff.Load() {
 			_ = conn.Close()
 		}
 	}()
@@ -217,7 +323,7 @@ func (l *Listener) handleLogin(login *java.Login) {
 		disconnectLogin(conn, l.conf.Primary.Wire, "Outdated client! Please use Minecraft: Java Edition "+versions.RangeString(l.conf.Allowed)+".")
 		return
 	}
-	id, wireProfile, ok := l.authenticateLogin(login, proto)
+	id, wireProfile, ok := l.authenticateLogin(loginCtx, login, proto)
 	if !ok {
 		return
 	}
@@ -235,8 +341,6 @@ func (l *Listener) handleLogin(login *java.Login) {
 		releaseSlot()
 		return
 	}
-	timeoutTimer.Stop()
-	stopClose()
 
 	j := &javaJoin{
 		l:           l,
@@ -250,13 +354,15 @@ func (l *Listener) handleLogin(login *java.Login) {
 	}
 	select {
 	case l.ready <- j:
-		handedOff = true
+		handedOff.Store(true)
+	case <-loginCtx.Done():
+		j.Reject(text.Literal("Timed out joining server."))
 	case <-l.done:
 		j.Reject(text.Literal("Server closed."))
 	}
 }
 
-func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
+func (l *Listener) authenticateLogin(ctx context.Context, login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
 	if !l.conf.AuthEnabled {
 		if _, err := identity.OfName(login.Name); err != nil {
 			disconnectLogin(login.Conn, proto.Wire, "Invalid username.")
@@ -268,7 +374,7 @@ func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol
 	}
 
 	if proto.Number >= 778 {
-		return l.authenticateLogin264(login, proto)
+		return l.authenticateLogin264(ctx, login, proto)
 	}
 
 	verifyToken, err := java.GenerateVerifyToken()
@@ -297,8 +403,12 @@ func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol
 		return client.Identity{}, v777.GameProfile{}, false
 	}
 
+	if !l.allowHasJoined(login.Conn.RemoteAddr()) {
+		disconnectLogin(login.Conn, proto.Wire, "Too many login attempts. Please wait and try again.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
 	serverHash := java.ServerHash("", secret, l.key.PublicDER)
-	gp, err := l.sessions.HasJoined(l.ctx, login.Name, serverHash, "")
+	gp, err := l.sessions.HasJoined(ctx, login.Name, serverHash, "")
 	if err != nil {
 		l.conf.Log.Debug("Java session verification failed", "name", login.Name, "err", err)
 		disconnectLogin(login.Conn, proto.Wire, "Failed to verify username!")
@@ -312,7 +422,7 @@ func (l *Listener) authenticateLogin(login *java.Login, proto *versions.Protocol
 	return client.Identity{Name: gp.Name, UUID: uid, Authenticated: true}, toWireProfile(gp), true
 }
 
-func (l *Listener) authenticateLogin264(login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
+func (l *Listener) authenticateLogin264(ctx context.Context, login *java.Login, proto *versions.Protocol) (client.Identity, v777.GameProfile, bool) {
 	salt, err := java.GenerateLoginSalt()
 	if err != nil {
 		disconnectLogin(login.Conn, proto.Wire, "Internal authentication error.")
@@ -341,7 +451,11 @@ func (l *Listener) authenticateLogin264(login *java.Login, proto *versions.Proto
 		disconnectLogin(login.Conn, proto.Wire, "Failed to verify encryption.")
 		return client.Identity{}, v777.GameProfile{}, false
 	}
-	gp, err := l.sessions.HasJoined(l.ctx, login.Name, keys.AuthDigest, "")
+	if !l.allowHasJoined(login.Conn.RemoteAddr()) {
+		disconnectLogin(login.Conn, proto.Wire, "Too many login attempts. Please wait and try again.")
+		return client.Identity{}, v777.GameProfile{}, false
+	}
+	gp, err := l.sessions.HasJoined(ctx, login.Name, keys.AuthDigest, "")
 	if err != nil {
 		l.conf.Log.Debug("Java session verification failed", "name", login.Name, "err", err)
 		disconnectLogin(login.Conn, proto.Wire, "Failed to verify username!")
@@ -373,8 +487,9 @@ func (l *Listener) authenticateLogin264(login *java.Login, proto *versions.Proto
 
 func readExpectedLoginPacket264[T v777.Packet](conn *java.Conn, wire *codec.Codec) (T, bool) {
 	var zero T
+	ignored := 0
 	for {
-		id, body, err := conn.ReadPacket()
+		id, body, err := conn.ReadPacketMax(maxLoginConfigPacket)
 		if err != nil {
 			return zero, false
 		}
@@ -386,6 +501,10 @@ func readExpectedLoginPacket264[T v777.Packet](conn *java.Conn, wire *codec.Code
 			return match, true
 		}
 		if pk != nil && pk.ID() == v777.LoginC2SCookieResp {
+			ignored++
+			if ignored > maxIgnoredPackets {
+				return zero, false
+			}
 			continue
 		}
 		return zero, false
@@ -393,8 +512,9 @@ func readExpectedLoginPacket264[T v777.Packet](conn *java.Conn, wire *codec.Code
 }
 
 func readExpectedLoginKey(conn *java.Conn, wire *codec.Codec) (v777.LoginKeyPacket, bool) {
+	ignored := 0
 	for {
-		id, body, err := conn.ReadPacket()
+		id, body, err := conn.ReadPacketMax(maxLoginConfigPacket)
 		if err != nil {
 			return v777.LoginKeyPacket{}, false
 		}
@@ -407,10 +527,21 @@ func readExpectedLoginKey(conn *java.Conn, wire *codec.Codec) (v777.LoginKeyPack
 				return *keyPk, true
 			}
 			if pk != nil {
-				continue
+				if pk.ID() == v777.LoginC2SCookieResp {
+					ignored++
+					if ignored > maxIgnoredPackets {
+						return v777.LoginKeyPacket{}, false
+					}
+					continue
+				}
+				return v777.LoginKeyPacket{}, false
 			}
 		}
 		if id == v777.LoginC2SCookieResp {
+			ignored++
+			if ignored > maxIgnoredPackets {
+				return v777.LoginKeyPacket{}, false
+			}
 			continue
 		}
 		if id != v777.LoginC2SKey {
@@ -508,8 +639,9 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, w
 	if err := writeWirePacket(proto.Wire, conn, codec.StateLogin, finishPk); err != nil {
 		return false
 	}
+	ignored := 0
 	for {
-		id, body, err := conn.ReadPacket()
+		id, body, err := conn.ReadPacketMax(maxLoginConfigPacket)
 		if err != nil {
 			return false
 		}
@@ -526,6 +658,10 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, w
 					}
 					return true
 				case v777.LoginC2SCookieResp:
+					ignored++
+					if ignored > maxIgnoredPackets {
+						return false
+					}
 					continue
 				default:
 					return false
@@ -533,6 +669,10 @@ func (l *Listener) finishLoginPhase(conn *java.Conn, proto *versions.Protocol, w
 			}
 		}
 		if id == v777.LoginC2SCookieResp {
+			ignored++
+			if ignored > maxIgnoredPackets {
+				return false
+			}
 			continue
 		}
 		if id == v777.LoginC2SAcknowledged && len(body) == 0 {
@@ -563,8 +703,9 @@ func (l *Listener) runConfigurationExchange(conn *java.Conn, proto *versions.Pro
 
 	info := defaultClientInfo()
 	var clientPacks []javadata.KnownPack
+	ignored := 0
 	for {
-		id, body, err := conn.ReadPacket()
+		id, body, err := conn.ReadPacketMax(maxLoginConfigPacket)
 		if err != nil {
 			return info, false
 		}
@@ -575,6 +716,10 @@ func (l *Listener) runConfigurationExchange(conn *java.Conn, proto *versions.Pro
 		if handled {
 			clientPacks = packs
 			break
+		}
+		ignored++
+		if ignored > maxIgnoredPackets {
+			return info, false
 		}
 	}
 
@@ -720,6 +865,15 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 	}
 	done := make(chan error, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if j.l != nil && j.l.conf.Log != nil {
+					j.l.conf.Log.Error("Java finishConfiguration panicked", "panic", r, "name", j.id.Name)
+				}
+				_ = j.conn.Close()
+				done <- fmt.Errorf("java: finishConfiguration panicked: %v", r)
+			}
+		}()
 		done <- j.finishConfiguration()
 	}()
 	select {
@@ -728,6 +882,8 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 			return nil, err
 		}
 	case <-ctx.Done():
+		_ = j.conn.Close()
+		<-done
 		return nil, ctx.Err()
 	}
 
@@ -772,6 +928,7 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 		s.CloseConnection()
 		return nil, err
 	}
+	j.conn.SetMaxUncompressedPacket(maxC2SPlayPacket)
 	return s, nil
 }
 
@@ -783,8 +940,9 @@ func (j *javaJoin) finishConfiguration() error {
 	if err := writeWirePacket(wire, j.conn, codec.StateConfig, &v777.ConfigFinishPacket{}); err != nil {
 		return err
 	}
+	ignored := 0
 	for {
-		id, body, err := j.conn.ReadPacket()
+		id, body, err := j.conn.ReadPacketMax(maxLoginConfigPacket)
 		if err != nil {
 			return err
 		}
@@ -798,6 +956,10 @@ func (j *javaJoin) finishConfiguration() error {
 					return nil
 				}
 				_, _, _ = handleConfigPacket(wire, id, body, &j.clientInfo)
+				ignored++
+				if ignored > maxIgnoredPackets {
+					return fmt.Errorf("java: too many packets before finish configuration")
+				}
 				continue
 			}
 		}
@@ -807,6 +969,10 @@ func (j *javaJoin) finishConfiguration() error {
 		_, _, ok := handleConfigPacket(wire, id, body, &j.clientInfo)
 		if !ok {
 			return fmt.Errorf("java: invalid config packet %#x during finish", id)
+		}
+		ignored++
+		if ignored > maxIgnoredPackets {
+			return fmt.Errorf("java: too many packets before finish configuration")
 		}
 	}
 }

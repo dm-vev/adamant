@@ -1,0 +1,189 @@
+{
+  "blocks": {
+    "minecraft:brittle_ice": {
+      "target": "minecraft:frosted_ice"
+    },
+    "minecraft:calcite_pillar": {
+      "target": "minecraft:quartz_pillar"
+    },
+    "minecraft:calcite_slab": {
+      "target": "minecraft:diorite_slab"
+    },
+    "minecraft:calcite_stairs": {
+      "target": "minecraft:diorite_stairs"
+    },
+    "minecraft:calcite_wall": {
+      "target": "minecraft:diorite_wall"
+    },
+    "minecraft:chiseled_packed_ice": {
+      "target": "minecraft:packed_ice"
+    },
+    "minecraft:chiseled_soulshale": {
+      "target": "minecraft:chiseled_deepslate"
+    },
+    "minecraft:ice_crystal": {
+      "target": "minecraft:amethyst_cluster"
+    },
+    "minecraft:icicle": {
+      "target": "minecraft:pointed_dripstone"
+    },
+    "minecraft:packed_ice_brick_slab": {
+      "target": "minecraft:prismarine_brick_slab"
+    },
+    "minecraft:packed_ice_brick_stairs": {
+      "target": "minecraft:prismarine_brick_stairs"
+    },
+    "minecraft:packed_ice_brick_wall": {
+      "target": "minecraft:prismarine_wall"
+    },
+    "minecraft:packed_ice_bricks": {
+      "target": "minecraft:packed_ice"
+    },
+    "minecraft:polished_calcite": {
+      "target": "minecraft:polished_diorite"
+    },
+    "minecraft:polished_calcite_brick_slab": {
+      "target": "minecraft:stone_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_stairs": {
+      "target": "minecraft:stone_brick_stairs"
+    },
+    "minecraft:polished_calcite_brick_wall": {
+      "target": "minecraft:stone_brick_wall"
+    },
+    "minecraft:polished_calcite_bricks": {
+      "target": "minecraft:stone_bricks"
+    },
+    "minecraft:polished_calcite_slab": {
+      "target": "minecraft:polished_diorite_slab"
+    },
+    "minecraft:polished_calcite_stairs": {
+      "target": "minecraft:polished_diorite_stairs"
+    },
+    "minecraft:polished_calcite_wall": {
+      "target": "minecraft:diorite_wall"
+    },
+    "minecraft:snow_brick_slab": {
+      "target": "minecraft:smooth_quartz_slab"
+    },
+    "minecraft:snow_brick_stairs": {
+      "target": "minecraft:smooth_quartz_stairs"
+    },
+    "minecraft:snow_brick_wall": {
+      "target": "minecraft:diorite_wall"
+    },
+    "minecraft:snow_bricks": {
+      "target": "minecraft:snow_block"
+    }
+  },
+  "registries": {
+    "minecraft:entity_type": {
+      "minecraft:frostbite": "minecraft:stray",
+      "minecraft:ice_ball": "minecraft:snowball"
+    },
+    "minecraft:item": {
+      "minecraft:brittle_ice": "minecraft:ice",
+      "minecraft:calcite_pillar": "minecraft:quartz_pillar",
+      "minecraft:calcite_slab": "minecraft:diorite_slab",
+      "minecraft:calcite_stairs": "minecraft:diorite_stairs",
+      "minecraft:calcite_wall": "minecraft:diorite_wall",
+      "minecraft:chiseled_packed_ice": "minecraft:packed_ice",
+      "minecraft:chiseled_soulshale": "minecraft:chiseled_deepslate",
+      "minecraft:frostbite_spawn_egg": "minecraft:stray_spawn_egg",
+      "minecraft:ice_ball": "minecraft:snowball",
+      "minecraft:ice_crystal": "minecraft:amethyst_cluster",
+      "minecraft:icicle": "minecraft:pointed_dripstone",
+      "minecraft:music_disc_flurry": "minecraft:music_disc_13",
+      "minecraft:packed_ice_brick_slab": "minecraft:prismarine_brick_slab",
+      "minecraft:packed_ice_brick_stairs": "minecraft:prismarine_brick_stairs",
+      "minecraft:packed_ice_brick_wall": "minecraft:prismarine_wall",
+      "minecraft:packed_ice_bricks": "minecraft:packed_ice",
+      "minecraft:polished_calcite": "minecraft:polished_diorite",
+      "minecraft:polished_calcite_brick_slab": "minecraft:stone_brick_slab",
+      "minecraft:polished_calcite_brick_stairs": "minecraft:stone_brick_stairs",
+      "minecraft:polished_calcite_brick_wall": "minecraft:stone_brick_wall",
+      "minecraft:polished_calcite_bricks": "minecraft:stone_bricks",
+      "minecraft:polished_calcite_slab": "minecraft:polished_diorite_slab",
+      "minecraft:polished_calcite_stairs": "minecraft:polished_diorite_stairs",
+      "minecraft:polished_calcite_wall": "minecraft:diorite_wall",
+      "minecraft:snow_brick_slab": "minecraft:smooth_quartz_slab",
+      "minecraft:snow_brick_stairs": "minecraft:smooth_quartz_stairs",
+      "minecraft:snow_brick_wall": "minecraft:diorite_wall",
+      "minecraft:snow_bricks": "minecraft:snow_block"
+    },
+    "minecraft:mob_effect": {
+      "minecraft:freezing": "minecraft:slowness"
+    },
+    "minecraft:particle_type": {
+      "minecraft:freezing": "minecraft:snowflake"
+    },
+    "minecraft:potion": {
+      "minecraft:freezing": "minecraft:slowness",
+      "minecraft:long_freezing": "minecraft:long_slowness"
+    },
+    "minecraft:sound_event": {
+      "minecraft:block.blue_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.blue_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.blue_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.blue_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.blue_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.brittle_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.brittle_ice.crack": "minecraft:block.glass.hit",
+      "minecraft:block.brittle_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.brittle_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.brittle_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.brittle_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.chiseled_soulshale.break": "minecraft:block.basalt.break",
+      "minecraft:block.chiseled_soulshale.fall": "minecraft:block.basalt.fall",
+      "minecraft:block.chiseled_soulshale.hit": "minecraft:block.basalt.hit",
+      "minecraft:block.chiseled_soulshale.place": "minecraft:block.basalt.place",
+      "minecraft:block.chiseled_soulshale.step": "minecraft:block.basalt.step",
+      "minecraft:block.frosted_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.frosted_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.frosted_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.frosted_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.frosted_ice.step": "minecraft:block.glass.step",
+      "minecraft:block.ice.ambient": "minecraft:block.amethyst_block.chime",
+      "minecraft:block.ice.break": "minecraft:block.glass.break",
+      "minecraft:block.ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.ice.place": "minecraft:block.glass.place",
+      "minecraft:block.ice.step": "minecraft:block.glass.step",
+      "minecraft:block.ice_crystal.ambient": "minecraft:block.amethyst_block.chime",
+      "minecraft:block.ice_crystal.break": "minecraft:block.amethyst_cluster.break",
+      "minecraft:block.ice_crystal.fall": "minecraft:block.amethyst_cluster.fall",
+      "minecraft:block.ice_crystal.hit": "minecraft:block.amethyst_cluster.hit",
+      "minecraft:block.ice_crystal.place": "minecraft:block.amethyst_cluster.place",
+      "minecraft:block.ice_crystal.step": "minecraft:block.amethyst_cluster.step",
+      "minecraft:block.icicle.break": "minecraft:block.pointed_dripstone.break",
+      "minecraft:block.icicle.fall": "minecraft:block.pointed_dripstone.fall",
+      "minecraft:block.icicle.hit": "minecraft:block.pointed_dripstone.hit",
+      "minecraft:block.icicle.land": "minecraft:block.pointed_dripstone.land",
+      "minecraft:block.icicle.place": "minecraft:block.pointed_dripstone.place",
+      "minecraft:block.icicle.step": "minecraft:block.pointed_dripstone.step",
+      "minecraft:block.packed_ice.break": "minecraft:block.glass.break",
+      "minecraft:block.packed_ice.fall": "minecraft:block.glass.fall",
+      "minecraft:block.packed_ice.hit": "minecraft:block.glass.hit",
+      "minecraft:block.packed_ice.place": "minecraft:block.glass.place",
+      "minecraft:block.packed_ice.step": "minecraft:block.glass.step",
+      "minecraft:entity.chicken_picky.step": "minecraft:entity.chicken.step",
+      "minecraft:entity.drowned.converted_to_zombie": "minecraft:entity.husk.converted_to_zombie",
+      "minecraft:entity.frostbite.ambient": "minecraft:entity.stray.ambient",
+      "minecraft:entity.frostbite.converted_to_zombie": "minecraft:entity.husk.converted_to_zombie",
+      "minecraft:entity.frostbite.death": "minecraft:entity.stray.death",
+      "minecraft:entity.frostbite.hurt": "minecraft:entity.stray.hurt",
+      "minecraft:entity.frostbite.step": "minecraft:entity.stray.step",
+      "minecraft:entity.frostbite.throw": "minecraft:entity.snowball.throw",
+      "minecraft:entity.ice_ball.break": "minecraft:block.glass.break",
+      "minecraft:entity.ice_ball.throw": "minecraft:entity.snowball.throw",
+      "minecraft:entity.parrot.imitate.frostbite": "minecraft:entity.parrot.imitate.stray",
+      "minecraft:entity.zombie.converted_to_frostbite": "minecraft:entity.skeleton.converted_to_stray",
+      "minecraft:entity.zombie_nautilus.riding": "minecraft:entity.nautilus.riding",
+      "minecraft:event.mob_effect.freezing": "minecraft:entity.player.hurt_freeze",
+      "minecraft:music_disc.flurry": "minecraft:music_disc.13"
+    },
+    "minecraft:worldgen/biome": {
+      "minecraft:ice_caves": "minecraft:frozen_peaks"
+    }
+  }
+}

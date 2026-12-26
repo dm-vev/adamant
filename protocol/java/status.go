@@ -1,10 +1,17 @@
 package javaadapter
 
 import (
+	"bytes"
+	"encoding/base64"
+	"errors"
 	"fmt"
+	"image/png"
+	"log/slog"
 	"net"
+	"os"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -14,6 +21,54 @@ import (
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/logging"
 )
+
+// maxStatusChars is the maximum length of the Java status JSON string.
+const maxStatusChars = 32767
+
+// maxFaviconLen reserves room inside maxStatusChars for version, players, and MOTD.
+const maxFaviconLen = maxStatusChars - 2048
+
+const defaultIconPath = "server-icon.png"
+
+// loadFavicon reads, validates (PNG format and exact 64×64 dimensions), and
+// base64-encodes a Java server-list icon as a data URI. When path is empty,
+// "server-icon.png" is tried silently if present on disk.
+func loadFavicon(path string, log *slog.Logger) string {
+	explicit := path != ""
+	if !explicit {
+		path = defaultIconPath
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if explicit && log != nil {
+			log.Warn("Java server icon could not be read", "path", path, "err", err)
+		} else if !explicit && !errors.Is(err, os.ErrNotExist) && log != nil {
+			log.Warn("Java server icon could not be read", "path", path, "err", err)
+		}
+		return ""
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		if log != nil {
+			log.Warn("Java server icon is not a valid PNG", "path", path, "err", err)
+		}
+		return ""
+	}
+	if cfg.Width != 64 || cfg.Height != 64 {
+		if log != nil {
+			log.Warn("Java server icon must be exactly 64×64 pixels", "path", path, "width", cfg.Width, "height", cfg.Height)
+		}
+		return ""
+	}
+	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(raw)
+	if len(uri) > maxFaviconLen {
+		if log != nil {
+			log.Warn("Java server icon exceeds status JSON size limit", "path", path, "len", len(uri), "max", maxFaviconLen)
+		}
+		return ""
+	}
+	return uri
+}
 
 // maxVersionName bounds the version name of the status in bytes. Java
 // clients limit the whole status to 32767 characters and show the name in a
@@ -62,11 +117,14 @@ func defaultMessage(primary string, joinable []string) string {
 	return "This server is for Minecraft: Bedrock Edition " + bedrockVersions(primary, joinable) + ". Join it with Bedrock Edition."
 }
 
+const maxConcurrentStatusLogins = 64
+
 // Listener returns the listener of the adapter: a server.Listener for
 // server.Config.Listeners. When StatusOnly is true, it shows the host as a
 // Bedrock Edition server and disconnects Java logins with Message. Otherwise it
 // accepts Java Edition logins via session.Listen for the configured Protocols.
 func (c Config) Listener(conf server.Config, host server.Host) (server.Listener, error) {
+	favicon := loadFavicon(c.Icon, logging.Sub(conf.Log, logging.Network))
 	if !c.StatusOnly {
 		allowed, primary := resolveProtocols(c.Protocols, c.Primary)
 		allowedNumbers := make([]int32, len(allowed))
@@ -101,6 +159,7 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 					Online:             st.PlayerCount,
 					Max:                maxPlayers,
 					Sample:             playerSample(host.PlayerNames()),
+					Favicon:            favicon,
 				}
 			},
 		})
@@ -114,24 +173,42 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 		// A protocol no client speaks lists the server as one of another
 		// version, which the name says.
 		primary, joinable := host.GameVersions()
-		return java.Status{Name: versionName(primary, joinable), Protocol: -1, Description: st.Name, Online: st.PlayerCount, Max: maxPlayers}
+		return java.Status{Name: versionName(primary, joinable), Protocol: -1, Description: st.Name, Online: st.PlayerCount, Max: maxPlayers, Favicon: favicon}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listen for Java Edition: %w", err)
 	}
 	logging.Sub(conf.Log, logging.Network).Info("Clients of Java Edition see the server.", "addr", jl.Addr())
 	l := &statusListener{jl: jl, closed: make(chan struct{})}
+	sem := make(chan struct{}, maxConcurrentStatusLogins)
+	log := logging.Sub(conf.Log, logging.Network)
 	go func() {
 		for {
 			login, err := jl.Accept()
 			if err != nil {
 				return
 			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = login.Conn.Close()
+				continue
+			}
 			message := c.Message
 			if message == "" {
 				message = defaultMessage(host.GameVersions())
 			}
-			go func() { _ = login.Disconnect(message) }()
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						log.Error("Java status disconnect panicked", "panic", r)
+						_ = login.Conn.Close()
+					}
+					<-sem
+				}()
+				_ = login.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				_ = login.Disconnect(message)
+			}()
 		}
 	}()
 	return l, nil

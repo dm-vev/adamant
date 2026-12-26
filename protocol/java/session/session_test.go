@@ -135,6 +135,12 @@ func decodeCapturedS2C(id int32, body []byte) v777.Packet {
 		pk = new(v777.PlayS2CSystemChatPacket)
 	case v777.PlayS2CSetHealth:
 		pk = new(v777.PlayS2CSetHealthPacket)
+	case v777.PlayS2CHurtAnimation:
+		pk = new(v777.PlayS2CHurtAnimationPacket)
+	case v777.PlayS2CSound:
+		pk = new(v777.PlayS2CSoundPacket)
+	case v777.PlayS2CEntityEvent:
+		pk = new(v777.PlayS2CEntityEventPacket)
 	default:
 		return nil
 	}
@@ -202,6 +208,8 @@ func (f *stubControllable) Rotation() cube.Rotation     { return cube.Rotation{}
 func (f *stubControllable) Close() error                { return nil }
 func (f *stubControllable) Name() string                { return "Stub" }
 func (f *stubControllable) GameMode() world.GameMode    { return world.GameModeSurvival }
+func (f *stubControllable) Dead() bool                  { return false }
+func (f *stubControllable) CanReach(mgl64.Vec3) bool    { return true }
 func (f *stubControllable) ExperienceLevel() int        { return 0 }
 func (f *stubControllable) SetExperienceLevel(int)      {}
 func (f *stubControllable) EnchantmentSeed() int64      { return 0 }

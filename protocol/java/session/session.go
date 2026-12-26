@@ -35,10 +35,34 @@ type Controllable = client.Controllable
 const selfEntityID int32 = 1
 
 const (
-	maxInboxPackets  = 2048
-	maxQueuedPackets = 16 * 1024
-	defaultRadius    = 10
+	maxInboxPackets      = 2048
+	maxInboxBytes        = 4 << 20
+	maxPacketsPerTick    = 256
+	maxQueuedPackets     = 16 * 1024
+	maxKeptBatch         = 1024
+	maxC2SBytesPerSecond = 8 << 20
+	defaultRadius        = 10
 )
+
+type tokenBucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func (b *tokenBucket) allow(now time.Time, rate, burst float64) bool {
+	if b.last.IsZero() {
+		b.tokens = burst
+		b.last = now
+	} else if dt := now.Sub(b.last).Seconds(); dt > 0 {
+		b.tokens = min(burst, b.tokens+dt*rate)
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
 
 var (
 	slotKeysMu sync.RWMutex
@@ -164,18 +188,22 @@ type Session struct {
 	flushCh        chan struct{}
 	connWriteMu    sync.Mutex
 
-	inboxMu      sync.Mutex
-	inbox        []receivedPacket
-	inboxSpare   []receivedPacket
-	inboxClosed  bool
-	lastActivity atomic.Int64
+	inboxMu       sync.Mutex
+	inbox         []receivedPacket
+	inboxSpare    []receivedPacket
+	inboxBytes    int
+	inboxClosed   bool
+	inboxOverflow bool
+	lastActivity  atomic.Int64
 
 	blockReg              world.BlockRegistry
 	chunkLoader           *world.Loader
 	chunkRadius           atomic.Int32
 	maxChunkRadius        int32
+	chunksEvictDirty      atomic.Bool
 	dimMu                 sync.RWMutex
 	lastChunkPos          world.ChunkPos
+	lastChunkRadius       int32
 	dim                   world.Dimension
 	spawnPos              cube.Pos
 	spawnDim              world.Dimension
@@ -237,8 +265,15 @@ type Session struct {
 
 	moving          atomic.Bool
 	handlingInput   atomic.Bool
+	inDrain         atomic.Bool
+	resyncDirty     atomic.Bool
 	handlingArrived time.Time
 	commandsDirty   atomic.Bool
+
+	chatLimit    tokenBucket
+	cmdLimit     tokenBucket
+	suggestLimit tokenBucket
+	pingLimit    tokenBucket
 
 	bossBarMu       sync.Mutex
 	bossBars        map[string]uuid.UUID
@@ -250,9 +285,12 @@ type Session struct {
 	titleStay    int32
 	titleFadeOut int32
 
-	breakingPos  cube.Pos
-	breakingFace cube.Face
-	breaking     bool
+	breakingPos       cube.Pos
+	breakingFace      cube.Face
+	breaking          bool
+	blockingShield    atomic.Bool
+	blockingOffhand   atomic.Bool
+	shieldForcedSneak atomic.Bool
 
 	lastPos  mgl64.Vec3
 	lastRot  cube.Rotation
@@ -389,7 +427,9 @@ func (s *Session) writePacket(pk v777.Packet) {
 	}
 	if len(s.pendingPackets)+len(s.heldPackets) >= maxQueuedPackets {
 		s.packetsMu.Unlock()
-		go s.CloseConnection()
+		if s.closing.CompareAndSwap(false, true) {
+			go s.CloseConnection()
+		}
 		return
 	}
 	if s.holdPackets > 0 {
@@ -436,7 +476,12 @@ func (s *Session) EndBatch() {
 	}
 	s.flushBlockUpdates()
 	s.packetsMu.Lock()
-	if s.holdPackets--; s.holdPackets > 0 || len(s.heldPackets) == 0 {
+	if s.holdPackets <= 0 {
+		s.packetsMu.Unlock()
+		return
+	}
+	s.holdPackets--
+	if s.holdPackets > 0 || len(s.heldPackets) == 0 {
 		s.packetsMu.Unlock()
 		return
 	}
@@ -447,8 +492,12 @@ func (s *Session) EndBatch() {
 		return
 	}
 	s.pendingPackets = append(s.pendingPackets, s.heldPackets...)
-	clear(s.heldPackets)
-	s.heldPackets = s.heldPackets[:0]
+	if cap(s.heldPackets) > maxKeptBatch {
+		s.heldPackets = nil
+	} else {
+		clear(s.heldPackets)
+		s.heldPackets = s.heldPackets[:0]
+	}
 	s.packetsMu.Unlock()
 	s.signalFlush()
 }
@@ -464,6 +513,14 @@ func (s *Session) clearPacketQueue() {
 }
 
 func (s *Session) flushLoop() {
+	defer func() {
+		if r := recover(); r != nil {
+			if s.conf.Log != nil {
+				s.conf.Log.Error("Java flushLoop panicked", "panic", r)
+			}
+			s.CloseConnection()
+		}
+	}()
 	var batch []v777.Packet
 	for range s.flushCh {
 		for {
@@ -477,10 +534,17 @@ func (s *Session) flushLoop() {
 				break
 			}
 			batch, s.pendingPackets = s.pendingPackets, batch[:0]
+			if cap(s.pendingPackets) > maxKeptBatch {
+				s.pendingPackets = nil
+			}
 			s.packetsMu.Unlock()
 
 			s.writeBatch(batch)
-			clear(batch)
+			if cap(batch) > maxKeptBatch {
+				batch = nil
+			} else {
+				clear(batch)
+			}
 		}
 	}
 }
@@ -515,13 +579,26 @@ func (s *Session) writeBatch(batch []v777.Packet) {
 	defer s.connWriteMu.Unlock()
 	_ = s.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	defer func() { _ = s.conn.SetWriteDeadline(time.Time{}) }()
+	s.conn.SetBuffered(true)
+	defer func() {
+		err := s.conn.Flush()
+		s.conn.SetBuffered(false)
+		if err != nil && !s.closing.Load() {
+			s.conf.Log.Debug("flush packet batch failed", "err", err)
+			if s.closing.CompareAndSwap(false, true) {
+				go s.CloseConnection()
+			}
+		}
+	}()
 	for _, pk := range batch {
 		if s.closing.Load() {
 			return
 		}
 		if err := wc.WritePacket(s.conn, codec.StatePlay, pk); err != nil {
 			s.conf.Log.Debug("write packet failed", "err", err)
-			go s.CloseConnection()
+			if s.closing.CompareAndSwap(false, true) {
+				go s.CloseConnection()
+			}
 			return
 		}
 	}
@@ -533,13 +610,17 @@ func (s *Session) receivePacket(id int32, body []byte) {
 	if s.inboxClosed {
 		return
 	}
-	if len(s.inbox) >= maxInboxPackets {
+	if len(s.inbox) >= maxInboxPackets || len(body) > maxInboxBytes || s.inboxBytes+len(body) > maxInboxBytes {
 		s.inboxClosed = true
-		go s.CloseConnection()
+		s.inboxOverflow = true
+		if s.closing.CompareAndSwap(false, true) {
+			go s.CloseConnection()
+		}
 		return
 	}
 	now := time.Now()
 	s.lastActivity.Store(now.UnixNano())
+	s.inboxBytes += len(body)
 	s.inbox = append(s.inbox, receivedPacket{id: id, body: body, at: now})
 }
 
@@ -550,10 +631,33 @@ func (s *Session) connClosed(err error) {
 }
 
 func (s *Session) readPackets() {
+	defer func() {
+		if r := recover(); r != nil {
+			if s.conf.Log != nil {
+				s.conf.Log.Error("Java readPackets panicked", "panic", r)
+			}
+			s.connClosed(fmt.Errorf("panic: %v", r))
+			s.CloseConnection()
+		}
+	}()
+	s.conn.SetMaxUncompressedPacket(maxC2SPlayPacket)
+	var windowStart time.Time
+	var windowBytes int
 	for {
 		id, body, err := s.conn.ReadPacket()
 		if err != nil {
 			s.connClosed(err)
+			return
+		}
+		now := time.Now()
+		if windowStart.IsZero() || now.Sub(windowStart) >= time.Second {
+			windowStart = now
+			windowBytes = 0
+		}
+		windowBytes += len(body)
+		if windowBytes > maxC2SBytesPerSecond {
+			s.connClosed(fmt.Errorf("java: C2S byte budget exceeded"))
+			s.CloseConnection()
 			return
 		}
 		s.receivePacket(id, body)
@@ -563,10 +667,34 @@ func (s *Session) readPackets() {
 func (s *Session) takeInbox() ([]receivedPacket, bool) {
 	s.inboxMu.Lock()
 	defer s.inboxMu.Unlock()
-	packets, closed := s.inbox, s.inboxClosed
-	s.inbox = s.inboxSpare[:0]
+	if len(s.inbox) <= maxPacketsPerTick {
+		packets := s.inbox
+		closed := s.inboxClosed
+		s.inbox = s.inboxSpare[:0]
+		s.inboxSpare = nil
+		s.inboxBytes = 0
+		return packets, closed
+	}
+	packets := s.inboxSpare[:0]
+	if cap(packets) < maxPacketsPerTick {
+		packets = make([]receivedPacket, maxPacketsPerTick)
+	} else {
+		packets = packets[:maxPacketsPerTick]
+	}
 	s.inboxSpare = nil
-	return packets, closed
+	copy(packets, s.inbox[:maxPacketsPerTick])
+	takenBytes := 0
+	for _, p := range packets {
+		takenBytes += len(p.body)
+	}
+	rem := copy(s.inbox, s.inbox[maxPacketsPerTick:])
+	clear(s.inbox[rem:])
+	s.inbox = s.inbox[:rem]
+	s.inboxBytes -= takenBytes
+	if s.inboxBytes < 0 {
+		s.inboxBytes = 0
+	}
+	return packets, s.inboxOverflow
 }
 
 // Control drains queued client packets on the entity's world goroutine and
@@ -600,6 +728,13 @@ func (s *Session) Control(tx *world.Tx, e world.Entity) {
 }
 
 func (s *Session) drainInbox(packets []receivedPacket, tx *world.Tx, c Controllable) (failed, left bool) {
+	s.inDrain.Store(true)
+	defer func() {
+		s.inDrain.Store(false)
+		if s.resyncDirty.Swap(false) && !s.teardownStarted.Load() && !s.closing.Load() {
+			s.flushResyncInventory()
+		}
+	}()
 	for _, pkt := range packets {
 		s.handlingInput.Store(true)
 		s.handlingArrived = pkt.at

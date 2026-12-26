@@ -207,39 +207,73 @@ func (s *Session) chunkLayerBlockRID(pos cube.Pos, layer uint8, fallback uint32)
 	return col.Block(uint8(pos[0]&15), int16(pos[1]), uint8(pos[2]&15), layer)
 }
 
-type sharedJavaBlockUpdates struct {
-	bm      *blockMap
-	packets []v777.Packet
-}
-
 // ViewBlockUpdates sends batched block updates grouped by 16x16x16 section.
+// Packets are built per session because waterlogging resolution depends on
+// each session's own loaded chunk state.
 func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 	if s == nil || s.closing.Load() || u == nil || len(u.Updates) == 0 {
 		return
 	}
 	bm := blockMapForProtocol(s.table(), s.blockRegistry())
-	if shared, ok := u.Shared.(*sharedJavaBlockUpdates); ok && shared != nil && shared.bm == bm {
-		for _, pk := range shared.packets {
-			s.writePacket(pk)
-		}
-		return
-	}
-
 	packets := s.buildBlockUpdatePackets(bm, u.Updates)
-	if u.Shared == nil {
-		u.Shared = &sharedJavaBlockUpdates{bm: bm, packets: packets}
-	}
 	for _, pk := range packets {
 		s.writePacket(pk)
 	}
 }
 
+func (s *Session) chunkLayerBlockRIDCached(pos cube.Pos, layer uint8, fallback uint32, lastCP *world.ChunkPos, lastCol **world.Column, hasLast *bool) uint32 {
+	if s.chunkLoader == nil {
+		return fallback
+	}
+	cp := world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}
+	var col *world.Column
+	if *hasLast && cp == *lastCP {
+		col = *lastCol
+	} else {
+		var ok bool
+		col, ok = s.chunkLoader.Chunk(cp)
+		if !ok {
+			col = nil
+		}
+		*lastCP = cp
+		*lastCol = col
+		*hasLast = true
+	}
+	if col == nil || col.Chunk == nil {
+		return fallback
+	}
+	rng := col.Range()
+	if pos[1] < rng.Min() || pos[1] > rng.Max() {
+		return fallback
+	}
+	return col.Block(uint8(pos[0]&15), int16(pos[1]), uint8(pos[2]&15), layer)
+}
+
+func (s *Session) resolveLayeredBlockStateCached(bm *blockMap, pos cube.Pos, b world.Block, layer int, lastCP *world.ChunkPos, lastCol **world.Column, hasLast *bool) int32 {
+	if layer == 1 {
+		primaryRID := s.chunkLayerBlockRIDCached(pos, 0, bm.airRID, lastCP, lastCol, hasLast)
+		liqRID := bm.airRID
+		if b != nil {
+			liqRID = bm.reg.BlockRuntimeID(b)
+		}
+		sid, _ := bm.mapCell(primaryRID, liqRID, 0)
+		return sid
+	}
+	if liq := s.chunkLayerBlockRIDCached(pos, 1, bm.airRID, lastCP, lastCol, hasLast); liq != bm.airRID {
+		return bm.mapWaterloggedBlock(b, liq)
+	}
+	return bm.mapBlock(b)
+}
+
 func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpdate) []v777.Packet {
 	states := make(map[cube.Pos]int32, len(updates))
 	beByPos := make(map[cube.Pos]world.Block)
+	var lastCP world.ChunkPos
+	var lastCol *world.Column
+	var hasLast bool
 
 	for _, u := range updates {
-		states[u.Pos] = s.resolveLayeredBlockState(bm, u.Pos, u.Block, u.Layer)
+		states[u.Pos] = s.resolveLayeredBlockStateCached(bm, u.Pos, u.Block, u.Layer, &lastCP, &lastCol, &hasLast)
 		if u.Layer == 0 {
 			if _, ok := u.Block.(world.NBTer); ok {
 				beByPos[u.Pos] = u.Block
@@ -490,12 +524,12 @@ func (s *Session) ViewNamedParticle(pos mgl64.Vec3, name string, _ world.Dimensi
 	if s == nil || s.closing.Load() {
 		return
 	}
-	id, _, _, ok := s.table().ResolveParticleType(name)
+	opts, ok := resolveSimpleParticleOptions(s.table(), name)
 	if !ok {
 		return
 	}
 	s.writePacket(&v777.PlayS2CLevelParticlesPacket{
-		Particle: v777.ParticleOptions{TypeID: id},
+		Particle: opts,
 		X:        pos[0], Y: pos[1], Z: pos[2],
 		Count: 1,
 	})
@@ -550,13 +584,29 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		if !ok {
 			return nil, false
 		}
-		id, _, _, ok := data.ResolveParticleType(name)
+		opts, ok := resolveSimpleParticleOptions(data, name)
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id}
+		pk.Particle = opts
 	}
 	return pk, true
+}
+
+func resolveSimpleParticleOptions(data *javadata.Table, name string) (v777.ParticleOptions, bool) {
+	id, fbName, used, ok := data.ResolveParticleType(name)
+	if !ok {
+		return v777.ParticleOptions{}, false
+	}
+	opts := v777.ParticleOptions{TypeID: id}
+	if used && fbName == "minecraft:item" && strings.TrimPrefix(name, "minecraft:") == "item_snowball" {
+		snowballID, ok := data.ItemID("minecraft:snowball")
+		if !ok {
+			return v777.ParticleOptions{}, false
+		}
+		opts.Item = v777.ItemStack{ItemID: snowballID, Count: 1}
+	}
+	return opts, true
 }
 
 func packRGBAInt(c color.RGBA) int32 {
@@ -634,6 +684,14 @@ func (s *Session) PlaySound(t world.Sound, pos mgl64.Vec3) {
 }
 
 func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
+	if _, ok := t.(sound.MusicDiscEnd); ok {
+		s.writePacket(&v777.PlayS2CStopSoundPacket{Source: java.Some(v777.SoundSourceRecords)})
+		return
+	}
+	if _, ok := t.(sound.BlockBreaking); ok && s.breaking && cube.PosFromVec3(pos) == s.breakingPos {
+		// Suppress self-echo: the Java client already plays block hit audio locally while mining.
+		return
+	}
 	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
 		return
@@ -676,6 +734,8 @@ func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHo
 		return soundHolderByName(data, so.Name), v777.SoundSourceMaster, volume, pitch, true
 	case sound.Note:
 		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), v777.SoundSourceRecords, 3.0, notePitchMultiplier(so.Pitch), true
+	case sound.MusicDiscPlay:
+		return soundHolderByName(data, "minecraft:music_disc."+so.DiscType.String()), v777.SoundSourceRecords, 4.0, 1.0, true
 	case sound.Event:
 		name := so.Name
 		if name == "" {
@@ -712,7 +772,7 @@ func mapTypedSoundName(t world.Sound) (string, int32) {
 }
 
 func mapTypedBlockSoundName(t world.Sound) (string, int32) {
-	switch t.(type) {
+	switch so := t.(type) {
 	case sound.Click:
 		return "minecraft:ui.button.click", v777.SoundSourceBlocks
 	case sound.ChestOpen:
@@ -762,9 +822,70 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 	case sound.BlockPlace:
 		return "minecraft:block.stone.place", v777.SoundSourceBlocks
 	case sound.BlockBreaking:
-		return "minecraft:block.stone.hit", v777.SoundSourceBlocks
+		return blockHitSoundName(so.Block), v777.SoundSourceBlocks
 	}
 	return "", 0
+}
+
+func blockHitSoundName(b world.Block) string {
+	if b == nil {
+		return "minecraft:block.stone.hit"
+	}
+	name, _ := b.EncodeBlock()
+	name = strings.TrimPrefix(name, "minecraft:")
+	switch {
+	case strings.Contains(name, "leaves"):
+		return "minecraft:block.grass.hit"
+	case strings.Contains(name, "glass") || strings.Contains(name, "lantern") || strings.Contains(name, "ice"):
+		return "minecraft:block.glass.hit"
+	case strings.Contains(name, "wool") || strings.Contains(name, "carpet") || strings.Contains(name, "bed"):
+		return "minecraft:block.wool.hit"
+	case strings.Contains(name, "snow"):
+		return "minecraft:block.snow.hit"
+	case strings.Contains(name, "sand") && !strings.Contains(name, "sandstone"):
+		if strings.Contains(name, "soul") {
+			return "minecraft:block.soul_sand.hit"
+		}
+		return "minecraft:block.sand.hit"
+	case strings.Contains(name, "gravel") || strings.Contains(name, "clay"):
+		return "minecraft:block.gravel.hit"
+	case strings.Contains(name, "dirt") || strings.Contains(name, "podzol") || strings.Contains(name, "mycelium") || strings.Contains(name, "farmland") || strings.Contains(name, "roots"):
+		return "minecraft:block.gravel.hit"
+	case strings.Contains(name, "grass") || strings.Contains(name, "moss") || strings.Contains(name, "fern") || strings.Contains(name, "flower") || strings.Contains(name, "sapling") || strings.Contains(name, "vine"):
+		return "minecraft:block.grass.hit"
+	case strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") || strings.Contains(name, "stem") || strings.Contains(name, "hyphae") || strings.Contains(name, "chest") || strings.Contains(name, "barrel") || strings.Contains(name, "fence") || strings.Contains(name, "door") || strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") || strings.Contains(name, "crafting_table"):
+		return "minecraft:block.wood.hit"
+	case strings.Contains(name, "copper"):
+		return "minecraft:block.copper.hit"
+	case strings.Contains(name, "iron") || strings.Contains(name, "gold") || strings.Contains(name, "chain") || strings.Contains(name, "anvil"):
+		return "minecraft:block.metal.hit"
+	case strings.Contains(name, "deepslate"):
+		return "minecraft:block.deepslate.hit"
+	case strings.Contains(name, "netherrack"):
+		return "minecraft:block.netherrack.hit"
+	case strings.Contains(name, "nether_brick"):
+		return "minecraft:block.nether_bricks.hit"
+	case strings.Contains(name, "basalt"):
+		return "minecraft:block.basalt.hit"
+	case strings.Contains(name, "amethyst"):
+		return "minecraft:block.amethyst_block.hit"
+	case strings.Contains(name, "tuff"):
+		return "minecraft:block.tuff.hit"
+	case strings.Contains(name, "mud"):
+		return "minecraft:block.mud.hit"
+	case strings.Contains(name, "bamboo"):
+		return "minecraft:block.bamboo.hit"
+	case strings.Contains(name, "coral"):
+		return "minecraft:block.coral_block.hit"
+	case strings.Contains(name, "slime"):
+		return "minecraft:block.slime_block.hit"
+	case strings.Contains(name, "honey"):
+		return "minecraft:block.honey_block.hit"
+	case strings.Contains(name, "scaffolding"):
+		return "minecraft:block.scaffolding.hit"
+	default:
+		return "minecraft:block.stone.hit"
+	}
 }
 
 func mapTypedEventSoundName(t world.Sound) (string, int32) {

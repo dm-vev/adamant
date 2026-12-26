@@ -715,3 +715,84 @@ func TestHasTagAcrossProtocols(t *testing.T) {
 		}
 	}
 }
+
+func TestDeepFreezeFallbacksFrom778(t *testing.T) {
+	t778, ok := ForProtocol(778)
+	if !ok {
+		t.Fatal("missing table v778")
+	}
+	t777, ok := ForProtocol(777)
+	if !ok {
+		t.Fatal("missing table v777")
+	}
+
+	targetProtos := []int32{775, 776, 777}
+	// Verify every block added in v778 (missing in v777) resolves in v775, v776, and v777.
+	missingBlocks := 0
+	for id := range int32(t778.BlockCount()) {
+		name, ok := t778.BlockName(id)
+		if !ok {
+			t.Fatalf("v778 BlockName(%d) failed", id)
+		}
+		if _, exists := t777.BlockID(name); exists {
+			continue
+		}
+		missingBlocks++
+		for _, proto := range targetProtos {
+			dst, _ := ForProtocol(proto)
+			bid, fbName, used, ok := dst.ResolveBlock(name)
+			if !ok || !used || fbName == "" {
+				t.Fatalf("v%d ResolveBlock(%q) = (%d, %q, %v, %v)", proto, name, bid, fbName, used, ok)
+			}
+			if gotName, revOK := dst.BlockName(bid); !revOK || gotName != fbName {
+				t.Fatalf("v%d BlockName(%d) = (%q, %v), want %q", proto, bid, gotName, revOK, fbName)
+			}
+			sid, sFB, sUsed, sOK := dst.ResolveBlockState(name, nil)
+			if !sOK || !sUsed || sFB != fbName {
+				t.Fatalf("v%d ResolveBlockState(%q) = (%d, %q, %v, %v), want %q", proto, name, sid, sFB, sUsed, sOK, fbName)
+			}
+		}
+	}
+	if missingBlocks != 25 {
+		t.Fatalf("expected 25 Deep Freeze blocks, found %d", missingBlocks)
+	}
+
+	regs := []struct {
+		name      string
+		wantCount int
+	}{
+		{"minecraft:item", 28},
+		{"minecraft:entity_type", 2},
+		{"minecraft:mob_effect", 1},
+		{"minecraft:potion", 2},
+		{"minecraft:particle_type", 1},
+		{"minecraft:worldgen/biome", 1},
+		{"minecraft:sound_event", 59},
+	}
+	for _, rc := range regs {
+		missing := 0
+		for id := int32(0); ; id++ {
+			name, ok := t778.RegistryName(rc.name, id)
+			if !ok {
+				break
+			}
+			if _, exists := t777.RegistryID(rc.name, name); exists {
+				continue
+			}
+			missing++
+			for _, proto := range targetProtos {
+				dst, _ := ForProtocol(proto)
+				rid, fbName, used, ok := dst.ResolveRegistry(rc.name, name)
+				if !ok || !used || fbName == "" {
+					t.Fatalf("v%d ResolveRegistry(%s, %q) = (%d, %q, %v, %v)", proto, rc.name, name, rid, fbName, used, ok)
+				}
+				if gotName, revOK := dst.RegistryName(rc.name, rid); !revOK || gotName != fbName {
+					t.Fatalf("v%d %s[%d] = (%q, %v), want %q", proto, rc.name, rid, gotName, revOK, fbName)
+				}
+			}
+		}
+		if missing != rc.wantCount {
+			t.Fatalf("%s: expected %d Deep Freeze entries, found %d", rc.name, rc.wantCount, missing)
+		}
+	}
+}

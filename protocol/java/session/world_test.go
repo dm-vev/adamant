@@ -1,12 +1,14 @@
 package session
 
 import (
+	"fmt"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/protocol/java/internal/versions"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -269,3 +271,138 @@ func (d dummyControllable) Position() mgl64.Vec3     { return d.pos }
 func (d dummyControllable) Rotation() cube.Rotation  { return cube.Rotation{} }
 func (d dummyControllable) GameMode() world.GameMode { return d.gm }
 func (d dummyControllable) H() *world.EntityHandle   { return nil }
+
+func TestSnowballParticleFallbackPayloadOnV264(t *testing.T) {
+	for _, protoNum := range []int32{778, 779} {
+		t.Run(fmt.Sprintf("v%d", protoNum), func(t *testing.T) {
+			proto, ok := versions.ByNumber(protoNum)
+			if !ok {
+				t.Fatalf("missing protocol %d", protoNum)
+			}
+			tbl, ok := javadata.ForProtocol(protoNum)
+			if !ok {
+				t.Fatalf("missing javadata for v%d", protoNum)
+			}
+			wantItemParticleID, ok := tbl.ParticleTypeID("minecraft:item")
+			if !ok {
+				t.Fatalf("v%d missing minecraft:item particle", protoNum)
+			}
+			wantSnowballID, ok := tbl.ItemID("minecraft:snowball")
+			if !ok {
+				t.Fatalf("v%d missing minecraft:snowball item", protoNum)
+			}
+
+			srvConn, cliConn := testTCPJavaPair(t)
+			s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: proto})
+			defer s.CloseConnection()
+
+			check := func(label string, emit func()) {
+				emit()
+				wireID, body := readClientPlayPacket(t, cliConn)
+				if wireID != v777.PlayS2CLevelParticles+1 {
+					t.Fatalf("%s: wireID = %#x, want %#x", label, wireID, v777.PlayS2CLevelParticles+1)
+				}
+				r := java.NewReader(body)
+				gotTypeID := r.VarInt()
+				if gotTypeID != wantItemParticleID {
+					t.Fatalf("%s: particle type = %d, want %d (minecraft:item)", label, gotTypeID, wantItemParticleID)
+				}
+				// Decode ItemParticleOption payload: ItemID VarInt, Count VarInt, Patch (added/removed component counts).
+				r2 := java.NewReader(body)
+				_ = r2.VarInt()
+				itemID := r2.VarInt()
+				count := r2.VarInt()
+				added := r2.VarInt()
+				removed := r2.VarInt()
+				if r2.Err() != nil || itemID != wantSnowballID || count != 1 || added != 0 || removed != 0 {
+					t.Fatalf("%s: item payload = (itemID=%d, count=%d, added=%d, removed=%d, err=%v), want (%d, 1, 0, 0, nil)",
+						label, itemID, count, added, removed, r2.Err(), wantSnowballID)
+				}
+			}
+
+			check("ViewParticle(SnowballPoof)", func() {
+				s.ViewParticle(mgl64.Vec3{1, 64, 1}, particle.SnowballPoof{})
+			})
+			check("ViewNamedParticle(minecraft:item_snowball)", func() {
+				s.ViewNamedParticle(mgl64.Vec3{1, 64, 1}, "minecraft:item_snowball", world.Overworld)
+			})
+			check("ViewNamedParticle(item_snowball)", func() {
+				s.ViewNamedParticle(mgl64.Vec3{1, 64, 1}, "item_snowball", world.Overworld)
+			})
+		})
+	}
+}
+
+func TestMusicDiscPlayAndEndPackets(t *testing.T) {
+	t.Run("v777", func(t *testing.T) {
+		srvConn, cliConn := testTCPJavaPair(t)
+		s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: versions.Model()})
+		defer s.CloseConnection()
+
+		wantCatID, ok := s.table().SoundEventID("minecraft:music_disc.cat")
+		if !ok {
+			t.Fatal("v777 missing minecraft:music_disc.cat")
+		}
+		s.PlaySound(sound.MusicDiscPlay{DiscType: sound.DiscCat()}, mgl64.Vec3{1, 64, 2})
+		pid, body := readClientPlayPacket(t, cliConn)
+		if pid != v777.PlayS2CSound {
+			t.Fatalf("MusicDiscPlay id = %#x, want PlayS2CSound", pid)
+		}
+		var sp v777.PlayS2CSoundPacket
+		sp.Decode(java.NewReader(body))
+		if sp.Sound.HasDirect || sp.Sound.ID != wantCatID || sp.Source != v777.SoundSourceRecords || sp.Volume != 4.0 {
+			t.Fatalf("MusicDiscPlay(cat) = %+v, want id=%d source=%d vol=4.0", sp, wantCatID, v777.SoundSourceRecords)
+		}
+
+		wantFallbackID, ok := s.table().SoundEventID("minecraft:music_disc.13")
+		if !ok {
+			t.Fatal("v777 missing minecraft:music_disc.13")
+		}
+		s.PlaySound(sound.MusicDiscPlay{DiscType: sound.DiscFlurry()}, mgl64.Vec3{1, 64, 2})
+		pid, body = readClientPlayPacket(t, cliConn)
+		if pid != v777.PlayS2CSound {
+			t.Fatalf("MusicDiscPlay(flurry) id = %#x, want PlayS2CSound", pid)
+		}
+		sp = v777.PlayS2CSoundPacket{}
+		sp.Decode(java.NewReader(body))
+		if sp.Sound.HasDirect || sp.Sound.ID != wantFallbackID || sp.Source != v777.SoundSourceRecords {
+			t.Fatalf("MusicDiscPlay(flurry) on v777 = %+v, want fallback id=%d", sp, wantFallbackID)
+		}
+
+		s.ViewSound(mgl64.Vec3{1, 64, 2}, sound.MusicDiscEnd{})
+		pid, body = readClientPlayPacket(t, cliConn)
+		if pid != v777.PlayS2CStopSound {
+			t.Fatalf("MusicDiscEnd id = %#x, want PlayS2CStopSound", pid)
+		}
+		var stop v777.PlayS2CStopSoundPacket
+		stop.Decode(java.NewReader(body))
+		if !stop.Source.Set || stop.Source.Val != v777.SoundSourceRecords || stop.Name.Set {
+			t.Fatalf("MusicDiscEnd = %+v, want Source=Some(Records) Name=None", stop)
+		}
+	})
+
+	t.Run("v778_flurry_native", func(t *testing.T) {
+		proto, ok := versions.ByNumber(778)
+		if !ok {
+			t.Fatal("missing protocol 778")
+		}
+		srvConn, cliConn := testTCPJavaPair(t)
+		s := New(srvConn, Config{BlockRegistry: world.DefaultBlockRegistry}, Options{Protocol: proto})
+		defer s.CloseConnection()
+
+		wantFlurryID, ok := s.table().SoundEventID("minecraft:music_disc.flurry")
+		if !ok {
+			t.Fatal("v778 missing minecraft:music_disc.flurry")
+		}
+		s.PlaySound(sound.MusicDiscPlay{DiscType: sound.DiscFlurry()}, mgl64.Vec3{0, 64, 0})
+		pid, body := readClientPlayPacket(t, cliConn)
+		if pid != v777.PlayS2CSound+1 {
+			t.Fatalf("v778 MusicDiscPlay id = %#x, want %#x", pid, v777.PlayS2CSound+1)
+		}
+		var sp v777.PlayS2CSoundPacket
+		sp.Decode(java.NewReader(body))
+		if sp.Sound.HasDirect || sp.Sound.ID != wantFlurryID || sp.Source != v777.SoundSourceRecords {
+			t.Fatalf("v778 MusicDiscPlay(flurry) = %+v, want id=%d", sp, wantFlurryID)
+		}
+	})
+}

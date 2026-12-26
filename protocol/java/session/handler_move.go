@@ -18,28 +18,33 @@ func validMovePos(x, y, z float64) bool {
 		math.Abs(x) <= 3e7 && math.Abs(z) <= 3e7 && math.Abs(y) <= 2e7
 }
 
+func normalizeYaw(yaw float64) float64 {
+	y := math.Remainder(yaw, 360)
+	if y == -180 {
+		y = 180
+	}
+	return y
+}
+
 func validMoveRot(yaw, pitch float32) bool {
 	y, p := float64(yaw), float64(pitch)
 	return !math.IsNaN(y) && !math.IsNaN(p) &&
 		!math.IsInf(y, 0) && !math.IsInf(p, 0) &&
+		math.Abs(y) <= 1e6 &&
 		math.Abs(p) <= 90.001
 }
 
 func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationPacket, _ *world.Tx, c Controllable) error {
-	pos := mgl64.Vec3{pk.PosRot.Pos.X, pk.PosRot.Pos.Y, pk.PosRot.Pos.Z}
-	rot := cube.Rotation{float64(pk.PosRot.Yaw), float64(pk.PosRot.Pitch)}
-
 	s.teleportMu.Lock()
-	if s.codec().Number < 777 {
-		pos = s.teleportPos
-		if s.hasTeleportRot {
-			rot = s.teleportRot
-		} else {
-			rot = s.lastRot
-		}
-	} else if !validMovePos(pos[0], pos[1], pos[2]) || !validMoveRot(pk.PosRot.Yaw, pk.PosRot.Pitch) {
+	if s.codec().Number >= 777 &&
+		(!validMovePos(pk.PosRot.Pos.X, pk.PosRot.Pos.Y, pk.PosRot.Pos.Z) || !validMoveRot(pk.PosRot.Yaw, pk.PosRot.Pitch)) {
 		s.teleportMu.Unlock()
 		return fmt.Errorf("invalid teleport confirmation position or rotation")
+	}
+	pos := s.teleportPos
+	rot := s.lastRot
+	if s.hasTeleportRot {
+		rot = s.teleportRot
 	}
 	matched := s.awaitingTeleport && pk.IDField == s.teleportID
 	if matched {
@@ -74,14 +79,14 @@ func (s *Session) handleMovePlayerPosRot(pk *v777.PlayC2SMovePlayerPosRotPacket,
 	if !validMovePos(pk.X, pk.Y, pk.Z) || !validMoveRot(pk.YRot, pk.XRot) {
 		return fmt.Errorf("invalid move position or rotation")
 	}
-	return s.applyPlayerMove(c, true, mgl64.Vec3{pk.X, pk.Y, pk.Z}, true, cube.Rotation{float64(pk.YRot), float64(pk.XRot)}, pk.Flags)
+	return s.applyPlayerMove(c, true, mgl64.Vec3{pk.X, pk.Y, pk.Z}, true, cube.Rotation{normalizeYaw(float64(pk.YRot)), float64(pk.XRot)}, pk.Flags)
 }
 
 func (s *Session) handleMovePlayerRot(pk *v777.PlayC2SMovePlayerRotPacket, _ *world.Tx, c Controllable) error {
 	if !validMoveRot(pk.YRot, pk.XRot) {
 		return fmt.Errorf("invalid move rotation")
 	}
-	return s.applyPlayerMove(c, false, mgl64.Vec3{}, true, cube.Rotation{float64(pk.YRot), float64(pk.XRot)}, pk.Flags)
+	return s.applyPlayerMove(c, false, mgl64.Vec3{}, true, cube.Rotation{normalizeYaw(float64(pk.YRot)), float64(pk.XRot)}, pk.Flags)
 }
 
 func (s *Session) handleMovePlayerStatusOnly(pk *v777.PlayC2SMovePlayerStatusOnlyPacket, _ *world.Tx, c Controllable) error {
@@ -115,6 +120,7 @@ func (s *Session) applyPlayerMove(c Controllable, hasPos bool, newPos mgl64.Vec3
 	}
 
 	s.moving.Store(true)
+	defer s.moving.Store(false)
 	res := c.ClientMove(client.Move{
 		Position:     pos,
 		Rotation:     rot,
@@ -140,9 +146,12 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 		return nil
 	}
 	shift := pk.Flags&v777.InputShift != 0
-	if shift && !c.Sneaking() {
-		c.StartSneaking()
-	} else if !shift && c.Sneaking() {
+	if shift {
+		s.shieldForcedSneak.Store(false)
+		if !c.Sneaking() {
+			c.StartSneaking()
+		}
+	} else if !s.shieldForcedSneak.Load() && c.Sneaking() {
 		c.StopSneaking()
 	}
 

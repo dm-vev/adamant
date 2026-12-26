@@ -78,6 +78,9 @@ func (s *Session) initChunkLoader(tx *world.Tx, pos mgl64.Vec3) {
 	if radius <= 0 {
 		radius = defaultRadius
 	}
+	s.dimMu.Lock()
+	s.lastChunkRadius = int32(radius)
+	s.dimMu.Unlock()
 	s.chunkLoader = world.NewLoader(radius, w, s)
 	s.chunkLoader.Move(tx, pos)
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
@@ -90,6 +93,9 @@ func (s *Session) closeChunkLoader(tx *world.Tx) {
 }
 
 func (s *Session) handleChunkBatchReceived(desired float32) {
+	if math.IsNaN(float64(desired)) || math.IsInf(float64(desired), 0) {
+		return
+	}
 	n := int32(math.Round(float64(desired)))
 	if n < 1 {
 		n = 1
@@ -107,16 +113,23 @@ func (s *Session) tickChunks(tx *world.Tx, c Controllable) {
 	pos := c.Position()
 	s.chunkLoader.Move(tx, pos)
 	cp := chunkPosFromVec(pos)
+	curRadius := s.chunkRadius.Load()
 	s.dimMu.Lock()
 	centerChanged := cp != s.lastChunkPos
+	radiusChanged := curRadius != s.lastChunkRadius
 	if centerChanged {
 		s.lastChunkPos = cp
+	}
+	if radiusChanged {
+		s.lastChunkRadius = curRadius
 	}
 	s.dimMu.Unlock()
 	if centerChanged {
 		s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	}
-	s.unloadEvictedChunks()
+	if centerChanged || radiusChanged || s.chunksEvictDirty.Swap(false) {
+		s.unloadEvictedChunks()
+	}
 
 	if s.chunkBatchPending.Load() {
 		return
@@ -284,8 +297,12 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 	if err := w.Err(); err != nil {
 		return nil, err
 	}
-	// Strip the leading 8-byte (X, Z) header so ColumnCache stores position-independent data.
-	return w.B[8:], nil
+	// Strip the leading 8-byte (X, Z) header and copy exact length so
+	// ColumnCache does not retain an oversized backing array.
+	raw := w.B[8:]
+	out := make([]byte, len(raw))
+	copy(out, raw)
+	return out, nil
 }
 
 func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Block) map[cube.Pos]int32 {

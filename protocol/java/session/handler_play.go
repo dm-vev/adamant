@@ -2,10 +2,14 @@ package session
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"golang.org/x/text/language"
 )
@@ -36,6 +40,9 @@ var playHandlers = map[int32]rawPacketHandler{
 		}),
 	v777.PlayC2SPingRequest: decodePlay(func() *v777.PlayC2SPingRequestPacket { return new(v777.PlayC2SPingRequestPacket) },
 		func(s *Session, pk *v777.PlayC2SPingRequestPacket, _ *world.Tx, _ Controllable) error {
+			if !s.pingLimit.allow(time.Now(), 10, 20) {
+				return nil
+			}
 			s.writePacket(&v777.PlayS2CPongResponsePacket{Time: pk.Time})
 			return nil
 		}),
@@ -153,6 +160,9 @@ func (s *Session) dispatchPlayPacket(pk v777.Packet, tx *world.Tx, c Controllabl
 		s.handleChunkBatchReceived(p.DesiredChunksPerTick)
 		return nil
 	case *v777.PlayC2SPingRequestPacket:
+		if !s.pingLimit.allow(time.Now(), 10, 20) {
+			return nil
+		}
 		s.writePacket(&v777.PlayS2CPongResponsePacket{Time: p.Time})
 		return nil
 	case *v777.PlayC2SClientInformationPacket:
@@ -241,14 +251,65 @@ func (s *Session) dispatchPlayWorldAndMenuPacket(pk v777.Packet, tx *world.Tx, c
 func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {
 	if c != nil {
 		s.cachedGameMode.Store(GameTypeFromMode(c.GameMode()))
+		s.updateSwimmingState(tx, c)
 	}
 	if s.commandsDirty.CompareAndSwap(true, false) {
 		s.sendCommands(tx, c)
 	}
-	if s.breaking && c != nil {
-		c.ContinueBreaking(s.breakingFace)
+	if s.blockingShield.Load() && c != nil {
+		mainHand, offHand := c.HeldItems()
+		held := mainHand
+		if s.blockingOffhand.Load() {
+			held = offHand
+		}
+		if _, isShield := held.Item().(item.Shield); !isShield || c.Dead() {
+			s.stopShieldBlock(c)
+		}
 	}
 	return nil
+}
+
+func (s *Session) updateSwimmingState(tx *world.Tx, c Controllable) {
+	if c == nil {
+		return
+	}
+	if !c.Sprinting() {
+		if c.Swimming() {
+			c.StopSwimming()
+		}
+		return
+	}
+	if c.Flying() || c.Gliding() || isRidingEntity(c) {
+		return
+	}
+	if isSubmergedInWater(tx, c) && !c.Swimming() {
+		c.StartSwimming()
+	}
+}
+
+func isRidingEntity(c Controllable) bool {
+	r, ok := c.(interface{ Riding() *world.EntityHandle })
+	return ok && r.Riding() != nil
+}
+
+func isSubmergedInWater(tx *world.Tx, c Controllable) bool {
+	if tx == nil || c == nil {
+		return false
+	}
+	reg := tx.World().BlockRegistry()
+	feetPos := cube.PosFromVec3(c.Position())
+	if rid, ok := tx.LiquidRID(feetPos); !ok {
+		return false
+	} else if kind, _, _ := reg.LiquidInfo(rid); kind != 1 {
+		return false
+	}
+	eyePos := cube.PosFromVec3(entity.EyePosition(c))
+	if rid, ok := tx.LiquidRID(eyePos); !ok {
+		return false
+	} else if kind, _, _ := reg.LiquidInfo(rid); kind != 1 {
+		return false
+	}
+	return true
 }
 
 func (s *Session) handleClientInformation(pk *v777.PlayC2SClientInformationPacket, tx *world.Tx, c Controllable) error {
@@ -265,10 +326,13 @@ func (s *Session) handleClientInformation(pk *v777.PlayC2SClientInformationPacke
 			if tx != nil && s.chunkLoader != nil {
 				s.chunkLoader.ChangeRadius(tx, int(vd))
 			}
+			s.chunksEvictDirty.Store(true)
 			s.writePacket(&v777.PlayS2CSetChunkCacheRadiusPacket{Radius: vd})
 		}
 	}
-	s.mainHand.Store(pk.MainHand)
+	if pk.MainHand == 0 || pk.MainHand == 1 {
+		s.mainHand.Store(pk.MainHand)
+	}
 	s.skinParts.Store(uint32(pk.ModelCustomisation))
 	s.skinPartsSet.Store(true)
 	if c != nil {

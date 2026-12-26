@@ -2,9 +2,12 @@ package session
 
 import (
 	"math"
+	"math/rand/v2"
+	"strings"
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
@@ -60,7 +63,23 @@ func (s *Session) deleteTrackedPos(id int32) {
 	s.trackedPosMu.Unlock()
 }
 
+func (s *Session) nextRuntimeEntityID() int32 {
+	for {
+		cur := s.nextEntityID.Load()
+		next := cur + 1
+		if next <= selfEntityID {
+			next = selfEntityID + 1
+		}
+		if s.nextEntityID.CompareAndSwap(cur, next) {
+			return next
+		}
+	}
+}
+
 func (s *Session) allocateEntityID(h *world.EntityHandle) int32 {
+	if h == nil {
+		return 0
+	}
 	if h == s.ent {
 		return selfEntityID
 	}
@@ -69,7 +88,13 @@ func (s *Session) allocateEntityID(h *world.EntityHandle) int32 {
 	if id, ok := s.entityRuntimeIDs[h]; ok {
 		return id
 	}
-	id := s.nextEntityID.Add(1)
+	id := s.nextRuntimeEntityID()
+	for {
+		if _, taken := s.entities[id]; !taken {
+			break
+		}
+		id = s.nextRuntimeEntityID()
+	}
 	s.entityRuntimeIDs[h] = id
 	s.entities[id] = h
 	s.entityUUIDs[h] = h.UUID()
@@ -112,7 +137,7 @@ func (s *Session) entityHidden(e world.Entity) bool {
 
 // ViewEntity spawns e for the Java client and pushes its metadata and equipment.
 func (s *Session) ViewEntity(e world.Entity) {
-	if e == nil {
+	if e == nil || e.H() == nil {
 		return
 	}
 	if e.H() == s.ent {
@@ -126,6 +151,9 @@ func (s *Session) ViewEntity(e world.Entity) {
 		s.ensurePlayerProfileListed(c)
 	}
 	id := s.allocateEntityID(e.H())
+	if id == 0 {
+		return
+	}
 	pos := e.Position()
 	rot := e.Rotation()
 	headYaw := entityHeadYawVal(e, rot.Yaw())
@@ -213,7 +241,10 @@ func (s *Session) ViewEntityMovement(e world.Entity, pos mgl64.Vec3, rot cube.Ro
 	if e == nil || s.entityHidden(e) {
 		return
 	}
-	id := s.viewEntityID(e)
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	if id == selfEntityID && s.moving.Load() {
 		return
 	}
@@ -225,11 +256,22 @@ func (s *Session) ViewEntityDisplacement(e world.Entity, pos mgl64.Vec3, rot cub
 	if e == nil || s.entityHidden(e) {
 		return
 	}
-	id := s.viewEntityID(e)
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	s.sendEntityMovement(id, pos, rot, entityHeadYawVal(e, rot.Yaw()), onGround, true)
 }
 
+func isFiniteFloat64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation, headYaw float64, onGround, authoritative bool) {
+	if !isFiniteFloat64(pos[0]) || !isFiniteFloat64(pos[1]) || !isFiniteFloat64(pos[2]) ||
+		!isFiniteFloat64(rot.Yaw()) || !isFiniteFloat64(rot.Pitch()) || !isFiniteFloat64(headYaw) {
+		return
+	}
 	yaw, pitch := float32(rot.Yaw()), float32(rot.Pitch())
 	hy := float32(headYaw)
 	if id == selfEntityID {
@@ -300,8 +342,12 @@ func (s *Session) ViewEntityVelocity(e world.Entity, vel mgl64.Vec3) {
 	if e == nil || s.entityHidden(e) {
 		return
 	}
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	s.writePacket(&v777.PlayS2CSetEntityMotionPacket{
-		EntityID: s.viewEntityID(e),
+		EntityID: id,
 		Movement: v777.Vec3{X: vel[0], Y: vel[1], Z: vel[2]},
 	})
 }
@@ -311,7 +357,10 @@ func (s *Session) ViewEntityMove(e world.Entity, m *world.EntityMove) {
 	if e == nil || m == nil || s.entityHidden(e) {
 		return
 	}
-	id := s.viewEntityID(e)
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	if id == selfEntityID && s.moving.Load() {
 		return
 	}
@@ -331,7 +380,10 @@ func (s *Session) ViewEntityTeleport(e world.Entity, pos mgl64.Vec3) {
 	if e == nil || s.entityHidden(e) {
 		return
 	}
-	id := s.viewEntityID(e)
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	rot := e.Rotation()
 	yaw, pitch := float32(rot.Yaw()), float32(rot.Pitch())
 	if id == selfEntityID {
@@ -381,13 +433,17 @@ func (s *Session) ViewEntityItems(e world.Entity) {
 	if e == nil || e.H() == s.ent || s.entityHidden(e) {
 		return
 	}
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	mainHand, offHand, ok := readEntityHeldItems(e)
 	if !ok {
 		return
 	}
 	data := s.table()
 	s.writePacket(&v777.PlayS2CSetEquipmentPacket{
-		EntityID: s.viewEntityID(e),
+		EntityID: id,
 		Slots: []v777.EquipmentEntry{
 			{Slot: v777.EquipmentMainHand, Item: encodeItemStack(data, mainHand)},
 			{Slot: v777.EquipmentOffHand, Item: encodeItemStack(data, offHand)},
@@ -398,6 +454,10 @@ func (s *Session) ViewEntityItems(e world.Entity) {
 // ViewEntityArmour sends armour equipment slots for non-self entities.
 func (s *Session) ViewEntityArmour(e world.Entity) {
 	if e == nil || e.H() == s.ent || s.entityHidden(e) {
+		return
+	}
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
 		return
 	}
 	helm, chest, legs, boots, body, ok := readEntityArmourItems(e)
@@ -418,7 +478,7 @@ func (s *Session) ViewEntityArmour(e world.Entity) {
 		slots = append(slots, v777.EquipmentEntry{Slot: v777.EquipmentBody, Item: encodeItemStack(data, body)})
 	}
 	s.writePacket(&v777.PlayS2CSetEquipmentPacket{
-		EntityID: s.viewEntityID(e),
+		EntityID: id,
 		Slots:    slots,
 	})
 }
@@ -428,7 +488,10 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 	if e == nil || a == nil || s.entityHidden(e) {
 		return
 	}
-	id := s.viewEntityID(e)
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	switch act := a.(type) {
 	case entity.SwingArmAction:
 		if id == selfEntityID && s.extras().swingingArm.Load() {
@@ -442,6 +505,19 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		})
 	case entity.HurtAction:
 		s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
+		if holder, source, ok := entityHurtSound(s.table(), e); ok {
+			pos := e.Position()
+			s.writePacket(&v777.PlayS2CSoundPacket{
+				Sound:  holder,
+				Source: source,
+				X:      int32(pos[0] * 8),
+				Y:      int32(pos[1] * 8),
+				Z:      int32(pos[2] * 8),
+				Volume: 1.0,
+				Pitch:  float32(0.8 + rand.Float64()*0.4),
+				Seed:   rand.Int64(),
+			})
+		}
 	case entity.CriticalHitAction:
 		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 1})
 	case entity.EnchantedHitAction:
@@ -450,6 +526,10 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 3})
 	case entity.PickedUpAction:
 		if act.Collector != nil {
+			collectorID, ok := s.lookupEntityID(act.Collector.H())
+			if !ok {
+				return
+			}
 			count := int32(1)
 			if ent, ok := e.(*entity.Ent); ok {
 				if ib, ok := ent.Behaviour().(*entity.ItemBehaviour); ok && ib.Item().Count() > 0 {
@@ -458,12 +538,13 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 			}
 			s.writePacket(&v777.PlayS2CTakeItemEntityPacket{
 				ItemID:   id,
-				PlayerID: s.viewEntityID(act.Collector),
+				PlayerID: collectorID,
 				Amount:   count,
 			})
 		}
 	case entity.EatAction:
-		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 9})
+		// Do not send EventID 9 here: in Java Edition, entity event 9 calls
+		// LivingEntity.completeUsingItem() and aborts eating every 0.2s.
 	case entity.TotemUseAction:
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 35})
 	case entity.FireworkExplosionAction:
@@ -496,8 +577,12 @@ func (s *Session) ViewEntityState(e world.Entity) {
 	if e == nil || e.H() == nil || (e.H() != s.ent && s.entityHidden(e)) {
 		return
 	}
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	s.writePacket(&v777.PlayS2CSetEntityDataPacket{
-		EntityID: s.viewEntityID(e),
+		EntityID: id,
 		Items:    s.buildEntityMetadata(e),
 	})
 }
@@ -516,15 +601,19 @@ func (s *Session) ViewEntityWake(e world.Entity) {
 	if e == nil || s.entityHidden(e) {
 		return
 	}
+	id, ok := s.lookupEntityID(e.H())
+	if !ok {
+		return
+	}
 	s.writePacket(&v777.PlayS2CAnimatePacket{
-		EntityID: s.viewEntityID(e),
+		EntityID: id,
 		Action:   0,
 	})
 }
 
 // StopShowingEntity hides e from this session even when in view range.
 func (s *Session) StopShowingEntity(e world.Entity) {
-	if e == nil {
+	if e == nil || e.H() == nil {
 		return
 	}
 	s.entityMu.Lock()
@@ -541,7 +630,7 @@ func (s *Session) StopShowingEntity(e world.Entity) {
 
 // StartShowingEntity restores visibility for a previously hidden entity e.
 func (s *Session) StartShowingEntity(e world.Entity) {
-	if e == nil {
+	if e == nil || e.H() == nil {
 		return
 	}
 	s.entityMu.Lock()
@@ -698,6 +787,46 @@ func readEntityArmourItems(e world.Entity) (helm, chest, legs, boots, body item.
 		body = bodyReader.BodyItem()
 	}
 	return helm, chest, legs, boots, body, true
+}
+
+func entityHurtSound(data *javadata.Table, e world.Entity) (v777.SoundEventHolder, int32, bool) {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	cid := world.CanonicalEntityID(e)
+	source := entityHurtSoundSource(cid, e)
+	shortID := strings.TrimPrefix(cid, "minecraft:")
+	if shortID != "" {
+		if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity." + shortID + ".hurt"); ok {
+			return v777.SoundEventHolder{ID: id}, source, true
+		}
+	}
+	if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity.generic.hurt"); ok {
+		return v777.SoundEventHolder{ID: id}, source, true
+	}
+	return v777.SoundEventHolder{}, 0, false
+}
+
+func entityHurtSoundSource(cid string, e world.Entity) int32 {
+	if cid == "minecraft:player" {
+		return v777.SoundSourcePlayers
+	}
+	switch cid {
+	case "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager",
+		"minecraft:skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:wither_skeleton",
+		"minecraft:creeper", "minecraft:spider", "minecraft:cave_spider", "minecraft:witch",
+		"minecraft:slime", "minecraft:magma_cube", "minecraft:blaze", "minecraft:ghast",
+		"minecraft:enderman", "minecraft:phantom", "minecraft:pillager", "minecraft:vindicator",
+		"minecraft:evoker", "minecraft:ravager", "minecraft:warden", "minecraft:breeze",
+		"minecraft:guardian", "minecraft:elder_guardian", "minecraft:shulker", "minecraft:silverfish",
+		"minecraft:endermite", "minecraft:piglin_brute", "minecraft:hoglin", "minecraft:zoglin",
+		"minecraft:wither", "minecraft:ender_dragon", "minecraft:frostbite":
+		return v777.SoundSourceHostile
+	}
+	if _, ok := e.(entity.Living); ok {
+		return v777.SoundSourceNeutral
+	}
+	return v777.SoundSourceNeutral
 }
 
 func javatextOptional(name string) java.Optional[any] {

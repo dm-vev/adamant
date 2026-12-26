@@ -154,6 +154,12 @@ func (s *Session) CloseConnection() {
 	s.connOnce.Do(func() {
 		s.closing.Store(true)
 		s.clearPacketQueue()
+		s.blockUpdatesMu.Lock()
+		clear(s.blockUpdates)
+		clear(s.blockEntityUpdates)
+		s.blockUpdates = nil
+		s.blockEntityUpdates = nil
+		s.blockUpdatesMu.Unlock()
 		if s.conn != nil {
 			_ = s.conn.Close()
 		}
@@ -198,8 +204,9 @@ func (s *Session) Disconnect(reason text.Text) {
 			_ = s.conn.SetWriteDeadline(time.Time{})
 			s.connWriteMu.Unlock()
 		} else {
-			_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+			timer := time.AfterFunc(250*time.Millisecond, s.CloseConnection)
 			go func() {
+				defer timer.Stop()
 				s.connWriteMu.Lock()
 				_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 				_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
