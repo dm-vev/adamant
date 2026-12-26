@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/internal/testfixture"
+	"github.com/dm-vev/adamant/protocol/bedrock/netconn"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
@@ -140,6 +141,9 @@ func testBellSupportsNative(t *testing.T, packets, split bool) {
 				s.flushBlockUpdates()
 				for len(s.heldPackets) > 0 {
 					p := s.testPacket()
+					if sh, ok := p.(*netconn.Shared); ok {
+						p = sh.Packet
+					}
 					switch v := p.(type) {
 					case *mc.UpdateBlockPacket:
 						if v.Position == position && v.Layer == 0 {

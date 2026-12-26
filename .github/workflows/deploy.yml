@@ -1,8 +1,7 @@
-name: Deploy Dragonfly Server
+name: Deploy Adamant Server
 
 on:
-  push:
-    branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build-and-deploy:
@@ -19,24 +18,23 @@ jobs:
 
       - name: Build binary
         run: |
-          echo "=== Building Dragonfly binary ==="
-          go mod tidy
-          GOOS=linux GOARCH=amd64 go build -o dragonfly-server
+          echo "=== Building Adamant binary ==="
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o adamant-server .
           echo "=== Build result ==="
-          ls -lh
-          file dragonfly-server || true
+          ls -lh adamant-server
+          file adamant-server || true
 
-      - name: Stop Dragonfly service
+      - name: Stop Adamant service
         uses: appleboy/ssh-action@v1.1.0
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
-            echo "Stopping dragonfly.service..."
-            sudo -n systemctl stop dragonfly.service || true
+            echo "Stopping adamant.service..."
+            sudo -n systemctl stop adamant.service || true
             for i in {1..10}; do
-              if pgrep -x "dragonfly-server" > /dev/null; then
+              if pgrep -x "adamant-server" > /dev/null; then
                 echo "Still running ($i)..."
                 sleep 1
               else
@@ -51,10 +49,10 @@ jobs:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
-          source: ./***-server
-          target: /home/***/server/
+          source: ./adamant-server
+          target: /home/${{ secrets.SERVER_USER }}/server/
           overwrite: true
-          
+
       - name: Verify and restart
         uses: appleboy/ssh-action@v1.1.0
         with:
@@ -63,20 +61,20 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
             echo "=== Checking uploaded binary ==="
-            if [ ! -f /home/dragonfly/server/dragonfly-server ]; then
+            if [ ! -f "$HOME/server/adamant-server" ]; then
               echo "❌ ERROR: binary not found!"
               exit 1
             fi
-            ls -lh /home/dragonfly/server/dragonfly-server
-            file /home/dragonfly/server/dragonfly-server || true
-            chmod +x /home/dragonfly/server/dragonfly-server
+            ls -lh "$HOME/server/adamant-server"
+            file "$HOME/server/adamant-server" || true
+            chmod +x "$HOME/server/adamant-server"
             echo "✅ Binary exists and is executable."
 
             echo "=== Restarting service ==="
-            sudo -n systemctl restart dragonfly.service
+            sudo -n systemctl restart adamant.service
 
             echo "=== Checking service status ==="
-            sudo -n systemctl status dragonfly.service --no-pager || true
+            sudo -n systemctl status adamant.service --no-pager || true
 
             echo "=== Last 15 log lines ==="
-            sudo -n journalctl -u dragonfly.service -n 15 --no-pager || true
+            sudo -n journalctl -u adamant.service -n 15 --no-pager || true

@@ -1,6 +1,6 @@
 package vanilla
 
-// Java biome names in the 26.3 OverworldBiomeBuilder parameter table.
+// Java biome names in the 26.4.1 OverworldBiomeBuilder parameter table.
 var overworldBiomeNames = [...]string{
 	"minecraft:mushroom_fields",
 	"minecraft:deep_frozen_ocean",
@@ -58,4 +58,5 @@ var overworldBiomeNames = [...]string{
 	"minecraft:lush_caves",
 	"minecraft:sulfur_caves",
 	"minecraft:deep_dark",
+	"minecraft:ice_caves",
 }

@@ -87,6 +87,8 @@ func (g *Overworld) GenerateChunk(pos world.ChunkPos, c *chunk.Chunk, context wo
 		applyPreDecorationHooks(pos, c, h)
 	}
 	result := g.modernFeatures.Decorate(pos, c, context)
+	iceRng := decorationHookRandom(g.seed^0x1ceca7e5, pos)
+	decorateIceCavesChunk(c, world.DefaultBlockRegistry, &iceRng)
 	if h != nil && h.OnDecorate != nil {
 		rng := decorationHookRandom(g.seed, pos)
 		h.OnDecorate(pos, c, &rng)

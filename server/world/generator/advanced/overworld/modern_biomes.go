@@ -63,6 +63,7 @@ var modernBiomeIDs = [vanilla.OverworldBiomeCount]uint32{
 	uint32(biome.LushCaves{}.EncodeBiome()),              // lush_caves
 	uint32(biome.SulfurCaves{}.EncodeBiome()),            // sulfur_caves
 	uint32(biome.DeepDark{}.EncodeBiome()),               // deep_dark
+	uint32(biome.IceCaves{}.EncodeBiome()),               // ice_caves
 }
 
 var modernBiomeNames = func() (names [vanilla.OverworldBiomeCount]string) {

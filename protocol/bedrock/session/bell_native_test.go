@@ -27,6 +27,12 @@ func (v *bellPacketViewer) ViewBlockUpdate(pos cube.Pos, b world.Block, layer in
 		v.session.flushBlockUpdates()
 	}
 }
+func (v *bellPacketViewer) ViewBlockUpdates(u *world.BlockUpdates) {
+	v.session.ViewBlockUpdates(u)
+	if v.split {
+		v.session.flushBlockUpdates()
+	}
+}
 func (v *bellPacketViewer) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	v.session.ViewBlockAction(pos, a)
 }
