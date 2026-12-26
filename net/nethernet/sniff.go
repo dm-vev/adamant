@@ -2,9 +2,11 @@ package nethernet
 
 import (
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -47,12 +49,30 @@ func (l *sniffListener) end(err error) {
 }
 
 func (l *sniffListener) accept() {
+	var tempDelay time.Duration
 	for {
 		c, err := l.Listener.Accept()
 		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+				if tempDelay == 0 {
+					tempDelay = 5 * time.Millisecond
+				} else {
+					tempDelay = min(tempDelay*2, time.Second)
+				}
+				t := time.NewTimer(tempDelay)
+				select {
+				case <-t.C:
+					continue
+				case <-l.done:
+					t.Stop()
+					return
+				}
+			}
 			l.end(err)
 			return
 		}
+		tempDelay = 0
 		select {
 		case l.sniffing <- struct{}{}:
 			go l.sniff(c)

@@ -213,3 +213,87 @@ func TestBatchesBeforeCloseAreRead(t *testing.T) {
 		t.Fatalf("read after the batches: %v, want the close", err)
 	}
 }
+
+func TestAcceptQueueFullDropsWithoutStallingAndRemoteAddr(t *testing.T) {
+	sConn, cConn := net.Pipe()
+	defer cConn.Close()
+	link := newLink(sConn, secret, true)
+	defer link.Close()
+
+	// Fill accept channel.
+	for i := range cap(link.accept) {
+		link.accept <- newPlayer(link, uint64(i+1), Token{})
+	}
+	tok, err := signToken(Token{Addr: "127.0.0.1:4242", IssuedAt: time.Now().Unix()}, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := link.handle(frameOpen, 9999, tok); err != nil {
+		t.Fatalf("handle(frameOpen) when full returned %v", err)
+	}
+	if link.player(9999) != nil {
+		t.Fatal("dropped player remained registered on link")
+	}
+	// RemoteAddr uses netip.ParseAddrPort and rejects hostnames.
+	p := newPlayer(link, 1, Token{Addr: "192.0.2.1:1234"})
+	if got := p.RemoteAddr().String(); got != "192.0.2.1:1234" {
+		t.Fatalf("RemoteAddr = %q, want 192.0.2.1:1234", got)
+	}
+	pBad := newPlayer(link, 2, Token{Addr: "example.invalid:1234"})
+	if got := pBad.RemoteAddr().String(); got != ":0" {
+		t.Fatalf("RemoteAddr for hostname = %q, want :0", got)
+	}
+}
+
+func TestUnauthenticatedFrameAndTokenReplayRejected(t *testing.T) {
+	// Unauthenticated frameBatch before frameOpen must close the server link.
+	sConn, cConn := net.Pipe()
+	defer cConn.Close()
+	link := newLink(sConn, secret, true)
+	if err := link.handle(frameBatch, 1, []byte("unauthed")); !errors.Is(err, errToken) {
+		t.Fatalf("unauthed frameBatch returned %v, want errToken", err)
+	}
+	link.Close()
+
+	// Replayed signed token must be rejected.
+	sConn2, cConn2 := net.Pipe()
+	defer cConn2.Close()
+	link2 := newLink(sConn2, secret, true)
+	defer link2.Close()
+	tok, err := signToken(Token{Addr: "198.51.100.1:1000", IssuedAt: time.Now().Unix(), Nonce: "fixed-nonce"}, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := link2.handle(frameOpen, 1, tok); err != nil {
+		t.Fatalf("first frameOpen failed: %v", err)
+	}
+	if err := link2.handle(frameOpen, 2, tok); !errors.Is(err, errTokenReplay) {
+		t.Fatalf("replayed frameOpen returned %v, want errTokenReplay", err)
+	}
+}
+
+func TestListenerCloseClosesActiveLinks(t *testing.T) {
+	l, err := Listen("127.0.0.1:0", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialed, err := Dial(l.Addr().String(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dialed.Close()
+	p, err := dialed.Open(Token{Addr: "192.0.2.5:1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Accept(); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	select {
+	case <-dialed.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("active link stayed open after Listener.Close()")
+	}
+	_ = p.Close()
+}

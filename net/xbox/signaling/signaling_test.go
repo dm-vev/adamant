@@ -424,3 +424,20 @@ func TestLegacySilentService(t *testing.T) {
 		t.Fatalf("the connection to a service answering pings ended: %v", err)
 	}
 }
+
+func TestReceiveDropsWhenSignalQueueFull(t *testing.T) {
+	c := &Conn{
+		signals: make(chan nethernet.Signal, 1),
+		done:    make(chan struct{}),
+	}
+	c.signals <- nethernet.Signal{NetworkID: "filled"}
+	msg, _ := json.Marshal(inner{
+		JSONRPC: "2.0",
+		Method:  innerWebRTC,
+		Params:  json.RawMessage(`{"netherNetId":"1","message":"CONNECTREQUEST 1 dummy"}`),
+	})
+	c.receive(incoming{From: "peer", Message: string(msg)})
+	if c.dropped.Load() != 1 {
+		t.Fatalf("dropped = %d, want 1", c.dropped.Load())
+	}
+}

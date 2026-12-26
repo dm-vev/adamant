@@ -186,7 +186,10 @@ func (r *relay) send(peer netip.AddrPort, b []byte) {
 // The permission is asked for when the first connection holds it.
 func (r *relay) hold(c *Conn, peer netip.Addr) {
 	peer = peer.Unmap()
-	if !peer.IsValid() || peer.IsUnspecified() || peer.IsLoopback() && !r.server.Addr().IsLoopback() {
+	if !peer.IsValid() || peer.IsUnspecified() || peer.IsMulticast() ||
+		peer.IsLinkLocalUnicast() || peer.IsLinkLocalMulticast() ||
+		peer.IsInterfaceLocalMulticast() ||
+		(peer.IsLoopback() || peer.IsPrivate()) && !r.server.Addr().IsLoopback() {
 		return
 	}
 	r.mu.Lock()

@@ -174,8 +174,8 @@ func TestServeOutlivesFailedAnswer(t *testing.T) {
 	}
 	select {
 	case reply := <-s.out:
-		if reply.Type != SignalError || reply.ConnectionID != 2 {
-			t.Fatalf("reply to the second offer: %+v", reply)
+		if reply.Type != SignalError || (reply.ConnectionID != 1 && reply.ConnectionID != 2) {
+			t.Fatalf("unexpected reply after failed write: %+v", reply)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the second offer was not answered")
@@ -208,4 +208,19 @@ func FuzzParseSignal(f *testing.F) {
 			t.Fatalf("%q parsed as %+v, which formats to %q", text, s, s.String())
 		}
 	})
+}
+
+func TestSDPFingerprintCap(t *testing.T) {
+	d, err := parseDescription(idleOffer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := d.fingerprints[0]
+	d.fingerprints = nil
+	for range maxFingerprints + 1 {
+		d.fingerprints = append(d.fingerprints, fp)
+	}
+	if _, err := parseDescription(encodeDescription(d)); err == nil {
+		t.Fatal("SDP with more than maxFingerprints lines was accepted")
+	}
 }

@@ -36,7 +36,7 @@ type Dialer struct {
 	// Certificate is the DTLS certificate. A new one is made for each
 	// connection if empty.
 	Certificate dtls.Certificate
-	// HTTPClient sends the offer. Nil means http.DefaultClient.
+	// HTTPClient sends the offer. Nil uses a default client with a 10s timeout.
 	HTTPClient *http.Client
 	// SendBuffer bounds the bytes queued on the connection. Zero means 16
 	// MiB.
@@ -78,19 +78,35 @@ func (d Dialer) DialSignaling(ctx context.Context, s Signaling, networkID string
 			err    error
 		}
 		done := make(chan result, 1)
+		canceled := make(chan struct{})
+		defer close(canceled)
 		go func() {
 			for {
+				select {
+				case <-canceled:
+					return
+				default:
+				}
 				sig, err := s.ReadSignal()
 				switch {
 				case err != nil:
-					done <- result{err: err}
+					select {
+					case done <- result{err: err}:
+					case <-canceled:
+					}
 					return
 				case sig.ConnectionID != id || sig.NetworkID != networkID:
 				case sig.Type == SignalAnswer:
-					done <- result{answer: sig.Data}
+					select {
+					case done <- result{answer: sig.Data}:
+					case <-canceled:
+					}
 					return
 				case sig.Type == SignalError:
-					done <- result{err: fmt.Errorf("nethernet: offer refused with error %s", sig.Data)}
+					select {
+					case done <- result{err: fmt.Errorf("nethernet: offer refused with error %s", sig.Data)}:
+					case <-canceled:
+					}
 					return
 				}
 			}
@@ -259,6 +275,9 @@ func routedAddr(ctx context.Context, target *url.URL) netip.Addr {
 	return a.AddrPort().Addr().Unmap()
 }
 
+// defaultHTTPClient bounds outbound signaling requests when HTTPClient is nil.
+var defaultHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 // signal posts an offer and returns the answer.
 func (d Dialer) signal(ctx context.Context, target *url.URL, offer string) (string, error) {
 	var id [8]byte
@@ -272,7 +291,7 @@ func (d Dialer) signal(ctx context.Context, target *url.URL, offer string) (stri
 	req.Header.Set("User-Agent", "libhttpclient/1.0.0.0")
 	client := d.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultHTTPClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -296,11 +315,11 @@ func (d Dialer) signal(ctx context.Context, target *url.URL, offer string) (stri
 	return string(body), nil
 }
 
-// answerIdentity returns the key the identity of an answer proves, or nil
-// for an answer without one.
+// answerIdentity returns the key the identity of an answer proves, or an
+// error if the answer carries no identity.
 func answerIdentity(d *description, now time.Time) (*ecdsa.PublicKey, error) {
 	if d.identity == "" {
-		return nil, nil
+		return nil, errors.New("nethernet: answer carries no identity")
 	}
 	token, jws, err := decodeIdentity(d.identity)
 	if err != nil {

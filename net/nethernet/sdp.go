@@ -45,6 +45,9 @@ type candidate struct {
 // maxDescription bounds the size of a description.
 const maxDescription = 64 << 10
 
+// maxFingerprints bounds the number of a=fingerprint lines accepted in an SDP.
+const maxFingerprints = 8
+
 var errDescription = errors.New("nethernet: malformed session description")
 
 // parseDescription reads an SDP offer or answer. It keeps the attributes
@@ -77,6 +80,9 @@ func parseDescription(sdp string) (*description, error) {
 		case "ice-pwd":
 			d.pwd = value
 		case "fingerprint":
+			if len(d.fingerprints) >= maxFingerprints {
+				return nil, errDescription
+			}
 			alg, digest, ok := strings.Cut(value, " ")
 			if !ok {
 				return nil, errDescription

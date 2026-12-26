@@ -64,4 +64,7 @@ func TestFriendsAndInvites(t *testing.T) {
 	if invited["type"] != "invite" || invited["invitedXuid"] != "2535400000000002" || invited["inviteAttributes"].(map[string]any)["titleId"] != TitleID {
 		t.Fatalf("invite %v", invited)
 	}
+	if defaultClient.Timeout <= 0 {
+		t.Fatalf("defaultClient.Timeout = %v, want > 0", defaultClient.Timeout)
+	}
 }

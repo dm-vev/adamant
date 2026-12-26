@@ -38,9 +38,13 @@ type Client struct {
 	Token func(ctx context.Context) (string, error)
 	// Endpoints are the services. Zero values mean DefaultEndpoints.
 	Endpoints Endpoints
-	// HTTPClient sends requests. Nil means http.DefaultClient.
+	// HTTPClient sends requests. Nil means a client with a 30-second timeout.
 	HTTPClient *http.Client
 }
+
+// defaultClient sends the requests of a Client without an HTTPClient: unlike
+// http.DefaultClient, it gives up on a service that stalls.
+var defaultClient = &http.Client{Timeout: 30 * time.Second}
 
 // Person is someone of the people of the account.
 type Person struct {
@@ -154,7 +158,7 @@ func (c Client) do(ctx context.Context, method, url, contract string, body, out 
 	}
 	client := c.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = defaultClient
 	}
 	resp, err := client.Do(req)
 	if err != nil {

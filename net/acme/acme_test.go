@@ -222,3 +222,14 @@ func TestManagerObtains(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultHTTPClientHasTimeout(t *testing.T) {
+	var m Manager
+	c := m.client()
+	if c == http.DefaultClient {
+		t.Fatal("nil HTTPClient returned http.DefaultClient")
+	}
+	if c.Timeout <= 0 {
+		t.Fatalf("default HTTP client timeout = %v, want > 0", c.Timeout)
+	}
+}

@@ -151,3 +151,31 @@ func TestJoinOverLAN(t *testing.T) {
 		t.Fatalf("read %q, %v", msg, err)
 	}
 }
+
+func TestIPRateLimitAndSenderCap(t *testing.T) {
+	l := listen(t, func() ServerData { return ServerData{ServerName: "Adamant"} })
+	src := netip.MustParseAddrPort("192.0.2.10:5000")
+	// Per-IP sender cap stops one IP from claiming > maxSendersPerIP IDs.
+	for i := range uint64(maxSendersPerIP + 5) {
+		l.handle(Marshal(&Request{}, i+100), src)
+	}
+	l.mu.Lock()
+	peers := len(l.peers)
+	l.mu.Unlock()
+	if peers > maxSendersPerIP {
+		t.Fatalf("single IP registered %d peers, want <= %d", peers, maxSendersPerIP)
+	}
+	// Per-IP packet rate limit rejects floods past maxPacketsPerIP/sec.
+	for range maxPacketsPerIP + 20 {
+		l.handle(Marshal(&Request{}, 100), src)
+	}
+	l.mu.Lock()
+	rate := l.ipLimits[src.Addr()]
+	l.mu.Unlock()
+	if rate.count != maxPacketsPerIP {
+		t.Fatalf("ipLimits count = %d, want %d", rate.count, maxPacketsPerIP)
+	}
+	if !l.LocalSignaling() {
+		t.Fatal("lan.Listener must report LocalSignaling() == true")
+	}
+}

@@ -46,7 +46,26 @@ const (
 	identityRefresh = 30 * time.Second
 	// maxSockets bounds the sockets sharing the port by default.
 	maxSockets = 8
+	// maxHTTPOffers bounds concurrent HTTP POST /v1/join/ offer handlers.
+	maxHTTPOffers = 64
+	// Orphan candidate buffer bounds for SignalCandidate racing async SignalOffer.
+	maxOrphanKeys       = 256
+	maxOrphanPerNetwork = 8
+	maxOrphanAddrs      = maxPairs
+	orphanTTL           = 10 * time.Second
 )
+
+// LocalSignaling is optionally implemented by a Signaling service carrying
+// offers from the local network only (such as lan.Listener). Offers from a
+// LocalSignaling do not grant TURN relay permissions.
+type LocalSignaling interface {
+	LocalSignaling() bool
+}
+
+type orphanCandidates struct {
+	addrs []netip.Addr
+	at    time.Time
+}
 
 var (
 	errBusy        = errors.New("nethernet: too many connections opening")
@@ -166,8 +185,10 @@ type Listener struct {
 	// signals finds the connections opened over a signaling service by
 	// the sender and connection ID of their offers.
 	signals map[signalKey]*Conn
+	orphans map[signalKey]orphanCandidates
 	closed  bool
 
+	httpSem   chan struct{}
 	accept    chan *Conn
 	done      chan struct{}
 	closeOnce sync.Once
@@ -192,8 +213,10 @@ func (cfg ListenConfig) Listen(address string) (*Listener, error) {
 		conns:      make(map[*Conn]struct{}),
 		sources:    make(map[string]int),
 		signals:    make(map[signalKey]*Conn),
+		orphans:    make(map[signalKey]orphanCandidates),
 		perAddress: cmp.Or(cfg.MaxPendingPerAddress, defaultMaxPendingPerAddress),
 		perNetwork: cmp.Or(cfg.MaxPendingPerNetwork, defaultMaxPendingPerNetwork),
+		httpSem:    make(chan struct{}, maxHTTPOffers),
 		accept:     make(chan *Conn, acceptQueue),
 		done:       make(chan struct{}),
 	}
@@ -348,6 +371,25 @@ func (l *Listener) serveStatus(w http.ResponseWriter) {
 }
 
 func (l *Listener) serveOffer(w http.ResponseWriter, r *http.Request) {
+	select {
+	case l.httpSem <- struct{}{}:
+		defer func() { <-l.httpSem }()
+	default:
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var sources []source
+	if from, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		sources = l.addressSources(from.Addr())
+	}
+	if err := l.hasRoom(sources); err != nil {
+		if errors.Is(err, errSourceBusy) {
+			http.Error(w, "too many connections opening", http.StatusTooManyRequests)
+		} else {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		}
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxDescription+1))
 	switch {
 	case err != nil || len(body) == 0:
@@ -356,10 +398,6 @@ func (l *Listener) serveOffer(w http.ResponseWriter, r *http.Request) {
 	case len(body) > maxDescription:
 		http.Error(w, "SDP offer too large", http.StatusRequestEntityTooLarge)
 		return
-	}
-	var sources []source
-	if from, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-		sources = l.addressSources(from.Addr())
 	}
 	answer, code, err := l.answer(string(body), l.candidates(r), sources, nil, time.Now())
 	switch {
@@ -381,7 +419,23 @@ func (l *Listener) serveOffer(w http.ResponseWriter, r *http.Request) {
 // the candidates passed, and returns its answer, or the code of the error
 // the offer is answered with. An offer that came over a signaling service,
 // named by signal, may come through the relay.
+func (l *Listener) hasRoom(sources []source) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return net.ErrClosed
+	}
+	if !l.room(sources) {
+		return errSourceBusy
+	}
+	return nil
+}
+
 func (l *Listener) answer(offerSDP string, candidates []netip.AddrPort, sources []source, signal *signalKey, now time.Time) (answer string, code int, err error) {
+	if err := l.hasRoom(sources); err != nil {
+		offersRefused.Inc()
+		return "", codeFailedToCreateAnswer, err
+	}
 	offer, err := parseDescription(offerSDP)
 	if err != nil {
 		return "", codeFailedToSetRemoteDescription, err
@@ -419,10 +473,15 @@ type signalKey struct {
 
 // signaled notes a connection opened over a signaling service by the key
 // of its offer, which names the candidates its sender trickles for it, and
-// has it hold the permissions of the addresses of its offer on r.
+// has it hold the permissions of the addresses of its offer on r plus any
+// buffered orphan candidates that raced ahead of the offer.
 func (l *Listener) signaled(r *relay, c *Conn, key signalKey, addrs []netip.AddrPort) {
+	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.pruneOrphansLocked(now)
+	orphans := l.orphans[key]
+	delete(l.orphans, key)
 	if !c.pendingSlot {
 		// It closed already.
 		return
@@ -431,6 +490,17 @@ func (l *Listener) signaled(r *relay, c *Conn, key signalKey, addrs []netip.Addr
 	l.signals[key] = c
 	for _, a := range addrs {
 		l.hold(r, c, a.Addr())
+	}
+	for _, a := range orphans.addrs {
+		l.hold(r, c, a)
+	}
+}
+
+func (l *Listener) pruneOrphansLocked(now time.Time) {
+	for k, o := range l.orphans {
+		if now.Sub(o.at) > orphanTTL {
+			delete(l.orphans, k)
+		}
 	}
 }
 
@@ -454,7 +524,35 @@ func (l *Listener) hold(r *relay, c *Conn, addr netip.Addr) {
 // is: it fails that peer alone, like a LAN peer the service has no address
 // for, and leaves the signaling to the others. A service that is gone
 // fails its next read.
+const (
+	signalWorkers = 8
+	signalQueue   = 64
+)
+
 func (l *Listener) Serve(s Signaling) error {
+	local := false
+	if ls, ok := s.(LocalSignaling); ok && ls.LocalSignaling() {
+		local = true
+	}
+	offers := make(chan Signal, signalQueue)
+	var writeMu sync.Mutex
+	var wg sync.WaitGroup
+	for range signalWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for sig := range offers {
+				reply := l.answerSignalWithRelay(sig, !local)
+				writeMu.Lock()
+				_ = s.WriteSignal(reply)
+				writeMu.Unlock()
+			}
+		}()
+	}
+	defer func() {
+		close(offers)
+		wg.Wait()
+	}()
 	for {
 		sig, err := s.ReadSignal()
 		if err != nil {
@@ -462,26 +560,83 @@ func (l *Listener) Serve(s Signaling) error {
 		}
 		switch sig.Type {
 		case SignalCandidate:
-			l.permitCandidate(sig)
+			if !local {
+				l.permitCandidate(sig)
+			}
 		case SignalOffer:
-			_ = s.WriteSignal(l.answerSignal(sig))
+			select {
+			case offers <- sig:
+			default:
+				reply := Signal{
+					Type:         SignalError,
+					ConnectionID: sig.ConnectionID,
+					NetworkID:    sig.NetworkID,
+					Data:         strconv.Itoa(codeFailedToCreateAnswer),
+				}
+				writeMu.Lock()
+				_ = s.WriteSignal(reply)
+				writeMu.Unlock()
+			}
 		}
 	}
 }
 
 // permitCandidate has the connection the sender of a trickled candidate
 // opened with the same connection ID hold the permission of its address,
-// which the peer may come through the relay from. A candidate of no
-// connection opening is dropped.
+// which the peer may come through the relay from. Candidates arriving before
+// an async SignalOffer finishes registering are buffered briefly per signalKey.
 func (l *Listener) permitCandidate(sig Signal) {
 	addr, ok := parseCandidate(sig.Data)
 	if !ok {
 		return
 	}
+	now := time.Now()
+	key := signalKey{sig.NetworkID, sig.ConnectionID}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if c := l.signals[signalKey{sig.NetworkID, sig.ConnectionID}]; c != nil {
+	if c := l.signals[key]; c != nil {
 		l.hold(l.relay.Load(), c, addr.Addr())
+		return
+	}
+	l.pruneOrphansLocked(now)
+	o, exists := l.orphans[key]
+	if !exists {
+		if l.orphanNetworkCountLocked(sig.NetworkID) >= maxOrphanPerNetwork {
+			return
+		}
+		if len(l.orphans) >= maxOrphanKeys {
+			l.evictOldestOrphanLocked()
+		}
+	}
+	ip := addr.Addr().Unmap()
+	if len(o.addrs) < maxOrphanAddrs && !slices.Contains(o.addrs, ip) {
+		o.addrs = append(o.addrs, ip)
+	}
+	o.at = now
+	l.orphans[key] = o
+}
+
+func (l *Listener) orphanNetworkCountLocked(network string) int {
+	n := 0
+	for k := range l.orphans {
+		if k.network == network {
+			n++
+		}
+	}
+	return n
+}
+
+func (l *Listener) evictOldestOrphanLocked() {
+	var oldest signalKey
+	var oldestAt time.Time
+	first := true
+	for k, o := range l.orphans {
+		if first || o.at.Before(oldestAt) {
+			oldest, oldestAt, first = k, o.at, false
+		}
+	}
+	if !first {
+		delete(l.orphans, oldest)
 	}
 }
 
@@ -489,12 +644,20 @@ func (l *Listener) permitCandidate(sig Signal) {
 // service, or the error it is answered with. The offer counts against the
 // network it came from, which the service vouches for.
 func (l *Listener) answerSignal(sig Signal) Signal {
+	return l.answerSignalWithRelay(sig, true)
+}
+
+func (l *Listener) answerSignalWithRelay(sig Signal, allowRelay bool) Signal {
 	reply := Signal{Type: SignalAnswer, ConnectionID: sig.ConnectionID, NetworkID: sig.NetworkID}
 	var sources []source
 	if sig.NetworkID != "" {
 		sources = []source{{"network " + sig.NetworkID, l.perAddress}}
 	}
-	answer, code, err := l.answer(sig.Data, l.serviceCandidates(), sources, &signalKey{sig.NetworkID, sig.ConnectionID}, time.Now())
+	var key *signalKey
+	if allowRelay {
+		key = &signalKey{sig.NetworkID, sig.ConnectionID}
+	}
+	answer, code, err := l.answer(sig.Data, l.serviceCandidates(), sources, key, time.Now())
 	if err != nil {
 		reply.Type, reply.Data = SignalError, strconv.Itoa(code)
 	} else {
@@ -1062,12 +1225,9 @@ func (l *Listener) read(sock *net.UDPConn) {
 			}
 			continue
 		}
-		if r := l.relay.Load(); r != nil {
-			if addr == r.server {
-				r.handle(buf[:n], &msg)
-				continue
-			}
-			r.heardDirect(addr)
+		if r := l.relay.Load(); r != nil && addr == r.server {
+			r.handle(buf[:n], &msg)
+			continue
 		}
 		l.dispatch(buf[:n], addr, nil, &msg)
 	}
@@ -1108,7 +1268,43 @@ func (l *Listener) dispatch(b []byte, from netip.AddrPort, via *relay, msg *stun
 		return
 	}
 	if c = l.addrs.get(from); c != nil {
-		c.handleDatagram(b, from, time.Now())
+		r := l.relay.Load()
+		checkDirect := via == nil && r != nil && r.via(from)
+		isDTLS := len(b) > 0 && b[0] >= 20 && b[0] <= 63
+		var before uint64
+		if checkDirect && isDTLS {
+			c.mu.Lock()
+			before = c.bytesReceived + c.unreliableReceived
+			c.mu.Unlock()
+		}
+		proved := c.handleDatagram(b, from, time.Now())
+		if checkDirect {
+			if proved {
+				r.heardDirect(from)
+				c.mu.Lock()
+				remote := c.remote
+				c.mu.Unlock()
+				l.mu.Lock()
+				if c.counted {
+					r.use(c, remote)
+				}
+				l.mu.Unlock()
+			} else if isDTLS {
+				c.mu.Lock()
+				after := c.bytesReceived + c.unreliableReceived
+				closed := c.finished
+				remote := c.remote
+				c.mu.Unlock()
+				if !closed && after > before {
+					r.heardDirect(from)
+					l.mu.Lock()
+					if c.counted {
+						r.use(c, remote)
+					}
+					l.mu.Unlock()
+				}
+			}
+		}
 	} else {
 		droppedDatagrams.Add(dropUnknownAddress, 1)
 	}
@@ -1126,6 +1322,19 @@ func (l *Listener) check(c *Conn, b []byte, from netip.AddrPort, via *relay) {
 		}
 	}()
 	proved = c.handleDatagram(b, from, time.Now()) && l.bind(from, c)
+	if via == nil && proved {
+		if r := l.relay.Load(); r != nil && r.via(from) {
+			r.heardDirect(from)
+			c.mu.Lock()
+			remote := c.remote
+			c.mu.Unlock()
+			l.mu.Lock()
+			if c.counted {
+				r.use(c, remote)
+			}
+			l.mu.Unlock()
+		}
+	}
 }
 
 // addrTable maps the addresses peers proved to their connections, in

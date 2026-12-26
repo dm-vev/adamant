@@ -179,3 +179,17 @@ func FuzzParse(f *testing.F) {
 		m.CheckIntegrity(key)
 	})
 }
+
+func TestParseOver64KiBNoPanic(t *testing.T) {
+	// Attribute payload ending at offset 65552 previously wrapped uint16 start/end.
+	b := NewBuilder(nil, BindingRequest, [12]byte{1, 2, 3})
+	b.Add(0x8000, make([]byte, 65520))
+	b.AddString(AttrUsername, "ok")
+	var m Message
+	if err := Parse(b.Bytes(), &m); err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if got, ok := m.Get(AttrUsername); !ok || string(got) != "ok" {
+		t.Fatalf("AttrUsername after 64KiB attr = %q, %v", got, ok)
+	}
+}

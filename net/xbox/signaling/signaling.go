@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dm-vev/adamant/net/nethernet"
@@ -85,6 +86,7 @@ type Conn struct {
 	networkID string
 
 	signals chan nethernet.Signal
+	dropped atomic.Uint64
 	done    chan struct{}
 	err     error // set before done closes
 
@@ -467,6 +469,9 @@ func (c *Conn) receive(m incoming) {
 	select {
 	case c.signals <- s:
 	case <-c.done:
+	default:
+		// A reader far behind loses signals, as the service drops them.
+		c.dropped.Add(1)
 	}
 }
 

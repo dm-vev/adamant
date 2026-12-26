@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -56,7 +58,7 @@ func (p *Player) deliver(b []byte) {
 	}
 	if len(p.queue)-p.head >= maxQueued {
 		p.mu.Unlock()
-		p.close("too many batches queued")
+		p.closeAsync("too many batches queued")
 		return
 	}
 	p.queue = append(p.queue, b)
@@ -167,8 +169,8 @@ func (p *Player) SetReadDeadline(t time.Time) error {
 
 // RemoteAddr returns the address the player connected to the proxy from.
 func (p *Player) RemoteAddr() net.Addr {
-	if a, err := net.ResolveUDPAddr("udp", p.token.Addr); err == nil && a.IP != nil {
-		return a
+	if ap, err := netip.ParseAddrPort(p.token.Addr); err == nil {
+		return net.UDPAddrFromAddrPort(ap)
 	}
 	return &net.UDPAddr{}
 }
@@ -181,8 +183,17 @@ func (p *Player) Close() error {
 
 func (p *Player) close(reason string) {
 	if p.end(ErrClosed, true) {
-		_ = p.l.write(frameClose, p.id, []byte(reason))
 		p.l.forget(p.id)
+		_ = p.l.write(frameClose, p.id, []byte(reason))
+	}
+}
+
+func (p *Player) closeAsync(reason string) {
+	if p.end(ErrClosed, true) {
+		p.l.forget(p.id)
+		go func() {
+			_ = p.l.write(frameClose, p.id, []byte(reason))
+		}()
 	}
 }
 
@@ -218,6 +229,10 @@ type Listener struct {
 	players chan *Player
 	done    chan struct{}
 	once    sync.Once
+
+	mu     sync.Mutex
+	closed bool
+	links  map[*Link]struct{}
 }
 
 // Listen listens for proxies on addr. secret is shared with them; the
@@ -230,20 +245,62 @@ func Listen(addr string, secret []byte) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &Listener{ln: ln, secret: secret, players: make(chan *Player, 64), done: make(chan struct{})}
+	l := &Listener{
+		ln:      ln,
+		secret:  secret,
+		players: make(chan *Player, 64),
+		done:    make(chan struct{}),
+		links:   make(map[*Link]struct{}),
+	}
 	go l.serve()
 	return l, nil
 }
 
 func (l *Listener) serve() {
+	var delay time.Duration
 	for {
 		conn, err := l.ln.Accept()
 		if err != nil {
-			_ = l.Close()
+			select {
+			case <-l.done:
+				return
+			default:
+			}
+			if errors.Is(err, net.ErrClosed) {
+				_ = l.Close()
+				return
+			}
+			if delay == 0 {
+				delay = 5 * time.Millisecond
+			} else {
+				delay = min(delay*2, 100*time.Millisecond)
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-l.done:
+				timer.Stop()
+				return
+			}
+			continue
+		}
+		delay = 0
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			_ = conn.Close()
 			return
 		}
 		link := newLink(conn, l.secret, true)
+		l.links[link] = struct{}{}
+		l.mu.Unlock()
 		go func() {
+			defer func() {
+				l.mu.Lock()
+				delete(l.links, link)
+				l.mu.Unlock()
+				_ = link.Close()
+			}()
 			for {
 				p, err := link.Accept()
 				if err != nil {
@@ -252,7 +309,7 @@ func (l *Listener) serve() {
 				select {
 				case l.players <- p:
 				case <-l.done:
-					_ = link.Close()
+					_ = p.Close()
 					return
 				}
 			}
@@ -273,11 +330,22 @@ func (l *Listener) Accept() (*Player, error) {
 // Addr returns the address of the listener.
 func (l *Listener) Addr() net.Addr { return l.ln.Addr() }
 
-// Close stops accepting proxies.
+// Close stops accepting proxies and closes all active links.
 func (l *Listener) Close() error {
 	l.once.Do(func() {
+		l.mu.Lock()
+		l.closed = true
+		links := make([]*Link, 0, len(l.links))
+		for link := range l.links {
+			links = append(links, link)
+		}
+		l.links = nil
+		l.mu.Unlock()
 		close(l.done)
 		_ = l.ln.Close()
+		for _, link := range links {
+			_ = link.Close()
+		}
 	})
 	return nil
 }

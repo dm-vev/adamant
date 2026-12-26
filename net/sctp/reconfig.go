@@ -211,21 +211,25 @@ func (a *Association) performPendingReset() bool {
 	}
 	for _, s := range streams {
 		if in := a.streams[s]; in != nil {
-			for _, f := range in.held {
+			for _, f := range in.held.byTSN {
 				a.held -= f.size()
 				a.freeFrag(f.data)
 			}
 			delete(a.streams, s)
 		}
 	}
-	a.unordered = slices.DeleteFunc(a.unordered, func(f inFragment) bool {
+	dropped := false
+	for tsn, f := range a.unordered.byTSN {
 		if slices.Contains(streams, f.stream) {
 			a.held -= f.size()
 			a.freeFrag(f.data)
-			return true
+			delete(a.unordered.byTSN, tsn)
+			dropped = true
 		}
-		return false
-	})
+	}
+	if dropped {
+		a.unordered.rebuildRuns()
+	}
 	a.queueResetResponse(w.seq, resultPerformed)
 	if a.cfg.OnStreamReset != nil {
 		a.cfg.OnStreamReset(streams)

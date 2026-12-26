@@ -363,3 +363,133 @@ func TestRelayRoutes(t *testing.T) {
 		t.Fatal("the route of a connection that closed kept")
 	}
 }
+
+func TestRelayUnauthenticatedDirectDoesNotUnroute(t *testing.T) {
+	l := listen(t, ListenConfig{AllowAnonymous: true})
+	r := newRelay(l, turn.Config{Server: netip.MustParseAddrPort("127.0.0.1:3478")})
+	l.relay.Store(r)
+	opening := openRelayed(t, l, 1)
+	peer := netip.MustParseAddrPort("192.0.2.9:5000")
+	var msg stun.Message
+	l.dispatch(opening.check(true), peer, r, &msg)
+	if !l.Relayed(peer) {
+		t.Fatal("relayed peer not routed")
+	}
+	// Spoofed unauthenticated garbage and bad STUN check with via == nil.
+	l.dispatch([]byte{25, 1, 2, 3, 4}, peer, nil, &msg)
+	l.dispatch(opening.check(false), peer, nil, &msg)
+	if !l.Relayed(peer) {
+		t.Fatal("unauthenticated direct datagram unrouted relayed peer")
+	}
+	// Valid authenticated STUN check with via == nil unroutes.
+	l.dispatch(opening.check(true), peer, nil, &msg)
+	if l.Relayed(peer) {
+		t.Fatal("authenticated direct STUN check did not unroute relayed peer")
+	}
+	opening.c.abort(net.ErrClosed)
+}
+
+func TestRelayBlocksPrivateLinkLocalMulticastAndOrphanCandidates(t *testing.T) {
+	l := listen(t, ListenConfig{AllowAnonymous: true})
+	r := newRelay(l, turn.Config{Server: netip.MustParseAddrPort("192.0.2.1:3478")})
+	t.Cleanup(r.close)
+	c := &Conn{}
+	blocked := []netip.Addr{
+		netip.MustParseAddr("10.0.0.1"),
+		netip.MustParseAddr("172.16.0.1"),
+		netip.MustParseAddr("192.168.1.1"),
+		netip.MustParseAddr("169.254.1.1"),
+		netip.MustParseAddr("224.0.0.1"),
+		netip.MustParseAddr("ff02::1"),
+		netip.MustParseAddr("fe80::1"),
+		netip.MustParseAddr("fc00::1"),
+		netip.MustParseAddr("127.0.0.1"),
+	}
+	for _, a := range blocked {
+		r.hold(c, a)
+	}
+	r.mu.Lock()
+	heldLen := len(r.held)
+	r.mu.Unlock()
+	if heldLen != 0 {
+		t.Fatalf("relay permitted blocked addresses: %d held", heldLen)
+	}
+
+	// Orphan SignalCandidate arriving before SignalOffer is applied when signaled.
+	rLoop := newRelay(l, turn.Config{Server: netip.MustParseAddrPort("127.0.0.1:3478")})
+	t.Cleanup(rLoop.close)
+	l.relay.Store(rLoop)
+	candIP := netip.MustParseAddr("198.51.100.77")
+	l.permitCandidate(Signal{
+		Type:         SignalCandidate,
+		ConnectionID: 777,
+		NetworkID:    "net-orphan",
+		Data:         "candidate:1 1 udp 2122260223 " + candIP.String() + " 9 typ host generation 0",
+	})
+	reply := l.answerSignalWithRelay(Signal{Type: SignalOffer, ConnectionID: 777, NetworkID: "net-orphan", Data: idleOffer()}, true)
+	if reply.Type != SignalAnswer {
+		t.Fatalf("answer failed: %+v", reply)
+	}
+	rLoop.mu.Lock()
+	count := rLoop.held[candIP]
+	rLoop.mu.Unlock()
+	if count != 1 {
+		t.Fatalf("orphan candidate %v not applied on signaled: count=%d", candIP, count)
+	}
+
+	// LocalSignaling offer does not grant TURN permissions.
+	lanIP := netip.MustParseAddr("203.0.113.55")
+	d, err := parseDescription(idleOffer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.candidates = []netip.AddrPort{netip.AddrPortFrom(lanIP, 9)}
+	lanReply := l.answerSignalWithRelay(Signal{Type: SignalOffer, ConnectionID: 778, NetworkID: "lan-peer", Data: encodeDescription(d)}, false)
+	if lanReply.Type != SignalAnswer {
+		t.Fatalf("local answer failed: %+v", lanReply)
+	}
+	rLoop.mu.Lock()
+	lanCount := rLoop.held[lanIP]
+	rLoop.mu.Unlock()
+	if lanCount != 0 {
+		t.Fatalf("local offer granted TURN permission for %v: count=%d", lanIP, lanCount)
+	}
+	expireAll(l)
+}
+
+func TestAnswerIdentityRejectsStrippedIdentity(t *testing.T) {
+	d, err := parseDescription(idleOffer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.identity = ""
+	if _, err := answerIdentity(d, time.Now()); err == nil {
+		t.Fatal("answerIdentity accepted stripped a=identity")
+	}
+}
+
+func TestUnauthenticatedDTLSRecordDoesNotRefreshAlive(t *testing.T) {
+	l := listen(t, ListenConfig{AllowAnonymous: true})
+	d := newDialer(t)
+	cli := dial(t, d, l)
+	srv := accept(t, l)
+	srv.mu.Lock()
+	before := srv.dtls.Accepted()
+	remote := srv.remote
+	srv.mu.Unlock()
+	// Corrupt DTLS epoch-1 ciphertext/tag from validated peer address.
+	bad := append([]byte{23, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 99, 0, 24}, make([]byte, 24)...)
+	srv.handleDatagram(bad, remote, time.Now())
+	srv.mu.Lock()
+	after := srv.dtls.Accepted()
+	srv.mu.Unlock()
+	if after != before {
+		t.Fatalf("unauthenticated DTLS record incremented Accepted from %d to %d", before, after)
+	}
+	if err := cli.Send([]byte("still alive")); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, srv); string(got) != "still alive" {
+		t.Fatalf("got %q", got)
+	}
+}

@@ -10,9 +10,12 @@ package proxy
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +42,12 @@ const (
 	maxPlayers = 4096
 	// tokenLifetime is how long after it was signed a token is taken.
 	tokenLifetime = time.Minute
+	// writeTimeout bounds how long a single frame write may block.
+	writeTimeout = 10 * time.Second
+	// maxSeenTokens bounds the token-replay cache kept per link.
+	maxSeenTokens = maxPlayers * 4
+	// maxCloseReason bounds the error reason copied from a frameClose payload.
+	maxCloseReason = 256
 )
 
 // Token names a player the proxy opens: who it is and where it came from,
@@ -57,6 +66,8 @@ type Token struct {
 	Protocol int32 `json:"protocol"`
 	// IssuedAt is when the proxy signed the token, in Unix seconds.
 	IssuedAt int64 `json:"iat"`
+	// Nonce prevents replay of otherwise identical signed tokens.
+	Nonce string `json:"nonce,omitempty"`
 }
 
 // Errors of a link.
@@ -65,6 +76,7 @@ var (
 	errFrame        = errors.New("proxy: malformed frame")
 	errToken        = errors.New("proxy: token not signed with the secret of the link")
 	errTokenExpired = errors.New("proxy: token expired")
+	errTokenReplay  = errors.New("proxy: token replayed")
 )
 
 // signToken returns a token signed with secret: its JSON, then the
@@ -114,10 +126,12 @@ type Link struct {
 	w         *bufio.Writer
 	writeHead [1 + 2*binary.MaxVarintLen64]byte
 
-	mu      sync.RWMutex
-	players map[uint64]*Player
-	nextID  uint64
-	err     error
+	mu         sync.RWMutex
+	players    map[uint64]*Player
+	seenTokens map[[sha256.Size]byte]time.Time
+	authed     bool
+	nextID     uint64
+	err        error
 
 	accept chan *Player
 	done   chan struct{}
@@ -135,13 +149,14 @@ func Dial(addr string, secret []byte) (*Link, error) {
 
 func newLink(conn net.Conn, secret []byte, server bool) *Link {
 	l := &Link{
-		conn:    conn,
-		secret:  secret,
-		server:  server,
-		w:       bufio.NewWriterSize(conn, 64<<10),
-		players: make(map[uint64]*Player),
-		accept:  make(chan *Player, 64),
-		done:    make(chan struct{}),
+		conn:       conn,
+		secret:     secret,
+		server:     server,
+		w:          bufio.NewWriterSize(conn, 64<<10),
+		players:    make(map[uint64]*Player),
+		seenTokens: make(map[[sha256.Size]byte]time.Time),
+		accept:     make(chan *Player, 64),
+		done:       make(chan struct{}),
 	}
 	go l.read()
 	return l
@@ -154,6 +169,11 @@ func (l *Link) Open(t Token) (*Player, error) {
 		return nil, errors.New("proxy: a server does not open players")
 	}
 	t.IssuedAt = time.Now().Unix()
+	if t.Nonce == "" {
+		var nonce [16]byte
+		_, _ = rand.Read(nonce[:])
+		t.Nonce = hex.EncodeToString(nonce[:])
+	}
 	tok, err := signToken(t, l.secret)
 	if err != nil {
 		return nil, err
@@ -172,6 +192,7 @@ func (l *Link) Open(t Token) (*Player, error) {
 	l.players[p.id] = p
 	l.mu.Unlock()
 	if err := l.write(frameOpen, p.id, tok); err != nil {
+		l.forget(p.id)
 		return nil, err
 	}
 	return p, nil
@@ -220,6 +241,7 @@ func (l *Link) end(err error) {
 func (l *Link) write(typ byte, id uint64, payload []byte) error {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
+	_ = l.conn.SetWriteDeadline(time.Now().Add(writeTimeout))
 	n := binary.PutUvarint(l.writeHead[:], uint64(1+uvarintLen(id)+len(payload)))
 	l.writeHead[n] = typ
 	n++
@@ -263,8 +285,8 @@ func (l *Link) read() {
 			l.end(errFrame)
 			return
 		}
-		frame := make([]byte, size)
-		if _, err := io.ReadFull(r, frame); err != nil {
+		frame, err := readAll(r, int(size))
+		if err != nil {
 			l.end(err)
 			return
 		}
@@ -284,26 +306,60 @@ func (l *Link) read() {
 
 // handle handles a frame.
 func (l *Link) handle(typ byte, id uint64, payload []byte) error {
+	if l.server && typ != frameOpen {
+		l.mu.RLock()
+		authed := l.authed
+		l.mu.RUnlock()
+		if !authed {
+			return errToken
+		}
+	}
 	switch typ {
 	case frameOpen:
 		if !l.server {
 			return errFrame
 		}
-		t, err := verifyToken(payload, l.secret, time.Now())
+		now := time.Now()
+		t, err := verifyToken(payload, l.secret, now)
 		if err != nil {
 			return err
 		}
+		var sig [sha256.Size]byte
+		copy(sig[:], payload[len(payload)-sha256.Size:])
 		l.mu.Lock()
+		for k, at := range l.seenTokens {
+			if now.Sub(at) > 2*tokenLifetime {
+				delete(l.seenTokens, k)
+			}
+		}
+		if _, replayed := l.seenTokens[sig]; replayed {
+			l.mu.Unlock()
+			return errTokenReplay
+		}
+		if len(l.seenTokens) >= maxSeenTokens {
+			l.mu.Unlock()
+			return errFrame
+		}
 		if _, ok := l.players[id]; ok || len(l.players) >= maxPlayers || l.err != nil {
 			l.mu.Unlock()
 			return errFrame
 		}
+		l.seenTokens[sig] = now
+		l.authed = true
 		p := newPlayer(l, id, t)
 		l.players[id] = p
 		l.mu.Unlock()
 		select {
 		case l.accept <- p:
 		case <-l.done:
+			l.forget(id)
+			p.end(l.Err(), true)
+		default:
+			l.forget(id)
+			p.end(ErrClosed, true)
+			go func() {
+				_ = l.write(frameClose, id, []byte("server busy"))
+			}()
 		}
 	case frameBatch:
 		if p := l.player(id); p != nil {
@@ -311,6 +367,9 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		}
 	case frameClose:
 		if p := l.player(id); p != nil {
+			if len(payload) > maxCloseReason {
+				payload = payload[:maxCloseReason]
+			}
 			p.end(&ClosedError{Reason: string(payload)}, false)
 			l.forget(id)
 		}
@@ -336,5 +395,25 @@ func (l *Link) forget(id uint64) {
 type ClosedError struct{ Reason string }
 
 func (e *ClosedError) Error() string { return "proxy: player closed: " + e.Reason }
+
+// readAll reads n bytes of r, growing its buffer incrementally so a declared
+// size with no following data costs only the memory of the bytes received.
+func readAll(r io.Reader, n int) ([]byte, error) {
+	const step = 64 << 10
+	if n <= step {
+		b := make([]byte, n)
+		_, err := io.ReadFull(r, b)
+		return b, err
+	}
+	var buf bytes.Buffer
+	buf.Grow(step)
+	if _, err := io.CopyN(&buf, r, int64(n)); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
 
 var errShortSecret = errors.New("proxy: the secret is shorter than 16 bytes")

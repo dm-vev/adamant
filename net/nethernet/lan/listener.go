@@ -34,13 +34,21 @@ type Listener struct {
 	id   uint64
 	data func() ServerData
 
-	mu      sync.Mutex
-	peers   map[uint64]peer
-	servers map[uint64]ServerData
+	mu        sync.Mutex
+	peers     map[uint64]peer
+	servers   map[uint64]ServerData
+	ipLimits  map[netip.Addr]ipRate
+	peersByIP map[netip.Addr]int
 
 	signals chan nethernet.Signal
 	closed  chan struct{}
 	once    sync.Once
+}
+
+// ipRate tracks a fixed 1-second packet window per source IP.
+type ipRate struct {
+	window time.Time
+	count  int
 }
 
 // peer is where a network ID sent from last.
@@ -52,9 +60,16 @@ type peer struct {
 // maxPeers bounds the network IDs a listener keeps the address of, and
 // peerTTL how long it keeps one that sends nothing.
 const (
-	maxPeers = 4096
-	peerTTL  = time.Minute
+	maxPeers        = 4096
+	peerTTL         = time.Minute
+	maxPacketsPerIP = 64
+	maxSendersPerIP = 8
+	maxTrackedIPs   = 4096
 )
+
+// LocalSignaling marks lan.Listener as local-network signaling so
+// nethernet.Listener does not grant TURN relay permissions to LAN offers.
+func (*Listener) LocalSignaling() bool { return true }
 
 // Listen opens the UDP socket and starts answering.
 func (cfg Config) Listen() (*Listener, error) {
@@ -75,13 +90,15 @@ func (cfg Config) Listen() (*Listener, error) {
 		return nil, err
 	}
 	l := &Listener{
-		conn:    conn,
-		id:      cfg.NetworkID,
-		data:    cfg.Data,
-		peers:   make(map[uint64]peer),
-		servers: make(map[uint64]ServerData),
-		signals: make(chan nethernet.Signal, 64),
-		closed:  make(chan struct{}),
+		conn:      conn,
+		id:        cfg.NetworkID,
+		data:      cfg.Data,
+		peers:     make(map[uint64]peer),
+		servers:   make(map[uint64]ServerData),
+		ipLimits:  make(map[netip.Addr]ipRate),
+		peersByIP: make(map[netip.Addr]int),
+		signals:   make(chan nethernet.Signal, 64),
+		closed:    make(chan struct{}),
 	}
 	go l.read()
 	return l, nil
@@ -112,11 +129,16 @@ func (l *Listener) read() {
 // handle handles a datagram from an address. Anything that is not a packet
 // of the game is dropped.
 func (l *Listener) handle(b []byte, from netip.AddrPort) {
+	if !l.allowIP(from.Addr()) {
+		return
+	}
 	pk, sender, err := Unmarshal(b)
 	if err != nil || sender == l.id {
 		return
 	}
-	l.remember(sender, from)
+	if !l.remember(sender, from) {
+		return
+	}
 	switch pk := pk.(type) {
 	case *Request:
 		if l.data == nil {
@@ -153,22 +175,76 @@ func (l *Listener) handle(b []byte, from netip.AddrPort) {
 	}
 }
 
-// remember keeps the address a network ID sent from.
-func (l *Listener) remember(id uint64, from netip.AddrPort) {
+// allowIP rate-limits incoming UDP datagrams on source IP rather than the
+// untrusted sender ID carried in the packet.
+func (l *Listener) allowIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.peers[id]; !ok && len(l.peers) >= maxPeers {
+	r, ok := l.ipLimits[ip]
+	if !ok && len(l.ipLimits) >= maxTrackedIPs {
+		for k, v := range l.ipLimits {
+			if now.Sub(v.window) > peerTTL {
+				delete(l.ipLimits, k)
+			}
+		}
+		if len(l.ipLimits) >= maxTrackedIPs {
+			return false
+		}
+	}
+	if !ok || now.Sub(r.window) >= time.Second {
+		l.ipLimits[ip] = ipRate{window: now, count: 1}
+		return true
+	}
+	if r.count >= maxPacketsPerIP {
+		return false
+	}
+	r.count++
+	l.ipLimits[ip] = r
+	return true
+}
+
+// remember keeps the address a network ID sent from, capping distinct sender
+// IDs per source IP so one host cannot exhaust maxPeers.
+func (l *Listener) remember(id uint64, from netip.AddrPort) bool {
+	now := time.Now()
+	ip := from.Addr().Unmap()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	prev, ok := l.peers[id]
+	if !ok && len(l.peers) >= maxPeers {
 		for k, p := range l.peers {
 			if now.Sub(p.seen) > peerTTL {
+				pip := p.addr.Addr().Unmap()
+				if n := l.peersByIP[pip]; n <= 1 {
+					delete(l.peersByIP, pip)
+				} else {
+					l.peersByIP[pip] = n - 1
+				}
 				delete(l.peers, k)
 			}
 		}
 		if len(l.peers) >= maxPeers {
-			return
+			return false
 		}
 	}
+	if !ok || prev.addr.Addr().Unmap() != ip {
+		if l.peersByIP[ip] >= maxSendersPerIP {
+			return false
+		}
+		if ok {
+			oldIP := prev.addr.Addr().Unmap()
+			if n := l.peersByIP[oldIP]; n <= 1 {
+				delete(l.peersByIP, oldIP)
+			} else {
+				l.peersByIP[oldIP] = n - 1
+			}
+		}
+		l.peersByIP[ip]++
+	}
 	l.peers[id] = peer{addr: from, seen: now}
+	return true
 }
 
 // Discover asks the servers at addr for their data, the broadcast address

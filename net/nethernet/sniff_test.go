@@ -164,3 +164,51 @@ func TestDialOverHTTPS(t *testing.T) {
 		_ = cli.Close()
 	}
 }
+
+type timeoutOnceListener struct {
+	net.Listener
+	failed bool
+}
+
+type tempTimeoutErr struct{}
+
+func (tempTimeoutErr) Error() string   { return "temporary timeout" }
+func (tempTimeoutErr) Timeout() bool   { return true }
+func (tempTimeoutErr) Temporary() bool { return true }
+
+func (l *timeoutOnceListener) Accept() (net.Conn, error) {
+	if !l.failed {
+		l.failed = true
+		return nil, tempTimeoutErr{}
+	}
+	return l.Listener.Accept()
+}
+
+func TestSniffTransientAcceptErrorBackoff(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := selfSigned(t)
+	sl := newSniffListener(&timeoutOnceListener{Listener: ln}, &tls.Config{Certificates: []tls.Certificate{cert}})
+	defer sl.Close()
+
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	go func() { _, _ = c.Write([]byte("G")) }()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		if a, err := sl.Accept(); err == nil {
+			accepted <- a
+		}
+	}()
+	select {
+	case a := <-accepted:
+		_ = a.Close()
+	case <-time.After(2 * time.Second):
+		t.Fatal("sniffListener exited on transient Accept timeout error")
+	}
+}

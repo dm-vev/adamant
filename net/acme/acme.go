@@ -48,7 +48,7 @@ type Manager struct {
 	// CacheDir keeps the key of the account and the certificate across
 	// restarts. Empty keeps them in memory alone.
 	CacheDir string
-	// HTTPClient talks to the CA. Nil means http.DefaultClient.
+	// HTTPClient talks to the CA. Nil uses a client with a 30-second timeout.
 	HTTPClient *http.Client
 
 	mu         sync.Mutex
@@ -436,11 +436,13 @@ func (m *Manager) getJSON(ctx context.Context, url string, out any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 }
 
+var defaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 func (m *Manager) client() *http.Client {
 	if m.HTTPClient != nil {
 		return m.HTTPClient
 	}
-	return http.DefaultClient
+	return defaultHTTPClient
 }
 
 // jwk returns the JWK of a P-256 key, its members in the order RFC 7638

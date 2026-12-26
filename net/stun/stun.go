@@ -68,7 +68,7 @@ func IsMessage(b []byte) bool {
 // attribute locates an attribute value in a message.
 type attribute struct {
 	typ        uint16
-	start, end uint16
+	start, end int
 }
 
 // Message is a STUN message decoded by Parse. Its values refer into the
@@ -136,7 +136,7 @@ func Parse(b []byte, m *Message) error {
 			if m.n == maxAttributes {
 				return errTooMany
 			}
-			m.attrs[m.n] = attribute{typ: typ, start: uint16(start), end: uint16(end)}
+			m.attrs[m.n] = attribute{typ: typ, start: start, end: end}
 			m.n++
 		}
 		off = start + (size+3)&^3

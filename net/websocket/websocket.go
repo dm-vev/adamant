@@ -8,6 +8,7 @@ package websocket
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
@@ -90,7 +91,12 @@ type Conn struct {
 }
 
 // SetReadLimit bounds the size of a message read, fragments together.
-func (c *Conn) SetReadLimit(n int) { c.readLimit = n }
+func (c *Conn) SetReadLimit(n int) {
+	if n < 0 {
+		n = 0
+	}
+	c.readLimit = n
+}
 
 // SetReadDeadline sets the deadline of the reads of the connection.
 func (c *Conn) SetReadDeadline(t time.Time) error { return c.conn.SetReadDeadline(t) }
@@ -392,7 +398,7 @@ func (c *Conn) ReadMessage() (text bool, data []byte, err error) {
 			if c.message == nil {
 				return false, nil, c.fail(CloseProtocolError)
 			}
-			if len(c.message)+len(payload) > c.readLimit {
+			if c.readLimit < 0 || len(payload) > c.readLimit-len(c.message) {
 				return false, nil, c.fail(CloseTooLarge)
 			}
 			c.message = append(c.message, payload...)
@@ -482,7 +488,7 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 		// Control frames are short and never fragmented.
 		return false, 0, nil, c.fail(CloseProtocolError)
 	}
-	if n > uint64(c.readLimit) {
+	if c.readLimit < 0 || n > uint64(c.readLimit) {
 		return false, 0, nil, c.fail(CloseTooLarge)
 	}
 	var mask [4]byte
@@ -491,8 +497,11 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 			return false, 0, nil, err
 		}
 	}
-	payload = make([]byte, n)
-	if _, err := io.ReadFull(c.br, payload); err != nil {
+	if n == 0 {
+		return fin, op, nil, nil
+	}
+	payload, err = readAll(c.br, int(n))
+	if err != nil {
 		return false, 0, nil, err
 	}
 	if masked {
@@ -501,4 +510,24 @@ func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
 		}
 	}
 	return fin, op, payload, nil
+}
+
+// readAll reads n bytes of r, growing its buffer incrementally so a declared
+// frame length without matching data does not allocate n bytes up front.
+func readAll(r io.Reader, n int) ([]byte, error) {
+	const step = 16 << 10
+	if n <= step {
+		b := make([]byte, n)
+		_, err := io.ReadFull(r, b)
+		return b, err
+	}
+	var buf bytes.Buffer
+	buf.Grow(step)
+	if _, err := io.CopyN(&buf, r, int64(n)); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

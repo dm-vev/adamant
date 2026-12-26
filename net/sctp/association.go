@@ -89,6 +89,8 @@ const (
 	// the receive state without bound.
 	maxOutOfOrder = 8192
 	tsnWindow     = 1 << 20
+	// maxInStreams bounds the per-stream receive state tracked by an association.
+	maxInStreams = 1024
 	// Bounded reuse limits for per-association scratch/fragment/message pools.
 	maxMsgFree     = 64
 	maxSendPool    = 64
@@ -175,7 +177,203 @@ func (f *inFragment) size() int { return dataHeaderSize + len(f.data) }
 // inStream is the receiving side of a stream.
 type inStream struct {
 	nextSSN uint16
-	held    []inFragment
+	held    fragStore
+	ready   map[uint16]uint32
+}
+
+// fragStore holds reassembly fragments indexed by TSN with O(1) contiguous run
+// endpoint merging so out-of-order fragments avoid quadratic memmoves and scans.
+type fragStore struct {
+	byTSN      map[uint32]inFragment
+	startToEnd map[uint32]uint32
+	endToStart map[uint32]uint32
+}
+
+func (s *fragStore) len() int { return len(s.byTSN) }
+
+func (s *fragStore) add(f inFragment) (start, end uint32, complete bool) {
+	if s.byTSN == nil {
+		s.byTSN = make(map[uint32]inFragment)
+		s.startToEnd = make(map[uint32]uint32)
+		s.endToStart = make(map[uint32]uint32)
+	}
+	s.byTSN[f.tsn] = f
+	start, end = f.tsn, f.tsn
+	if f.flags&flagBegin == 0 {
+		if prev, ok := s.byTSN[f.tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream {
+			if st, ok := s.endToStart[f.tsn-1]; ok {
+				start = st
+				delete(s.endToStart, f.tsn-1)
+			}
+		}
+	}
+	if f.flags&flagEnd == 0 {
+		if next, ok := s.byTSN[f.tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream {
+			if en, ok := s.startToEnd[f.tsn+1]; ok {
+				end = en
+				delete(s.startToEnd, f.tsn+1)
+			}
+		}
+	}
+	s.startToEnd[start] = end
+	s.endToStart[end] = start
+	sf, ef := s.byTSN[start], s.byTSN[end]
+	return start, end, sf.flags&flagBegin != 0 && ef.flags&flagEnd != 0
+}
+
+func (s *fragStore) take(start uint32) (end uint32, ok bool) {
+	end, ok = s.startToEnd[start]
+	if !ok {
+		return 0, false
+	}
+	delete(s.startToEnd, start)
+	delete(s.endToStart, end)
+	return end, true
+}
+
+func (s *fragStore) rebuildRuns() {
+	clear(s.startToEnd)
+	clear(s.endToStart)
+	for tsn, f := range s.byTSN {
+		start, end := tsn, tsn
+		if f.flags&flagBegin == 0 {
+			if prev, ok := s.byTSN[tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream {
+				if st, ok := s.endToStart[tsn-1]; ok {
+					start = st
+					delete(s.endToStart, tsn-1)
+				}
+			}
+		}
+		if f.flags&flagEnd == 0 {
+			if next, ok := s.byTSN[tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream {
+				if en, ok := s.startToEnd[tsn+1]; ok {
+					end = en
+					delete(s.startToEnd, tsn+1)
+				}
+			}
+		}
+		s.startToEnd[start] = end
+		s.endToStart[end] = start
+	}
+}
+
+type tsnNode struct {
+	tsn   uint32
+	prio  uint32
+	left  *tsnNode
+	right *tsnNode
+}
+
+// tsnTreap maintains out-of-order TSNs in sorted order with O(log n)
+// insert/delete and O(k) ordered prefix walks for SACK gap blocks.
+type tsnTreap struct {
+	root *tsnNode
+	seed uint32
+}
+
+func tsnHash(x uint32) uint32 {
+	x ^= x >> 16
+	x *= 0x7feb352d
+	x ^= x >> 15
+	x *= 0x846ca68b
+	x ^= x >> 16
+	return x
+}
+
+func (t *tsnTreap) reset() { t.root = nil }
+
+func (t *tsnTreap) insert(tsn uint32) {
+	t.root = tsnTreapInsert(t.root, &tsnNode{tsn: tsn, prio: tsnHash(tsn ^ t.seed)})
+}
+
+func tsnTreapInsert(root, n *tsnNode) *tsnNode {
+	if root == nil {
+		return n
+	}
+	if tsnLess(n.tsn, root.tsn) {
+		root.left = tsnTreapInsert(root.left, n)
+		if root.left.prio > root.prio {
+			l := root.left
+			root.left = l.right
+			l.right = root
+			return l
+		}
+		return root
+	}
+	root.right = tsnTreapInsert(root.right, n)
+	if root.right.prio > root.prio {
+		r := root.right
+		root.right = r.left
+		r.left = root
+		return r
+	}
+	return root
+}
+
+func (t *tsnTreap) delete(tsn uint32) {
+	t.root = tsnTreapDelete(t.root, tsn)
+}
+
+func tsnTreapDelete(root *tsnNode, tsn uint32) *tsnNode {
+	if root == nil {
+		return nil
+	}
+	if tsn == root.tsn {
+		return tsnTreapMerge(root.left, root.right)
+	}
+	if tsnLess(tsn, root.tsn) {
+		root.left = tsnTreapDelete(root.left, tsn)
+	} else {
+		root.right = tsnTreapDelete(root.right, tsn)
+	}
+	return root
+}
+
+func tsnTreapMerge(a, b *tsnNode) *tsnNode {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if a.prio > b.prio {
+		a.right = tsnTreapMerge(a.right, b)
+		return a
+	}
+	b.left = tsnTreapMerge(a, b.left)
+	return b
+}
+
+func (t *tsnTreap) popMinUpTo(cum uint32) (uint32, bool) {
+	if t.root == nil {
+		return 0, false
+	}
+	n := t.root
+	for n.left != nil {
+		n = n.left
+	}
+	if !tsnLessEq(n.tsn, cum) {
+		return 0, false
+	}
+	t.delete(n.tsn)
+	return n.tsn, true
+}
+
+func (t *tsnTreap) walk(fn func(uint32) bool) {
+	tsnTreapWalk(t.root, fn)
+}
+
+func tsnTreapWalk(n *tsnNode, fn func(uint32) bool) bool {
+	if n == nil {
+		return true
+	}
+	if !tsnTreapWalk(n.left, fn) {
+		return false
+	}
+	if !fn(n.tsn) {
+		return false
+	}
+	return tsnTreapWalk(n.right, fn)
 }
 
 // Association is one SCTP association.
@@ -245,12 +443,13 @@ type Association struct {
 	fastRetransmit bool
 
 	// Receiving.
-	peerCum     uint32
-	received    []uint32
-	dups        []uint32
-	streams     map[uint16]*inStream
-	unordered   []inFragment
-	fragPool    [][]byte
+	peerCum      uint32
+	received     map[uint32]struct{}
+	receivedTree tsnTreap
+	dups         []uint32
+	streams      map[uint16]*inStream
+	unordered    fragStore
+	fragPool     [][]byte
 	reasmBuf    []byte
 	held        int
 	sackNow     bool
@@ -293,6 +492,8 @@ func New(cfg Config, send func([]byte)) *Association {
 		maxPayload: (cfg.MaxPacketSize-commonHeaderSize)&^3 - dataHeaderSize,
 	}
 	a.localTag = randomNonZero()
+	a.received = make(map[uint32]struct{})
+	a.receivedTree.seed = a.localTag
 	a.initialTSN = randomUint32()
 	a.nextTSN = a.initialTSN
 	a.cumAck = a.nextTSN - 1
@@ -744,7 +945,8 @@ func (a *Association) adopt(peer initChunk) {
 	a.forwardTSN = peer.forwardTSN
 	a.reconfig = peer.reconfig
 	a.reset.nextIn = peer.tsn
-	a.received = a.received[:0]
+	clear(a.received)
+	a.receivedTree.reset()
 }
 
 func (a *Association) establish() {
@@ -966,13 +1168,12 @@ func (a *Association) track(f inFragment) (bool, error) {
 		a.duplicate(f.tsn)
 		return false, nil
 	}
-	i, found := slices.BinarySearchFunc(a.received, f.tsn, compareTSN)
-	if found {
+	if _, found := a.received[f.tsn]; found {
 		a.duplicate(f.tsn)
 		return false, nil
 	}
 	if f.tsn != a.peerCum+1 {
-		return a.trackOutOfOrder(i, f), nil
+		return a.trackOutOfOrder(f), nil
 	}
 	if a.held+f.size() > 2*int(a.cfg.ReceiveWindow) {
 		return false, errOverrun
@@ -988,38 +1189,30 @@ func (a *Association) track(f inFragment) (bool, error) {
 	return true, nil
 }
 
-// trackOutOfOrder keeps the TSN of a fragment above a gap, at index i of
-// those received, if there is room for it, and has the gap reported at
-// once.
-func (a *Association) trackOutOfOrder(i int, f inFragment) bool {
+// trackOutOfOrder keeps the TSN of a fragment above a gap if there is room
+// for it, and has the gap reported at once.
+func (a *Association) trackOutOfOrder(f inFragment) bool {
 	if f.tsn-a.peerCum > tsnWindow || len(a.received) >= maxOutOfOrder || a.held+f.size() > int(a.cfg.ReceiveWindow) {
 		return false
 	}
-	a.received = slices.Insert(a.received, i, f.tsn)
+	a.received[f.tsn] = struct{}{}
+	a.receivedTree.insert(f.tsn)
 	a.sackNow = true
 	return true
 }
 
-func compareTSN(x, t uint32) int {
-	if x == t {
-		return 0
-	}
-	if tsnLess(x, t) {
-		return -1
-	}
-	return 1
-}
-
 // absorbReceived moves the cumulative TSN over the TSNs received above it.
 func (a *Association) absorbReceived() {
-	n := 0
-	for n < len(a.received) && tsnLessEq(a.received[n], a.peerCum+1) {
-		if a.received[n] == a.peerCum+1 {
-			a.peerCum = a.received[n]
+	for {
+		tsn, ok := a.receivedTree.popMinUpTo(a.peerCum + 1)
+		if !ok {
+			return
 		}
-		n++
+		delete(a.received, tsn)
+		if tsn == a.peerCum+1 {
+			a.peerCum = tsn
+		}
 	}
-	a.received = slices.Delete(a.received, 0, n)
 }
 
 func (a *Association) duplicate(tsn uint32) {
@@ -1034,6 +1227,26 @@ func (a *Association) duplicate(tsn uint32) {
 // can complete, and only the message after one delivered can take its
 // turn: the work is that of the messages delivered, however many
 // fragments are held.
+func (a *Association) getInStream(stream uint16) *inStream {
+	if s := a.streams[stream]; s != nil {
+		return s
+	}
+	if len(a.streams) >= maxInStreams {
+		for id, existing := range a.streams {
+			if existing.held.len() == 0 && existing.nextSSN == 0 {
+				delete(a.streams, id)
+				break
+			}
+		}
+		if len(a.streams) >= maxInStreams {
+			return nil
+		}
+	}
+	s := &inStream{}
+	a.streams[stream] = s
+	return s
+}
+
 func (a *Association) receive(f inFragment) {
 	whole := f.flags&(flagBegin|flagEnd) == flagBegin|flagEnd
 	if f.flags&flagUnordered != 0 {
@@ -1041,34 +1254,38 @@ func (a *Association) receive(f inFragment) {
 			a.deliver(f.stream, f.ppid, f.data)
 			return
 		}
-		var i int
-		a.unordered, i = a.hold(a.unordered, f)
-		a.assembleUnordered(i)
+		f.data = a.cloneFrag(f.data)
+		a.held += f.size()
+		if start, _, ok := a.unordered.add(f); ok {
+			a.deliverFragRun(f.stream, &a.unordered, start)
+		}
 		return
 	}
-	s := a.streams[f.stream]
+	s := a.getInStream(f.stream)
 	if s == nil {
-		s = &inStream{}
-		a.streams[f.stream] = s
+		return
 	}
 	if whole && f.ssn == s.nextSSN {
 		s.nextSSN++
 		a.deliver(f.stream, f.ppid, f.data)
-		// The fragments of the messages after it follow it.
-		i, _ := slices.BinarySearchFunc(s.held, f.tsn, compareFragment)
-		a.assembleOrdered(f.stream, s, i)
+		a.assembleOrdered(f.stream, s)
 		return
 	}
 	if ssnLess(f.ssn, s.nextSSN) {
 		return
 	}
-	var i int
-	s.held, i = a.hold(s.held, f)
-	if f.ssn != s.nextSSN {
+	f.data = a.cloneFrag(f.data)
+	a.held += f.size()
+	start, _, ok := s.held.add(f)
+	if !ok {
 		return
 	}
-	if start, _, ok := heldMessage(s.held, i); ok {
-		a.assembleOrdered(f.stream, s, start)
+	if s.ready == nil {
+		s.ready = make(map[uint16]uint32)
+	}
+	s.ready[f.ssn] = start
+	if f.ssn == s.nextSSN {
+		a.assembleOrdered(f.stream, s)
 	}
 }
 
@@ -1090,108 +1307,53 @@ func (a *Association) freeFrag(data []byte) {
 	}
 }
 
-// hold keeps a copy of a fragment in a list in TSN order, and returns the
-// list and the index of the fragment in it.
-func (a *Association) hold(list []inFragment, f inFragment) ([]inFragment, int) {
-	f.data = a.cloneFrag(f.data)
-	a.held += f.size()
-	if n := len(list); n == 0 || tsnLess(list[n-1].tsn, f.tsn) {
-		return append(list, f), n
-	}
-	i, _ := slices.BinarySearchFunc(list, f.tsn, compareFragment)
-	return slices.Insert(list, i, f), i
-}
-
-func compareFragment(f inFragment, tsn uint32) int { return compareTSN(f.tsn, tsn) }
-
-// assembleOrdered delivers the held messages of a stream whose turn came,
-// the first starting at s.held[i]. A sender assigns the TSNs of a stream in
-// the order of its SSNs, so each message follows the one before.
-func (a *Association) assembleOrdered(stream uint16, s *inStream, i int) {
-	for i < len(s.held) && s.held[i].ssn == s.nextSSN && s.held[i].flags&flagBegin != 0 {
-		end, ok := messageEnd(s.held, i)
+// assembleOrdered delivers complete held messages of a stream whose turn came.
+func (a *Association) assembleOrdered(stream uint16, s *inStream) {
+	for {
+		start, ok := s.ready[s.nextSSN]
 		if !ok {
 			return
 		}
-		a.deliverFragments(stream, s.held[i:end+1])
-		s.held = slices.Delete(s.held, i, end+1)
+		delete(s.ready, s.nextSSN)
+		a.deliverFragRun(stream, &s.held, start)
 		s.nextSSN++
 	}
 }
 
-// assembleUnordered delivers the unordered message of the fragment at index
-// i, if all its fragments arrived.
-func (a *Association) assembleUnordered(i int) {
-	start, end, ok := heldMessage(a.unordered, i)
+func (a *Association) deliverFragRun(stream uint16, store *fragStore, start uint32) {
+	end, ok := store.take(start)
 	if !ok {
 		return
 	}
-	a.deliverFragments(a.unordered[start].stream, a.unordered[start:end+1])
-	a.unordered = slices.Delete(a.unordered, start, end+1)
-}
-
-// heldMessage returns the bounds of the message of the fragment list[i],
-// if all its fragments are held. The end is looked for first: a fragment
-// that arrives in order is the last held, and ends no message unless its
-// own.
-func heldMessage(list []inFragment, i int) (start, end int, ok bool) {
-	if end, ok = messageEnd(list, i); ok {
-		start, ok = messageStart(list, i)
-	}
-	return start, end, ok
-}
-
-// messageEnd returns the index of the last fragment of the message of
-// list[i], if the fragments up to it are held. The fragments of a message
-// have consecutive TSNs (RFC 9260 section 6.9).
-func messageEnd(list []inFragment, i int) (int, bool) {
-	for list[i].flags&flagEnd == 0 {
-		if i+1 == len(list) || list[i+1].flags&flagBegin != 0 || !adjacent(list[i], list[i+1]) {
-			return 0, false
-		}
-		i++
-	}
-	return i, true
-}
-
-// messageStart returns the index of the first fragment of the message of
-// list[i], if the fragments from it are held.
-func messageStart(list []inFragment, i int) (int, bool) {
-	for list[i].flags&flagBegin == 0 {
-		if i == 0 || list[i-1].flags&flagEnd != 0 || !adjacent(list[i-1], list[i]) {
-			return 0, false
-		}
-		i--
-	}
-	return i, true
-}
-
-// adjacent reports whether g may follow f in a message.
-func adjacent(f, g inFragment) bool {
-	return g.tsn == f.tsn+1 && g.stream == f.stream
-}
-
-func (a *Association) deliverFragments(stream uint16, frags []inFragment) {
 	size := 0
-	for _, f := range frags {
+	for t := start; ; t++ {
+		f := store.byTSN[t]
 		size += len(f.data)
 		a.held -= f.size()
+		if t == end {
+			break
+		}
 	}
+	ppid := store.byTSN[start].ppid
 	data := a.reasmBuf[:0]
 	if cap(data) < size {
 		data = make([]byte, 0, size)
 	}
-	for i := range frags {
-		data = append(data, frags[i].data...)
-		a.freeFrag(frags[i].data)
-		frags[i].data = nil
+	for t := start; ; t++ {
+		f := store.byTSN[t]
+		delete(store.byTSN, t)
+		data = append(data, f.data...)
+		a.freeFrag(f.data)
+		if t == end {
+			break
+		}
 	}
 	if cap(data) <= maxReasmCap {
 		a.reasmBuf = data[:0]
 	} else {
 		a.reasmBuf = nil
 	}
-	a.deliver(stream, frags[0].ppid, data)
+	a.deliver(stream, ppid, data)
 }
 
 func (a *Association) deliver(stream uint16, ppid uint32, data []byte) {
@@ -1212,20 +1374,19 @@ func (a *Association) handleForwardTSN(c chunk) {
 	a.peerCum = newCum
 	a.absorbReceived()
 	// Drop the fragments the peer gave up on.
-	a.unordered = a.dropFragments(a.unordered, newCum)
+	a.dropFragments(&a.unordered, newCum)
 	for off := 4; off+4 <= len(c.value); off += 4 {
 		stream := binary.BigEndian.Uint16(c.value[off:])
 		ssn := binary.BigEndian.Uint16(c.value[off+2:])
-		s := a.streams[stream]
+		s := a.getInStream(stream)
 		if s == nil {
-			s = &inStream{}
-			a.streams[stream] = s
+			continue
 		}
 		a.skip(stream, s, newCum, ssn)
 		if !ssnLess(ssn, s.nextSSN) {
 			s.nextSSN = ssn + 1
 		}
-		a.assembleOrdered(stream, s, 0)
+		a.assembleOrdered(stream, s)
 	}
 	a.performPendingReset()
 }
@@ -1235,36 +1396,49 @@ func (a *Association) handleForwardTSN(c chunk) {
 // (RFC 3758 section 3.6), and the fragments of the others up to TSN cum
 // are dropped.
 func (a *Association) skip(stream uint16, s *inStream, cum uint32, ssn uint16) {
-	kept := s.held[:0]
-	for i := 0; i < len(s.held); i++ {
-		f := s.held[i]
-		if f.flags&flagBegin != 0 && !ssnLess(f.ssn, s.nextSSN) && !ssnLess(ssn, f.ssn) {
-			if end, ok := messageEnd(s.held, i); ok {
-				a.deliverFragments(stream, s.held[i:end+1])
-				i = end
-				continue
-			}
-		}
-		if tsnLessEq(f.tsn, cum) {
-			a.held -= f.size()
-			a.freeFrag(f.data)
-		} else {
-			kept = append(kept, f)
+	var readySSNs []uint16
+	for k := range s.ready {
+		if !ssnLess(k, s.nextSSN) && !ssnLess(ssn, k) {
+			readySSNs = append(readySSNs, k)
 		}
 	}
-	clear(s.held[len(kept):])
-	s.held = kept
+	if len(readySSNs) > 1 {
+		slices.SortFunc(readySSNs, func(x, y uint16) int {
+			if x == y {
+				return 0
+			}
+			if ssnLess(x, y) {
+				return -1
+			}
+			return 1
+		})
+	}
+	for _, k := range readySSNs {
+		start := s.ready[k]
+		delete(s.ready, k)
+		a.deliverFragRun(stream, &s.held, start)
+	}
+	a.dropFragments(&s.held, cum)
+	for k, start := range s.ready {
+		if _, ok := s.held.byTSN[start]; !ok {
+			delete(s.ready, k)
+		}
+	}
 }
 
-func (a *Association) dropFragments(list []inFragment, cum uint32) []inFragment {
-	return slices.DeleteFunc(list, func(f inFragment) bool {
-		if tsnLessEq(f.tsn, cum) {
+func (a *Association) dropFragments(s *fragStore, cum uint32) {
+	dropped := false
+	for tsn, f := range s.byTSN {
+		if tsnLessEq(tsn, cum) {
 			a.held -= f.size()
 			a.freeFrag(f.data)
-			return true
+			delete(s.byTSN, tsn)
+			dropped = true
 		}
-		return false
-	})
+	}
+	if dropped {
+		s.rebuildRuns()
+	}
 }
 
 func (a *Association) handleSack(c chunk, now time.Time) error {
@@ -1780,13 +1954,27 @@ func (a *Association) moreToSend() bool {
 
 func (a *Association) addSack() {
 	gaps := a.gapScratch[:0]
-	for i := 0; i < len(a.received) && len(gaps) < 2*maxGapBlocks; {
-		j := i
-		for j+1 < len(a.received) && a.received[j+1] == a.received[j]+1 {
-			j++
+	var runStart, runEnd uint32
+	inRun := false
+	a.receivedTree.walk(func(tsn uint32) bool {
+		if !inRun {
+			runStart, runEnd, inRun = tsn, tsn, true
+			return true
 		}
-		gaps = append(gaps, uint16(a.received[i]-a.peerCum), uint16(a.received[j]-a.peerCum))
-		i = j + 1
+		if tsn == runEnd+1 {
+			runEnd = tsn
+			return true
+		}
+		gaps = append(gaps, uint16(runStart-a.peerCum), uint16(runEnd-a.peerCum))
+		if len(gaps) >= 2*maxGapBlocks {
+			inRun = false
+			return false
+		}
+		runStart, runEnd = tsn, tsn
+		return true
+	})
+	if inRun && len(gaps) < 2*maxGapBlocks {
+		gaps = append(gaps, uint16(runStart-a.peerCum), uint16(runEnd-a.peerCum))
 	}
 	window := uint32(max(0, int(a.cfg.ReceiveWindow)-a.held))
 	a.packet.addSack(a.peerCum, window, gaps, a.dups)

@@ -353,3 +353,54 @@ func FuzzHandlePacket(f *testing.F) {
 		_ = c.HandlePacket(b, now)
 	})
 }
+
+func TestStreamMapCap(t *testing.T) {
+	a := New(Config{}, func([]byte) {})
+	for i := range maxInStreams + 100 {
+		s := a.getInStream(uint16(i))
+		if s != nil {
+			s.nextSSN = 1 // mark active so it cannot be evicted
+		}
+	}
+	if len(a.streams) > maxInStreams {
+		t.Fatalf("streams map grew to %d > %d", len(a.streams), maxInStreams)
+	}
+}
+
+func TestReverseOutOfOrderFragmentsAndSack(t *testing.T) {
+	a := New(Config{ReceiveWindow: 16 << 20}, func([]byte) {})
+	a.state = stateEstablished
+	a.peerCum = 100
+	var got []byte
+	a.cfg.OnMessage = func(_ uint16, _ uint32, data []byte) {
+		got = bytes.Clone(data)
+	}
+	const count = 4096
+	for i := count; i >= 1; i-- {
+		flags := byte(0)
+		if i == 1 {
+			flags |= flagBegin
+		}
+		if i == count {
+			flags |= flagEnd
+		}
+		f := inFragment{tsn: a.peerCum + uint32(i), stream: 1, ssn: 0, ppid: PPIDBinary, flags: flags, data: []byte{byte(i)}}
+		ok, err := a.track(f)
+		if err != nil || !ok {
+			t.Fatalf("track(%d) = %v, %v", i, ok, err)
+		}
+		a.receive(f)
+		if i%256 == 0 {
+			a.packet.start(header{srcPort: 5000, dstPort: 5000})
+			a.addSack()
+		}
+	}
+	if len(got) != count || a.held != 0 || len(a.received) != 0 {
+		t.Fatalf("reassembled len=%d held=%d received=%d", len(got), a.held, len(a.received))
+	}
+	for i := range count {
+		if got[i] != byte(i+1) {
+			t.Fatalf("byte %d = %d, want %d", i, got[i], byte(i+1))
+		}
+	}
+}

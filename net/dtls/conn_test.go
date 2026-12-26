@@ -311,3 +311,50 @@ func TestHandshakeSettlesSRTPProfile(t *testing.T) {
 		t.Fatalf("profiles %#x and %#x", c.srtpProfile, s.srtpProfile)
 	}
 }
+
+func TestEstablishedIgnoresEpoch0BadRecordsAndDoubleCertVerify(t *testing.T) {
+	client, server := pairConfigs(t)
+	n := newNetwork(t, 10, client, server)
+	n.start()
+	n.run(time.Minute, n.established)
+	if !n.established() {
+		t.Fatal("not established")
+	}
+	srv := n.ends[1].conn
+	// Bad epoch-0 ChangeCipherSpec (wrong length/value).
+	badCCS := appendRecordHeader(nil, contentChangeCipherSpec, 0, 99, 2)
+	badCCS = append(badCCS, 0x00, 0x02)
+	if err := srv.HandleDatagram(badCCS, n.now, func([]byte) {}); err != nil {
+		t.Fatalf("bad epoch-0 CCS tore down established session: %v", err)
+	}
+	// Truncated epoch-0 Handshake record.
+	truncHS := appendRecordHeader(nil, contentHandshake, 0, 100, 3)
+	truncHS = append(truncHS, typeClientHello, 0, 1)
+	if err := srv.HandleDatagram(truncHS, n.now, func([]byte) {}); err != nil {
+		t.Fatalf("truncated epoch-0 handshake tore down established session: %v", err)
+	}
+	if !srv.Established() || srv.Err() != nil {
+		t.Fatalf("established session corrupted: state=%v err=%v", srv.state, srv.err)
+	}
+	n.exchange(t)
+
+	// Mismatched epoch on existing partial fragment returns alertDecodeError.
+	c2 := Server(server, func([]byte) {})
+	c2.partials = append(c2.partials, &partial{seq: 0, typ: typeClientHello, epoch: 0, length: 10, body: make([]byte, 10)})
+	err := c2.handleFragment(1, handshakeHeader{typ: typeClientHello, length: 10, messageSeq: 0, fragmentLength: 1}, []byte{0}, n.now)
+	var ae *AlertError
+	if !errors.As(err, &ae) || ae.Description != alertDecodeError {
+		t.Fatalf("mismatched epoch fragment err = %v, want alertDecodeError", err)
+	}
+
+	// Double CertificateVerify does not panic with c.transcript[:-1].
+	c3 := Server(server, func([]byte) {})
+	c3.state = stateWaitClientFinished
+	c3.premaster = []byte{1}
+	c3.peerKey = struct{}{}
+	c3.verifyLen = -1
+	err = c3.serverMessage(&partial{typ: typeCertificateVerify, body: []byte{0}}, n.now)
+	if !errors.As(err, &ae) || ae.Description != alertUnexpectedMessage {
+		t.Fatalf("double CertificateVerify err = %v, want alertUnexpectedMessage", err)
+	}
+}

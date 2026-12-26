@@ -193,7 +193,13 @@ type Conn struct {
 	out          []byte
 	// deliver is the callback of the HandleDatagram call in progress.
 	deliver func([]byte)
+	// accepted counts records authenticated or handshake messages accepted.
+	accepted uint64
 }
+
+// Accepted returns how many authenticated records or valid handshake
+// messages the Conn has accepted so far.
+func (c *Conn) Accepted() uint64 { return c.accepted }
 
 // Client returns a Conn in the client role. Start sends its first flight.
 func Client(cfg Config, send func([]byte)) *Conn {
@@ -335,7 +341,7 @@ func (c *Conn) handleRecord(h recordHeader, record []byte, now time.Time) error 
 		case contentChangeCipherSpec:
 			return c.handleChangeCipherSpec(payload, now)
 		case contentAlert:
-			if c.readCipher != nil {
+			if c.readCipher != nil || c.state == stateEstablished {
 				// An unprotected alert after keys are in place may be forged.
 				return nil
 			}
@@ -359,6 +365,7 @@ func (c *Conn) handleRecord(h recordHeader, record []byte, now time.Time) error 
 			return nil
 		}
 		c.replay.accept(h.seq)
+		c.accepted++
 		switch h.typ {
 		case contentHandshake:
 			return c.handleHandshakeRecord(1, plain, now)
@@ -394,15 +401,16 @@ func (c *Conn) handleAlert(b []byte) error {
 }
 
 func (c *Conn) handleChangeCipherSpec(b []byte, now time.Time) error {
-	if len(b) != 1 || b[0] != 1 {
-		return &AlertError{Description: alertDecodeError}
-	}
 	if c.readCipher != nil || c.state == stateEstablished {
 		return nil
+	}
+	if len(b) != 1 || b[0] != 1 {
+		return &AlertError{Description: alertDecodeError}
 	}
 	// It may come ahead of the messages that bring the keys: the switch
 	// then waits for them.
 	c.ccsReceived = true
+	c.accepted++
 	return c.installReadCipher(now)
 }
 
@@ -433,6 +441,10 @@ func (c *Conn) handleHandshakeRecord(epoch uint16, b []byte, now time.Time) erro
 	for len(b) > 0 {
 		h, ok := parseHandshakeHeader(b)
 		if !ok {
+			if epoch == 0 && (c.readCipher != nil || c.state == stateEstablished) {
+				// Ignore truncated/malformed unauthenticated epoch-0 handshake records.
+				return nil
+			}
 			return &AlertError{Description: alertDecodeError}
 		}
 		fragment := b[handshakeHeaderSize : handshakeHeaderSize+h.fragmentLength]
@@ -445,6 +457,14 @@ func (c *Conn) handleHandshakeRecord(epoch uint16, b []byte, now time.Time) erro
 }
 
 func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, now time.Time) error {
+	if epoch == 0 && (c.readCipher != nil || c.state == stateEstablished) {
+		// On established/keyed sessions, never let unauthenticated epoch-0
+		// records tear down the connection or mutate reassembly state.
+		if h.messageSeq < c.msgSeqRecv {
+			c.peerRetransmitted(now)
+		}
+		return nil
+	}
 	if c.state == stateWaitClientHello && h.typ == typeClientHello && h.messageSeq < c.msgSeqRecv {
 		// A server that sent a HelloVerifyRequest receives the first
 		// ClientHello again if the request was lost.
@@ -467,7 +487,7 @@ func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, 
 	if p == nil {
 		p = &partial{seq: h.messageSeq, typ: h.typ, epoch: epoch, length: h.length, body: make([]byte, h.length)}
 		c.partials = append(c.partials, p)
-	} else if p.typ != h.typ || p.length != h.length {
+	} else if p.typ != h.typ || p.length != h.length || p.epoch != epoch {
 		return &AlertError{Description: alertDecodeError}
 	}
 	copy(p.body[h.fragmentOffset:], fragment)
@@ -486,6 +506,9 @@ func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, 
 			return nil
 		}
 		c.msgSeqRecv++
+		if next.epoch == 0 {
+			c.accepted++
+		}
 		if err := c.handleMessage(next, now); err != nil {
 			return err
 		}
@@ -692,7 +715,7 @@ func (c *Conn) serverMessage(m *partial, now time.Time) error {
 		c.verifyLen = len(c.transcript)
 		return c.deriveKeys(now)
 	case c.state == stateWaitClientFinished && m.typ == typeCertificateVerify:
-		if c.premaster == nil || c.peerKey == nil {
+		if c.premaster == nil || c.peerKey == nil || c.verifyLen < 0 || c.verifyLen > len(c.transcript) {
 			return &AlertError{Description: alertUnexpectedMessage}
 		}
 		d, ok := parseDigitallySigned(m.body)

@@ -402,12 +402,21 @@ func (c *Conn) handleDatagram(b []byte, from netip.AddrPort, now time.Time) (che
 		if !c.agent.Validated(from) {
 			return false
 		}
-		c.moveTo(from)
+		before := c.dtls.Accepted()
+		wasEstablished := c.dtls.Established()
+		if !wasEstablished {
+			c.moveTo(from)
+		}
 		if err := c.dtls.HandleDatagram(b, now, c.receiveSCTPFn); err != nil {
 			c.fail(dtlsError(err))
 			return false
 		}
-		c.agent.Alive(now)
+		if c.dtls.Accepted() > before {
+			if wasEstablished {
+				c.moveTo(from)
+			}
+			c.agent.Alive(now)
+		}
 	default:
 		return false
 	}

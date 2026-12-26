@@ -161,6 +161,10 @@ func (h *Host) Name() string {
 // last one dropped.
 func (h *Host) Update(ctx context.Context, status Status) error {
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return errors.New("mpsd: host closed")
+	}
 	h.status = status
 	alive := h.rta != nil
 	h.mu.Unlock()
@@ -199,6 +203,12 @@ func (h *Host) closeRTA() {
 // connections of the session directory, which hands out the connection ID
 // the member of the host is kept alive by.
 func (h *Host) connect(ctx context.Context) error {
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return errors.New("mpsd: host closed")
+	}
 	header, _, err := h.cfg.Token(ctx)
 	if err != nil {
 		return err
@@ -254,6 +264,11 @@ func (h *Host) connect(ctx context.Context) error {
 		}
 	}
 	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		_ = ws.Close()
+		return errors.New("mpsd: host closed")
+	}
 	if h.rta != nil {
 		_ = h.rta.Close()
 	}

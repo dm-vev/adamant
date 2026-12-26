@@ -358,3 +358,30 @@ func TestStalledDirectory(t *testing.T) {
 		t.Fatal("Publish still waits on a stalled directory after 5s")
 	}
 }
+
+func TestConnectRacingClose(t *testing.T) {
+	d := &directory{}
+	srv := httptest.NewServer(d)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h, err := Publish(ctx, Config{
+		Token:             func(context.Context) (string, string, error) { return "XBL3.0 x=1;token", "2535400000000001", nil },
+		NetherNetID:       1,
+		PlayerMessagingID: "pmid-1",
+		Endpoints:         Endpoints{SessionDirectory: srv.URL, RTA: "ws" + strings.TrimPrefix(srv.URL, "http") + "/connect"},
+	}, Status{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = h.Close(ctx)
+	if err := h.connect(ctx); err == nil {
+		t.Fatal("connect succeeded on a closed Host")
+	}
+	h.mu.Lock()
+	rta := h.rta
+	h.mu.Unlock()
+	if rta != nil {
+		t.Fatal("closed Host retained non-nil rta conn")
+	}
+}

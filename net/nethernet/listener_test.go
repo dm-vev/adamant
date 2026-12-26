@@ -29,7 +29,19 @@ import (
 
 func listen(t *testing.T, cfg ListenConfig) *Listener {
 	t.Helper()
-	l, err := cfg.Listen("127.0.0.1:0")
+	var (
+		l   *Listener
+		err error
+	)
+	for range 16 {
+		l, err = cfg.Listen("127.0.0.1:0")
+		if err == nil {
+			break
+		}
+		if !strings.Contains(err.Error(), "address already in use") {
+			t.Fatal(err)
+		}
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

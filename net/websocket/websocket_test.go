@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -252,4 +253,40 @@ func FuzzReadMessage(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestNegativeReadLimit(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	c := &Conn{conn: a, br: bufio.NewReader(a), client: true, readLimit: -1}
+	c.SetWriteTimeout(time.Second)
+	go func() {
+		_, _ = b.Write([]byte{0x82, 0x01, 'x'})
+		var drain [16]byte
+		_, _ = b.Read(drain[:])
+	}()
+	if _, _, err := c.ReadMessage(); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("negative readLimit got %v, want ErrTooLarge", err)
+	}
+	c.SetReadLimit(-5)
+	if c.readLimit != 0 {
+		t.Fatalf("SetReadLimit(-5) set %d, want 0", c.readLimit)
+	}
+}
+
+func TestReadFrameIncrementalAlloc(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	c := &Conn{conn: a, br: bufio.NewReader(a), client: true, readLimit: 1 << 20}
+	go func() {
+		// Declare 1 MiB binary frame, send only 4 bytes and close.
+		hdr := []byte{0x82, 127, 0, 0, 0, 0, 0, 0x10, 0, 0, 'a', 'b', 'c', 'd'}
+		_, _ = b.Write(hdr)
+		_ = b.Close()
+	}()
+	if _, _, err := c.ReadMessage(); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("truncated 1 MiB frame got %v, want io.ErrUnexpectedEOF", err)
+	}
 }
