@@ -597,14 +597,30 @@ func (p *Player) refuseFlightToggle() {
 	p.violate(ac, anticheat.Fly, "toggle", 1, "flight asked for in a game mode without it")
 }
 
+func (p *Player) hasCrawlingCeiling() bool {
+	s := p.Scale()
+	stand := cube.Box(-0.3*s, 0.6*s, -0.3*s, 0.3*s, 1.8*s, 0.3*s).Translate(p.Position()).Grow(-1e-3)
+	found := false
+	p.solidBoxes(stand, func(_ cube.Pos, bb cube.BBox) bool {
+		if bb.IntersectsWith(stand) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 // clipBox returns the box of the player that NoClip and Phase judge a move
 // of the client m with: that of its pose, or the lower one the client
-// claims to start in the move, as the flags of a move are handled after it.
+// claims to start in the move when the server state allows that pose.
 func (p *Player) clipBox(m client.Move) cube.BBox {
 	box := Type.BBox(p)
 	s := p.Scale()
 	switch {
-	case m.Crawling || m.Swimming || m.Gliding:
+	case m.Crawling && (p.Crawling() || p.hasCrawlingCeiling()),
+		m.Swimming && p.inLiquid(),
+		m.Gliding && p.elytraGliding():
 		box = cube.Box(-0.3*s, 0, -0.3*s, 0.3*s, min(box.Max()[1], 0.6*s), 0.3*s)
 	case m.Sneaking:
 		box = cube.Box(-0.3*s, 0, -0.3*s, 0.3*s, min(box.Max()[1], 1.49*s), 0.3*s)

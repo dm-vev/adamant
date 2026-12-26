@@ -137,8 +137,11 @@ func (p *Player) tickSwimming() {
 		return
 	}
 	liquidPos := cube.PosFromVec3(p.Position())
-	if _, ok := p.tx.LiquidRID(liquidPos); !ok && p.movementChunkReady(liquidPos) {
+	ready := p.movementChunkReady(liquidPos)
+	if p.swimming && ready && !p.touchingWater() {
 		p.StopSwimming()
+	}
+	if _, ok := p.tx.LiquidRID(liquidPos); !ok && ready {
 		if _, ok := p.Armour().Helmet().Item().(item.TurtleShell); ok {
 			if wb, hasWB := p.Effect(effect.WaterBreathing); !hasWB || (!wb.Infinite() && wb.Duration() < time.Second*9) {
 				p.AddEffect(effect.New(effect.WaterBreathing, 1, time.Second*10).WithoutParticles())

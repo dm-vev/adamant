@@ -147,6 +147,11 @@ func (p *Player) Hurt(dmg float64, src world.DamageSource) (float64, bool) {
 // and Frost Walker, and a player that is dead, cannot take damage, or is hit for less than 0.
 func (p *Player) isInvulnerableTo(dmg float64, src world.DamageSource) bool {
 	w := p.tx.World()
+	if !w.GameRuleBool("pvp") {
+		if attacker, ok := entity.DamageSourceKiller(src).(*Player); ok && attacker.H() != p.H() {
+			return true
+		}
+	}
 	if !w.GameRuleBool("fire_damage") && src.Fire() {
 		return true
 	}

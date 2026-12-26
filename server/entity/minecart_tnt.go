@@ -59,7 +59,7 @@ func (b *minecartTNTBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 
 // Activate primes the TNT minecart when powered.
 func (b *minecartTNTBehaviour) Activate(e *Ent, tx *world.Tx, powered bool) {
-	if !powered || b.fuse >= 0 {
+	if !powered || b.fuse >= 0 || !tx.World().GameRuleBool("tnt_explodes") {
 		return
 	}
 	b.prime(e, tx, 80)
@@ -82,6 +82,9 @@ func (b *minecartTNTBehaviour) prime(e *Ent, tx *world.Tx, fuse int) {
 }
 
 func (b *minecartTNTBehaviour) explode(e *Ent, tx *world.Tx, speedSq float64) {
+	if !tx.World().GameRuleBool("tnt_explodes") {
+		return
+	}
 	root := math.Sqrt(speedSq)
 	if root > 5 {
 		root = 5
@@ -111,9 +114,21 @@ func (m *minecartTNT) Interact(tx *world.Tx, user item.User, ctx *item.UseContex
 	main, _ := user.HeldItems()
 	switch main.Item().(type) {
 	case item.FlintAndSteel:
+		if b.fuse >= 0 || !tx.World().GameRuleBool("tnt_explodes") {
+			return false
+		}
+		if ctx != nil {
+			ctx.DamageItem(1)
+		}
 		b.prime(m.Ent, tx, 80)
 		return true
 	case item.FireCharge:
+		if b.fuse >= 0 || !tx.World().GameRuleBool("tnt_explodes") {
+			return false
+		}
+		if ctx != nil {
+			ctx.SubtractFromCount(1)
+		}
 		b.prime(m.Ent, tx, 80)
 		return true
 	}

@@ -175,6 +175,19 @@ func (p *Player) respawn(f func(p *Player)) {
 		p.retryRespawn()
 		return
 	}
+	if !p.Dead() || !p.hasClient() {
+		transfer.Cancel()
+		return
+	}
+	if !validateInDest && (spawnObstructed || (p.hasRespawnPoint && p.respawnDimension == previousDimension)) {
+		if spawnObstructed {
+			p.hasRespawnPoint = false
+			p.respawnDimension = nil
+		} else if _, ok := validRespawnBlock(p.tx, p.respawnPosition); !ok {
+			p.hasRespawnPoint = false
+			p.respawnDimension = nil
+		}
+	}
 	if spawnObstructed {
 		switch previousDimension {
 		case world.Nether:
@@ -186,14 +199,14 @@ func (p *Player) respawn(f func(p *Player)) {
 
 	pos := position.Vec3Middle()
 
-	if !p.Dead() || !p.hasClient() {
-		transfer.Cancel()
-		return
-	}
-
 	p.restoreAfterDeath()
 
+	origPos, origW := pos, w
 	p.dispatchRespawnEvent(&pos, &w)
+	if pos != origPos || w != origW {
+		validateInDest = false
+		worldSpawn = false
+	}
 
 	// respawn only runs with a client.
 	c := p.c
@@ -263,6 +276,8 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 			position = safePos
 			pos = safePos.Vec3Middle()
 		} else {
+			np.hasRespawnPoint = false
+			np.respawnDimension = nil
 			switch tx.World().Dimension() {
 			case world.Nether:
 				np.Messaget(chat.MessageRespawnAnchorNotValid)
@@ -272,19 +287,35 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 			def := tx.World().DefaultWorld()
 			if def != tx.World() {
 				if transfer, ok := world.BeginTransfer(tx); ok {
+					src := tx.World()
+					c := np.c
 					h := transfer.Remove(tx, np)
 					defPos := def.Spawn()
+					restore := func(srcTx *world.Tx) {
+						rnp := srcTx.AddEntity(h).(*Player)
+						if f != nil {
+							f(rnp)
+							return
+						}
+						rnp.quit(text.Literal("respawn failed"))
+					}
 					task := def.Do(func(defTx *world.Tx) {
 						np.arriveAtRespawn(defTx, h, defPos, defPos.Vec3Middle(), true, false, f)
 					})
 					if errors.Is(task.Err(), world.ErrWorldClosed) {
-						tx.AddEntity(h)
-						worldSpawn = true
-						position = tx.World().Spawn()
-						pos = position.Vec3Middle()
-					} else {
+						restore(tx)
 						return
 					}
+					task.OnDone(func(err error) {
+						if !errors.Is(err, world.ErrWorldClosed) {
+							return
+						}
+						np.respawnInSource(src, h, c, restore)
+					})
+					return
+				} else if f == nil {
+					np.retryRespawn()
+					return
 				} else {
 					worldSpawn = true
 					position = tx.World().Spawn()

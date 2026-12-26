@@ -231,13 +231,20 @@ func (b *breeze) DeflectProjectile(projectile *Ent, movement *Movement, velocity
 	if projectile.H().Type().EncodeEntity() == "minecraft:breeze_wind_charge" || projectile.H().Type().EncodeEntity() == "minecraft:wind_charge_projectile" {
 		return false
 	}
-	behaviour, ok := projectile.Behaviour().(*ProjectileBehaviour)
+	holder, ok := projectile.Behaviour().(interface {
+		projectileBehaviour() *ProjectileBehaviour
+	})
 	if !ok {
+		return false
+	}
+	behaviour := holder.projectileBehaviour()
+	if behaviour == nil {
 		return false
 	}
 	reflected := velocity.Mul(-1)
 	projectile.SetVelocity(reflected)
 	behaviour.conf.Owner = b.H()
+	behaviour.leftOwner = false
 	movement.vel = reflected
 	movement.dvel = reflected.Sub(velocity)
 	movement.rot = cube.Rotation{

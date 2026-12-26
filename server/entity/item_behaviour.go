@@ -352,6 +352,9 @@ func (i *ItemBehaviour) collect(e *Ent, collector Collector, tx *world.Tx) {
 }
 
 func (i *ItemBehaviour) burnsInHazard(e *Ent, tx *world.Tx, positions ...cube.Pos) bool {
+	if fp, ok := i.Item().Item().(item.FireProof); ok && fp.FireProof() {
+		return false
+	}
 	for _, p := range positions {
 		if hazardConsumesItems(tx.Block(p), nil) {
 			_ = e.CloseIn(tx)

@@ -167,6 +167,10 @@ func (lt *ProjectileBehaviour) Owner() *world.EntityHandle {
 	return lt.conf.Owner
 }
 
+func (lt *ProjectileBehaviour) projectileBehaviour() *ProjectileBehaviour {
+	return lt
+}
+
 // Explode adds velocity to a projectile to blast it away from the explosion's
 // source.
 func (lt *ProjectileBehaviour) Explode(e *Ent, src world.ExplosionSource, impact float64) {

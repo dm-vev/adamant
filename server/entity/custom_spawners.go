@@ -66,6 +66,9 @@ func customSpawnersOf(w *world.World) *customSpawnerState {
 // random player, in a village with more than four occupied beds and fewer
 // than five cats, or in a swamp hut without a cat.
 func catSpawnTick(tx *world.Tx, r *vanilla.Random) {
+	if tx.World().Dimension() != world.Overworld {
+		return
+	}
 	s := customSpawnersOf(tx.World())
 	if s.catNextTick--; s.catNextTick > 0 {
 		return

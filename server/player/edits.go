@@ -178,7 +178,7 @@ func (p *Player) TakeLecternBook(pos cube.Pos) error {
 	if !p.CanReach(pos.Vec3Middle()) {
 		return fmt.Errorf("block at %v is not within reach", pos)
 	}
-	if !p.GameMode().AllowsInteraction() {
+	if !p.GameMode().AllowsInteraction() || !p.GameMode().AllowsEditing() {
 		return fmt.Errorf("take lectern book: interaction disallowed")
 	}
 	lectern, ok := p.tx.Block(pos).(block.Lectern)

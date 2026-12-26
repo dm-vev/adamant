@@ -85,7 +85,7 @@ var phantomNextTicks sync.Map
 // days and sees the sky may have phantoms spawn above them.
 func phantomSpawnTick(tx *world.Tx, players []world.Entity, random *vanilla.Random) {
 	w := tx.World()
-	if w.Difficulty() == world.DifficultyPeaceful || !w.MonsterSpawningEnabled() || !w.GameRuleBool("spawn_phantoms") {
+	if w.Dimension() != world.Overworld || w.Difficulty() == world.DifficultyPeaceful || !w.MonsterSpawningEnabled() || !w.GameRuleBool("spawn_phantoms") {
 		return
 	}
 	var nextPtr *int

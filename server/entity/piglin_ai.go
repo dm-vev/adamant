@@ -52,7 +52,7 @@ func (s *piglinState) customServerAiStep(m *Mob) {
 	} else {
 		piglinUpdateActivity(m, s)
 	}
-	if !s.immune && !m.AI.NoAI && m.tx.World().Dimension() == world.Overworld {
+	if !s.immune && !m.AI.NoAI && m.tx.World().Dimension() != world.Nether {
 		s.conversion++
 	} else {
 		s.conversion = 0
@@ -320,7 +320,7 @@ func piglinActivitySound(m *Mob, s *piglinState) string {
 	switch {
 	case act == activityFight:
 		return "entity.piglin.angry"
-	case !s.immune && m.tx.World().Dimension() == world.Overworld:
+	case !s.immune && m.tx.World().Dimension() != world.Nether:
 		return "entity.piglin.retreat"
 	case act == activityAvoid && piglinNearAvoidTarget(m):
 		return "entity.piglin.retreat"

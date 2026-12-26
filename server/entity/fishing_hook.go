@@ -220,11 +220,14 @@ func (b *FishingHookBehaviour) shouldStopFishing(e *Ent, owner world.Entity) boo
 func (b *FishingHookBehaviour) checkCollision(e *Ent, tx *world.Tx, owner world.Entity) {
 	box := e.H().Type().BBox(e).Translate(e.Position()).Extend(e.data.Vel).Grow(1)
 	for other := range tx.EntitiesWithin(box) {
-		if other.H() == e.H() || other.H() == owner.H() {
+		if other.H() == e.H() || other.H() == owner.H() || spectator(other) {
 			continue
 		}
-		_, living := other.(Living)
-		if !living && other.H().Type().EncodeEntity() != "minecraft:item" {
+		if l, living := other.(Living); living {
+			if l.Dead() {
+				continue
+			}
+		} else if other.H().Type().EncodeEntity() != "minecraft:item" {
 			continue
 		}
 		if trace.BBoxIntersects(other.H().Type().BBox(other).Translate(other.Position()).Grow(0.3), e.Position(), e.Position().Add(e.data.Vel)) {

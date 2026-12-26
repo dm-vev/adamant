@@ -388,11 +388,15 @@ func (b *ghastFireballBehaviour) Attack(e *Ent, attacker world.Entity, tx *world
 	if attacker == nil || attacker.H().Type().EncodeEntity() != "minecraft:player" {
 		return
 	}
-	direction := attacker.Position().Add(mgl64.Vec3{0, 1.5, 0}).Sub(e.Position())
-	if direction.Len() == 0 {
-		return
+	direction := attacker.Rotation().Vec3()
+	if direction.LenSqr() == 0 {
+		direction = e.Position().Sub(EyePosition(attacker))
+		if direction.LenSqr() == 0 {
+			return
+		}
 	}
 	b.conf.Owner = attacker.H()
+	b.leftOwner = false
 	e.SetVelocity(direction.Normalize().Mul(1.5))
 	tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ghast.shoot", Volume: 1, Pitch: 1})
 }

@@ -150,7 +150,7 @@ func (p *Player) movementCheckRule() bool {
 	if !w.GameRuleBool("player_movement_check") {
 		return false
 	}
-	return !p.Gliding() || w.GameRuleBool("elytra_movement_check")
+	return !p.elytraGliding() || w.GameRuleBool("elytra_movement_check")
 }
 
 // setBack puts the client of the player back at pos for the move of the
@@ -187,10 +187,10 @@ func (p *Player) movedTooQuickly(ac *acState, delta mgl64.Vec3) (tooQuick bool, 
 	limit := 10.0
 	if ac != nil {
 		limit = ac.conf.MovedTooQuickly.Limit
-		if p.Gliding() {
+		if p.elytraGliding() {
 			limit = ac.conf.MovedTooQuickly.LimitGliding
 		}
-	} else if p.Gliding() {
+	} else if p.elytraGliding() {
 		limit = math.Sqrt(300)
 	}
 	lenSqr := delta.LenSqr()

@@ -39,6 +39,7 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 	box := cube.Box(-0.125, -0.125, -0.125, 0.125, 0.125, 0.125)
 	currentTick := p.tx.CurrentTick()
 	cooldown := int64(max(info.ContactCooldownTicks, 1))
+	pvp := p.tx.World().GameRuleBool("pvp")
 	seen := make(map[*world.EntityHandle]struct{})
 	for {
 		hit, ok := trace.Perform(start, end, p.tx, box, func(entities iter.Seq[world.Entity]) iter.Seq[world.Entity] {
@@ -49,6 +50,11 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 					}
 					if lastHit, wasHit := p.kineticRecent[candidate.H()]; wasHit && currentTick-lastHit < cooldown {
 						continue
+					}
+					if !pvp {
+						if _, isPlayer := candidate.(*Player); isPlayer {
+							continue
+						}
 					}
 					if !entity.CanBeHitByPiercingWeapon(candidate, p) {
 						continue
@@ -85,7 +91,6 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 }
 
 func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWeaponInfo, targetLiving entity.Living, ticksUsed int, attackerSpeed float64, look mgl64.Vec3, currentTick int64) bool {
-	p.kineticRecent[targetLiving.H()] = currentTick
 	targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
 	relativeSpeed := math.Max(0, attackerSpeed-targetSpeed)
 	dealsDismount := info.Dismount.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
@@ -99,6 +104,7 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 	if !p.dispatchAttackEntityEvent(targetLiving, &force, &height, &critical) {
 		return true
 	}
+	p.kineticRecent[targetLiving.H()] = currentTick
 	damage := 1 + math.Floor(relativeSpeed*info.DamageMultiplier)
 	affected := false
 	if dealsDamage {
@@ -137,6 +143,23 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 	return true
 }
 
+func (p *Player) piercingWeaponDamage(held item.Stack) float64 {
+	damage := held.AttackDamage()
+	if strength, ok := p.Effect(effect.Strength); ok {
+		damage += 3 * float64(strength.Level())
+	}
+	if weakness, ok := p.Effect(effect.Weakness); ok {
+		damage -= 4 * float64(weakness.Level())
+	}
+	if damage < 0 {
+		damage = 0
+	}
+	if sharpness, ok := held.Enchantment(enchantment.Sharpness); ok {
+		damage += enchantment.Sharpness.Addend(sharpness.Level())
+	}
+	return damage
+}
+
 // attackPiercingWeapon applies the Java piercing attack to every valid entity intersected by the stab ray.
 func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 	p.SwingArm()
@@ -148,6 +171,7 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 	}
 	end := start.Add(p.Rotation().Vec3().Mul(maxReach + 0.125))
 	box := cube.Box(-0.125, -0.125, -0.125, 0.125, 0.125, 0.125)
+	pvp := p.tx.World().GameRuleBool("pvp")
 	seen := make(map[*world.EntityHandle]struct{})
 	hitSomething := false
 	for {
@@ -156,6 +180,11 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 				for candidate := range entities {
 					if _, wasHit := seen[candidate.H()]; wasHit || !entity.CanBeHitByPiercingWeapon(candidate, p) {
 						continue
+					}
+					if !pvp {
+						if _, isPlayer := candidate.(*Player); isPlayer {
+							continue
+						}
 					}
 					if _, isLiving := candidate.(entity.Living); !isLiving {
 						continue
@@ -182,19 +211,7 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 			continue
 		}
 		living := target.(entity.Living)
-		damage := held.AttackDamage()
-		if strength, ok := p.Effect(effect.Strength); ok {
-			damage += 3 * float64(strength.Level())
-		}
-		if weakness, ok := p.Effect(effect.Weakness); ok {
-			damage -= 4 * float64(weakness.Level())
-		}
-		if damage < 0 {
-			damage = 0
-		}
-		if sharpness, ok := held.Enchantment(enchantment.Sharpness); ok {
-			damage += enchantment.Sharpness.Addend(sharpness.Level())
-		}
+		damage := p.piercingWeaponDamage(held)
 		force, height, critical := 0.4, 0.0, false
 		if !p.dispatchAttackEntityEvent(target, &force, &height, &critical) {
 			continue

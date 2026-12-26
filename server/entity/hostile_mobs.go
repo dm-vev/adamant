@@ -622,7 +622,7 @@ func (m *hostileMob) finishCure(tx *world.Tx) {
 		}
 		*b.equipment(slot) = item.Stack{}
 	}
-	config := villagerBehaviourConfig{XP: b.villagerXP, Level: b.villagerLevel, Age: b.villagerAge, Profession: b.profession, Type: b.villagerType, Offers: append([]MerchantOffer(nil), b.offers...)}
+	config := villagerBehaviourConfig{XP: b.villagerXP, Level: b.villagerLevel, Age: b.villagerAge, Profession: b.profession, Type: b.villagerType, Offers: append([]MerchantOffer(nil), b.offers...), Finalized: true, OffersGenerated: len(b.offers) > 0}
 	opts := world.EntitySpawnOpts{Position: m.Position(), Rotation: m.Rotation(), SpawnReason: "conversion"}
 	converted := convertMob(tx, m, opts.New(entityVillagerType, config), conversion{})
 	villager, ok := converted.(*Villager)
@@ -663,7 +663,7 @@ func (b *hostileState) Tick(e *Ent, tx *world.Tx) *Movement {
 	if b.kind == "minecraft:skeleton" && b.tickStrayConversion(e, tx) {
 		return nil
 	}
-	if (b.kind == "minecraft:zombie" || b.kind == "minecraft:husk" || b.kind == "minecraft:zombie_villager") && b.tickDrowning(e, tx) {
+	if (b.kind == "minecraft:zombie" || b.kind == "minecraft:husk") && b.tickDrowning(e, tx) {
 		return nil
 	}
 	b.joinRaid(e, tx)

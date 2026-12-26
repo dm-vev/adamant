@@ -222,11 +222,13 @@ func TestPlayerFacetsZeroAllocAndAPI(t *testing.T) {
 		}
 		mv.StartSneaking()
 		mv.Sneak(false)
+		tx.SetLiquid(cube.PosFromVec3(start), block.Water{Still: true, Depth: 8})
 		mv.Swim(true)
 		if !mv.Swimming() {
 			t.Fatal("expected Swimming=true")
 		}
 		mv.Swim(false)
+		tx.SetLiquid(cube.PosFromVec3(start), nil)
 		mv.SetVelocity(mgl64.Vec3{0, 0.4, 0})
 		_ = mv.Velocity()
 		_ = mv.OnGround()

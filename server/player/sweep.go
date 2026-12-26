@@ -135,12 +135,18 @@ func (p *Player) sweepAttack(target world.Entity, held item.Stack, base, strengt
 	yaw := p.Rotation().Yaw() * math.Pi / 180
 	facing := mgl64.Vec3{-math.Sin(yaw), 0, math.Cos(yaw)}
 	src := world.DamageSource(entity.AttackDamageSource{Attacker: p})
+	pvp := p.tx.World().GameRuleBool("pvp")
 	// Entities are found by their position: a box grown by 3 holds the
 	// position of any entity whose box meets area.
 	for e := range p.tx.EntitiesWithin(area.Grow(3)) {
 		living, ok := e.(entity.Living)
 		if !ok || e.H() == p.H() || e.H() == target.H() || living.Dead() || p.Position().Sub(e.Position()).LenSqr() >= 9 {
 			continue
+		}
+		if !pvp {
+			if _, isPlayer := e.(*Player); isPlayer {
+				continue
+			}
 		}
 		if !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(area) {
 			continue

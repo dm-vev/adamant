@@ -58,7 +58,10 @@ func TestMenuStaysOpenForPostures(t *testing.T) {
 		stand func(p *Player)
 	}{
 		{"sneaking", func(p *Player) { p.StartSneaking() }},
-		{"swimming", func(p *Player) { p.StartSwimming() }},
+		{"swimming", func(p *Player) {
+			p.tx.SetLiquid(cube.PosFromVec3(p.Position()), block.Water{Still: true, Depth: 8})
+			p.StartSwimming()
+		}},
 		{"crawling", func(p *Player) { p.StartCrawling() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

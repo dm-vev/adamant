@@ -117,7 +117,7 @@ func (p *Player) StopSneaking() {
 // StartSwimming makes the player start swimming if it is not currently doing so. If the player is sneaking
 // while StartSwimming is called, the sneaking is stopped.
 func (p *Player) StartSwimming() {
-	if p.swimming {
+	if p.swimming || !p.touchingWater() {
 		return
 	}
 	p.StopSneaking()
@@ -248,6 +248,12 @@ func (p *Player) TeleportToWorld(tx *world.Tx, destination *world.World, pos mgl
 		})
 		return
 	}
+	p.wakeInTx(tx)
+	entity.DismountRider(p, tx)
+	if p.Riding() != nil {
+		p.SetRiding(nil)
+	}
+	p.StopFishing(tx, false)
 	// A menu stays in the world it was opened in.
 	p.closeMenu(tx, false)
 	c := p.c

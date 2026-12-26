@@ -8,7 +8,9 @@ import (
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
+	"math"
 	"time"
 )
 
@@ -107,7 +109,9 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 
 		if owner := b.ProjectileBehaviour.owner(tx); owner != nil {
 			target := EyePosition(owner)
-			delta := target.Sub(e.Position())
+			startPos := e.data.Pos
+			velBefore := e.data.Vel
+			delta := target.Sub(startPos)
 			dist := delta.Len()
 			if dist > 0 {
 				speed := enchantment.Loyalty.ReturnSpeed(b.loyalty)
@@ -143,6 +147,32 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 				tx.PlaySound(target, sound.TridentReturn{})
 				_ = e.CloseIn(tx)
 				return nil
+			}
+			vel := e.data.Vel
+			end := startPos.Add(vel)
+			rot := e.data.Rot
+			rotChanged := false
+			if vel.LenSqr() > 0 {
+				rot = cube.Rotation{
+					mgl64.RadToDeg(math.Atan2(vel[0], vel[2])),
+					mgl64.RadToDeg(math.Atan2(vel[1], math.Hypot(vel[0], vel[2]))),
+				}
+				rotChanged = true
+			}
+			b.ProjectileBehaviour.oldPos = startPos
+			e.data.Pos = end
+			e.data.Rot = rot
+			viewers := tx.Viewers(startPos)
+			return &Movement{
+				v:          viewers,
+				releaseTx:  tx,
+				e:          e,
+				pos:        end,
+				vel:        vel,
+				dpos:       vel,
+				dvel:       vel.Sub(velBefore),
+				rot:        rot,
+				rotChanged: rotChanged,
 			}
 		} else {
 			b.returning = false

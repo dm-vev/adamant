@@ -68,7 +68,7 @@ func TestTickBehaviour(t *testing.T) {
 		}},
 		{name: "turtle helmet out of water", ticks: 4, setup: func(t *testing.T, tx *world.Tx, p *Player, h *traceHandler) {
 			p.Armour().SetHelmet(item.NewStack(item.TurtleShell{}, 1))
-			p.StartSwimming()
+			p.swimming = true
 		}},
 		{name: "elytra", ticks: 45, setup: func(t *testing.T, tx *world.Tx, p *Player, h *traceHandler) {
 			at(tx, p, ground+30)
