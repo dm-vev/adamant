@@ -160,15 +160,21 @@ func (s Stack) WithDurability(d int) Stack {
 	if !ok {
 		return s
 	}
-	maxDurability := durable.DurabilityInfo().MaxDurability
+	info := durable.DurabilityInfo()
+	maxDurability := info.MaxDurability
 	if d > maxDurability {
 		// A durability bigger than the max, so the item has no damage at all.
 		s.damage = 0
 		return s
 	}
 	if d <= 0 {
+		if info.Persistent {
+			// Persistent items (such as elytra) cannot break into BrokenItem.
+			s.damage = max(0, maxDurability-1)
+			return s
+		}
 		// A durability of 0 or below, so the item is broken.
-		return durable.DurabilityInfo().BrokenItem()
+		return info.BrokenItem()
 	}
 	s.damage = maxDurability - d
 	return s

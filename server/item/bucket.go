@@ -154,7 +154,7 @@ func (b Bucket) UseOnEntity(target world.Entity, tx *world.Tx, _ User, ctx *UseC
 // at, or places the block of a powder snow bucket as SolidBucketItem.useOn.
 func (b Bucket) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user User, ctx *UseContext) bool {
 	if solid, ok := b.Content.Solid(); ok {
-		return b.placeSolid(pos, face, solid, tx, ctx)
+		return b.placeSolid(pos, face, solid, tx, user, ctx)
 	}
 	if user == nil {
 		return b.dispense(pos, tx, ctx)
@@ -289,9 +289,10 @@ func playBucketEmpty(tx *world.Tx, user User, liq world.Liquid, emptySound world
 }
 
 // placeSolid ports SolidBucketItem: the block is placed like a block item, in
-// the clicked block if replaceable and against it otherwise.
-func (b Bucket) placeSolid(pos cube.Pos, face cube.Face, solid world.Block, tx *world.Tx, ctx *UseContext) bool {
-	if !replaceableWith(tx.Block(pos), solid) {
+// the clicked block if replaceable and against it otherwise. A dispenser
+// (user == nil) places strictly at pos and never steps through a solid wall.
+func (b Bucket) placeSolid(pos cube.Pos, face cube.Face, solid world.Block, tx *world.Tx, user User, ctx *UseContext) bool {
+	if user != nil && !replaceableWith(tx.Block(pos), solid) {
 		pos = pos.Side(face)
 	}
 	if pos.OutOfBounds(tx.Range()) || !replaceableWith(tx.Block(pos), solid) {

@@ -20,7 +20,7 @@ type RedstoneRepeater struct {
 
 // BreakInfo ...
 func (r RedstoneRepeater) BreakInfo() BreakInfo {
-	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(r))
+	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(RedstoneRepeater{}))
 }
 
 // UseOnBlock ...

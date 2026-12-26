@@ -21,7 +21,7 @@ type Button struct {
 
 // BreakInfo ...
 func (b Button) BreakInfo() BreakInfo {
-	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(b))
+	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(Button{Type: b.Type}))
 }
 
 // UseOnBlock ...

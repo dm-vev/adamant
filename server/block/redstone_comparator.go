@@ -29,7 +29,7 @@ type RedstoneComparator struct {
 
 // BreakInfo ...
 func (c RedstoneComparator) BreakInfo() BreakInfo {
-	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(c))
+	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(RedstoneComparator{}))
 }
 
 // UseOnBlock ...

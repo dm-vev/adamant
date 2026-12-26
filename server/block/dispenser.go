@@ -61,7 +61,7 @@ func (d Dispenser) Inventory(tx *world.Tx, pos cube.Pos) *inventory.Inventory {
 // RandomizableContainer.unpackLootTable does when the container is first
 // used.
 func (d Dispenser) generateLoot(tx *world.Tx, pos cube.Pos) Dispenser {
-	if d.lootTable == "" {
+	if d.lootTable == "" || d.inventory == nil {
 		return d
 	}
 	if err := fillContainerLoot(tx, pos, d.inventory, d.lootTable, d.lootSeed, "minecraft:dispenser"); err != nil {
@@ -80,12 +80,18 @@ func (d Dispenser) WithName(a ...any) world.Item {
 }
 
 func (d Dispenser) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if d.viewerMu == nil {
+		return
+	}
 	d.viewerMu.Lock()
 	defer d.viewerMu.Unlock()
 	d.viewers[v] = struct{}{}
 }
 
 func (d Dispenser) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if d.viewerMu == nil {
+		return
+	}
 	d.viewerMu.Lock()
 	defer d.viewerMu.Unlock()
 	delete(d.viewers, v)
@@ -112,8 +118,10 @@ func (d Dispenser) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wo
 
 func (d Dispenser) BreakInfo() BreakInfo {
 	return newBreakInfo(3.5, pickaxeHarvestable, pickaxeEffective, oneOf(Dispenser{})).withBlastResistance(3.5).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
-		for _, stack := range d.Inventory(tx, pos).Clear() {
-			dropItem(tx, stack, pos.Vec3())
+		if inv := d.Inventory(tx, pos); inv != nil {
+			for _, stack := range inv.Clear() {
+				dropItem(tx, stack, pos.Vec3())
+			}
 		}
 	})
 }

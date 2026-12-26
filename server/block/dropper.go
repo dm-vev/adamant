@@ -62,6 +62,9 @@ func (d Dropper) WithName(a ...any) world.Item {
 
 // AddViewer adds a viewer to the dropper.
 func (d Dropper) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if d.viewerMu == nil {
+		return
+	}
 	d.viewerMu.Lock()
 	defer d.viewerMu.Unlock()
 	d.viewers[v] = struct{}{}
@@ -69,6 +72,9 @@ func (d Dropper) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
 
 // RemoveViewer removes a viewer from the dropper.
 func (d Dropper) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if d.viewerMu == nil {
+		return
+	}
 	d.viewerMu.Lock()
 	defer d.viewerMu.Unlock()
 	delete(d.viewers, v)
@@ -98,8 +104,10 @@ func (d Dropper) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *worl
 // BreakInfo returns the dropper's breaking properties and drops its contents when broken.
 func (d Dropper) BreakInfo() BreakInfo {
 	return newBreakInfo(3.5, pickaxeHarvestable, pickaxeEffective, oneOf(Dropper{})).withBlastResistance(3.5).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
-		for _, stack := range d.Inventory(tx, pos).Clear() {
-			dropItem(tx, stack, pos.Vec3())
+		if inv := d.Inventory(tx, pos); inv != nil {
+			for _, stack := range inv.Clear() {
+				dropItem(tx, stack, pos.Vec3())
+			}
 		}
 	})
 }
@@ -148,8 +156,8 @@ func (d Dropper) ScheduledTick(pos cube.Pos, tx *world.Tx, r *rand.Rand) {
 			transfer := Hopper{Facing: d.Facing, inventory: inventory.New(1, nil)}
 			_ = transfer.inventory.SetItem(0, one)
 			accepted = receiver.InsertItem(transfer, frontPos, tx)
-		} else {
-			_, err := container.Inventory(tx, frontPos).AddItemInSlotOrder(one)
+		} else if inv := container.Inventory(tx, frontPos); inv != nil {
+			_, err := inv.AddItemInSlotOrder(one)
 			accepted = err == nil
 		}
 		if accepted {

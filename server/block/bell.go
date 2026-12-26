@@ -37,7 +37,7 @@ type Bell struct {
 
 // BreakInfo ...
 func (b Bell) BreakInfo() BreakInfo {
-	return newBreakInfo(5, alwaysHarvestable, pickaxeEffective, oneOf(b)).withBlastResistance(5)
+	return newBreakInfo(5, alwaysHarvestable, pickaxeEffective, oneOf(Bell{})).withBlastResistance(5)
 }
 
 // Activate ...

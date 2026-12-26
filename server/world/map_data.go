@@ -364,12 +364,17 @@ func (w *World) CloneMap(id int64) (MapData, error) {
 	return w.storeNewMap(data)
 }
 
-// Scale creates a new map at the next coarser scale within a world transaction.
-func (h MapTransaction) Scale(id int64) (MapData, error) {
+// PrepareScale validates that map id can be scaled and returns the unallocated
+// child map data without allocating an ID or persisting it.
+func (h MapTransaction) PrepareScale(id int64) (MapData, error) {
 	tx := h.tx
 	tx.lockShared()
 	defer tx.unlockShared()
-	source, err := tx.World().MapData(id)
+	return prepareScaleMap(tx.World(), id)
+}
+
+func prepareScaleMap(w *World, id int64) (MapData, error) {
+	source, err := w.MapData(id)
 	if err != nil {
 		return MapData{}, err
 	}
@@ -378,22 +383,38 @@ func (h MapTransaction) Scale(id int64) (MapData, error) {
 	}
 	scale := source.Scale + 1
 	size := 128 << scale
-	child := MapData{
+	return MapData{
 		ParentID: source.ID, Dimension: source.Dimension, Scale: scale,
 		CenterX:  int32(floorDiv(int(source.CenterX)+64, size)*size + size/2 - 64),
 		CenterZ:  int32(floorDiv(int(source.CenterZ)+64, size)*size + size/2 - 64),
 		Tracking: source.Tracking, UnlimitedTracking: source.UnlimitedTracking,
 		Colors: make([]byte, mapPixelCount),
-	}
-	return tx.World().storeNewMap(child)
+	}, nil
 }
 
-// Lock stores a locked, independent copy within a world transaction.
-func (h MapTransaction) Lock(id int64) (MapData, error) {
+// Scale creates a new map at the next coarser scale within a world transaction.
+func (h MapTransaction) Scale(id int64) (MapData, error) {
 	tx := h.tx
 	tx.lockShared()
 	defer tx.unlockShared()
 	w := tx.World()
+	child, err := prepareScaleMap(w, id)
+	if err != nil {
+		return MapData{}, err
+	}
+	return w.storeNewMap(child)
+}
+
+// PrepareLock validates that map id can be locked and returns the unallocated
+// locked copy without allocating an ID or persisting it.
+func (h MapTransaction) PrepareLock(id int64) (MapData, error) {
+	tx := h.tx
+	tx.lockShared()
+	defer tx.unlockShared()
+	return prepareLockMap(tx.World(), id)
+}
+
+func prepareLockMap(w *World, id int64) (MapData, error) {
 	data, err := w.MapData(id)
 	if err != nil {
 		return MapData{}, err
@@ -403,6 +424,19 @@ func (h MapTransaction) Lock(id int64) (MapData, error) {
 	}
 	data.ParentID = data.ID
 	data.Locked = true
+	return data, nil
+}
+
+// Lock stores a locked, independent copy within a world transaction.
+func (h MapTransaction) Lock(id int64) (MapData, error) {
+	tx := h.tx
+	tx.lockShared()
+	defer tx.unlockShared()
+	w := tx.World()
+	data, err := prepareLockMap(w, id)
+	if err != nil {
+		return MapData{}, err
+	}
 	return w.storeNewMap(data)
 }
 

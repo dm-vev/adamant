@@ -43,55 +43,46 @@ func (t *Tx) Craft(craft recipe.Recipe, timesCrafted int) error {
 	for slot := 0; slot < size; slot++ {
 		input[slot], _ = t.o.Inv.UI.Item(offset + slot)
 	}
-	consumed := make([]bool, size)
-	consumedInputs := make([]item.Stack, 0, len(craft.Input()))
-	type removal struct {
-		slot  int
-		stack item.Stack
-	}
-	removals := make([]removal, 0, len(craft.Input()))
 	for _, expected := range craft.Input() {
 		if expected.Count() > 0 && timesCrafted > math.MaxInt/expected.Count() {
 			return fmt.Errorf("times crafted %v overflows input count %v", timesCrafted, expected.Count())
 		}
-		var (
-			processed bool
-			lockedErr error
-		)
-		for slot := offset; slot < offset+size; slot++ {
-			if consumed[slot-offset] {
-				// We've already consumed this slot, skip it.
-				continue
-			}
-			has := input[slot-offset]
-			if has.Empty() != expected.Empty() || has.Count() < expected.Count()*timesCrafted {
-				// We can't process this item, as it's not a part of the recipe.
-				continue
-			}
-			if !matchingCraftingStacks(has, expected, userDataShapeless) {
-				// Not the same item.
-				continue
-			}
-			if err := ensureUnlockedForCrafting(has); err != nil {
-				lockedErr = err
-				continue
-			}
-			processed, consumed[slot-offset] = true, true
-			remove := expected.Count() * timesCrafted
-			consumedInputs = append(consumedInputs, has.Grow(remove-has.Count()))
-			removals = append(removals, removal{slot: slot, stack: has.Grow(-remove)})
-			break
-		}
-		if !processed {
-			if lockedErr != nil {
-				return lockedErr
-			}
-			return fmt.Errorf("could not consume expected item: %v", expected)
-		}
 	}
-	for slot, stack := range input {
-		if !stack.Empty() && !consumed[slot] {
-			return fmt.Errorf("crafting grid contains unexpected item: %v", stack)
+	type removal struct {
+		slot  int
+		stack item.Stack
+	}
+	var (
+		consumedInputs []item.Stack
+		removals       []removal
+	)
+	if shapedRecipe, ok := craft.(recipe.Shaped); ok {
+		gridW, gridH := gridDims(size)
+		matched, slots, err := matchShapedGrid(shapedRecipe, input, gridW, gridH, timesCrafted)
+		if err != nil {
+			return err
+		}
+		consumedInputs = matched
+		removals = make([]removal, len(slots))
+		for i, relSlot := range slots {
+			removals[i] = removal{
+				slot:  offset + relSlot,
+				stack: input[relSlot].Grow(-matched[i].Count()),
+			}
+		}
+	} else {
+		var slots []int
+		var err error
+		consumedInputs, slots, err = matchShapelessGrid(craft, input, size, userDataShapeless, timesCrafted)
+		if err != nil {
+			return err
+		}
+		removals = make([]removal, len(slots))
+		for i, relSlot := range slots {
+			removals[i] = removal{
+				slot:  offset + relSlot,
+				stack: input[relSlot].Grow(-consumedInputs[i].Count()),
+			}
 		}
 	}
 	for _, o := range craft.Output() {
@@ -109,6 +100,54 @@ func (t *Tx) Craft(craft recipe.Recipe, timesCrafted int) error {
 		}
 	}
 	return t.createResults(output...)
+}
+
+func matchShapelessGrid(craft recipe.Recipe, input []item.Stack, size int, userDataShapeless bool, timesCrafted int) ([]item.Stack, []int, error) {
+	if !recipeFitsGrid(craft, size) {
+		return nil, nil, fmt.Errorf("recipe does not fit in crafting grid")
+	}
+	consumed := make([]bool, size)
+	consumedInputs := make([]item.Stack, 0, len(craft.Input()))
+	slots := make([]int, 0, len(craft.Input()))
+	for _, expected := range craft.Input() {
+		var (
+			processed bool
+			lockedErr error
+		)
+		for rel := 0; rel < size; rel++ {
+			if consumed[rel] {
+				continue
+			}
+			has := input[rel]
+			if has.Empty() != expected.Empty() || has.Count() < expected.Count()*timesCrafted {
+				continue
+			}
+			if !matchingCraftingStacks(has, expected, userDataShapeless) {
+				continue
+			}
+			if err := ensureUnlockedForCrafting(has); err != nil {
+				lockedErr = err
+				continue
+			}
+			processed, consumed[rel] = true, true
+			remove := expected.Count() * timesCrafted
+			consumedInputs = append(consumedInputs, has.Grow(remove-has.Count()))
+			slots = append(slots, rel)
+			break
+		}
+		if !processed {
+			if lockedErr != nil {
+				return nil, nil, lockedErr
+			}
+			return nil, nil, fmt.Errorf("could not consume expected item: %v", expected)
+		}
+	}
+	for slot, stack := range input {
+		if !stack.Empty() && !consumed[slot] {
+			return nil, nil, fmt.Errorf("crafting grid contains unexpected item: %v", stack)
+		}
+	}
+	return consumedInputs, slots, nil
 }
 
 // CraftDynamic crafts the dynamic recipe of the crafting table that
@@ -201,6 +240,124 @@ func (t *Tx) recipeLocked(r recipe.Recipe) bool {
 		}
 	}
 	return true
+}
+
+// gridDims returns the width and height of a crafting grid with size slots.
+func gridDims(size int) (width, height int) {
+	if size == gridSizeLarge {
+		return 3, 3
+	}
+	return 2, 2
+}
+
+// recipeFitsGrid reports whether craft fits within a crafting grid of size slots.
+func recipeFitsGrid(craft recipe.Recipe, size int) bool {
+	gridW, gridH := gridDims(size)
+	if shaped, ok := craft.(recipe.Shaped); ok {
+		shape := shaped.Shape()
+		w, h := shape.Width(), shape.Height()
+		if w <= 0 || h <= 0 || w*h != len(shaped.Input()) {
+			return false
+		}
+		return w <= gridW && h <= gridH
+	}
+	nonEmpty := 0
+	for _, in := range craft.Input() {
+		if !in.Empty() {
+			nonEmpty++
+		}
+	}
+	return nonEmpty <= size
+}
+
+// matchShapedGrid checks whether input matches shaped at any valid offset and
+// horizontal mirror orientation within a gridW x gridH grid.
+func matchShapedGrid(shaped recipe.Shaped, input []item.Stack, gridW, gridH, timesCrafted int) (consumed []item.Stack, slots []int, err error) {
+	shape := shaped.Shape()
+	rw, rh := shape.Width(), shape.Height()
+	if rw <= 0 || rh <= 0 || rw*rh != len(shaped.Input()) {
+		return nil, nil, fmt.Errorf("invalid shaped recipe dimensions %dx%d", rw, rh)
+	}
+	if rw > gridW || rh > gridH {
+		return nil, nil, fmt.Errorf("shaped recipe %dx%d does not fit in %dx%d crafting grid", rw, rh, gridW, gridH)
+	}
+	recipeInputs := shaped.Input()
+	var lockedErr error
+	for oy := 0; oy <= gridH-rh; oy++ {
+		for ox := 0; ox <= gridW-rw; ox++ {
+			for _, mirror := range []bool{false, true} {
+				ok, curLocked := tryMatchShapedAt(recipeInputs, rw, rh, input, gridW, gridH, ox, oy, mirror, timesCrafted)
+				if ok {
+					slots = make([]int, 0, len(recipeInputs))
+					consumed = make([]item.Stack, 0, len(recipeInputs))
+					for ry := 0; ry < rh; ry++ {
+						for rx := 0; rx < rw; rx++ {
+							gx := ox + rx
+							if mirror {
+								gx = ox + (rw - 1 - rx)
+							}
+							expected := recipeInputs[ry*rw+rx]
+							if expected.Empty() {
+								continue
+							}
+							slot := (oy+ry)*gridW + gx
+							has := input[slot]
+							remove := expected.Count() * timesCrafted
+							slots = append(slots, slot)
+							consumed = append(consumed, has.Grow(remove-has.Count()))
+						}
+					}
+					return consumed, slots, nil
+				}
+				if curLocked != nil {
+					lockedErr = curLocked
+				}
+			}
+		}
+	}
+	if lockedErr != nil {
+		return nil, nil, lockedErr
+	}
+	return nil, nil, fmt.Errorf("crafting grid does not match shaped recipe")
+}
+
+func tryMatchShapedAt(recipeInputs []recipe.Item, rw, rh int, input []item.Stack, gridW, gridH, ox, oy int, mirror bool, timesCrafted int) (bool, error) {
+	var lockedErr error
+	for gy := 0; gy < gridH; gy++ {
+		for gx := 0; gx < gridW; gx++ {
+			slot := gy*gridW + gx
+			has := input[slot]
+			if gx < ox || gx >= ox+rw || gy < oy || gy >= oy+rh {
+				if !has.Empty() {
+					return false, nil
+				}
+				continue
+			}
+			rx := gx - ox
+			if mirror {
+				rx = rw - 1 - rx
+			}
+			ry := gy - oy
+			expected := recipeInputs[ry*rw+rx]
+			if has.Empty() != expected.Empty() {
+				return false, nil
+			}
+			if expected.Empty() {
+				continue
+			}
+			if has.Count() < expected.Count()*timesCrafted {
+				return false, nil
+			}
+			if !matchingCraftingStacks(has, expected, false) {
+				return false, nil
+			}
+			if err := ensureUnlockedForCrafting(has); err != nil {
+				lockedErr = err
+				return false, lockedErr
+			}
+		}
+	}
+	return true, nil
 }
 
 // matchingStacks returns true if the two stacks are the same in a crafting scenario.

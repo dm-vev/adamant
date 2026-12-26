@@ -246,6 +246,13 @@ func TestMultiCraftMapsAtTheCartographyTable(t *testing.T) {
 		if err := mc.Finish(func(r item.Stack) bool { return r.Equal(source) }); err != nil {
 			t.Fatal(err)
 		}
+		if got := slotOf(inv.UI, menu.UIResult); !got.Empty() {
+			t.Fatalf("result appeared before Commit: %v", got)
+		}
+		if _, err := w.MapData(43); err == nil {
+			t.Fatalf("map 43 was allocated/persisted before Commit")
+		}
+		b.Commit()
 		result, ok := slotOf(inv.UI, menu.UIResult).Item().(item.FilledMap)
 		if !ok || result.NativeID != 43 {
 			t.Fatalf("the result is %v, want map 43", slotOf(inv.UI, menu.UIResult))

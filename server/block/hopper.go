@@ -80,8 +80,10 @@ func (Hopper) CanRedstoneWireStepDown(cube.Pos, cube.Pos, *world.Tx) bool {
 // BreakInfo ...
 func (h Hopper) BreakInfo() BreakInfo {
 	return newBreakInfo(3, pickaxeHarvestable, pickaxeEffective, oneOf(Hopper{})).withBlastResistance(4.8).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
-		for _, i := range h.Inventory(tx, pos).Clear() {
-			dropItem(tx, i, pos.Vec3())
+		if inv := h.Inventory(tx, pos); inv != nil {
+			for _, i := range inv.Clear() {
+				dropItem(tx, i, pos.Vec3())
+			}
 		}
 	})
 }
@@ -108,6 +110,9 @@ func (h Hopper) WithName(a ...any) world.Item {
 
 // AddViewer adds a viewer to the hopper, so that it is updated whenever the inventory of the hopper is changed.
 func (h Hopper) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if h.viewerMu == nil {
+		return
+	}
 	h.viewerMu.Lock()
 	defer h.viewerMu.Unlock()
 	h.viewers[v] = struct{}{}
@@ -115,6 +120,9 @@ func (h Hopper) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
 
 // RemoveViewer removes a viewer from the hopper, so that slot updates in the inventory are no longer sent to it.
 func (h Hopper) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if h.viewerMu == nil {
+		return
+	}
 	h.viewerMu.Lock()
 	defer h.viewerMu.Unlock()
 	delete(h.viewers, v)

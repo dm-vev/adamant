@@ -305,7 +305,7 @@ type Target struct {
 
 // BreakInfo ...
 func (t Target) BreakInfo() BreakInfo {
-	return newBreakInfo(0.5, alwaysHarvestable, hoeEffective, oneOf(t))
+	return newBreakInfo(0.5, alwaysHarvestable, hoeEffective, oneOf(Target{}))
 }
 
 // EncodeItem ...

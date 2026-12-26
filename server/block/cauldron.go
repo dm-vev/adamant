@@ -3,6 +3,7 @@ package block
 import (
 	"image/color"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/entity/effect"
 
@@ -312,14 +313,20 @@ func (c Cauldron) dyeItem(pos cube.Pos, tx *world.Tx, held item.Stack, current c
 	return true
 }
 
-// cleanBanner washes the top pattern off a banner in plain water.
+// cleanBanner washes the top pattern off one banner in plain water.
 func (c Cauldron) cleanBanner(pos cube.Pos, tx *world.Tx, held item.Stack, b Banner, ctx *item.UseContext) bool {
 	if !c.plainWater() || len(b.Patterns) == 0 || b.Illager {
 		return false
 	}
-	b.Patterns = b.Patterns[:len(b.Patterns)-1]
+	b.Patterns = slices.Clone(b.Patterns[:len(b.Patterns)-1])
 	c.setAndNotify(pos, tx, c.withFill(c.FillLevel-1), particle.CauldronCleanBanner, color.RGBA{})
-	ctx.NewItem, ctx.ReplaceHeldItem = held.WithItem(b), true
+	cleaned := held.WithItem(b).Grow(1 - held.Count())
+	if held.Count() == 1 {
+		ctx.NewItem, ctx.ReplaceHeldItem = cleaned, true
+	} else {
+		ctx.NewItem = cleaned
+		ctx.SubtractFromCount(1)
+	}
 	return true
 }
 

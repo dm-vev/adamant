@@ -71,6 +71,10 @@ func (t *Tx) BeginMultiCraft(craft recipe.Multi, timesCrafted int) (*MultiCraft,
 			times: timesCrafted, consumed: make(map[int]int)}
 		return t.multiCraft, nil
 	}
+	switch craft.UUID().String() {
+	case mapCloningCartographyMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
+		return nil, fmt.Errorf("multi recipe requires a cartography table")
+	}
 	offset, size := t.o.Menu.Grid()
 	input := make([]item.Stack, size)
 	roles := make([]Role, size)
@@ -148,7 +152,7 @@ func (mc *MultiCraft) Finish(check func(result item.Stack) bool) error {
 		}
 	}
 
-	output, err := mc.result(check)
+	output, mapSource, mapID, mapOp, err := mc.result(check)
 	if err != nil {
 		return err
 	}
@@ -168,29 +172,47 @@ func (mc *MultiCraft) Finish(check func(result item.Stack) bool) error {
 			return err
 		}
 	}
+	if mapOp != "" {
+		t.deferCommit(func() {
+			committed, err := commitChangedMap(mapSource, mapID, mapOp, t.o.Tx)
+			if err != nil {
+				if t.o.Log != nil {
+					t.o.Log.Error("commit map craft", "map_id", mapID, "op", mapOp, "error", err)
+				}
+				return
+			}
+			_ = t.createResults(committed)
+		})
+		return nil
+	}
 	return t.createResults(output)
 }
 
-// result derives the result of the craft and, if check accepts it, changes
-// the map of a map recipe that extends or locks one.
-func (mc *MultiCraft) result(check func(result item.Stack) bool) (item.Stack, error) {
-	output, err := deriveMultiCraftResult(mc)
+// result derives the result of the craft and, if check accepts it, validates
+// any map recipe transition without allocating or persisting the new map yet.
+func (mc *MultiCraft) result(check func(result item.Stack) bool) (output, mapSource item.Stack, mapID int64, mapOp string, err error) {
+	output, err = deriveMultiCraftResult(mc)
 	if err != nil {
-		return item.Stack{}, err
+		return item.Stack{}, item.Stack{}, 0, "", err
 	}
 	if check != nil && !check(output) {
-		return item.Stack{}, fmt.Errorf("multi recipe result does not match server-derived output")
+		return item.Stack{}, item.Stack{}, 0, "", fmt.Errorf("multi recipe result does not match server-derived output")
 	}
-	switch mc.recipe.UUID().String() {
+	op := mc.recipe.UUID().String()
+	switch op {
 	case mapExtendingMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
 		if len(mc.t.results) > 0 && mc.t.results[0].Empty() {
-			return item.Stack{}, fmt.Errorf("tried duplicating created result: 0")
+			return item.Stack{}, item.Stack{}, 0, "", fmt.Errorf("tried duplicating created result: 0")
 		}
 		for _, stack := range mc.input {
 			if _, ok := stack.Item().(item.FilledMap); ok {
-				return changedMapResult(stack, mc.recipe.UUID().String(), mc.t.o.Tx)
+				id, err := resolveChangedMap(stack, op, mc.t.o.Tx)
+				if err != nil {
+					return item.Stack{}, item.Stack{}, 0, "", err
+				}
+				return output, stack, id, op, nil
 			}
 		}
 	}
-	return output, nil
+	return output, item.Stack{}, 0, "", nil
 }

@@ -87,8 +87,8 @@ func (c Conduit) Tick(currentTick int64, pos cube.Pos, tx *world.Tx) {
 	c.active = active
 	if active {
 		conduitPowerPlayers(pos, tx, frame)
-		c.hunt(pos, tx, frame >= 42)
 	}
+	c.hunt(pos, tx, active && frame >= 42)
 	switch {
 	case c.target != before.target || c.hasTarget != before.hasTarget:
 		tx.SetBlock(pos, c, &world.SetOpts{DisableBlockUpdates: true, DisableRedstoneUpdates: true})
@@ -139,7 +139,7 @@ func (c Conduit) liveTarget(pos cube.Pos, tx *world.Tx) (world.Entity, bool) {
 	if d, ok := e.(interface{ Dead() bool }); ok && d.Dead() {
 		return nil, false
 	}
-	return e, conduitCloser(pos, cube.PosFromVec3(e.Position()), 8)
+	return e, conduitCloser(pos, cube.PosFromVec3(e.Position()), 8) && inWaterOrRain(tx, e)
 }
 
 // conduitShape ports ConduitBlockEntity.updateShape: the 3x3x3 around the

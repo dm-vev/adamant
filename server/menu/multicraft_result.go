@@ -266,28 +266,47 @@ func mapCentredInPaper(grid []item.Stack) bool {
 	return true
 }
 
-// changedMapResult scales or locks the map of source, as operation says,
-// and returns the filled map of the map that results.
-func changedMapResult(source item.Stack, operation string, tx *world.Tx) (item.Stack, error) {
+// resolveChangedMap validates that the map of source can be transformed by
+// operation and returns its native map ID without allocating or persisting a
+// new map.
+func resolveChangedMap(source item.Stack, operation string, tx *world.Tx) (int64, error) {
 	mapItem, ok := source.Item().(item.FilledMap)
 	if !ok {
-		return item.Stack{}, fmt.Errorf("map transition requires one filled map")
+		return 0, fmt.Errorf("map transition requires one filled map")
 	}
 	if tx == nil {
-		return item.Stack{}, world.ErrMapDataUnavailable
+		return 0, world.ErrMapDataUnavailable
 	}
 	mapID := mapItem.NativeID
 	if !mapItem.HasNativeID {
 		if !mapItem.HasCanonicalID {
-			return item.Stack{}, fmt.Errorf("filled map has no valid map ID")
+			return 0, fmt.Errorf("filled map has no valid map ID")
 		}
 		var err error
 		mapID, err = tx.World().MapIDByCanonicalID(mapItem.CanonicalID)
 		if err != nil {
-			return item.Stack{}, err
+			return 0, err
 		}
 	}
 
+	var err error
+	switch operation {
+	case mapExtendingMultiRecipe, mapExtendingCartographyMultiRecipe:
+		_, err = tx.Maps().PrepareScale(mapID)
+	case mapLockingMultiRecipe:
+		_, err = tx.Maps().PrepareLock(mapID)
+	default:
+		return 0, fmt.Errorf("unsupported map operation %v", operation)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return mapID, nil
+}
+
+// commitChangedMap allocates and persists the scaled or locked copy of mapID
+// and returns the resulting filled map stack based on source.
+func commitChangedMap(source item.Stack, mapID int64, operation string, tx *world.Tx) (item.Stack, error) {
 	var data world.MapData
 	var err error
 	switch operation {

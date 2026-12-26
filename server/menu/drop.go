@@ -66,6 +66,9 @@ func (t *Tx) returnUndropped(from Ref, leftover item.Stack) {
 		size := t.o.Inv.Main.Size()
 		for pass := range 2 {
 			emptyOnly := pass == 1
+			if emptyOnly {
+				leftover = t.mergeIntoSlot(from, leftover, true)
+			}
 			for idx := range size {
 				if leftover.Empty() {
 					return
@@ -78,6 +81,8 @@ func (t *Tx) returnUndropped(from Ref, leftover item.Stack) {
 				leftover = t.mergeIntoSlot(ref, leftover, emptyOnly)
 			}
 		}
+	} else if !leftover.Empty() {
+		leftover = t.mergeIntoSlot(from, leftover, true)
 	}
 	if !leftover.Empty() && t.o.Tx != nil && t.o.Owner != nil && t.o.Tx.World().EntityRegistry().Config().Item != nil {
 		t.o.Tx.AddEntity(entity.NewItem(world.EntitySpawnOpts{Position: t.o.Owner.Position()}, leftover))
@@ -93,6 +98,9 @@ func (t *Tx) mergeIntoSlot(ref Ref, leftover item.Stack, emptyOnly bool) item.St
 		return leftover
 	}
 	if cur.Empty() {
+		if !emptyOnly {
+			return leftover
+		}
 		put := min(leftover.Count(), leftover.MaxCount())
 		if err := t.set(ref, leftover.Grow(put-leftover.Count())); err == nil {
 			return leftover.Grow(-put)

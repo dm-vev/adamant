@@ -40,6 +40,9 @@ func (t *Tx) BeginAutoCraft(craft recipe.Recipe, timesCrafted int) (*AutoCraft, 
 	if craft.Block() != "crafting_table" {
 		return nil, fmt.Errorf("recipe is not a crafting table recipe")
 	}
+	if _, size := t.o.Menu.Grid(); !recipeFitsGrid(craft, size) {
+		return nil, fmt.Errorf("recipe does not fit in crafting grid")
+	}
 	if t.recipeLocked(craft) {
 		return nil, fmt.Errorf("recipe is locked")
 	}

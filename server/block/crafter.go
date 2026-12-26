@@ -463,6 +463,9 @@ func (c Crafter) insertResult(tx *world.Tx, destPos cube.Pos, stack item.Stack) 
 			return stack
 		}
 		inv := target.Inventory(tx, destPos)
+		if inv == nil {
+			return stack
+		}
 		added, _ := inv.AddItemInSlotOrder(stack)
 		if added > 0 {
 			notifyComparatorUpdate(destPos, tx)
