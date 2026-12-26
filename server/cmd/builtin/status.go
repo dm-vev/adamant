@@ -12,6 +12,7 @@ import (
 )
 
 type statusCommand struct {
+	admin
 	srv serverAdapter
 }
 
@@ -20,11 +21,11 @@ func newStatusCommand(srv serverAdapter) cmd.Command {
 }
 
 func (s statusCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	w := tx.World()
-	if w == nil {
+	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
+	w := tx.World()
 
 	start := s.srv.StartTime()
 	if !start.IsZero() {

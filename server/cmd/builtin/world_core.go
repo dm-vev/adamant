@@ -129,15 +129,47 @@ type cloneCloneMode string
 func (cloneCloneMode) Type() string                { return "CloneMode" }
 func (cloneCloneMode) Options(cmd.Source) []string { return []string{"normal", "force", "move"} }
 
+// boxVolumeWithin computes the inclusive volume of [lo, hi] using int64
+// arithmetic and reports whether it is within limit without overflowing.
+func boxVolumeWithin(lo, hi cube.Pos, limit int) (int, bool) {
+	if limit < 0 {
+		return 0, false
+	}
+	lim := int64(limit)
+	dx := int64(hi[0]) - int64(lo[0]) + 1
+	dy := int64(hi[1]) - int64(lo[1]) + 1
+	dz := int64(hi[2]) - int64(lo[2]) + 1
+	if dx <= 0 || dy <= 0 || dz <= 0 || dx > lim || dy > lim || dz > lim {
+		return 0, false
+	}
+	if dx > math.MaxInt64/dy {
+		return 0, false
+	}
+	xy := dx * dy
+	if xy > math.MaxInt64/dz {
+		return 0, false
+	}
+	vol := xy * dz
+	if vol > lim {
+		return 0, false
+	}
+	return int(vol), true
+}
+
 // commandBox returns the inclusive block box and rejects volumes over Java's limit.
 func commandBox(tx *world.Tx, a, b mgl64.Vec3, o *cmd.Output) (lo, hi cube.Pos, volume int, ok bool) {
-	lo, hi = cube.Min(cube.PosFromVec3(a), cube.PosFromVec3(b)), cube.Max(cube.PosFromVec3(a), cube.PosFromVec3(b))
-	volume = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1)
-	if limit := tx.World().GameRuleInt("max_block_modifications"); volume > limit {
-		o.Errorf("Too many blocks in the specified area (maximum %d, specified %d)", limit, volume)
-		return lo, hi, volume, false
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return cube.Pos{}, cube.Pos{}, 0, false
 	}
-	return lo, hi, volume, true
+	lo, hi = cube.Min(cube.PosFromVec3(a), cube.PosFromVec3(b)), cube.Max(cube.PosFromVec3(a), cube.PosFromVec3(b))
+	limit := tx.World().GameRuleInt("max_block_modifications")
+	vol, within := boxVolumeWithin(lo, hi, limit)
+	if !within {
+		o.Errorf("Too many blocks in the specified area (maximum %d)", limit)
+		return lo, hi, 0, false
+	}
+	return lo, hi, vol, true
 }
 
 func isAir(b world.Block) bool {
@@ -156,6 +188,10 @@ func destroyCommandBlock(tx *world.Tx, pos cube.Pos) {
 }
 
 func (s setBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	b, source, err := commandBlock(tx.World(), string(s.Block))
 	if err != nil {
 		o.Error(err.Error())
@@ -194,6 +230,10 @@ func (f fillReplaceCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 // fillBlocks ports FillCommand's modes: outline/hollow touch only the shell
 // (hollow clears the interior), keep only fills air and destroy drops items.
 func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, filter string) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	b, source, err := commandBlock(tx.World(), spec)
 	if err != nil {
 		o.Error(err.Error())
@@ -259,13 +299,17 @@ func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, fi
 // Run ports CloneCommands: masked skips air, move clears the source and normal
 // mode rejects overlapping source and destination regions.
 func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	lo, hi, _, ok := commandBox(tx, c.Begin, c.End, o)
+	lo, hi, volume, ok := commandBox(tx, c.Begin, c.End, o)
 	if !ok {
 		return
 	}
 	dest := cube.PosFromVec3(c.Destination)
 	size := hi.Sub(lo)
 	destHi := dest.Add(size)
+	if dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
+		o.Error("Cannot clone blocks outside of the world")
+		return
+	}
 	mask, mode := c.Mask.LoadOr("replace"), c.Clone.LoadOr("normal")
 	overlap := dest[0] <= hi[0] && destHi[0] >= lo[0] && dest[1] <= hi[1] && destHi[1] >= lo[1] && dest[2] <= hi[2] && destHi[2] >= lo[2]
 	if mode == "normal" && overlap {
@@ -277,7 +321,7 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		b      world.Block
 		liquid world.Liquid
 	}
-	cells := make([]cell, 0, (size[0]+1)*(size[1]+1)*(size[2]+1))
+	cells := make([]cell, 0, volume)
 	for x := lo[0]; x <= hi[0]; x++ {
 		for y := lo[1]; y <= hi[1]; y++ {
 			for z := lo[2]; z <= hi[2]; z++ {
@@ -298,6 +342,9 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	for _, v := range cells {
 		p := dest.Add(v.p.Sub(lo))
+		if p.OutOfBounds(tx.Range()) {
+			continue
+		}
 		tx.SetBlockKnownShape(p, v.b)
 		if v.liquid != nil {
 			tx.SetLiquid(p, v.liquid)
@@ -310,7 +357,20 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Successfully cloned %d block(s)", len(cells))
 }
 func (w weatherCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	dur := time.Duration(w.Duration.LoadOr(600)) * time.Second
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
+	seconds := w.Duration.LoadOr(600)
+	if seconds < 0 {
+		o.Error("weather duration must be non-negative")
+		return
+	}
+	const maxWeatherSeconds = int(math.MaxInt64 / int64(time.Second))
+	if seconds > maxWeatherSeconds {
+		seconds = maxWeatherSeconds
+	}
+	dur := time.Duration(seconds) * time.Second
 	switch strings.ToLower(w.Mode) {
 	case "clear":
 		tx.World().StopRaining()
@@ -327,6 +387,10 @@ func (w weatherCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Set weather to %s.", w.Mode)
 }
 func (d difficultyCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	value, ok := d.Difficulty.Load()
 	if !ok {
 		id, _ := world.DifficultyID(tx.World().Difficulty())
@@ -351,6 +415,10 @@ func (d difficultyCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Set difficulty to %s.", value)
 }
 func (b borderCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	w := tx.World()
 	old := w.Border()
 	parts := strings.Fields(string(b.Values))
@@ -453,6 +521,10 @@ func (gameRuleName) Options(cmd.Source) []string { return world.GameRuleNames() 
 // Run ports GameRuleCommand: querying returns the value (booleans as 1/0) and
 // setting validates the rule's type and range.
 func (g gameruleCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	w := tx.World()
 	name := string(g.Rule)
 	v, provided := g.Value.Load()
@@ -482,9 +554,17 @@ func (g gameruleCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Gamerule %s is now set to: %s", name, v)
 }
 func (seedCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	o.Printf("Seed: %d", tx.World().Seed())
 }
 func (s summonCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	id := s.Entity
 	if !strings.Contains(id, ":") {
 		id = "minecraft:" + id
@@ -535,6 +615,10 @@ func summonVehicle(conf *world.EntityRegistryConfig, id string, opts world.Entit
 	return nil
 }
 func (s setWorldSpawnCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	pos, ok := s.Position.Load()
 	if !ok {
 		pos = src.Position()
@@ -544,6 +628,10 @@ func (s setWorldSpawnCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Set the world spawn point to %d, %d, %d", spawn[0], spawn[1], spawn[2])
 }
 func (g defaultGameModeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	mode, label, ok := parseGameMode(g.Mode)
 	if !ok {
 		o.Error("unknown game mode")
@@ -553,6 +641,10 @@ func (g defaultGameModeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Set default game mode to %s.", label)
 }
 func (l locateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	w := tx.World()
 	origin := w.Spawn()
 	if p, ok := src.(*player.Player); ok {

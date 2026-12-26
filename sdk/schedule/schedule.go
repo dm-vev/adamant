@@ -3,6 +3,7 @@
 package schedule
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,7 @@ const tickDuration = 50 * time.Millisecond
 // Task represents a delayed or repeating task scheduled on a world.
 type Task struct {
 	cancelled atomic.Bool
+	mu        sync.Mutex
 	remove    func()
 }
 
@@ -33,8 +35,12 @@ func (t *Task) Cancel() {
 	if t == nil || !t.cancelled.CompareAndSwap(false, true) {
 		return
 	}
-	if t.remove != nil {
-		t.remove()
+	t.mu.Lock()
+	rem := t.remove
+	t.remove = nil
+	t.mu.Unlock()
+	if rem != nil {
+		rem()
 	}
 }
 
@@ -87,7 +93,7 @@ func newTask(ctx *plugin.Context, w *world.World, delayTicks, intervalTicks int6
 		return t
 	}
 	remaining := delayTicks
-	t.remove = w.AddSystem(world.PhasePostTick, func(tx *world.Tx, _ int64) {
+	rem := w.AddSystem(world.PhasePostTick, func(tx *world.Tx, _ int64) {
 		if t.cancelled.Load() {
 			return
 		}
@@ -103,6 +109,14 @@ func newTask(ctx *plugin.Context, w *world.World, delayTicks, intervalTicks int6
 		remaining = intervalTicks
 		fn(tx)
 	})
+	t.mu.Lock()
+	if t.cancelled.Load() {
+		t.mu.Unlock()
+		rem()
+	} else {
+		t.remove = rem
+		t.mu.Unlock()
+	}
 	if ctx != nil {
 		ctx.OnDisable(t.Cancel)
 	}

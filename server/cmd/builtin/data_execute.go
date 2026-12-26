@@ -28,6 +28,33 @@ type executeCommand struct {
 
 var errExecuteSyntax = errors.New("invalid execute syntax")
 
+const (
+	maxExecuteDepth        = 64
+	maxCommandStorageBytes = 256 * 1024
+)
+
+type executeStateSource struct {
+	cmd.Source
+	forks *executeForks
+	depth int
+}
+
+func (s executeStateSource) Unwrap() cmd.Source { return s.Source }
+
+func executeStateOf(src cmd.Source) (*executeForks, int) {
+	for src != nil {
+		if es, ok := src.(executeStateSource); ok {
+			return es.forks, es.depth
+		}
+		if u, ok := src.(interface{ Unwrap() cmd.Source }); ok {
+			src = u.Unwrap()
+			continue
+		}
+		break
+	}
+	return nil, 0
+}
+
 func (c executeCommand) Run(src cmd.Source, out *cmd.Output, tx *world.Tx) {
 	if tx == nil {
 		out.Error("execute requires a world")
@@ -36,6 +63,11 @@ func (c executeCommand) Run(src cmd.Source, out *cmd.Output, tx *world.Tx) {
 	words := strings.Fields(string(c.Args))
 	if len(words) == 0 {
 		out.Error("execute requires a subcommand")
+		return
+	}
+	forks, depth := executeStateOf(src)
+	if depth >= maxExecuteDepth {
+		out.Errorf("Maximum execute depth (%d) reached", maxExecuteDepth)
 		return
 	}
 	ctx, ok := cmd.ExecutionContextOf(src)
@@ -52,15 +84,17 @@ func (c executeCommand) Run(src cmd.Source, out *cmd.Output, tx *world.Tx) {
 		ctx.World = tx.World()
 	}
 	eyeHeight := executorEyeHeight(ctx.Executor)
-	forks := &executeForks{limit: tx.World().GameRuleInt("max_command_forks"), counts: map[int]int{}}
+	if forks == nil {
+		forks = &executeForks{limit: tx.World().GameRuleInt("max_command_forks"), counts: map[int]int{}}
+	}
 	if ctx.World != tx.World() {
 		next := stripExecuteEntity(ctx)
 		cmd.InWorld(src, out, tx, ctx.World, func(wSrc cmd.Source, wOut *cmd.Output, wTx *world.Tx) {
-			executeChain(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, nil, words, wOut, wTx, forks)
+			executeChainDepth(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, nil, words, wOut, wTx, forks, depth)
 		})
 		return
 	}
-	executeChain(src, ctx, eyeHeight, nil, words, out, tx, forks)
+	executeChainDepth(src, ctx, eyeHeight, nil, words, out, tx, forks, depth)
 }
 
 func unwrapContextSource(src cmd.Source) cmd.Source {
@@ -396,7 +430,7 @@ func storeDataValue(tx *world.Tx, key, path, kind string, v float64) {
 // path, converting it to the requested NBT numeric type like Java's
 // StoreResult: integral types truncate, float and double keep fractions.
 func storeDataValueWorld(w *world.World, key, path, kind string, v float64) {
-	if w == nil {
+	if w == nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return
 	}
 	namespace := "cmd:storage:" + key
@@ -407,14 +441,31 @@ func storeDataValueWorld(w *world.World, key, path, kind string, v float64) {
 		data, err = w.LoadWorldData(legacyNamespace)
 	}
 	if err == nil {
-		_ = json.Unmarshal(data, &current)
+		if len(data) > maxCommandStorageBytes {
+			return
+		}
+		if json.Unmarshal(data, &current) != nil {
+			return
+		}
+	} else if !errors.Is(err, leveldb.ErrNotFound) {
+		return
 	}
 	var stored any = v
 	switch kind {
 	case "byte", "short", "int", "long":
-		stored = int64(v)
+		switch {
+		case v >= 9223372036854775808.0:
+			stored = int64(math.MaxInt64)
+		case v <= -9223372036854775808.0:
+			stored = int64(math.MinInt64)
+		default:
+			stored = int64(v)
+		}
 	}
 	parts := strings.Split(path, ".")
+	if len(parts) > 64 {
+		return
+	}
 	node := current
 	for _, part := range parts[:len(parts)-1] {
 		child, ok := node[part].(map[string]any)
@@ -425,7 +476,7 @@ func storeDataValueWorld(w *world.World, key, path, kind string, v float64) {
 		node = child
 	}
 	node[parts[len(parts)-1]] = stored
-	if encoded, err := json.Marshal(current); err == nil {
+	if encoded, err := json.Marshal(current); err == nil && len(encoded) <= maxCommandStorageBytes {
 		_ = w.SaveWorldData(namespace, encoded)
 	}
 }

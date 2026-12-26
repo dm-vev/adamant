@@ -336,7 +336,7 @@ func (c scoreboardScoreEnable) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) 
 			return
 		}
 		for _, holder := range holders {
-			m.SetTriggerEnabled(holder, true)
+			m.SetTriggerEnabledFor(objective, holder, true)
 		}
 		o.Printf("Enabled trigger %s for %d entities", objective, len(holders))
 	})

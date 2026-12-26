@@ -4,6 +4,7 @@
 package hud
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -105,8 +106,15 @@ func (b *BossBar) ID(id string) *BossBar {
 	return b
 }
 
-// Health sets the fill percentage clamped to [0, 1].
+// Health sets the fill percentage clamped to [0, 1]. NaN and -Inf clamp to 0;
+// +Inf clamps to 1.
 func (b *BossBar) Health(pct float64) *BossBar {
+	switch {
+	case math.IsNaN(pct) || math.IsInf(pct, -1):
+		pct = 0
+	case math.IsInf(pct, 1):
+		pct = 1
+	}
 	h := max(0.0, min(1.0, pct))
 	b.health = &h
 	return b

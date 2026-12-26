@@ -246,7 +246,13 @@ func transferTargetToWorld(tx *world.Tx, target cmd.Target, destination *world.W
 	}
 }
 
+const maxTransferRetries = 20
+
 func transferEntityToWorld(tx *world.Tx, e world.Entity, destination *world.World, pos mgl64.Vec3, setRot bool, yaw, pitch float64) {
+	transferEntityToWorldRetry(tx, e, destination, pos, setRot, yaw, pitch, 0)
+}
+
+func transferEntityToWorldRetry(tx *world.Tx, e world.Entity, destination *world.World, pos mgl64.Vec3, setRot bool, yaw, pitch float64, attempt int) {
 	if destination == nil || tx == nil || destination == tx.World() {
 		if setRot {
 			moveTeleportTarget(e, pos, yaw, pitch)
@@ -257,11 +263,15 @@ func transferEntityToWorld(tx *world.Tx, e world.Entity, destination *world.Worl
 	}
 	transfer, ok := world.BeginTransfer(tx)
 	if !ok {
+		if attempt >= maxTransferRetries {
+			return
+		}
 		e.H().DoAfter(50*time.Millisecond, func(rtx *world.Tx, ent world.Entity) {
-			transferEntityToWorld(rtx, ent, destination, pos, setRot, yaw, pitch)
+			transferEntityToWorldRetry(rtx, ent, destination, pos, setRot, yaw, pitch, attempt+1)
 		})
 		return
 	}
+	src := tx.World()
 	handle := transfer.Remove(tx, e)
 	if handle == nil {
 		return
@@ -275,8 +285,26 @@ func transferEntityToWorld(tx *world.Tx, e world.Entity, destination *world.Worl
 		}
 	})
 	if errors.Is(task.Err(), world.ErrWorldClosed) {
-		tx.AddEntity(handle)
+		if tx.Closed() {
+			_ = handle.Close()
+		} else {
+			tx.AddEntity(handle)
+		}
+		return
 	}
+	task.OnDone(func(err error) {
+		if !errors.Is(err, world.ErrWorldClosed) {
+			return
+		}
+		src.Do(func(srcTx *world.Tx) {
+			srcTx.AddEntity(handle)
+		}).OnDone(func(err error) {
+			if err == nil || errors.Is(err, world.ErrTaskPanicked) {
+				return
+			}
+			_ = handle.Close()
+		})
+	})
 }
 
 // moveTeleportTarget ports Entity.teleportTo: the target turns before it
@@ -493,8 +521,18 @@ type spreadPlayersUnderCommand struct {
 	Targets        cmd.Entities   `cmd:"targets"`
 }
 
+const (
+	maxSpreadRange   = 1_000_000
+	maxSpreadPlayers = 1_000
+	maxSpreadWork    = 5_000_000
+)
+
 func (spreadPlayersCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
 func (c spreadPlayersCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	destWorld := commandContextWorld(src, tx)
 	maxHeight := tx.Range().Max()
 	if destWorld != nil {
@@ -504,24 +542,51 @@ func (c spreadPlayersCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 func (spreadPlayersUnderCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
 func (c spreadPlayersUnderCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	destWorld := commandContextWorld(src, tx)
-	spreadPlayersForEach(src, o, tx, destWorld, c.Center, c.SpreadDistance, c.MaxRange, c.MaxHeight, c.Targets)
+	maxHeight := c.MaxHeight
+	maxY := tx.Range().Max()
+	if destWorld != nil {
+		maxY = destWorld.Range().Max()
+	}
+	if maxHeight > maxY {
+		maxHeight = maxY
+	}
+	spreadPlayersForEach(src, o, tx, destWorld, c.Center, c.SpreadDistance, c.MaxRange, maxHeight, c.Targets)
 }
 
 type spreadPosition struct{ x, z float64 }
 
+func validSpreadBounds(center mgl64.Vec3, distance, maxRange float64) bool {
+	return !math.IsNaN(center[0]) && !math.IsInf(center[0], 0) &&
+		!math.IsNaN(center[2]) && !math.IsInf(center[2], 0) &&
+		!math.IsNaN(distance) && !math.IsInf(distance, 0) &&
+		!math.IsNaN(maxRange) && !math.IsInf(maxRange, 0) &&
+		distance >= 0 && maxRange <= maxSpreadRange && maxRange >= distance+1
+}
+
 func spreadPlayersForEach(src cmd.Source, o *cmd.Output, tx *world.Tx, destWorld *world.World, center mgl64.Vec3, distance, maxRange float64, maxHeight int, targets cmd.Entities) {
-	if distance < 0 || maxRange < distance+1 {
-		o.Errorf("Maximum range must be at least spread distance + 1")
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
 		return
 	}
-	minY := tx.Range().Min()
+	if !validSpreadBounds(center, distance, maxRange) {
+		o.Errorf("Maximum range must be finite, at most %d, and at least spread distance + 1", maxSpreadRange)
+		return
+	}
+	minY, maxY := tx.Range().Min(), tx.Range().Max()
 	if destWorld != nil {
-		minY = destWorld.Range().Min()
+		minY, maxY = destWorld.Range().Min(), destWorld.Range().Max()
 	}
 	if maxHeight < minY {
 		o.Errorf("maxHeight is below the world's minimum height")
 		return
+	}
+	if maxHeight > maxY {
+		maxHeight = maxY
 	}
 	cmd.ForEach(src, o, tx, targets,
 		func(_ *world.Tx, t cmd.Target) bool {
@@ -568,18 +633,25 @@ func spreadPlayersForEach(src cmd.Source, o *cmd.Output, tx *world.Tx, destWorld
 
 // spreadPlayers ports SpreadPlayersCommand for direct single-world callers.
 func spreadPlayers(tx *world.Tx, o *cmd.Output, center mgl64.Vec3, distance, maxRange float64, maxHeight int, targets []cmd.Target) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	players := playersFromTargets(targets)
 	if len(players) == 0 {
 		o.Errort(cmd.MessageNoTargets)
 		return
 	}
-	if distance < 0 || maxRange < distance+1 {
-		o.Errorf("Maximum range must be at least spread distance + 1")
+	if !validSpreadBounds(center, distance, maxRange) {
+		o.Errorf("Maximum range must be finite, at most %d, and at least spread distance + 1", maxSpreadRange)
 		return
 	}
 	if maxHeight < tx.Range().Min() {
 		o.Errorf("maxHeight is below the world's minimum height")
 		return
+	}
+	if maxHeight > tx.Range().Max() {
+		maxHeight = tx.Range().Max()
 	}
 	dests, ok := computeSpreadPositions(tx, center, distance, maxRange, maxHeight, len(players))
 	if !ok {
@@ -597,6 +669,12 @@ func spreadPlayers(tx *world.Tx, o *cmd.Output, center mgl64.Vec3, distance, max
 // from the average of too-close neighbours, and unsafe positions are re-rolled,
 // for at most 10000 rounds.
 func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange float64, maxHeight, count int) ([]mgl64.Vec3, bool) {
+	if tx == nil || count <= 0 || count > maxSpreadPlayers || !validSpreadBounds(center, distance, maxRange) {
+		return nil, false
+	}
+	if maxHeight > tx.Range().Max() {
+		maxHeight = tx.Range().Max()
+	}
 	minX, minZ := center[0]-maxRange, center[2]-maxRange
 	maxX, maxZ := center[0]+maxRange, center[2]+maxRange
 	randomize := func(p *spreadPosition) {
@@ -607,8 +685,8 @@ func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange 
 	for i := range positions {
 		randomize(&positions[i])
 	}
-	iteration, collisions := 0, true
-	for ; iteration < 10000 && collisions; iteration++ {
+	iteration, work, collisions := 0, 0, true
+	for ; iteration < 10000 && work < maxSpreadWork && collisions; iteration++ {
 		collisions = false
 		for i := range positions {
 			p := &positions[i]
@@ -616,6 +694,10 @@ func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange 
 			for j := range positions {
 				if i == j {
 					continue
+				}
+				work++
+				if work >= maxSpreadWork {
+					return nil, false
 				}
 				n := positions[j]
 				if math.Hypot(p.x-n.x, p.z-n.z) < distance {

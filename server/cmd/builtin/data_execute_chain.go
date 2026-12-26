@@ -25,6 +25,7 @@ type executeStep struct {
 	out       *cmd.Output
 	tx        *world.Tx
 	forks     *executeForks
+	depth     int
 }
 
 type executeTargetSnap struct {
@@ -68,7 +69,11 @@ func init() {
 // executeChain evaluates the remaining modifiers for one context branch.
 // The caller must supply a tx belonging to ctx.World.
 func executeChain(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []func(bool, int), words []string, out *cmd.Output, tx *world.Tx, forks *executeForks) {
-	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks}
+	executeChainDepth(src, ctx, eyeHeight, stores, words, out, tx, forks, 0)
+}
+
+func executeChainDepth(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []func(bool, int), words []string, out *cmd.Output, tx *world.Tx, forks *executeForks, depth int) {
+	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks, depth: depth}
 	for len(s.words) > 0 {
 		modifier, ok := executeModifiers[s.words[0]]
 		if !ok {
@@ -135,6 +140,7 @@ func (s *executeStep) forkTargets(
 	restCopy := slices.Clone(rest)
 	remaining := len(s.words)
 	forks := s.forks
+	depth := s.depth
 
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(rtx *world.Tx, t cmd.Target) executeTargetSnap {
@@ -168,7 +174,7 @@ func (s *executeStep) forkTargets(
 				nextClean := stripExecuteEntity(next)
 				branchEye := nextEye
 				cmd.InWorld(baseSrc, out, tx, nextClean.World, func(wSrc cmd.Source, wOut *cmd.Output, wTx *world.Tx) {
-					executeChain(unwrapContextSource(wSrc), resolveExecuteCtx(nextClean, wTx), branchEye, stores, restCopy, wOut, wTx, forks)
+					executeChainDepth(unwrapContextSource(wSrc), resolveExecuteCtx(nextClean, wTx), branchEye, stores, restCopy, wOut, wTx, forks, depth)
 				})
 			}
 		},
@@ -344,8 +350,9 @@ func executeIn(s *executeStep) bool {
 	stores := slices.Clone(s.stores)
 	eyeHeight := s.eyeHeight
 	forks := s.forks
+	depth := s.depth
 	cmd.InWorld(s.src, s.out, s.tx, target, func(wSrc cmd.Source, wOut *cmd.Output, wTx *world.Tx) {
-		executeChain(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, stores, rest, wOut, wTx, forks)
+		executeChainDepth(unwrapContextSource(wSrc), resolveExecuteCtx(next, wTx), eyeHeight, stores, rest, wOut, wTx, forks, depth)
 	})
 	return false
 }
@@ -372,7 +379,7 @@ func executeOn(s *executeStep) bool {
 		for _, e := range related {
 			next := s.ctx
 			next.Executor, next.ExecutorHandle = e, e.H()
-			executeChain(s.src, next, executorEyeHeight(e), s.stores, rest, s.out, s.tx, s.forks)
+			executeChainDepth(s.src, next, executorEyeHeight(e), s.stores, rest, s.out, s.tx, s.forks, s.depth)
 		}
 		return false
 	}
@@ -387,6 +394,7 @@ func executeOn(s *executeStep) bool {
 	stores := slices.Clone(s.stores)
 	remaining := len(s.words)
 	forks := s.forks
+	depth := s.depth
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(rtx *world.Tx, t cmd.Target) []relatedHandleSnap {
 			e, ok := t.(world.Entity)
@@ -412,7 +420,7 @@ func executeOn(s *executeStep) bool {
 			for _, snap := range snaps {
 				next := baseCtx
 				next.Executor, next.ExecutorHandle = nil, snap.handle
-				executeChain(baseSrc, resolveExecuteCtx(next, tx), snap.eyeHeight, stores, rest, out, tx, forks)
+				executeChainDepth(baseSrc, resolveExecuteCtx(next, tx), snap.eyeHeight, stores, rest, out, tx, forks, depth)
 			}
 		},
 	)
@@ -454,6 +462,7 @@ func executeStore(s *executeStep) bool {
 	stores := slices.Clone(s.stores)
 	words := slices.Clone(s.words)
 	forks := s.forks
+	depth := s.depth
 	out := s.out
 	resolveExecuteStoreSink(words[1:], s.src, s.ctx, s.out, s.tx, func(sink func(bool, int), used int, err error, nextSrc cmd.Source, nextTx *world.Tx) {
 		if err != nil {
@@ -463,7 +472,7 @@ func executeStore(s *executeStep) bool {
 			return
 		}
 		nextStores := append(slices.Clone(stores), sink)
-		executeChain(nextSrc, resolveExecuteCtx(baseCtx, nextTx), eyeHeight, nextStores, words[1+used:], out, nextTx, forks)
+		executeChainDepth(nextSrc, resolveExecuteCtx(baseCtx, nextTx), eyeHeight, nextStores, words[1+used:], out, nextTx, forks, depth)
 	})
 	return false
 }
@@ -526,15 +535,16 @@ func executeConditionalEntity(s *executeStep, unless bool) bool {
 	eyeHeight := s.eyeHeight
 	stores := slices.Clone(s.stores)
 	forks := s.forks
+	depth := s.depth
 	cmd.ForEach(s.at(), s.out, s.tx, sel,
 		func(_ *world.Tx, _ cmd.Target) int { return 1 },
 		func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, rs []cmd.Result[int]) {
 			step := &executeStep{
 				src: unwrapContextSource(nSrc), ctx: resolveExecuteCtx(baseCtx, tx),
-				eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks,
+				eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, depth: depth,
 			}
 			if finishConditionalSync(step, unless, len(rs), rest) {
-				executeChain(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks)
+				executeChainDepth(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth)
 			}
 		},
 	)
@@ -552,11 +562,12 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 	eyeHeight := s.eyeHeight
 	stores := slices.Clone(s.stores)
 	forks := s.forks
+	depth := s.depth
 	wordsCopy := slices.Clone(words)
 	resolveScoreHolders(wordsCopy[1], s.at(), s.out, s.tx, m, func(nSrc cmd.Source, out *cmd.Output, tx *world.Tx, holders []string, err error) {
 		step := &executeStep{
 			src: unwrapContextSource(nSrc), ctx: resolveExecuteCtx(baseCtx, tx),
-			eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks,
+			eyeHeight: eyeHeight, stores: stores, out: out, tx: tx, forks: forks, depth: depth,
 		}
 		if err != nil || len(holders) != 1 {
 			step.error(errExecuteSyntax)
@@ -566,7 +577,7 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 		if wordsCopy[3] == "matches" {
 			count := boolCount(exists && scoreRangeMatches(value, wordsCopy[4]))
 			if finishConditionalSync(step, unless, count, wordsCopy[5:]) {
-				executeChain(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks)
+				executeChainDepth(step.src, step.ctx, step.eyeHeight, step.stores, step.words, out, tx, forks, depth)
 			}
 			return
 		}
@@ -582,7 +593,7 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 		resolveScoreHolders(wordsCopy[4], step.at(), out, tx, m, func(nSrc2 cmd.Source, out2 *cmd.Output, tx2 *world.Tx, others []string, err2 error) {
 			step2 := &executeStep{
 				src: unwrapContextSource(nSrc2), ctx: resolveExecuteCtx(baseCtx, tx2),
-				eyeHeight: eyeHeight, stores: stores, out: out2, tx: tx2, forks: forks,
+				eyeHeight: eyeHeight, stores: stores, out: out2, tx: tx2, forks: forks, depth: depth,
 			}
 			if err2 != nil || len(others) != 1 {
 				step2.error(errExecuteSyntax)
@@ -591,7 +602,7 @@ func executeConditionalScore(s *executeStep, unless bool) bool {
 			other, hasOther := m.Score(wordsCopy[5], others[0])
 			count := boolCount(exists && hasOther && compare(value, other))
 			if finishConditionalSync(step2, unless, count, wordsCopy[6:]) {
-				executeChain(step2.src, step2.ctx, step2.eyeHeight, step2.stores, step2.words, out2, tx2, forks)
+				executeChainDepth(step2.src, step2.ctx, step2.eyeHeight, step2.stores, step2.words, out2, tx2, forks, depth)
 			}
 		})
 	})
@@ -615,6 +626,7 @@ func executeRun(s *executeStep) bool {
 	for _, st := range s.stores {
 		runSrc = &storeSource{Source: runSrc, store: st}
 	}
+	runSrc = executeStateSource{Source: runSrc, forks: s.forks, depth: s.depth + 1}
 	command.Execute(line, cmd.WithContext(runSrc, s.ctx), s.tx)
 	return false
 }
@@ -733,7 +745,7 @@ func conditionBlocks(t executeTest) (int, int, error) {
 		corners[i] = pos
 	}
 	lo, hi := cube.Min(corners[0], corners[1]), cube.Max(corners[0], corners[1])
-	if (hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)*(hi[2]-lo[2]+1) > t.tx.World().GameRuleInt("max_block_modifications") {
+	if _, ok := boxVolumeWithin(lo, hi, t.tx.World().GameRuleInt("max_block_modifications")); !ok {
 		return 0, 0, fmt.Errorf("too many blocks in the specified area")
 	}
 	return regionMatches(t.tx, lo, hi, corners[2], t.words[10] == "masked"), 11, nil

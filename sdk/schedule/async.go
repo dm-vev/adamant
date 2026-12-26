@@ -2,6 +2,8 @@ package schedule
 
 import (
 	"context"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 
 	"github.com/dm-vev/adamant/sdk/plugin"
@@ -39,6 +41,19 @@ func Async[T any](ctx *plugin.Context, work func(context.Context) (T, error)) *A
 	}
 	go func() {
 		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				log := slog.Default()
+				if ctx != nil {
+					log = ctx.Log()
+				}
+				log.Error("async task panicked", "panic", r, "stack", string(debug.Stack()))
+				t.mu.Lock()
+				t.done = true
+				t.hooks = nil
+				t.mu.Unlock()
+			}
+		}()
 		val, err := work(runCtx)
 		t.mu.Lock()
 		t.val = val
@@ -103,7 +118,7 @@ func (t *AsyncTask[T]) ThenWorld(w *world.World, fn func(tx *world.Tx, val T, er
 		return t
 	}
 	return t.Then(func(val T, err error) {
-		w.Exec(func(tx *world.Tx) {
+		w.Do(func(tx *world.Tx) {
 			t.mu.Lock()
 			stopped := t.stopped
 			t.mu.Unlock()

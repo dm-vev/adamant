@@ -187,6 +187,9 @@ func (g *CommandGroup) Register() Command {
 		panic("sdk/cmd: Group requires at least one SubCommand or Overload")
 	}
 	c := core.New(g.name, g.cfg.description, g.cfg.aliases, runnables...)
+	if g.cfg.level > 0 || g.cfg.allow != nil {
+		c = c.WithGuard(g.cfg.level, g.cfg.allow)
+	}
 	core.Register(c)
 	return c
 }
@@ -247,7 +250,7 @@ func (r subRunnable) Run(src Source, o *Output, tx *world.Tx) {
 
 func buildSubRunnable(parent config, sub SubCommand) Runnable {
 	cfg := sub.cfg
-	if cfg.level == 0 {
+	if cfg.level < parent.level {
 		cfg.level = parent.level
 	}
 	switch {

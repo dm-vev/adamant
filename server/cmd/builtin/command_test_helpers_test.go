@@ -17,7 +17,7 @@ type consoleTestSource struct {
 }
 
 func (s consoleTestSource) Position() mgl64.Vec3            { return s.pos }
-func (s consoleTestSource) SendCommandOutput(o *cmd.Output) { *s.out = *o }
+func (s consoleTestSource) SendCommandOutput(o *cmd.Output) { s.out.CopyFrom(o) }
 
 // runTestCommand parses and executes args through the real command parser.
 func runTestCommand(c cmd.Command, args string, tx *world.Tx) *cmd.Output {

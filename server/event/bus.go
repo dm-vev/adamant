@@ -2,8 +2,10 @@ package event
 
 import (
 	"cmp"
+	"log/slog"
 	"maps"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -304,7 +306,16 @@ func Emit[E any](bus *Bus, ev *E) bool {
 		if isCancellable && entry.priority < PriorityMonitor && c.Cancelled() {
 			continue
 		}
-		entry.fn.(func(*E))(ev)
+		invokeListener(entry.fn.(func(*E)), ev)
 	}
 	return !isCancellable || !c.Cancelled()
+}
+
+func invokeListener[E any](fn func(*E), ev *E) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("event listener panicked", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	fn(ev)
 }

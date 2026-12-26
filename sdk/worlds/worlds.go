@@ -309,16 +309,38 @@ func Transfer(p *player.Player, target *world.World, pos mgl64.Vec3, tx *world.T
 	if !ok {
 		return false
 	}
+	src := tx.World()
 	h := tr.Remove(tx, p)
 	if h == nil {
 		tr.Cancel()
 		return false
 	}
-	target.Exec(func(dst *world.Tx) {
+	task := target.Do(func(dst *world.Tx) {
 		ent := dst.AddEntity(h)
 		if moved, ok := ent.(*player.Player); ok {
 			moved.Teleport(pos)
 		}
+	})
+	if errors.Is(task.Err(), world.ErrWorldClosed) {
+		if tx.Closed() {
+			_ = h.Close()
+		} else {
+			tx.AddEntity(h)
+		}
+		return false
+	}
+	task.OnDone(func(err error) {
+		if !errors.Is(err, world.ErrWorldClosed) {
+			return
+		}
+		src.Do(func(srcTx *world.Tx) {
+			srcTx.AddEntity(h)
+		}).OnDone(func(err error) {
+			if err == nil || errors.Is(err, world.ErrTaskPanicked) {
+				return
+			}
+			_ = h.Close()
+		})
 	})
 	return true
 }

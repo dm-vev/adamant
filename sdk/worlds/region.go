@@ -81,14 +81,34 @@ func NewRegionIndex() *RegionIndex {
 	}
 }
 
+// maxRegionChunks bounds the number of chunk buckets a single region may
+// occupy in RegionIndex to avoid unbounded memory usage or CPU stalls.
+const maxRegionChunks = 65536
+
+func regionChunkBounds(b Box) (minCX, maxCX, minCZ, maxCZ int64, ok bool) {
+	minCX, maxCX = int64(b.Min[0]>>4), int64(b.Max[0]>>4)
+	minCZ, maxCZ = int64(b.Min[2]>>4), int64(b.Max[2]>>4)
+	dx := maxCX - minCX + 1
+	dz := maxCZ - minCZ + 1
+	if dx <= 0 || dz <= 0 || dx > maxRegionChunks || dz > maxRegionChunks || dx*dz > maxRegionChunks {
+		return 0, 0, 0, 0, false
+	}
+	return minCX, maxCX, minCZ, maxCZ, true
+}
+
 // Add inserts or replaces r in the index.
 func (idx *RegionIndex) Add(r Region) *Region {
 	if idx == nil || r.Name == "" {
 		return nil
 	}
+	box := NewBox(r.Box.Min, r.Box.Max)
+	minCX, maxCX, minCZ, maxCZ, ok := regionChunkBounds(box)
+	if !ok {
+		return nil
+	}
 	cp := &Region{
 		Name:     r.Name,
-		Box:      NewBox(r.Box.Min, r.Box.Max),
+		Box:      box,
 		Priority: r.Priority,
 		Tags:     slices.Clone(r.Tags),
 		Meta:     maps.Clone(r.Meta),
@@ -99,11 +119,9 @@ func (idx *RegionIndex) Add(r Region) *Region {
 		idx.removeLocked(old)
 	}
 	idx.byName[cp.Name] = cp
-	minCX, maxCX := int32(cp.Box.Min[0]>>4), int32(cp.Box.Max[0]>>4)
-	minCZ, maxCZ := int32(cp.Box.Min[2]>>4), int32(cp.Box.Max[2]>>4)
 	for cx := minCX; cx <= maxCX; cx++ {
 		for cz := minCZ; cz <= maxCZ; cz++ {
-			pos := world.ChunkPos{cx, cz}
+			pos := world.ChunkPos{int32(cx), int32(cz)}
 			idx.buckets[pos] = append(idx.buckets[pos], cp)
 		}
 	}
@@ -127,11 +145,13 @@ func (idx *RegionIndex) Remove(name string) bool {
 }
 
 func (idx *RegionIndex) removeLocked(r *Region) {
-	minCX, maxCX := int32(r.Box.Min[0]>>4), int32(r.Box.Max[0]>>4)
-	minCZ, maxCZ := int32(r.Box.Min[2]>>4), int32(r.Box.Max[2]>>4)
+	minCX, maxCX, minCZ, maxCZ, ok := regionChunkBounds(r.Box)
+	if !ok {
+		return
+	}
 	for cx := minCX; cx <= maxCX; cx++ {
 		for cz := minCZ; cz <= maxCZ; cz++ {
-			pos := world.ChunkPos{cx, cz}
+			pos := world.ChunkPos{int32(cx), int32(cz)}
 			list := idx.buckets[pos]
 			for i, item := range list {
 				if item == r {
@@ -207,20 +227,27 @@ func (idx *RegionIndex) Intersecting(b Box) []*Region {
 		return nil
 	}
 	b = NewBox(b.Min, b.Max)
-	minCX, maxCX := int32(b.Min[0]>>4), int32(b.Max[0]>>4)
-	minCZ, maxCZ := int32(b.Min[2]>>4), int32(b.Max[2]>>4)
+	minCX, maxCX, minCZ, maxCZ, ok := regionChunkBounds(b)
 	idx.mu.RLock()
-	seen := make(map[*Region]struct{})
 	var out []*Region
-	for cx := minCX; cx <= maxCX; cx++ {
-		for cz := minCZ; cz <= maxCZ; cz++ {
-			for _, r := range idx.buckets[world.ChunkPos{cx, cz}] {
-				if _, dup := seen[r]; dup {
-					continue
-				}
-				seen[r] = struct{}{}
-				if r.Box.Intersects(b) {
-					out = append(out, r)
+	if !ok {
+		for _, r := range idx.byName {
+			if r.Box.Intersects(b) {
+				out = append(out, r)
+			}
+		}
+	} else {
+		seen := make(map[*Region]struct{})
+		for cx := minCX; cx <= maxCX; cx++ {
+			for cz := minCZ; cz <= maxCZ; cz++ {
+				for _, r := range idx.buckets[world.ChunkPos{int32(cx), int32(cz)}] {
+					if _, dup := seen[r]; dup {
+						continue
+					}
+					seen[r] = struct{}{}
+					if r.Box.Intersects(b) {
+						out = append(out, r)
+					}
 				}
 			}
 		}

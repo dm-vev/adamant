@@ -20,7 +20,7 @@ func (s testSource) Position() mgl64.Vec3    { return s.pos }
 func (s testSource) Rotation() cube.Rotation { return s.rot }
 func (s testSource) SendCommandOutput(o *Output) {
 	if s.out != nil {
-		*s.out = *o
+		s.out.CopyFrom(o)
 	}
 }
 

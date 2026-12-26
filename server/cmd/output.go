@@ -3,7 +3,9 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/player/chat"
 	"github.com/dm-vev/adamant/server/world"
@@ -12,13 +14,52 @@ import (
 
 // Output holds the output of a command execution. It holds success messages
 // and error messages, which the source of a command execution gets sent.
+// Its methods are safe for concurrent use across multi-world /execute forks.
 type Output struct {
+	mu        atomic.Pointer[sync.Mutex]
 	errors    []error
 	messages  []fmt.Stringer
 	result    int
 	resultSet bool
 	inExecute bool
 	hold      *outputHold
+}
+
+// lock guards Output fields while keeping Output copyable by value for
+// legacy callers/tests that assign *dst = *src (avoiding copylocks).
+func (o *Output) lock() func() {
+	m := o.mu.Load()
+	if m == nil {
+		nm := &sync.Mutex{}
+		if o.mu.CompareAndSwap(nil, nm) {
+			m = nm
+		} else {
+			m = o.mu.Load()
+		}
+	}
+	m.Lock()
+	return m.Unlock
+}
+
+// CopyFrom copies the contents of src into o safely without copying locks.
+func (o *Output) CopyFrom(src *Output) {
+	if o == nil || src == nil || o == src {
+		return
+	}
+	su := src.lock()
+	errs := slices.Clone(src.errors)
+	msgs := slices.Clone(src.messages)
+	res, resSet, inExec, hold := src.result, src.resultSet, src.inExecute, src.hold
+	su()
+
+	ou := o.lock()
+	o.errors = errs
+	o.messages = msgs
+	o.result = res
+	o.resultSet = resSet
+	o.inExecute = inExec
+	o.hold = hold
+	ou()
 }
 
 // outputHold coordinates deferred delivery of a held Output across goroutines.
@@ -38,23 +79,29 @@ type outputHold struct {
 // hold for Command.Execute itself so delivery waits until both Execute and
 // every async step finish.
 func (o *Output) acquire(src Source) {
-	if o.hold == nil {
+	unlock := o.lock()
+	h := o.hold
+	if h == nil {
 		initial := 1
 		if o.inExecute {
 			initial = 2
 		}
 		o.hold = &outputHold{count: initial, later: Later(src)}
+		unlock()
 		return
 	}
-	o.hold.mu.Lock()
-	o.hold.count++
-	o.hold.mu.Unlock()
+	unlock()
+	h.mu.Lock()
+	h.count++
+	h.mu.Unlock()
 }
 
 // release decrements the hold count of o and delivers it (and notifies the
 // observer) once the last hold is released.
 func (o *Output) release(tx *world.Tx, src Source) {
+	unlock := o.lock()
 	h := o.hold
+	unlock()
 	if h == nil {
 		return
 	}
@@ -82,7 +129,9 @@ func (o *Output) release(tx *world.Tx, src Source) {
 // one hold. When the last hold releases, Later is called with a nil Output so
 // any Deferrer's done callback still runs.
 func (o *Output) abort() {
+	unlock := o.lock()
 	h := o.hold
+	unlock()
 	if h == nil {
 		return
 	}
@@ -101,7 +150,9 @@ func (o *Output) abort() {
 // It returns false if o was never held, letting Command.Execute send and
 // observe synchronously without locking.
 func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
+	unlock := o.lock()
 	h := o.hold
+	unlock()
 	if h == nil {
 		return false
 	}
@@ -129,12 +180,19 @@ func (o *Output) finishExecute(tx *world.Tx, onObserve func(Source)) bool {
 // SetResult records the command's integer result, as returned by a Java
 // command and stored by `execute store result`.
 func (o *Output) SetResult(v int) {
+	defer o.lock()()
 	o.result, o.resultSet = v, true
+}
+
+func (o *Output) hasResult() bool {
+	defer o.lock()()
+	return o.resultSet
 }
 
 // Result returns the command result. Without an explicit result, a command
 // that produced no errors returns 1 and a failed command returns 0.
 func (o *Output) Result() int {
+	defer o.lock()()
 	if len(o.errors) != 0 {
 		return 0
 	}
@@ -145,81 +203,103 @@ func (o *Output) Result() int {
 }
 
 // Success reports whether the command completed without errors.
-func (o *Output) Success() bool { return len(o.errors) == 0 }
+func (o *Output) Success() bool {
+	defer o.lock()()
+	return len(o.errors) == 0
+}
 
 // WithoutMessages returns a copy of the output keeping only its errors and
 // result, as sent to players while send_command_feedback is off.
 func (o *Output) WithoutMessages() *Output {
-	c := *o
-	c.messages = nil
-	c.hold = nil
-	c.inExecute = false
-	return &c
+	defer o.lock()()
+	return &Output{
+		errors:    slices.Clone(o.errors),
+		result:    o.result,
+		resultSet: o.resultSet,
+	}
 }
 
 // Errorf formats an error message and adds it to the command output.
 func (o *Output) Errorf(format string, a ...any) {
-	o.errors = append(o.errors, fmt.Errorf(format, a...))
+	err := fmt.Errorf(format, a...)
+	defer o.lock()()
+	o.errors = append(o.errors, err)
 }
 
 // Error formats an error message and adds it to the command output.
 func (o *Output) Error(a ...any) {
+	var err error
 	if len(a) == 1 {
-		if err, ok := a[0].(error); ok {
-			if err == nil {
+		if e, ok := a[0].(error); ok {
+			if e == nil {
 				// Ignore nil errors to avoid panics when rendering output.
 				return
 			}
-			o.errors = append(o.errors, err)
-			return
+			err = e
 		}
 	}
-	o.errors = append(o.errors, errors.New(fmt.Sprint(a...)))
+	if err == nil {
+		err = errors.New(fmt.Sprint(a...))
+	}
+	defer o.lock()()
+	o.errors = append(o.errors, err)
 }
 
 // Errort adds a translation as an error message and parameterises it using the
 // arguments passed. Errort panics if the number of arguments is incorrect.
 func (o *Output) Errort(t chat.Translation, a ...any) {
-	o.errors = append(o.errors, t.F(a...))
+	err := t.F(a...)
+	defer o.lock()()
+	o.errors = append(o.errors, err)
 }
 
 // Printf formats a (success) message and adds it to the command output.
 func (o *Output) Printf(format string, a ...any) {
-	o.messages = append(o.messages, stringer(fmt.Sprintf(format, a...)))
+	msg := stringer(fmt.Sprintf(format, a...))
+	defer o.lock()()
+	o.messages = append(o.messages, msg)
 }
 
 // Print formats a (success) message and adds it to the command output.
 func (o *Output) Print(a ...any) {
-	o.messages = append(o.messages, stringer(fmt.Sprint(a...)))
+	msg := stringer(fmt.Sprint(a...))
+	defer o.lock()()
+	o.messages = append(o.messages, msg)
 }
 
 // Printt adds a translation as a (success) message and parameterises it using
 // the arguments passed. Printt panics if the number of arguments is incorrect.
 func (o *Output) Printt(t chat.Translation, a ...any) {
-	o.messages = append(o.messages, t.F(a...))
+	msg := t.F(a...)
+	defer o.lock()()
+	o.messages = append(o.messages, msg)
 }
 
 // Errors returns a list of all errors added to the command output. Usually
 // only one error message is set: After one error message, execution of a
 // command typically terminates.
 func (o *Output) Errors() []error {
-	return o.errors
+	defer o.lock()()
+	return slices.Clone(o.errors)
 }
 
 // ErrorCount returns the count of errors that the command output has.
 func (o *Output) ErrorCount() int {
+	defer o.lock()()
 	return len(o.errors)
 }
 
 // Messages returns a list of all messages added to the command output. The
 // amount of messages present depends on the command called.
 func (o *Output) Messages() []fmt.Stringer {
-	return o.messages
+	defer o.lock()()
+	return slices.Clone(o.messages)
 }
 
 // MessageCount returns the count of (success) messages that the command output
 // has.
 func (o *Output) MessageCount() int {
+	defer o.lock()()
 	return len(o.messages)
 }
 

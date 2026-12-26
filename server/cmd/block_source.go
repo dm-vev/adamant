@@ -36,7 +36,7 @@ func (s *BlockSource) Name() string {
 }
 func (s *BlockSource) SendCommandOutput(o *Output) {
 	s.mu.Lock()
-	if s.output == nil || o.MessageCount() > 0 || o.ErrorCount() > 0 || o.resultSet {
+	if s.output == nil || o.MessageCount() > 0 || o.ErrorCount() > 0 || o.hasResult() {
 		s.output = o
 	}
 	s.mu.Unlock()

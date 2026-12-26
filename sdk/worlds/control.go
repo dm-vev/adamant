@@ -25,7 +25,7 @@ func ForceChunk(ctx *plugin.Context, tx *world.Tx, pos world.ChunkPos) (func(), 
 	release := func() {
 		once.Do(func() {
 			if w != nil {
-				w.Exec(func(releaseTx *world.Tx) {
+				w.Do(func(releaseTx *world.Tx) {
 					_ = releaseTx.ForceChunk(pos, false)
 				})
 			}

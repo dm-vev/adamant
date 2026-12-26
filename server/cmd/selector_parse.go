@@ -13,12 +13,15 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+const maxSelectorNBTFilters = 4
+
 // selectorParse is the state of parsing the option list of one selector: the
 // selector so far, which options were given and the extent of the volume.
 type selectorParse struct {
-	s      *entitySelector
-	opts   *selectorOptions
-	extent [3]*float64
+	s        *entitySelector
+	opts     *selectorOptions
+	extent   [3]*float64
+	nbtCount int
 }
 
 // selectorOption is one option of the list as its parser gets it: the whole
@@ -102,6 +105,9 @@ func parseSelector(text string, src Source) (*entitySelector, error) {
 		return nil, err
 	}
 	body := text[2:]
+	if src != nil && SourceLevel(src) < LevelGameMaster && (s.kind != 's' || body != "") {
+		return nil, selectorError("Selector not allowed")
+	}
 	if body == "" {
 		return s, nil
 	}
@@ -239,6 +245,10 @@ func parseSelectorTeam(o selectorOption) error {
 
 // parseSelectorNBT is nbt, a compound that the NBT of the entity contains.
 func parseSelectorNBT(o selectorOption) error {
+	if o.nbtCount >= maxSelectorNBTFilters {
+		return selectorError(fmt.Sprintf("At most %d 'nbt' options are allowed", maxSelectorNBTFilters))
+	}
+	o.nbtCount++
 	expected, end, err := snbt.ParseCompoundArgument(o.value, 0)
 	if err != nil || strings.TrimSpace(o.value[end:]) != "" {
 		return selectorFinal{MessageParameterInvalid.F(o.option)}

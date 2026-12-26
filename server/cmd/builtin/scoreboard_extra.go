@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"math"
 	"math/rand/v2"
 	"strings"
 
@@ -178,6 +179,7 @@ func (c teamMessage) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 
 type triggerEnable struct {
+	gameMaster
 	Enable    cmd.SubCommand `cmd:"enable"`
 	Objective string         `cmd:"objective"`
 }
@@ -209,7 +211,7 @@ func (c triggerEnable) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("trigger objective not found")
 		return
 	}
-	m.SetTriggerEnabled(name, true)
+	m.SetTriggerEnabledFor(c.Objective, name, true)
 	o.Printf("Enabled trigger %s for %s.", c.Objective, name)
 }
 func (c triggerUse) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
@@ -227,6 +229,7 @@ func (c triggerUse) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 
 type randomValue struct {
+	gameMaster
 	Value cmd.SubCommand `cmd:"value"`
 	Min   int            `cmd:"min"`
 	Max   int            `cmd:"max"`
@@ -237,7 +240,14 @@ func (c randomValue) Run(_ cmd.Source, o *cmd.Output, _ *world.Tx) {
 		o.Error("minimum exceeds maximum")
 		return
 	}
-	o.Printf("%d", c.Min+rand.IntN(c.Max-c.Min+1))
+	span := uint64(c.Max) - uint64(c.Min)
+	var val int
+	if span == math.MaxUint64 {
+		val = int(rand.Uint64())
+	} else {
+		val = int(uint64(c.Min) + rand.Uint64N(span+1))
+	}
+	o.Printf("%d", val)
 }
 
 type bossbarSet struct {
@@ -368,7 +378,12 @@ func sendBossBar(tx *world.Tx, data scoreboard.BossBar) {
 	case "white":
 		color = bossbar.White()
 	}
-	bar := bossbar.New(data.Name).WithID(data.ID).WithColour(color).WithHealthPercentage(data.Value / data.Max)
+	pct := 0.0
+	if !math.IsNaN(data.Max) && !math.IsInf(data.Max, 0) && data.Max > 0 &&
+		!math.IsNaN(data.Value) && !math.IsInf(data.Value, 0) {
+		pct = max(0.0, min(1.0, data.Value/data.Max))
+	}
+	bar := bossbar.New(data.Name).WithID(data.ID).WithColour(color).WithHealthPercentage(pct)
 	eachOnlinePlayer(tx, func(p *player.Player) {
 		show := len(data.Players) == 0
 		for _, name := range data.Players {

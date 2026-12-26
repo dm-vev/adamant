@@ -110,17 +110,29 @@ func dataStorageMerge(c *dataCall, s dataStorageRef) {
 		c.out.Error("unsupported storage operation")
 		return
 	}
+	rawPatch := strings.Join(c.words[3:], " ")
+	if len(rawPatch) > maxCommandStorageBytes {
+		c.out.Errorf("storage payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
+		return
+	}
 	var current, patch map[string]any
 	if s.err == nil {
+		if len(s.data) > maxCommandStorageBytes {
+			c.out.Errorf("storage payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
+			return
+		}
 		if err := json.Unmarshal(s.data, &current); err != nil {
 			c.out.Error(err)
 			return
 		}
+	} else if !errors.Is(s.err, leveldb.ErrNotFound) {
+		c.out.Error(s.err)
+		return
 	}
 	if current == nil {
 		current = make(map[string]any)
 	}
-	if err := json.Unmarshal([]byte(strings.Join(c.words[3:], " ")), &patch); err != nil {
+	if err := json.Unmarshal([]byte(rawPatch), &patch); err != nil {
 		c.out.Error(err)
 		return
 	}
@@ -130,6 +142,10 @@ func dataStorageMerge(c *dataCall, s dataStorageRef) {
 	encoded, err := json.Marshal(current)
 	if err != nil {
 		c.out.Error(err)
+		return
+	}
+	if len(encoded) > maxCommandStorageBytes {
+		c.out.Errorf("storage payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
 		return
 	}
 	if err := c.tx.World().SaveWorldData(s.namespace, encoded); err != nil {
@@ -164,7 +180,12 @@ func dataEntity(c *dataCall) {
 	var patch map[string]any
 	var patchErr error
 	if action == "merge" && len(words) > 3 {
-		patchErr = json.Unmarshal([]byte(strings.Join(words[3:], " ")), &patch)
+		rawPatch := strings.Join(words[3:], " ")
+		if len(rawPatch) > maxCommandStorageBytes {
+			c.out.Errorf("data payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
+			return
+		}
+		patchErr = json.Unmarshal([]byte(rawPatch), &patch)
 	}
 	cmd.ForEach(c.src, c.out, c.tx, sel,
 		func(rtx *world.Tx, t cmd.Target) dataEntityOutcome {
@@ -320,7 +341,12 @@ func dataBlockRemove(c *dataCall, b dataBlockCall) {
 	}
 	tag := b.actor.EncodeNBT()
 	delete(tag, b.path[0])
-	c.tx.SetBlockEntity(b.pos, b.actor.DecodeNBT(tag).(world.Block))
+	decoded, ok := b.actor.DecodeNBT(tag).(world.Block)
+	if !ok {
+		c.out.Error("block data cannot be updated")
+		return
+	}
+	c.tx.SetBlockEntity(b.pos, decoded)
 	c.out.Printf("Removed data from block at %s", b.pos)
 }
 
@@ -330,12 +356,20 @@ func dataBlockMerge(c *dataCall, b dataBlockCall) {
 		c.out.Error("data merge requires a JSON object")
 		return
 	}
+	rawPatch := strings.Join(b.path, " ")
+	if len(rawPatch) > maxCommandStorageBytes {
+		c.out.Errorf("data payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
+		return
+	}
 	var merge map[string]any
-	if err := json.Unmarshal([]byte(strings.Join(b.path, " ")), &merge); err != nil {
+	if err := json.Unmarshal([]byte(rawPatch), &merge); err != nil {
 		c.out.Error(err)
 		return
 	}
 	tag := b.actor.EncodeNBT()
+	if tag == nil {
+		tag = map[string]any{}
+	}
 	for k, v := range merge {
 		tag[k] = v
 	}

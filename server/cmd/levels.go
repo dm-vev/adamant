@@ -137,8 +137,8 @@ func SourceLevel(src Source) Level {
 // the command c: the level r declares, if it is a Requirer, as the server
 // overrides it by the name of c.
 func RequiredLevel(c Command, r Runnable) Level {
-	declared := LevelAll
-	if req, ok := r.(Requirer); ok {
+	declared := c.minLevel
+	if req, ok := r.(Requirer); ok && req.RequiredLevel() > declared {
 		declared = req.RequiredLevel()
 	}
 	if p, ok := installed(); ok {
@@ -151,6 +151,9 @@ func RequiredLevel(c Command, r Runnable) Level {
 // has the level r needs, and r allows it if r is an Allower.
 func (cmd Command) allows(src Source, r Runnable) bool {
 	if SourceLevel(src) < RequiredLevel(cmd, r) {
+		return false
+	}
+	if cmd.allow != nil && !cmd.allow(src) {
 		return false
 	}
 	if a, ok := r.(Allower); ok && !a.Allow(src) {

@@ -193,6 +193,10 @@ func (c lootReplaceBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) 
 		return
 	}
 	inv := container.Inventory(tx, pos)
+	if inv == nil {
+		o.Errort(cmd.MessageParameterInvalid, c.Position)
+		return
+	}
 	for _, stack := range stacks {
 		if slot >= container.ContainerSize() {
 			break
@@ -290,6 +294,9 @@ func setLootEntitySlot(target cmd.Target, slot string, stack item.Stack) bool {
 			return false
 		}
 		armour := wearer.Armour()
+		if armour == nil {
+			return false
+		}
 		switch slot {
 		case "armor.head":
 			armour.SetHelmet(stack)

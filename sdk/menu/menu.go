@@ -110,7 +110,7 @@ type Menu struct {
 	mu      sync.RWMutex
 	cfg     menuConfig
 	inv     *inventory.Inventory
-	writing atomic.Bool
+	writing atomic.Int64
 }
 
 func build(cfg menuConfig, opts ...Option) *Menu {
@@ -205,9 +205,9 @@ func (m *Menu) SetSlot(slot int, cfg SlotConfig) {
 	}
 	m.cfg.slots[slot] = cfg
 	m.mu.Unlock()
-	m.writing.Store(true)
+	m.writing.Add(1)
 	_ = m.inv.SetItem(slot, cfg.Item)
-	m.writing.Store(false)
+	m.writing.Add(-1)
 }
 
 // SetItem updates only the item stack in slot while keeping existing slot rules.
@@ -223,9 +223,9 @@ func (m *Menu) SetItem(slot int, st item.Stack) {
 	sc.Item = st
 	m.cfg.slots[slot] = sc
 	m.mu.Unlock()
-	m.writing.Store(true)
+	m.writing.Add(1)
 	_ = m.inv.SetItem(slot, st)
-	m.writing.Store(false)
+	m.writing.Add(-1)
 }
 
 // ClearSlot removes slot configuration and clears its item stack.
@@ -236,9 +236,9 @@ func (m *Menu) ClearSlot(slot int) {
 	m.mu.Lock()
 	delete(m.cfg.slots, slot)
 	m.mu.Unlock()
-	m.writing.Store(true)
+	m.writing.Add(1)
 	_ = m.inv.SetItem(slot, item.Stack{})
-	m.writing.Store(false)
+	m.writing.Add(-1)
 }
 
 // Bind configures inv with this Menu's initial slot items, slot validator,
@@ -250,15 +250,25 @@ func (m *Menu) Bind(inv *inventory.Inventory) {
 	inv.Handle(inventory.NopHandler{})
 	inv.SlotValidatorFunc(func(item.Stack, int) bool { return true })
 	inv.SlotFunc(func(int, item.Stack, item.Stack) {})
+	type slotItem struct {
+		slot int
+		item item.Stack
+	}
 	m.mu.RLock()
+	items := make([]slotItem, 0, len(m.cfg.slots))
 	for slot, cfg := range m.cfg.slots {
-		if slot >= 0 && slot < inv.Size() && !cfg.Item.Empty() {
-			_ = inv.SetItem(slot, cfg.Item)
+		if !cfg.Item.Empty() {
+			items = append(items, slotItem{slot: slot, item: cfg.Item})
 		}
 	}
 	m.mu.RUnlock()
+	for _, si := range items {
+		if si.slot >= 0 && si.slot < inv.Size() {
+			_ = inv.SetItem(si.slot, si.item)
+		}
+	}
 	inv.SlotValidatorFunc(func(it item.Stack, slot int) bool {
-		if it.Empty() || m.writing.Load() {
+		if it.Empty() || m.writing.Load() > 0 {
 			return true
 		}
 		m.mu.RLock()

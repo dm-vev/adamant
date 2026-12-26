@@ -111,9 +111,17 @@ func registerWorldTickCommands(srv serverAdapter) {
 // average time its last ticks took against the time a tick may take, and
 // percentiles of those times.
 func (tickQueryCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	w := tx.World()
 	average, samples := w.TickTimes()
-	target := time.Duration(float64(time.Second) / w.TickRate())
+	rate := w.TickRate()
+	var target time.Duration
+	if rate > 0 {
+		target = time.Duration(float64(time.Second) / rate)
+	}
 	millis := func(d time.Duration) string { return fmt.Sprintf("%.1f", float64(d)/float64(time.Millisecond)) }
 	switch {
 	case w.Sprinting():
@@ -136,7 +144,18 @@ func (tickQueryCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	slices.Sort(samples)
 	o.Printf("Percentiles: P50: %sms P95: %sms P99: %sms. Sample: %d", millis(samples[len(samples)/2]), millis(samples[len(samples)*95/100]), millis(samples[len(samples)*99/100]), len(samples))
 }
+func requireWorldTx(tx *world.Tx, o *cmd.Output) bool {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return false
+	}
+	return true
+}
+
 func (c tickRateCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	if err := tx.World().SetTickRate(c.Value); err != nil {
 		o.Error(err.Error())
 		return
@@ -144,14 +163,23 @@ func (c tickRateCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Set tick rate to %.1f TPS.", c.Value)
 }
 func (tickFreezeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	tx.World().Freeze()
 	o.Print("World frozen.")
 }
 func (tickUnfreezeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	tx.World().Unfreeze()
 	o.Print("World unfrozen.")
 }
 func (c tickStepCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	n, ok := c.Ticks.Load()
 	if !ok {
 		n = 1
@@ -163,10 +191,16 @@ func (c tickStepCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Stepping %d tick(s).", n)
 }
 func (tickStepStopCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	tx.World().StopStepping()
 	o.Print("Stopped stepping.")
 }
 func (c tickSprintCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	n, ok := c.Ticks.Load()
 	if !ok {
 		n = 100
@@ -178,6 +212,9 @@ func (c tickSprintCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Sprint started for %d tick(s).", n)
 }
 func (tickSprintStopCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	tx.World().StopSprinting()
 	o.Print("Stopped sprinting.")
 }
@@ -198,6 +235,9 @@ func forceLoadRange(x1, z1, x2, z2 int) ([]world.ChunkPos, error) {
 	return positions, nil
 }
 func (c forceLoadAddCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	x2, hasX := c.X2.Load()
 	if !hasX {
 		x2 = c.X
@@ -220,6 +260,9 @@ func (c forceLoadAddCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Added %d chunk(s) to the force-loaded set.", len(positions))
 }
 func (c forceLoadRemoveCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	x2, hasX := c.X2.Load()
 	if !hasX {
 		x2 = c.X
@@ -242,6 +285,9 @@ func (c forceLoadRemoveCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	o.Printf("Removed %d chunk(s) from the force-loaded set.", len(positions))
 }
 func (forceLoadRemoveAllCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	if err := tx.ClearForcedChunks(); err != nil {
 		o.Error(err.Error())
 		return
@@ -249,6 +295,9 @@ func (forceLoadRemoveAllCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) 
 	o.Print("Removed all force-loaded chunks.")
 }
 func (c forceLoadQueryCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if !requireWorldTx(tx, o) {
+		return
+	}
 	chunks := tx.World().ForcedChunks()
 	x, hasX := c.X.Load()
 	z, hasZ := c.Z.Load()
@@ -271,6 +320,10 @@ func (c fillBiomeReplaceCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) 
 	fillBiome(c.fillBiomeCommand, c.Filter, true, o, tx)
 }
 func fillBiome(c fillBiomeCommand, filter string, hasFilter bool, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	biome, ok := commandBiome(c.Biome)
 	if !ok {
 		o.Errorf("unknown biome %q", c.Biome)
@@ -285,8 +338,10 @@ func fillBiome(c fillBiomeCommand, filter string, hasFilter bool, o *cmd.Output,
 			return
 		}
 	}
-	lo := cube.Min(cube.PosFromVec3(c.From), cube.PosFromVec3(c.To))
-	hi := cube.Max(cube.PosFromVec3(c.From), cube.PosFromVec3(c.To))
+	lo, hi, _, ok := commandBox(tx, c.From, c.To, o)
+	if !ok {
+		return
+	}
 	count := 0
 	touched := map[world.ChunkPos]struct{}{}
 	for x := lo[0]; x <= hi[0]; x++ {

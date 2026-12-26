@@ -116,4 +116,4 @@ type outputSource struct {
 	out *Output
 }
 
-func (s outputSource) SendCommandOutput(o *Output) { *s.out = *o }
+func (s outputSource) SendCommandOutput(o *Output) { s.out.CopyFrom(o) }

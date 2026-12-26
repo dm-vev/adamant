@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +55,7 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Errort(cmd.MessageParameterInvalid, c.Effect)
 		return
 	}
+	const maxEffectDurationSeconds = min(1_000_000, int(math.MaxInt64/int64(time.Second)))
 	seconds, present := c.Duration.Load()
 	dur := time.Duration(30) * time.Second
 	infinite := false
@@ -60,8 +63,8 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		if strings.EqualFold(seconds, "infinite") {
 			infinite = true
 		} else {
-			var n int
-			if _, err := fmt.Sscanf(seconds, "%d", &n); err != nil || n < 1 {
+			n, err := strconv.Atoi(seconds)
+			if err != nil || n < 1 || n > maxEffectDurationSeconds {
 				o.Errort(cmd.MessageParameterInvalid, seconds)
 				return
 			}
@@ -71,6 +74,10 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	level, ok := c.Amplifier.Load()
 	if !ok {
 		level = 0
+	}
+	if level < 0 || level > 255 {
+		o.Errort(cmd.MessageParameterInvalid, level)
+		return
 	}
 	level++
 	hide, _ := c.Hide.Load()

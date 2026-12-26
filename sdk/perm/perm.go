@@ -274,6 +274,13 @@ func (s *Store) PlayerHas(p *player.Player, node string) bool {
 // Require returns a command Allow filter requiring players to hold node.
 func (s *Store) Require(node string) func(cmd.Source) bool {
 	return func(src cmd.Source) bool {
+		for {
+			w, ok := src.(cmd.Wrapper)
+			if !ok {
+				break
+			}
+			src = w.Unwrap()
+		}
 		p, ok := src.(*player.Player)
 		if !ok {
 			return true
@@ -300,32 +307,35 @@ func (s *Store) evalSubjectLocked(subjectID, perm string) (bool, bool) {
 }
 
 func (s *Store) evalGroupsLocked(groups []string, perm string, visited map[string]bool) (bool, bool) {
-	hasAllow := false
-	for _, name := range groups {
-		if visited[name] {
-			continue
-		}
-		visited[name] = true
-		g, ok := s.groups[name]
-		if !ok {
-			continue
-		}
-		if val, matched := matchNodeMap(g.Nodes, perm); matched {
-			if !val {
-				return false, true
+	level := groups
+	for len(level) > 0 {
+		hasAllow := false
+		var next []string
+		for _, name := range level {
+			if visited[name] {
+				continue
 			}
-			hasAllow = true
-		}
-		if len(g.Parents) > 0 {
-			if val, matched := s.evalGroupsLocked(g.Parents, perm, visited); matched {
+			visited[name] = true
+			g, ok := s.groups[name]
+			if !ok {
+				continue
+			}
+			if val, matched := matchNodeMap(g.Nodes, perm); matched {
 				if !val {
 					return false, true
 				}
 				hasAllow = true
 			}
+			if len(g.Parents) > 0 {
+				next = append(next, g.Parents...)
+			}
 		}
+		if hasAllow {
+			return true, true
+		}
+		level = next
 	}
-	return hasAllow, hasAllow
+	return false, false
 }
 
 func matchNodeMap(nodes map[string]bool, perm string) (bool, bool) {

@@ -3,6 +3,7 @@ package plugin
 import (
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 )
@@ -157,6 +158,16 @@ func (a *App) UseOrdered(plugins ...Plugin) error {
 	return nil
 }
 
+func callReload(entry pluginEntry, rel Reloadable) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			entry.ctx.Log().Error("plugin reload panicked", "panic", r, "stack", string(debug.Stack()))
+			err = fmt.Errorf("sdk/plugin: plugin %q reload panicked: %v", entry.plugin.Name(), r)
+		}
+	}()
+	return rel.Reload(entry.ctx)
+}
+
 // Reload invokes Reload on every enabled plugin implementing Reloadable and
 // returns a map of plugin name -> error for any plugin that failed (nil when
 // all succeed).
@@ -177,7 +188,7 @@ func (a *App) Reload() map[string]error {
 		if !ok {
 			continue
 		}
-		if err := rel.Reload(entry.ctx); err != nil {
+		if err := callReload(entry, rel); err != nil {
 			if errs == nil {
 				errs = make(map[string]error)
 			}
@@ -210,5 +221,5 @@ func (a *App) ReloadPlugin(name string) error {
 	if !ok {
 		return nil
 	}
-	return rel.Reload(found.ctx)
+	return callReload(*found, rel)
 }

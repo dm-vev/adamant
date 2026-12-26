@@ -1,6 +1,8 @@
 package builtin
 
 import (
+	"math"
+
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/item/recipe"
 	"github.com/dm-vev/adamant/server/player"
@@ -54,7 +56,12 @@ func (c experienceAddCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 				return 0
 			}
 			if unit == "levels" {
-				p.SetExperienceLevel(p.ExperienceLevel() + amount)
+				cur := p.ExperienceLevel()
+				if cur > math.MaxInt-amount {
+					p.SetExperienceLevel(math.MaxInt)
+				} else {
+					p.SetExperienceLevel(cur + amount)
+				}
 			} else {
 				p.AddExperience(amount)
 			}

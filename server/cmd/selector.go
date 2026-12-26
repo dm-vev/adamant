@@ -178,10 +178,19 @@ func parseSelectorScores(value string) (map[string]selectorRange, error) {
 	return expected, nil
 }
 
+const maxNBTMatchDepth = 32
+
 // nbtContains ports NbtUtils.compareNbt with partial list matching: every
 // tag of expected must be present in actual with the same type and value,
 // and every element of an expected list must match some actual element.
 func nbtContains(expected, actual any) bool {
+	return nbtContainsDepth(expected, actual, 0)
+}
+
+func nbtContainsDepth(expected, actual any, depth int) bool {
+	if depth > maxNBTMatchDepth {
+		return false
+	}
 	if expected == nil {
 		return true
 	}
@@ -199,7 +208,7 @@ func nbtContains(expected, actual any) bool {
 			return false
 		}
 		for key, value := range want {
-			if !nbtContains(value, got[key]) {
+			if !nbtContainsDepth(value, got[key], depth+1) {
 				return false
 			}
 		}
@@ -215,8 +224,9 @@ func nbtContains(expected, actual any) bool {
 		if got.Len() < want.Len() {
 			return false
 		}
+		elems := nbtElements(got)
 		for i := range want.Len() {
-			if !slices.ContainsFunc(nbtElements(got), func(v any) bool { return nbtContains(want.Index(i).Interface(), v) }) {
+			if !slices.ContainsFunc(elems, func(v any) bool { return nbtContainsDepth(want.Index(i).Interface(), v, depth+1) }) {
 				return false
 			}
 		}

@@ -47,6 +47,10 @@ func registerPlaceCommand(guard worldOpCommand) {
 
 // Run ...
 func (c placeTemplateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	if tx == nil || tx.World() == nil {
+		o.Error("world unavailable")
+		return
+	}
 	pos := cube.PosFromVec3(src.Position())
 	if v, ok := c.Position.Load(); ok {
 		pos = cube.PosFromVec3(v)
@@ -62,10 +66,23 @@ func (c placeTemplateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		return
 	}
 	size := template.Size()
-	low, high := world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}, world.ChunkPos{int32((pos[0] + size[0]) >> 4), int32((pos[2] + size[2]) >> 4)}
-	for x := low[0]; x <= high[0]; x++ {
-		for z := low[1]; z <= high[1]; z++ {
-			if !tx.ChunkLoaded(world.ChunkPos{x, z}) {
+	lowX, highX := int64(pos[0])>>4, (int64(pos[0])+int64(size[0]))>>4
+	lowZ, highZ := int64(pos[2])>>4, (int64(pos[2])+int64(size[2]))>>4
+	if lowX > highX {
+		lowX, highX = highX, lowX
+	}
+	if lowZ > highZ {
+		lowZ, highZ = highZ, lowZ
+	}
+	const maxPlaceChunks = 4096
+	dx, dz := highX-lowX+1, highZ-lowZ+1
+	if dx <= 0 || dz <= 0 || dx > maxPlaceChunks || dz > maxPlaceChunks || dx*dz > maxPlaceChunks {
+		o.Error("Template area is too large")
+		return
+	}
+	for x := lowX; x <= highX; x++ {
+		for z := lowZ; z <= highZ; z++ {
+			if !tx.ChunkLoaded(world.ChunkPos{int32(x), int32(z)}) {
 				o.Error("That position is not loaded")
 				return
 			}

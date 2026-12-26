@@ -54,6 +54,25 @@ type Command struct {
 	descriptionTranslation chat.Translation
 	usage                  string
 	aliases                []string
+	minLevel               Level
+	allow                  func(Source) bool
+}
+
+// WithGuard returns a copy of cmd requiring every overload to satisfy at least
+// level and allow (when non-nil), in addition to each overload's own guards.
+func (cmd Command) WithGuard(level Level, allow func(Source) bool) Command {
+	if level > cmd.minLevel {
+		cmd.minLevel = level
+	}
+	if allow != nil {
+		if cmd.allow == nil {
+			cmd.allow = allow
+		} else {
+			prev := cmd.allow
+			cmd.allow = func(src Source) bool { return prev(src) && allow(src) }
+		}
+	}
+	return cmd
 }
 
 // New returns a new Command using the name and description passed. Command

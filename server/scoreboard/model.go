@@ -3,6 +3,8 @@ package scoreboard
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,16 +64,45 @@ type BossBar struct {
 
 // Model stores objectives, teams and boss bars. Its methods are safe for concurrent use.
 type Model struct {
-	mu             sync.RWMutex
-	Objectives     map[string]*Objective `json:"objectives"`
-	Teams          map[string]*Team      `json:"teams"`
-	Displays       map[string]string     `json:"displays"`
-	BossBars       map[string]*BossBar   `json:"bossbars"`
-	TriggerEnabled map[string]bool       `json:"trigger_enabled"`
+	mu                sync.RWMutex
+	Objectives        map[string]*Objective      `json:"objectives"`
+	Teams             map[string]*Team           `json:"teams"`
+	Displays          map[string]string          `json:"displays"`
+	BossBars          map[string]*BossBar        `json:"bossbars"`
+	TriggerEnabled    map[string]bool            `json:"trigger_enabled,omitempty"`
+	ObjectiveTriggers map[string]map[string]bool `json:"objective_triggers,omitempty"`
+
+	version      uint64
+	sidebarCache struct {
+		valid   bool
+		version uint64
+		ok      bool
+		title   string
+		lines   []string
+	}
 }
 
 func NewModel() *Model {
-	return &Model{Objectives: map[string]*Objective{}, Teams: map[string]*Team{}, Displays: map[string]string{}, BossBars: map[string]*BossBar{}, TriggerEnabled: map[string]bool{}}
+	return &Model{
+		Objectives:        map[string]*Objective{},
+		Teams:             map[string]*Team{},
+		Displays:          map[string]string{},
+		BossBars:          map[string]*BossBar{},
+		TriggerEnabled:    map[string]bool{},
+		ObjectiveTriggers: map[string]map[string]bool{},
+	}
+}
+
+// Version returns the monotonic mutation counter used to invalidate caches.
+func (m *Model) Version() uint64 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.version
+}
+
+func (m *Model) bumpLocked() {
+	m.version++
+	m.sidebarCache.valid = false
 }
 
 var ErrExists = errors.New("already exists")
@@ -98,6 +129,7 @@ func (m *Model) AddObjective(name, display string, criteria Criteria) error {
 		return ErrExists
 	}
 	m.Objectives[name] = &Objective{Name: name, DisplayName: display, Criteria: criteria, Scores: map[string]int{}}
+	m.bumpLocked()
 	return nil
 }
 func (m *Model) RemoveObjective(name string) bool {
@@ -107,11 +139,13 @@ func (m *Model) RemoveObjective(name string) bool {
 		return false
 	}
 	delete(m.Objectives, name)
+	delete(m.ObjectiveTriggers, name)
 	for slot, objective := range m.Displays {
 		if objective == name {
 			delete(m.Displays, slot)
 		}
 	}
+	m.bumpLocked()
 	return true
 }
 func (m *Model) Objective(name string) (Objective, bool) {
@@ -139,6 +173,7 @@ func (m *Model) SetScore(objective, entity string, value int) error {
 		return ErrInvalid
 	}
 	o.Scores[entity] = value
+	m.bumpLocked()
 	return nil
 }
 func (m *Model) Score(objective, entity string) (int, bool) {
@@ -162,6 +197,7 @@ func (m *Model) AddScore(objective, entity string, delta int) (int, error) {
 		return 0, ErrInvalid
 	}
 	o.Scores[entity] += delta
+	m.bumpLocked()
 	return o.Scores[entity], nil
 }
 func (m *Model) ResetScore(objective, entity string) bool {
@@ -173,10 +209,14 @@ func (m *Model) ResetScore(objective, entity string) bool {
 	}
 	if entity == "" {
 		clear(o.Scores)
+		m.bumpLocked()
 		return true
 	}
 	_, ok := o.Scores[entity]
 	delete(o.Scores, entity)
+	if ok {
+		m.bumpLocked()
+	}
 	return ok
 }
 
@@ -223,6 +263,9 @@ func (m *Model) ResetHolder(holder string) bool {
 			removed = true
 		}
 	}
+	if removed {
+		m.bumpLocked()
+	}
 	return removed
 }
 
@@ -231,10 +274,17 @@ func (m *Model) ResetHolder(holder string) bool {
 func (m *Model) SetCriteria(c Criteria, holder string, value int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	changed := false
 	for _, o := range m.Objectives {
 		if o.Criteria == c {
-			o.Scores[holder] = value
+			if cur, ok := o.Scores[holder]; !ok || cur != value {
+				o.Scores[holder] = value
+				changed = true
+			}
 		}
+	}
+	if changed {
+		m.bumpLocked()
 	}
 }
 
@@ -242,10 +292,15 @@ func (m *Model) SetCriteria(c Criteria, holder string, value int) {
 func (m *Model) AddCriteria(c Criteria, holder string, delta int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	changed := false
 	for _, o := range m.Objectives {
 		if o.Criteria == c {
 			o.Scores[holder] += delta
+			changed = true
 		}
+	}
+	if changed {
+		m.bumpLocked()
 	}
 }
 
@@ -263,16 +318,32 @@ func (m *Model) TracksCriteria() bool {
 }
 
 // Sidebar returns the sidebar title and its lines, highest scores last as on
-// the Java sidebar, limited to the 15 shown entries.
+// the Java sidebar, limited to the 15 shown entries. The rendered result is
+// cached by Model.version so repeated reads do not re-sort unchanged scores.
 func (m *Model) Sidebar() (title string, lines []string, ok bool) {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	name, ok := m.Displays["sidebar"]
-	if !ok {
+	if m.sidebarCache.valid && m.sidebarCache.version == m.version {
+		title, lines, ok = m.sidebarCache.title, slices.Clone(m.sidebarCache.lines), m.sidebarCache.ok
+		m.mu.RUnlock()
+		return title, lines, ok
+	}
+	m.mu.RUnlock()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sidebarCache.valid && m.sidebarCache.version == m.version {
+		return m.sidebarCache.title, slices.Clone(m.sidebarCache.lines), m.sidebarCache.ok
+	}
+	name, exists := m.Displays["sidebar"]
+	if !exists {
+		m.sidebarCache.valid, m.sidebarCache.version, m.sidebarCache.ok = true, m.version, false
+		m.sidebarCache.title, m.sidebarCache.lines = "", nil
 		return "", nil, false
 	}
 	o := m.Objectives[name]
 	if o == nil {
+		m.sidebarCache.valid, m.sidebarCache.version, m.sidebarCache.ok = true, m.version, false
+		m.sidebarCache.title, m.sidebarCache.lines = "", nil
 		return "", nil, false
 	}
 	holders := make([]string, 0, len(o.Scores))
@@ -288,11 +359,16 @@ func (m *Model) Sidebar() (title string, lines []string, ok bool) {
 	if len(holders) > 15 {
 		holders = holders[:15]
 	}
-	lines = make([]string, len(holders))
+	cached := make([]string, len(holders))
 	for i, holder := range holders {
-		lines[i] = holder + ": " + strconv.Itoa(o.Scores[holder])
+		cached[i] = holder + ": " + strconv.Itoa(o.Scores[holder])
 	}
-	return o.DisplayName, lines, true
+	m.sidebarCache.valid = true
+	m.sidebarCache.version = m.version
+	m.sidebarCache.ok = true
+	m.sidebarCache.title = o.DisplayName
+	m.sidebarCache.lines = cached
+	return o.DisplayName, slices.Clone(cached), true
 }
 func (m *Model) SetDisplay(slot, objective string) error {
 	if slot != "list" && slot != "sidebar" && slot != "belowName" {
@@ -308,6 +384,7 @@ func (m *Model) SetDisplay(slot, objective string) error {
 	} else {
 		m.Displays[slot] = objective
 	}
+	m.bumpLocked()
 	return nil
 }
 func (m *Model) AddTeam(name, display string) error {
@@ -375,16 +452,67 @@ func (m *Model) TeamFor(member string) (Team, bool) {
 	}
 	return Team{}, false
 }
+// SetTriggerEnabledFor enables or disables a specific trigger objective for entity.
+func (m *Model) SetTriggerEnabledFor(objective, entity string, enabled bool) {
+	if objective == "" || entity == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ObjectiveTriggers == nil {
+		m.ObjectiveTriggers = map[string]map[string]bool{}
+	}
+	if enabled {
+		if m.ObjectiveTriggers[objective] == nil {
+			m.ObjectiveTriggers[objective] = map[string]bool{}
+		}
+		m.ObjectiveTriggers[objective][entity] = true
+		return
+	}
+	if ents := m.ObjectiveTriggers[objective]; ents != nil {
+		delete(ents, entity)
+		if len(ents) == 0 {
+			delete(m.ObjectiveTriggers, objective)
+		}
+	}
+}
+
+// TriggerIsEnabledFor reports whether objective's trigger is enabled for entity.
+func (m *Model) TriggerIsEnabledFor(objective, entity string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.ObjectiveTriggers[objective][entity]
+}
+
+// SetTriggerEnabled is deprecated; triggers are scoped per objective via
+// SetTriggerEnabledFor. Disabling clears entity from every objective.
 func (m *Model) SetTriggerEnabled(entity string, enabled bool) {
 	m.mu.Lock()
-	m.TriggerEnabled[entity] = enabled
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if enabled {
+		return
+	}
+	delete(m.TriggerEnabled, entity)
+	for obj, ents := range m.ObjectiveTriggers {
+		delete(ents, entity)
+		if len(ents) == 0 {
+			delete(m.ObjectiveTriggers, obj)
+		}
+	}
 }
+
+// TriggerIsEnabled reports whether entity has any per-objective trigger enabled.
 func (m *Model) TriggerIsEnabled(entity string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.TriggerEnabled[entity]
+	for _, ents := range m.ObjectiveTriggers {
+		if ents[entity] {
+			return true
+		}
+	}
+	return false
 }
+
 func (m *Model) TriggerUse(objective, entity string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -395,11 +523,15 @@ func (m *Model) TriggerUse(objective, entity string) error {
 	if o.Criteria != Trigger {
 		return ErrInvalid
 	}
-	if !m.TriggerEnabled[entity] {
+	if !m.ObjectiveTriggers[objective][entity] {
 		return ErrInvalid
 	}
 	o.Scores[entity]++
-	m.TriggerEnabled[entity] = false
+	delete(m.ObjectiveTriggers[objective], entity)
+	if len(m.ObjectiveTriggers[objective]) == 0 {
+		delete(m.ObjectiveTriggers, objective)
+	}
+	m.bumpLocked()
 	return nil
 }
 
@@ -422,6 +554,7 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 	m.Displays = saved.Displays
 	m.BossBars = saved.BossBars
 	m.TriggerEnabled = saved.TriggerEnabled
+	m.ObjectiveTriggers = saved.ObjectiveTriggers
 	if m.Objectives == nil {
 		m.Objectives = map[string]*Objective{}
 	}
@@ -437,6 +570,10 @@ func (m *Model) UnmarshalJSON(data []byte) error {
 	if m.TriggerEnabled == nil {
 		m.TriggerEnabled = map[string]bool{}
 	}
+	if m.ObjectiveTriggers == nil {
+		m.ObjectiveTriggers = map[string]map[string]bool{}
+	}
+	m.bumpLocked()
 	return nil
 }
 func (m *Model) ObjectiveNames() []string {
@@ -452,7 +589,10 @@ func (m *Model) ObjectiveNames() []string {
 
 // AddBossBar registers a new boss bar.
 func (m *Model) AddBossBar(bar BossBar) error {
-	if bar.ID == "" || bar.Name == "" || bar.Max <= 0 || bar.Value < 0 || bar.Value > bar.Max {
+	if bar.ID == "" || bar.Name == "" ||
+		math.IsNaN(bar.Max) || math.IsInf(bar.Max, 0) ||
+		math.IsNaN(bar.Value) || math.IsInf(bar.Value, 0) ||
+		bar.Max <= 0 || bar.Value < 0 || bar.Value > bar.Max {
 		return ErrInvalid
 	}
 	m.mu.Lock()
@@ -532,6 +672,7 @@ func (m *Model) Operate(targetObjective, target, operator, sourceObjective, sour
 	default:
 		return ErrInvalid
 	}
+	m.bumpLocked()
 	return nil
 }
 
@@ -610,13 +751,13 @@ func (m *Model) ModifyBossBar(id, property, value string) error {
 		bar.Name = value
 	case "value":
 		v, err := strconv.ParseFloat(value, 64)
-		if err != nil || v < 0 || v > bar.Max {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > bar.Max {
 			return ErrInvalid
 		}
 		bar.Value = v
 	case "max":
 		v, err := strconv.ParseFloat(value, 64)
-		if err != nil || v <= 0 || v < bar.Value {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v < bar.Value {
 			return ErrInvalid
 		}
 		bar.Max = v

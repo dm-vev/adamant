@@ -4,6 +4,9 @@
 package plugin
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -128,7 +132,20 @@ func (a *App) Use(plugins ...Plugin) *App {
 		a.plugins = append(a.plugins, pluginEntry{plugin: p, ctx: ctx})
 		a.mu.Unlock()
 
-		p.Enable(ctx)
+		panicked := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					panicked = true
+					ctx.Log().Error("plugin enable panicked", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			p.Enable(ctx)
+		}()
+		if panicked {
+			ctx.cleanup()
+			continue
+		}
 
 		a.mu.Lock()
 		a.plugins[idx].enabled = true
@@ -154,8 +171,15 @@ func (a *App) Disable() {
 	a.mu.Unlock()
 
 	for _, entry := range toDisable {
-		entry.plugin.Disable(entry.ctx)
-		entry.ctx.cleanup()
+		func() {
+			defer entry.ctx.cleanup()
+			defer func() {
+				if r := recover(); r != nil {
+					entry.ctx.Log().Error("plugin disable panicked", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			entry.plugin.Disable(entry.ctx)
+		}()
 	}
 }
 
@@ -249,7 +273,7 @@ func (a *App) Exec(w *world.World, fn func(tx *world.Tx)) {
 	if w == nil {
 		return
 	}
-	<-w.Exec(fn)
+	_ = w.Do(fn).Wait(context.Background())
 }
 
 // Provide registers service value svc under its static type T in app's service
@@ -291,9 +315,17 @@ func MustService[T any](app *App) T {
 }
 
 func (a *App) newContext(name string) *Context {
-	clean := filepath.Base(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	sanitized := strings.ReplaceAll(trimmed, "/", "_")
+	sanitized = strings.ReplaceAll(sanitized, "\\", "_")
+	clean := filepath.Base(sanitized)
 	if clean == "" || clean == "." || clean == ".." || clean == string(filepath.Separator) {
-		clean = "default"
+		sum := sha256.Sum256([]byte(name))
+		clean = "default-" + hex.EncodeToString(sum[:4])
+	} else if clean != trimmed {
+		// Disambiguate names that required sanitization (e.g. "a/b" vs "a_b").
+		sum := sha256.Sum256([]byte(name))
+		clean = clean + "-" + hex.EncodeToString(sum[:4])
 	}
 	return &Context{
 		app:     a,
@@ -313,6 +345,7 @@ type Context struct {
 	dataDir  string
 	log      *slog.Logger
 	mu       sync.Mutex
+	disabled bool
 	cleanups []func()
 }
 
@@ -394,6 +427,10 @@ func (c *Context) OnDisable(fn func()) {
 		return
 	}
 	c.mu.Lock()
+	if c.disabled {
+		c.mu.Unlock()
+		return
+	}
 	c.cleanups = append(c.cleanups, fn)
 	c.mu.Unlock()
 }
@@ -403,11 +440,19 @@ func (c *Context) cleanup() {
 		return
 	}
 	c.mu.Lock()
+	c.disabled = true
 	fns := c.cleanups
 	c.cleanups = nil
 	c.mu.Unlock()
 	for i := len(fns) - 1; i >= 0; i-- {
-		fns[i]()
+		func(fn func()) {
+			defer func() {
+				if r := recover(); r != nil {
+					c.Log().Error("plugin cleanup panicked", "panic", r, "stack", string(debug.Stack()))
+				}
+			}()
+			fn()
+		}(fns[i])
 	}
 }
 
@@ -420,7 +465,7 @@ func (c *Context) DataDir() string {
 }
 
 // Path resolves a relative path inside the plugin's data directory, rejecting
-// path traversal outside DataDir.
+// path traversal and symlink escapes outside DataDir.
 func (c *Context) Path(rel string) (string, error) {
 	if c == nil || c.dataDir == "" {
 		return "", errors.New("plugin: empty data directory")
@@ -433,7 +478,54 @@ func (c *Context) Path(rel string) (string, error) {
 	if full != root && !strings.HasPrefix(full, root+string(filepath.Separator)) {
 		return "", fmt.Errorf("plugin: path %q escapes data directory", rel)
 	}
+	if err := checkSymlinkEscape(root, full, rel); err != nil {
+		return "", err
+	}
 	return full, nil
+}
+
+func resolveWithTail(p string) (string, error) {
+	cur, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	var tail []string
+	for {
+		resolved, evalErr := filepath.EvalSymlinks(cur)
+		if evalErr == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(evalErr, os.ErrNotExist) {
+			return "", evalErr
+		}
+		if info, lErr := os.Lstat(cur); lErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("plugin: dangling symlink rejected")
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Abs(p)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func checkSymlinkEscape(root, full, rel string) error {
+	resolvedRoot, err := resolveWithTail(root)
+	if err != nil {
+		return fmt.Errorf("plugin: path %q: %w", rel, err)
+	}
+	resolvedFull, err := resolveWithTail(full)
+	if err != nil {
+		return fmt.Errorf("plugin: path %q: %w", rel, err)
+	}
+	if resolvedFull != resolvedRoot && !strings.HasPrefix(resolvedFull, resolvedRoot+string(filepath.Separator)) {
+		return fmt.Errorf("plugin: path %q escapes data directory", rel)
+	}
+	return nil
 }
 
 // ReadFile reads raw bytes from rel inside the plugin's data directory.
