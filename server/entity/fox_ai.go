@@ -211,7 +211,11 @@ func pathClear(m *Mob, target world.Entity) bool {
 		}
 		for j := 1; j < 4; j++ {
 			pos := cube.PosFromVec3(mgl64.Vec3{m.data.Pos[0] + x, m.data.Pos[1] + float64(j), m.data.Pos[2] + z})
-			if r, ok := m.tx.Block(pos).(block.Replaceable); !ok || !r.ReplaceableBy(block.Stone{}) {
+			bl, loaded := m.tx.BlockLoaded(pos)
+			if !loaded {
+				return false
+			}
+			if r, ok := bl.(block.Replaceable); !ok || !r.ReplaceableBy(block.Stone{}) {
 				return false
 			}
 		}
@@ -407,10 +411,12 @@ func (g *foxPounceGoal) Tick(m *Mob) {
 	if target != nil && math.Sqrt(m.DistanceToSqr(target)) <= 2 {
 		m.doHurtTarget(target)
 	} else if m.data.Rot.Pitch() > 0 && m.OnGround() && float32(m.data.Vel[1]) != 0 {
-		if _, snow := m.tx.Block(m.BlockPos()).(block.SnowLayer); snow {
-			m.data.Rot[1] = 60
-			m.SetTarget(nil)
-			s.faceplanted = true
+		if bl, loaded := m.tx.BlockLoaded(m.BlockPos()); loaded {
+			if _, snow := bl.(block.SnowLayer); snow {
+				m.data.Rot[1] = 60
+				m.SetTarget(nil)
+				s.faceplanted = true
+			}
 		}
 	}
 }
@@ -580,10 +586,16 @@ func (g *foxStrollThroughVillageGoal) Tick(m *Mob) {
 	}
 	to = to.Mul(10).Add(m.data.Pos)
 	p := cube.PosFromVec3(to)
+	if !m.tx.ChunkLoaded(world.ChunkPos{int32(p[0] >> 4), int32(p[2] >> 4)}) {
+		return
+	}
 	p[1] = m.tx.HighestBlock(p[0], p[2]) + 1
 	if !m.AI.nav.MoveToPos(m, float64(p[0]), float64(p[1]), float64(p[2]), 1) {
 		r := m.Random()
 		q := m.BlockPos().Add(cube.Pos{-8 + int(r.NextInt(16)), 0, -8 + int(r.NextInt(16))})
+		if !m.tx.ChunkLoaded(world.ChunkPos{int32(q[0] >> 4), int32(q[2] >> 4)}) {
+			return
+		}
 		q[1] = m.tx.HighestBlock(q[0], q[2]) + 1
 		m.AI.nav.MoveToPos(m, float64(q[0]), float64(q[1]), float64(q[2]), 1)
 	}
@@ -601,7 +613,11 @@ type foxEatBerriesGoal struct {
 func (g *foxEatBerriesGoal) Flags() GoalFlag { return GoalMove | GoalJump }
 
 func (g *foxEatBerriesGoal) valid(m *Mob, pos cube.Pos) bool {
-	switch b := m.tx.Block(pos).(type) {
+	bl, loaded := m.tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	switch b := bl.(type) {
 	case block.SweetBerries:
 		return b.Growth >= 2
 	case block.CaveVines:
@@ -645,7 +661,11 @@ func (g *foxEatBerriesGoal) pick(m *Mob) {
 	if mobGriefingDisabled(m.tx) {
 		return
 	}
-	switch b := m.tx.Block(g.pos).(type) {
+	bl, loaded := m.tx.BlockLoaded(g.pos)
+	if !loaded {
+		return
+	}
+	switch b := bl.(type) {
 	case block.SweetBerries:
 		count := 1 + int(m.Random().NextInt(2))
 		if b.Growth == 3 {

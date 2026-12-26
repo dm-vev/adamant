@@ -51,7 +51,9 @@ func (b *parrotBehaviour) registerGoals(m *Mob) {
 // from the jukebox it danced to stops dancing, and it now and then imitates
 // a mob nearby.
 func (b *parrotBehaviour) beforeAiStep(m *Mob) {
-	if j := b.jukebox; j == nil || j.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 3.46*3.46 || !isJukebox(m.tx.Block(*j)) {
+	if j := b.jukebox; j == nil || j.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 3.46*3.46 {
+		b.party, b.jukebox = false, nil
+	} else if bl, loaded := m.tx.BlockLoaded(*j); !loaded || !isJukebox(bl) {
 		b.party, b.jukebox = false, nil
 	}
 	if m.Random().NextInt(400) == 0 {

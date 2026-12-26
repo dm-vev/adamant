@@ -2,6 +2,7 @@ package entity
 
 import (
 	"math"
+	"strings"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
@@ -163,6 +164,10 @@ func (g *raiderPatrolGoal) Tick(m *Mob) {
 			dir = dir.Normalize()
 		}
 		leg := cube.PosFromVec3(m.data.Pos.Add(dir.Mul(10)))
+		if !m.tx.ChunkLoaded(world.ChunkPos{int32(leg[0]) >> 4, int32(leg[2]) >> 4}) {
+			g.cooldownUntil = m.tx.CurrentTick() + 200
+			return
+		}
 		leg[1] = m.tx.MotionBlockingHeight(leg[0], leg[2], true)
 		speed := .7
 		if b.patrolLeader {
@@ -171,8 +176,10 @@ func (g *raiderPatrolGoal) Tick(m *Mob) {
 		if !m.AI.nav.MoveToPos(m, float64(leg[0]), float64(leg[1]), float64(leg[2]), speed) {
 			r := m.Random()
 			random := m.BlockPos().Add(cube.Pos{-8 + int(r.NextInt(16)), 0, -8 + int(r.NextInt(16))})
-			random[1] = m.tx.MotionBlockingHeight(random[0], random[2], true)
-			m.AI.nav.MoveToPos(m, float64(random[0]), float64(random[1]), float64(random[2]), .7)
+			if m.tx.ChunkLoaded(world.ChunkPos{int32(random[0]) >> 4, int32(random[2]) >> 4}) {
+				random[1] = m.tx.MotionBlockingHeight(random[0], random[2], true)
+				m.AI.nav.MoveToPos(m, float64(random[0]), float64(random[1]), float64(random[2]), .7)
+			}
 			g.cooldownUntil = m.tx.CurrentTick() + 200
 		} else if b.patrolLeader {
 			for _, c := range companions {
@@ -336,7 +343,7 @@ func (g *raiderCelebrationGoal) Stop(m *Mob) { raiderOf(m).setCelebrating(m, fal
 func (g *raiderCelebrationGoal) Tick(m *Mob) {
 	r := m.Random()
 	if r.NextInt(int32(adjustedTickDelay(g, 100))) == 0 {
-		m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity." + m.H().Type().EncodeEntity()[len("minecraft:"):] + ".celebrate", Volume: 1, Pitch: 1})
+		m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity." + strings.TrimPrefix(m.H().Type().EncodeEntity(), "minecraft:") + ".celebrate", Volume: 1, Pitch: 1})
 	}
 	if !isPassenger(m.Self) && r.NextInt(int32(adjustedTickDelay(g, 50))) == 0 {
 		m.AI.jump.Jump()

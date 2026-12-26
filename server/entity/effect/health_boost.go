@@ -20,6 +20,17 @@ func (healthBoost) Start(e world.Entity, lvl int) {
 	}
 }
 
+// Replace adjusts max health by the level delta so refreshing or upgrading
+// HealthBoost does not drop max health and clamp current health down.
+func (healthBoost) Replace(e world.Entity, oldLevel, newLevel int) {
+	if oldLevel == newLevel {
+		return
+	}
+	if l, ok := e.(living); ok {
+		l.SetMaxHealth(l.MaxHealth() + 4*float64(newLevel-oldLevel))
+	}
+}
+
 // End ...
 func (healthBoost) End(e world.Entity, lvl int) {
 	if l, ok := e.(living); ok {

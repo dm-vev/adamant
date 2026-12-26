@@ -206,6 +206,9 @@ func (f *dragonFight) scanState(tx *world.Tx) {
 }
 
 func endFightEntityID(handle *world.EntityHandle) int64 {
+	if handle == nil {
+		return 0
+	}
 	id := handle.UUID()
 	return int64(binary.LittleEndian.Uint64(id[8:]))
 }
@@ -237,7 +240,8 @@ func (f *dragonFight) createDragon(tx *world.Tx) *enderDragon {
 	opts := world.EntitySpawnOpts{Position: mgl64.Vec3{0, 128, 0}, Rotation: cube.Rotation{float64(r.NextFloat() * 360), 0}, SpawnReason: "event", SpawnSeed: r.NextLong()}
 	handle := opts.New(entityEnderDragonType, enderDragonBehaviourConfig{Phase: dragonHoldingPattern, Fight: f})
 	f.data.DragonSpawned, f.data.DragonUniqueID = true, endFightEntityID(handle)
-	return tx.AddEntity(handle).(*enderDragon)
+	d, _ := tx.AddEntity(handle).(*enderDragon)
+	return d
 }
 
 func (f *dragonFight) UpdateDragon(tx *world.Tx, e world.Entity) {
@@ -246,7 +250,11 @@ func (f *dragonFight) UpdateDragon(tx *world.Tx, e world.Entity) {
 		return
 	}
 	f.dragonSeen = 0
-	health := max(0., min(1., d.Health()/d.MaxHealth()))
+	maxHealth := d.MaxHealth()
+	health := 0.0
+	if isFiniteFloat(maxHealth) && maxHealth > 0 && isFiniteFloat(d.Health()) {
+		health = max(0., min(1., d.Health()/maxHealth))
+	}
 	name := f.bar.Text()
 	if d.NameTag() != "" {
 		name = text.ParseLegacy(d.NameTag())
@@ -355,7 +363,7 @@ func (f *dragonFight) TryRespawn(tx *world.Tx) bool {
 			return false
 		}
 	}
-	for {
+	for range 16 {
 		portal, found := f.findExitPortal(tx)
 		if !found {
 			break

@@ -3,6 +3,7 @@ package entity
 import (
 	"sync"
 
+	"github.com/dm-vev/adamant/server/ecs"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
@@ -16,39 +17,87 @@ type entityDeath struct {
 	typ    world.EntityType
 	pos    mgl64.Vec3
 	player bool
-	w      *world.World
 	tick   int64
 }
 
 // deathTime is LivingEntity.DEATH_DURATION, how long a dying mob stays.
 const deathTime = 20
 
-var recentDeaths = struct {
-	sync.Mutex
-	m map[uuid.UUID]entityDeath
-}{m: map[uuid.UUID]entityDeath{}}
+type deathQueueEntry struct {
+	id   uuid.UUID
+	tick int64
+}
+
+type worldRecentDeaths struct {
+	mu    sync.RWMutex
+	byID  map[uuid.UUID]entityDeath
+	queue []deathQueueEntry
+	head  int
+}
+
+var recentDeathsKey = ecs.NewKey[*worldRecentDeaths]("entity:recent_deaths")
+
+func ensureWorldRecentDeaths(tx *world.Tx) *worldRecentDeaths {
+	if tx == nil || tx.World() == nil {
+		return nil
+	}
+	comps := tx.World().Components()
+	if r, ok := ecs.Get(comps, recentDeathsKey); ok {
+		return r
+	}
+	r := &worldRecentDeaths{byID: make(map[uuid.UUID]entityDeath)}
+	ecs.Set(comps, recentDeathsKey, r)
+	return r
+}
+
+func (r *worldRecentDeaths) evictExpired(now int64) {
+	for r.head < len(r.queue) && now-r.queue[r.head].tick > deathTime {
+		entry := r.queue[r.head]
+		r.head++
+		if cur, ok := r.byID[entry.id]; ok && cur.tick == entry.tick {
+			delete(r.byID, entry.id)
+		}
+	}
+	if r.head > 0 && (r.head == len(r.queue) || r.head >= 1024) {
+		remaining := copy(r.queue, r.queue[r.head:])
+		clear(r.queue[remaining:])
+		r.queue = r.queue[:remaining]
+		r.head = 0
+	}
+}
 
 // recordDeath remembers a mob that died for the twenty ticks it would take
 // to leave the world.
 func recordDeath(tx *world.Tx, e world.Entity) {
-	now := tx.CurrentTick()
-	recentDeaths.Lock()
-	defer recentDeaths.Unlock()
-	for id, d := range recentDeaths.m {
-		if d.w == tx.World() && now-d.tick > deathTime || d.w != tx.World() && len(recentDeaths.m) > 1024 {
-			delete(recentDeaths.m, id)
-		}
+	r := ensureWorldRecentDeaths(tx)
+	if r == nil {
+		return
 	}
-	recentDeaths.m[e.H().UUID()] = entityDeath{typ: e.H().Type(), pos: e.Position(), player: isPlayerEntity(e), w: tx.World(), tick: now}
+	now := tx.CurrentTick()
+	id := e.H().UUID()
+	d := entityDeath{typ: e.H().Type(), pos: e.Position(), player: isPlayerEntity(e), tick: now}
+	r.mu.Lock()
+	r.evictExpired(now)
+	r.byID[id] = d
+	r.queue = append(r.queue, deathQueueEntry{id: id, tick: now})
+	r.mu.Unlock()
 }
 
 // recentDeath returns how the entity with the UUID passed died, if it died
 // in the last twenty ticks.
 func recentDeath(tx *world.Tx, id uuid.UUID) (entityDeath, bool) {
-	recentDeaths.Lock()
-	defer recentDeaths.Unlock()
-	d, ok := recentDeaths.m[id]
-	if !ok || d.w != tx.World() || tx.CurrentTick()-d.tick > deathTime {
+	if tx == nil || tx.World() == nil {
+		return entityDeath{}, false
+	}
+	r, ok := ecs.Get(tx.World().Components(), recentDeathsKey)
+	if !ok {
+		return entityDeath{}, false
+	}
+	now := tx.CurrentTick()
+	r.mu.RLock()
+	d, ok := r.byID[id]
+	r.mu.RUnlock()
+	if !ok || now-d.tick > deathTime {
 		return entityDeath{}, false
 	}
 	return d, true

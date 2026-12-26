@@ -122,7 +122,13 @@ func decodeNether(k netherKind, n map[string]any, d *world.EntityData) {
 		c.explosionPower = int(nbtconv.Int32(n, "ExplosionPower"))
 	case magmaKind:
 		size, _ := nbtconv.Integer(n, "Size")
-		c.size = int(size) + 1
+		if size >= 126 {
+			c.size = 127
+		} else if size < 0 {
+			c.size = 1
+		} else {
+			c.size = int(size) + 1
+		}
 	}
 	d.NativeNBT = cloneNativeMobNBT(n)
 	c.Apply(d)
@@ -143,7 +149,7 @@ func encodeNether(k netherKind, d *world.EntityData) map[string]any {
 	case ghastKind:
 		n["ExplosionPower"] = int32(s.explosionPower)
 	case magmaKind:
-		n["Size"] = uint8(s.size - 1)
+		n["Size"] = uint8(max(0, min(s.size-1, 126)))
 	}
 	return mergeNativeMobExtraState(mergeNativeMobNBT(d.NativeNBT, n), map[string]any{"Size": int32(s.size), "Charge": int32(s.explosionPower), "JumpDelay": int32(s.cubeAI.move.jumpDelay)})
 }
@@ -169,9 +175,7 @@ func (c netherConfig) Apply(d *world.EntityData) {
 		hp, maxHP, speed, attack = 20, 20, .23, 6
 	}
 	if c.kind == magmaKind {
-		if c.size < 1 {
-			c.size = 1
-		}
+		c.size = max(1, min(c.size, 127))
 		hp, maxHP, speed, attack = float64(c.size*c.size), float64(c.size*c.size), .2+.1*float64(c.size), float64(c.size)
 	}
 	if c.health > 0 {

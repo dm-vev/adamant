@@ -45,8 +45,9 @@ func (b *minecartTNTBehaviour) Base() *minecartBehaviour {
 func (b *minecartTNTBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	m := b.minecartBehaviour.Tick(e, tx)
 	if b.fuse == 0 {
-		b.explode(e, tx, 0)
+		b.fuse = -1
 		_ = e.CloseIn(tx)
+		b.explode(e, tx, 0)
 	} else if b.fuse > 0 {
 		if b.fuse%5 == 0 {
 			b.broadcastState(e, tx)

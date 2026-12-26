@@ -149,7 +149,7 @@ func blockDangerous(b world.Block, id string) bool {
 		if blockInTag(b, "snow_golem_immune_to") {
 			return false
 		}
-	case "minecraft:stray":
+	case "minecraft:stray", "minecraft:frostbite":
 		if blockInTag(b, "stray_immune_to") {
 			return false
 		}

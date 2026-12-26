@@ -25,7 +25,20 @@ func effectImmune(e world.Entity, t effect.Type) bool {
 	if e == nil || e.H() == nil {
 		return false
 	}
-	return immuneEffects[e.H().Type().EncodeEntity()] == t
+	id := e.H().Type().EncodeEntity()
+	if immuneEffects[id] == t {
+		return true
+	}
+	if t == effect.Freezing {
+		switch id {
+		case "minecraft:frostbite", "minecraft:stray", "minecraft:snow_golem", "minecraft:polar_bear", "minecraft:wither":
+			return true
+		}
+		if !canFreeze(e) {
+			return true
+		}
+	}
+	return false
 }
 
 // TriggerDeathEffects ports MobEffect.onMobRemoved for an entity killed at

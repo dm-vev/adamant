@@ -163,12 +163,34 @@ func evokerFangsSpell(m *Mob) {
 // first sturdy floor at most a block below the lower of the evoker and its
 // target.
 func evokerFang(m *Mob, x, z, minY, maxY, angle float64, delay int) {
+	if !isFiniteFloat(x) || !isFiniteFloat(z) || !isFiniteFloat(minY) || !isFiniteFloat(maxY) {
+		return
+	}
+	rng := m.tx.Range()
+	floorLimit := max(int(math.Floor(minY))-1, rng.Min())
 	pos := cube.PosFromVec3(mgl64.Vec3{x, maxY, z})
+	if pos[1] > rng.Max() {
+		pos[1] = rng.Max()
+	}
+	if pos[1] < floorLimit {
+		return
+	}
 	for {
 		below := pos.Side(cube.FaceDown)
-		if m.tx.Block(below).Model().FaceSolid(below, cube.FaceUp, m.tx) {
+		if below[1] < rng.Min() {
+			return
+		}
+		belowBlock, belowLoaded := m.tx.BlockLoaded(below)
+		if !belowLoaded {
+			return
+		}
+		if belowBlock.Model().FaceSolid(below, cube.FaceUp, m.tx) {
+			posBlock, posLoaded := m.tx.BlockLoaded(pos)
+			if !posLoaded {
+				return
+			}
 			top := 0.0
-			for _, box := range m.tx.Block(pos).Model().BBox(pos, m.tx) {
+			for _, box := range posBlock.Model().BBox(pos, m.tx) {
 				top = math.Max(top, box.Max()[1])
 			}
 			at := mgl64.Vec3{x, float64(pos[1]) + top, z}
@@ -178,7 +200,7 @@ func evokerFang(m *Mob, x, z, minY, maxY, angle float64, delay int) {
 			return
 		}
 		pos = below
-		if pos[1] < int(math.Floor(minY))-1 {
+		if pos[1] < floorLimit {
 			return
 		}
 	}

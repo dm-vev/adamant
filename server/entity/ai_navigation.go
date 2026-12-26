@@ -266,13 +266,13 @@ func (n *PathNavigation) CreatePath(m *Mob, pos cube.Pos, reachRange int) *mobPa
 		}
 		*n.pathToPosition = pos
 	}
+	if _, ok := m.tx.BlockLoaded(pos); !ok && !pos.OutOfBounds(m.tx.Range()) {
+		return nil
+	}
 	if n.eval.fly {
 		// FlyingPathNavigation flies to the very block passed.
 		targets := [1]cube.Pos{pos}
 		return n.createPath(m, targets[:], reachRange, n.maxPathLength(m))
-	}
-	if _, ok := m.tx.BlockLoaded(pos); !ok && !pos.OutOfBounds(m.tx.Range()) {
-		return nil
 	}
 	if !n.CanPathToTargetsBelowSurface {
 		pos = surfacePosition(m.tx, pos)
@@ -336,6 +336,11 @@ func (n *PathNavigation) createPath(m *Mob, targets []cube.Pos, reachRange int, 
 		}
 	}
 	visited := int(float64(n.maxVisitedNodes) * n.maxVisitedNodesMultiplier)
+	if visited < 0 {
+		visited = 0
+	} else if visited > 2048 {
+		visited = 2048
+	}
 	var eval nodeEvaluator = &n.eval
 	switch {
 	case n.swim != nil:

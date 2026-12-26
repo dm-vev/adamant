@@ -706,6 +706,9 @@ func (ai *MobAI) DamageCooldown(tx *world.Tx, d float64) (float64, bool) {
 // setInvulnerableTime ports Entity.setInvulnerableTime for a mob not yet
 // hurt: for ticks-10 ticks only damage beyond what it last took hurts it.
 func (ai *MobAI) setInvulnerableTime(tx *world.Tx, ticks int64) {
+	if tx == nil {
+		return
+	}
 	ai.hurtCooldown, ai.hurtTick, ai.lastHurt = true, tx.CurrentTick()+ticks-20, 0
 }
 

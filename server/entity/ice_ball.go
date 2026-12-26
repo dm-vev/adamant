@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/google/uuid"
 )
 
 func init() {
@@ -66,10 +67,42 @@ func (iceBallType) BBox(world.Entity) cube.BBox {
 	return cube.Box(-0.125, 0, -0.125, 0.125, 0.25, 0.125)
 }
 
-func (iceBallType) DecodeNBT(_ map[string]any, data *world.EntityData) {
-	data.Data = iceBallConf.New()
+func (iceBallType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	b := iceBallConf.New()
+	if ownerID, ok := nativeMobOwnerID(m); ok && ownerID != -1 {
+		b.ownerID, b.ownerIDSet = ownerID, true
+	}
+	if extra := readNativeMobExtraState(m); extra != nil {
+		if raw, ok := extra["OwnerUUID"].(string); ok {
+			if id, err := uuid.Parse(raw); err == nil {
+				b.ownerUUID = id
+			}
+		}
+	}
+	data.Data = b
 }
 
-func (iceBallType) EncodeNBT(*world.EntityData) map[string]any { return nil }
+func (iceBallType) EncodeNBT(data *world.EntityData) map[string]any {
+	b, ok := data.Data.(*ProjectileBehaviour)
+	if !ok {
+		return nil
+	}
+	native := map[string]any{}
+	ownerID := int64(-1)
+	if b.conf.Owner != nil {
+		ownerID = b.conf.Owner.UniqueID()
+		if id := b.conf.Owner.UUID(); id != uuid.Nil {
+			native = mergeNativeMobExtraState(native, map[string]any{"OwnerUUID": id.String()})
+		}
+	} else {
+		if b.ownerIDSet {
+			ownerID = b.ownerID
+		}
+		if b.ownerUUID != uuid.Nil {
+			native = mergeNativeMobExtraState(native, map[string]any{"OwnerUUID": b.ownerUUID.String()})
+		}
+	}
+	return setNativeMobOwnerID(native, ownerID)
+}
 
 var _ world.EntityType = iceBallType{}

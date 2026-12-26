@@ -71,3 +71,89 @@ func TestFreezingRegistrationAndBehaviour(t *testing.T) {
 		t.Fatalf("speed after End = %v, want 0.1", e.speed)
 	}
 }
+
+type fakeFreezingSpectator struct {
+	fakeFreezingLiving
+}
+
+func (*fakeFreezingSpectator) GameMode() world.GameMode { return world.GameModeSpectator }
+
+type fakeHealthBoostLiving struct {
+	fakeFreezingLiving
+	hp    float64
+	maxHP float64
+}
+
+func (f *fakeHealthBoostLiving) Health() float64    { return f.hp }
+func (f *fakeHealthBoostLiving) MaxHealth() float64 { return f.maxHP }
+func (f *fakeHealthBoostLiving) SetMaxHealth(v float64) {
+	f.maxHP = v
+	if f.hp > v {
+		f.hp = v
+	}
+}
+
+type fakeAbsorptionLiving struct {
+	fakeFreezingLiving
+	abs float64
+}
+
+func (f *fakeAbsorptionLiving) Absorption() float64       { return f.abs }
+func (f *fakeAbsorptionLiving) SetAbsorption(v float64)   { f.abs = v }
+
+func TestFreezingPreserveTickAndAmplifier(t *testing.T) {
+	existing := New(Freezing, 1, 100)
+	for range 120 {
+		existing = existing.TickDuration()
+	}
+	next := Freezing.PreserveOnReplace(New(Freezing, 1, 400), existing)
+	if next.Tick() != 120 {
+		t.Fatalf("PreserveOnReplace tick = %d, want 120", next.Tick())
+	}
+
+	e := &fakeFreezingLiving{speed: 0.1}
+	Freezing.Start(e, 1)
+	Freezing.Replace(e, 1, 2)
+	if e.speed != 0.05 {
+		t.Fatalf("speed after Replace = %v, want 0.05", e.speed)
+	}
+
+	// Level 2 deals 2x damage once past buildup.
+	eff := New(Freezing, 2, 0)
+	for range 140 {
+		eff = eff.TickDuration()
+	}
+	Freezing.Apply(e, eff)
+	if e.damage != 2 {
+		t.Fatalf("level 2 Freezing damage = %v, want 2", e.damage)
+	}
+
+	// Spectators are immune even when Apply is called directly.
+	spec := &fakeFreezingSpectator{}
+	Freezing.Apply(spec, eff)
+	if spec.hits != 0 {
+		t.Fatalf("spectator took %d Freezing hits, want 0", spec.hits)
+	}
+}
+
+func TestHealthBoostAndAbsorptionReplace(t *testing.T) {
+	hb := &fakeHealthBoostLiving{hp: 24, maxHP: 24}
+	HealthBoost.Replace(hb, 1, 1)
+	if hb.maxHP != 24 || hb.hp != 24 {
+		t.Fatalf("HealthBoost refresh = %v/%v, want 24/24", hb.hp, hb.maxHP)
+	}
+	HealthBoost.Replace(hb, 1, 2)
+	if hb.maxHP != 28 || hb.hp != 24 {
+		t.Fatalf("HealthBoost upgrade = %v/%v, want 24/28", hb.hp, hb.maxHP)
+	}
+
+	ab := &fakeAbsorptionLiving{abs: 10}
+	Absorption.Replace(ab, 1, 1)
+	if ab.abs != 10 {
+		t.Fatalf("Absorption refresh = %v, want 10", ab.abs)
+	}
+	Absorption.Replace(ab, 1, 3)
+	if ab.abs != 12 {
+		t.Fatalf("Absorption upgrade = %v, want 12", ab.abs)
+	}
+}

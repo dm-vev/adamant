@@ -242,6 +242,10 @@ func (g *avoidEntityGoal) Start(m *Mob) { m.AI.nav.MoveTo(m, g.path, g.WalkSpeed
 func (g *avoidEntityGoal) Stop(*Mob) { g.toAvoid = nil }
 
 func (g *avoidEntityGoal) Tick(m *Mob) {
+	if g.toAvoid == nil {
+		m.AI.nav.SetSpeedModifier(g.WalkSpeed)
+		return
+	}
 	avoid, ok := g.toAvoid.Entity(m.tx)
 	if ok && m.DistanceToSqr(avoid) < 49 {
 		m.AI.nav.SetSpeedModifier(g.SprintSpeed)
@@ -353,6 +357,9 @@ func (g *rangedAttackGoal) CanContinueToUse(m *Mob) bool {
 	if g.CanUse(m) {
 		return true
 	}
+	if g.target == nil {
+		return false
+	}
 	t, ok := g.target.Entity(m.tx)
 	return ok && entityAlive(t) && !m.AI.nav.IsDone()
 }
@@ -362,6 +369,9 @@ func (g *rangedAttackGoal) Stop(*Mob) { g.target, g.seeTime, g.attackTime = nil,
 func (g *rangedAttackGoal) RequiresUpdateEveryTick() bool { return true }
 
 func (g *rangedAttackGoal) Tick(m *Mob) {
+	if g.target == nil {
+		return
+	}
 	target, ok := g.target.Entity(m.tx)
 	if !ok {
 		return
@@ -380,14 +390,18 @@ func (g *rangedAttackGoal) Tick(m *Mob) {
 	}
 	m.AI.look.SetLookAtEntityWith(target, 30, 30)
 	span := float64(g.AttackIntervalMax - g.AttackIntervalMin)
+	radius := g.AttackRadius
+	if radius <= 0 {
+		radius = 1
+	}
 	if g.attackTime--; g.attackTime == 0 {
 		if !sight {
 			return
 		}
-		dist := math.Sqrt(distSqr) / g.AttackRadius
+		dist := math.Sqrt(distSqr) / radius
 		g.Perform(m, target, math.Max(.1, math.Min(dist, 1)))
 		g.attackTime = int(math.Floor(dist*span)) + g.AttackIntervalMin
 	} else if g.attackTime < 0 {
-		g.attackTime = int(math.Floor(float64(g.AttackIntervalMin) + math.Sqrt(distSqr)/g.AttackRadius*span))
+		g.attackTime = int(math.Floor(float64(g.AttackIntervalMin) + math.Sqrt(distSqr)/radius*span))
 	}
 }

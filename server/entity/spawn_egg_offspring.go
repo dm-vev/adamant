@@ -57,7 +57,7 @@ func spawnEggBabyNBT(tx *world.Tx, parent world.Entity, id string) map[string]an
 		if n, ok := parent.(*nautilus); ok && n.b().tamed {
 			data["Tame"] = byte(1)
 		}
-	case "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager", "minecraft:zombified_piglin":
+	case "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager", "minecraft:zombified_piglin", "minecraft:frostbite":
 		// Zombie.onOffspringSpawnedFromEgg.
 		multiplier := tx.LocalDifficulty(cube.PosFromVec3(parent.Position())).SpecialMultiplier()
 		data["CanPickUpLoot"] = boolByte(tx.RegionRandom().NextFloat() < 0.55*multiplier)

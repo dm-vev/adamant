@@ -70,6 +70,7 @@ type ItemBehaviour struct {
 	i       item.Stack
 
 	pickupDelay          time.Duration
+	mergeTick            int64
 	collisionInitialised bool
 }
 
@@ -247,6 +248,9 @@ func (i *ItemBehaviour) tick(e *Ent, tx *world.Tx) {
 	}
 }
 
+// itemCollectorTypes are the non-player mobs that collect dropped items on contact.
+var itemCollectorTypes = entityTypes{"minecraft:fox", "minecraft:panda", "minecraft:dolphin"}
+
 // checkNearby checks the nearby entities for item collectors and other item
 // stacks. If a collector is found in range, the item will be picked up. If
 // another item stack with the same item type is found in range, the item
@@ -256,19 +260,42 @@ func (i *ItemBehaviour) checkNearby(e *Ent, tx *world.Tx) {
 	bbox := e.H().Type().BBox(e)
 	grown := bbox.GrowVec3(mgl64.Vec3{1, 0.5, 1}).Translate(pos)
 
-	for other := range tx.EntitiesWithin(bbox.Translate(pos).Grow(2)) {
-		if e.H() == other.H() || !other.H().Type().BBox(other).Translate(other.Position()).IntersectsWith(grown) {
+	for player := range tx.PlayersNear(pos, 4) {
+		if !player.H().Type().BBox(player).Translate(player.Position()).IntersectsWith(grown) {
+			continue
+		}
+		if collector, ok := player.(Collector); ok {
+			i.collect(e, collector, tx)
+			return
+		}
+	}
+	search := bbox.Translate(pos).Grow(2)
+	for other := range tx.EntitiesOfTypesWithin(search, itemCollectorTypes) {
+		if !other.H().Type().BBox(other).Translate(other.Position()).IntersectsWith(grown) {
 			continue
 		}
 		if collector, ok := other.(Collector); ok {
-			// A collector was within range to pick up the entity.
 			i.collect(e, collector, tx)
 			return
-		} else if other.H().Type() == ItemType {
-			// Another item entity was in range to merge with.
-			if i.merge(e, other.(*Ent), tx) {
-				return
-			}
+		}
+	}
+	if i.i.Count() >= i.i.MaxCount() {
+		return
+	}
+	i.mergeTick++
+	interval := int64(2)
+	if i.passive.mc.onGround && e.Velocity().LenSqr() <= 1e-4 && i.mergeTick >= 40 {
+		interval = 40
+	}
+	if i.mergeTick%interval != 1 {
+		return
+	}
+	for other := range tx.EntitiesOfTypesWithin(search, itemEntityTypes) {
+		if e.H() == other.H() || !other.H().Type().BBox(other).Translate(other.Position()).IntersectsWith(grown) {
+			continue
+		}
+		if i.merge(e, other.(*Ent), tx) {
+			return
 		}
 	}
 }

@@ -37,10 +37,26 @@ func (freezing) End(e world.Entity, _ int) {
 	}
 }
 
+// Replace keeps the fixed 50% movement slow without End/Start float drift when
+// Freezing is refreshed or upgraded.
+func (freezing) Replace(world.Entity, int, int) {}
+
+// PreserveOnReplace preserves the 140-tick buildup timer when Freezing is
+// re-applied before it expires.
+func (freezing) PreserveOnReplace(next, existing Effect) Effect {
+	next.tick = existing.tick
+	return next
+}
+
 // Apply deals frost damage every 40 ticks once the 140-tick buildup has completed.
 // Entities vulnerable to freezing (blaze, strider, magma cube) take five times the damage.
+// Damage scales linearly with eff.Level(); movement speed reduction stays fixed at 0.5
+// to match powder snow.
 func (freezing) Apply(e world.Entity, eff Effect) {
 	if eff.Tick() < freezingBuildupTicks || (eff.Tick()-freezingBuildupTicks)%freezingDamageInterval != 0 {
+		return
+	}
+	if g, ok := e.(interface{ GameMode() world.GameMode }); ok && g.GameMode() == world.GameModeSpectator {
 		return
 	}
 	l, ok := e.(living)
@@ -50,9 +66,14 @@ func (freezing) Apply(e world.Entity, eff Effect) {
 	damage := 1.0
 	if h := e.H(); h != nil {
 		switch h.Type().EncodeEntity() {
+		case "minecraft:frostbite", "minecraft:stray", "minecraft:snow_golem", "minecraft:polar_bear", "minecraft:wither":
+			return
 		case "minecraft:strider", "minecraft:blaze", "minecraft:magma_cube":
 			damage = 5.0
 		}
+	}
+	if lvl := eff.Level(); lvl > 1 {
+		damage *= float64(lvl)
 	}
 	l.Hurt(damage, FreezingDamageSource{})
 }

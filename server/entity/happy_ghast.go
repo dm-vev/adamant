@@ -118,6 +118,7 @@ type happyGhastBehaviour struct {
 	harness     bool
 	harnessName string
 	riders      [4]*world.EntityHandle
+	passengersRestored bool
 	// strafe, forward and jumping are the input of the player steering the
 	// happy ghast.
 	strafe, forward float64
@@ -168,8 +169,11 @@ func (b *happyGhastBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	if b.age < 0 {
 		b.ai.EyeHeight = .46875
 	}
-	if b.harness {
-		b.restoreRiders(e, tx)
+	if !b.passengersRestored {
+		b.passengersRestored = true
+		if b.harness {
+			b.restoreRiders(e, tx)
+		}
 	}
 	tickAgeing(h, tx)
 	if b.ai.started && b.babySetup != (b.age < 0) {
@@ -423,7 +427,7 @@ func (b *happyGhastBehaviour) playerAbove(e *Ent, tx *world.Tx) bool {
 	lo, hi := bb.Min(), bb.Max()
 	minY := hi[1] - float64(float32(1e-5))
 	maxY := hi[1] + bb.Height()/2
-	for p := range tx.Players() {
+	for p := range tx.PlayersNear(e.data.Pos, 8) {
 		if spectator(p) {
 			continue
 		}

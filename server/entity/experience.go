@@ -48,7 +48,14 @@ func (e *ExperienceManager) SetLevel(level int) {
 		panic(fmt.Sprintf("level must be between 0 and 2,147,483,647, got %v", level))
 	}
 	_, progress := progressFromExperience(e.total())
-	e.experience = experienceForLevels(level) + int(float64(experienceForLevel(level))*progress)
+	base := experienceForLevels(level)
+	add := int(float64(experienceForLevel(level)) * progress)
+	if base > math.MaxInt-add {
+		e.experience = math.MaxInt
+	} else {
+		e.experience = base + add
+	}
+	e.dec = 0
 }
 
 // Progress returns the progress towards the next level.
@@ -59,12 +66,19 @@ func (e *ExperienceManager) Progress() float64 {
 
 // SetProgress sets the progress of the manager.
 func (e *ExperienceManager) SetProgress(progress float64) {
-	if progress < 0 || progress > 1 {
+	if math.IsNaN(progress) || math.IsInf(progress, 0) || progress < 0 || progress > 1 {
 		panic(fmt.Sprintf("progress must be between 0 and 1, got %f", progress))
 	}
 	currentLevel, _ := progressFromExperience(e.total())
 	progressExp := float64(experienceForLevel(currentLevel)) * progress
-	e.experience = experienceForLevels(currentLevel) + int(progressExp)
+	base := experienceForLevels(currentLevel)
+	add := int(progressExp)
+	if base > math.MaxInt-add {
+		e.experience = math.MaxInt
+		e.dec = 0
+		return
+	}
+	e.experience = base + add
 	e.dec = progressExp - math.Trunc(progressExp)
 }
 
@@ -100,10 +114,18 @@ func progressFromExperience(experience float64) (level int, progress float64) {
 func experienceForLevels(level int) int {
 	if level <= 16 {
 		return level*level + level*6
-	} else if level <= 31 {
-		return int(float64(level*level)*2.5 - 40.5*float64(level) + 360)
 	}
-	return int(float64(level*level)*4.5 - 162.5*float64(level) + 2220)
+	f := float64(level)
+	var total float64
+	if level <= 31 {
+		total = f*f*2.5 - 40.5*f + 360
+	} else {
+		total = f*f*4.5 - 162.5*f + 2220
+	}
+	if total >= float64(math.MaxInt) {
+		return math.MaxInt
+	}
+	return int(total)
 }
 
 // experienceForLevel returns the amount experience needed to reach level + 1.

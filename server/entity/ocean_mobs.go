@@ -477,6 +477,8 @@ type oceanBehaviour struct {
 	mainHand, offHand, head, chest, legs, feet                                      item.Stack
 	dropChances                                                                     map[string]float64
 	beamTarget                                                                      *world.EntityHandle
+	rider                                                                           *world.EntityHandle
+	riderRestored                                                                   bool
 	vehicleStrafe, vehicleForward                                                   float64
 	attackCooldown                                                                  int
 	swim                                                                            mgl64.Vec3
@@ -530,11 +532,7 @@ func (b *oceanBehaviour) tickNautilus(e *Ent, tx *world.Tx) *Movement {
 	}
 	b.air = oceanAir(b.air, inWater, &oceanMob{Ent: e})
 	if b.tamed && b.saddle {
-		for passenger := range tx.Entities() {
-			r, ok := passenger.(Rider)
-			if !ok || r.Riding() != e.H() {
-				continue
-			}
+		if passenger := b.currentRider(e, tx); passenger != nil {
 			yaw := passenger.Rotation()[0] * math.Pi / 180
 			velocity := e.data.Vel
 			velocity[0] += (-math.Sin(yaw)*b.vehicleForward + math.Cos(yaw)*b.vehicleStrafe) * .008
@@ -852,6 +850,9 @@ func (m *oceanMob) Dismount(tx *world.Tx, passenger world.Entity) {
 	if passenger == nil {
 		return
 	}
+	if b := m.b(); b.rider == passenger.H() {
+		b.rider = nil
+	}
 	if r, ok := passenger.(Rider); ok && r.Riding() == m.H() {
 		r.SetRiding(nil)
 		m.viewLink(tx, passenger.H(), false)
@@ -868,6 +869,7 @@ func (m *oceanMob) Mount(tx *world.Tx, passenger world.Entity) bool {
 	if !ok || r.Riding() != nil {
 		return false
 	}
+	b.rider, b.riderRestored = passenger.H(), true
 	seatRider(r, m)
 	m.viewLink(tx, passenger.H(), true)
 	return true
@@ -894,13 +896,32 @@ func (m *oceanMob) viewLink(tx *world.Tx, rider *world.EntityHandle, mounted boo
 	}
 	tx.ReleaseViewers(viewers)
 }
-func (m *oceanMob) hasPassenger(tx *world.Tx) bool {
-	for passenger := range tx.Entities() {
-		if r, ok := passenger.(Rider); ok && r.Riding() == m.H() {
-			return true
+func (b *oceanBehaviour) currentRider(e *Ent, tx *world.Tx) world.Entity {
+	if b.rider != nil {
+		if p, ok := b.rider.Entity(tx); ok {
+			if r, ok := p.(Rider); ok && r.Riding() == e.H() {
+				return p
+			}
 		}
+		b.rider = nil
 	}
-	return false
+	if b.riderRestored {
+		return nil
+	}
+	b.riderRestored = true
+	for passenger := range tx.EntitiesWithin(cube.Box(-4, -4, -4, 4, 4, 4).Translate(e.Position())) {
+		r, ok := passenger.(Rider)
+		if !ok || r.Riding() != e.H() {
+			continue
+		}
+		b.rider = passenger.H()
+		return passenger
+	}
+	return nil
+}
+
+func (m *oceanMob) hasPassenger(tx *world.Tx) bool {
+	return m.b().currentRider(m.Ent, tx) != nil
 }
 func (m *oceanMob) Interact(tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	b := m.b()

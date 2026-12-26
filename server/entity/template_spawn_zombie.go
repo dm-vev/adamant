@@ -1,8 +1,6 @@
 package entity
 
 import (
-	"fmt"
-
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/loot"
@@ -151,28 +149,46 @@ func templateReplaceSpawnModifier(attribute map[string]any, id string, amount fl
 func templateSpawnAttributeValue(attribute map[string]any) float64 {
 	base, ok := attribute["base"].(float64)
 	if !ok {
-		panic(fmt.Sprintf("Source attribute base is %T, not double", attribute["base"]))
+		return 1
 	}
 	modifiers, _ := attribute["modifiers"].([]any)
 	value := base
 	for _, entry := range modifiers {
-		modifier := entry.(map[string]any)
+		modifier, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
 		if modifier["operation"] == "add_value" {
-			value += modifier["amount"].(float64)
+			if amt, ok := modifier["amount"].(float64); ok {
+				value += amt
+			}
 		}
 	}
 	added := value
 	for _, entry := range modifiers {
-		modifier := entry.(map[string]any)
+		modifier, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
 		if modifier["operation"] == "add_multiplied_base" {
-			value += added * modifier["amount"].(float64)
+			if amt, ok := modifier["amount"].(float64); ok {
+				value += added * amt
+			}
 		}
 	}
 	for _, entry := range modifiers {
-		modifier := entry.(map[string]any)
-		if modifier["operation"] == "add_multiplied_total" {
-			value *= 1 + modifier["amount"].(float64)
+		modifier, ok := entry.(map[string]any)
+		if !ok {
+			continue
 		}
+		if modifier["operation"] == "add_multiplied_total" {
+			if amt, ok := modifier["amount"].(float64); ok {
+				value *= 1 + amt
+			}
+		}
+	}
+	if !isFiniteFloat(value) {
+		return 1
 	}
 	return max(1, min(1024, value))
 }

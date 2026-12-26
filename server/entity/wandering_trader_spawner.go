@@ -3,6 +3,7 @@ package entity
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 
 	"github.com/df-mc/goleveldb/leveldb"
@@ -68,12 +69,17 @@ func (s *wanderingTraderSpawner) load(w *world.World) *wanderingTraderData {
 	raw, err := w.LoadWorldData(wanderingTraderNamespace)
 	if err != nil {
 		if !errors.Is(err, leveldb.ErrNotFound) {
-			panic("load wandering trader data: " + err.Error())
+			if w.Log() != nil {
+				w.Log().Error("load wandering trader data", slog.Any("error", err))
+			}
 		}
 		return s.data
 	}
 	if err := json.Unmarshal(raw, s.data); err != nil {
-		panic("decode wandering trader data: " + err.Error())
+		if w.Log() != nil {
+			w.Log().Error("decode wandering trader data", slog.Any("error", err))
+		}
+		s.data = &wanderingTraderData{SpawnDelay: 24000, SpawnChance: 25}
 	}
 	return s.data
 }

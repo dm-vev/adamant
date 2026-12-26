@@ -95,6 +95,7 @@ type mountBehaviour struct {
 	health                           *HealthManager
 	effects                          *EffectManager
 	passengers                       [2]*world.EntityHandle
+	passengersRestored               bool
 	strafe, forward                  float64
 	direction                        mgl64.Vec3
 	dashCooldown                     int
@@ -123,8 +124,11 @@ type mountBehaviour struct {
 
 func (b *mountBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	m := &Mount{Ent: e}
-	if b.passengers[0] == nil || (b.camel() && b.passengers[1] == nil) {
-		b.restorePassengers(e, tx)
+	if !b.passengersRestored {
+		b.passengersRestored = true
+		if b.passengers[0] == nil || (b.camel() && b.passengers[1] == nil) {
+			b.restorePassengers(e, tx)
+		}
 	}
 	if b.dashCooldown > 0 {
 		b.dashCooldown--
@@ -219,17 +223,19 @@ func (b *mountBehaviour) restorePassengers(e *Ent, tx *world.Tx) {
 
 // leashedTrader returns the wandering trader whose lead holds the mob.
 func leashedTrader(e *Ent, tx *world.Tx) (*wanderingTrader, bool) {
+	if e == nil || e.H() == nil || tx == nil {
+		return nil, false
+	}
 	id := e.HolderLeashID()
 	if id == 0 {
 		return nil, false
 	}
-	for candidate := range tx.Entities() {
-		if candidate.H().UniqueID() == id {
-			trader, ok := candidate.(*wanderingTrader)
-			return trader, ok
-		}
+	candidate, ok := tx.EntityByUniqueID(id)
+	if !ok {
+		return nil, false
 	}
-	return nil, false
+	trader, ok := candidate.(*wanderingTrader)
+	return trader, ok
 }
 
 // traderLlamaDespawn ports TraderLlama.maybeDespawn: an untamed, unnamed
@@ -982,7 +988,11 @@ func (b *mountBehaviour) chestInventory() *inventory.Inventory {
 		if len(b.chestItems) < size {
 			b.chestItems = append(b.chestItems, make([]item.Stack, size-len(b.chestItems))...)
 		}
-		b.chestInv = inventory.New(size, func(slot int, _, after item.Stack) { b.chestItems[slot] = after })
+		b.chestInv = inventory.New(size, func(slot int, _, after item.Stack) {
+			if slot >= 0 && slot < len(b.chestItems) {
+				b.chestItems[slot] = after
+			}
+		})
 		for slot, s := range b.chestItems {
 			_ = b.chestInv.SetItem(slot, s)
 		}
@@ -1122,7 +1132,7 @@ func (t mountType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	}
 	b.armor = mountStackFromNative(readNativeMobEquipment(n).Armor)
 	if b.chested {
-		b.chestItems = mountStacksFromNative(readNativeMobEquipment(n).ChestItems)
+		b.chestItems = mountStacksFromNative(readNativeMobEquipment(n).ChestItems, b.chestSize())
 	}
 	b.breeding.decodeNBT(state)
 }
@@ -1135,7 +1145,7 @@ func (t mountType) EncodeNBT(d *world.EntityData) map[string]any {
 	native["Attributes"] = encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), []nativeMobAttr{{Name: "minecraft:health", Base: b.health.MaxHealth(), Current: b.health.Health(), DefaultMin: 0, DefaultMax: b.health.MaxHealth(), Min: 0, Max: b.health.MaxHealth()}, {Name: "minecraft:movement", Base: b.movementSpeed, Current: b.movementSpeed, DefaultMin: 0, DefaultMax: b.movementSpeed, Min: 0, Max: b.movementSpeed}, {Name: "minecraft:horse.jump_strength", Base: b.jumpStrength, Current: b.jumpStrength, DefaultMin: 0, DefaultMax: 2, Min: 0, Max: 2}})
 	equipment := readNativeMobEquipment(d.NativeNBT)
 	if !b.armor.Empty() {
-		equipment.Armor = []nativeMobItem{mountNativeStack(b.armor, nativeMobItem{})}
+		equipment.Armor = []nativeMobItem{nativeMobItemFromStack(b.armor)}
 	} else if equipment.Armor != nil {
 		equipment.Armor = []nativeMobItem{}
 	}
@@ -1143,7 +1153,9 @@ func (t mountType) EncodeNBT(d *world.EntityData) map[string]any {
 		equipment.ChestItems = make([]nativeMobItem, len(b.chestItems))
 		for i, s := range b.chestItems {
 			slot := int32(i)
-			equipment.ChestItems[i] = mountNativeStack(s, nativeMobItem{Slot: &slot})
+			entry := nativeMobItemFromStack(s)
+			entry.Slot = &slot
+			equipment.ChestItems[i] = entry
 		}
 	}
 	for k, v := range encodeNativeMobEquipment(equipment) {
@@ -1161,20 +1173,24 @@ func (t mountType) EncodeNBT(d *world.EntityData) map[string]any {
 func mountStackFromNative(items []nativeMobItem) item.Stack {
 	for _, v := range items {
 		if v.Name != "" && v.Count > 0 {
-			if i, ok := world.ItemByName(v.Name, int16(v.Damage)); ok {
-				return item.NewStack(i, int(v.Count))
+			if s := item.ReadNBT(v.Raw); !s.Empty() {
+				return s
 			}
 		}
 	}
 	return item.Stack{}
 }
-func mountStacksFromNative(items []nativeMobItem) []item.Stack {
+func mountStacksFromNative(items []nativeMobItem, maxLen int) []item.Stack {
+	if maxLen < 0 {
+		maxLen = 0
+	}
+	if len(items) > maxLen {
+		items = items[:maxLen]
+	}
 	out := make([]item.Stack, len(items))
 	for i, v := range items {
 		if v.Name != "" && v.Count > 0 {
-			if it, ok := world.ItemByName(v.Name, int16(v.Damage)); ok {
-				out[i] = item.NewStack(it, int(v.Count))
-			}
+			out[i] = item.ReadNBT(v.Raw)
 		}
 	}
 	return out
@@ -1242,10 +1258,15 @@ func (m *Mount) viewAction(a world.EntityAction) {
 // player equipped and Java therefore always drops.
 func (m *Mount) dropCustomDeathLoot(bool, int) {
 	b := m.b()
-	if b.saddled {
+	saddled, armor := b.saddled, b.armor
+	b.saddled, b.armor = false, item.Stack{}
+	if b.gearInv != nil {
+		b.gearInv.Clear()
+	}
+	if saddled {
 		dropMobEquipment(m.tx, m, item.NewStack(item.Saddle{}, 1), 2, false, 0)
 	}
-	dropMobEquipment(m.tx, m, b.armor, 2, false, 0)
+	dropMobEquipment(m.tx, m, armor, 2, false, 0)
 }
 
 // dropEquipment ports AbstractChestedHorse.dropEquipment: the chest and its
@@ -1255,13 +1276,20 @@ func (m *Mount) dropEquipment() {
 	if !b.chested {
 		return
 	}
-	for _, stack := range b.chestItems {
+	b.chested = false
+	var items []item.Stack
+	if b.chestInv != nil {
+		items = b.chestInv.Clear()
+	} else {
+		items = append([]item.Stack(nil), b.chestItems...)
+		clear(b.chestItems)
+	}
+	for _, stack := range items {
 		if !stack.Empty() {
 			m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.Position()}, stack))
 		}
 	}
 	m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.Position()}, item.NewStack(block.Chest{}, 1)))
-	b.chested, b.chestItems, b.chestInv = false, nil, nil
 }
 func (m *Mount) Heal(v float64, _ world.HealingSource) float64 {
 	if v <= 0 || m.Dead() {

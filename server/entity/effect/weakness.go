@@ -12,7 +12,9 @@ type weakness struct {
 	nopLasting
 }
 
-// Multiplier returns the damage multiplier of the effect.
+// Multiplier returns the legacy percentage damage multiplier of the effect.
+// Note: Java Edition melee combat applies a flat -4 * lvl penalty instead
+// (clamped at >= 0; see Player.attackDamage).
 func (weakness) Multiplier(lvl int) float64 {
 	v := 0.2 * float64(lvl)
 	if v > 1 {

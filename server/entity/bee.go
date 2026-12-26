@@ -35,7 +35,7 @@ func (beeType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) wo
 func (beeType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	c := beeConfig{Health: 10}
 	for _, a := range readNativeMobAttributes(n) {
-		if a.Name == "minecraft:health" {
+		if a.Name == "minecraft:health" && isFiniteFloat(a.Current) {
 			c.Health = a.Current
 		}
 	}

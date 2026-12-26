@@ -246,7 +246,11 @@ func (g *drownedGoToWaterGoal) CanUse(m *Mob) bool {
 	origin := m.BlockPos()
 	for range 10 {
 		pos := origin.Add(cube.Pos{int(r.NextInt(20)) - 10, 2 - int(r.NextInt(8)), int(r.NextInt(20)) - 10})
-		if _, water := m.tx.Block(pos).(block.Water); water {
+		bl, loaded := m.tx.BlockLoaded(pos)
+		if !loaded {
+			continue
+		}
+		if _, water := bl.(block.Water); water {
 			g.wanted = mgl64.Vec3{float64(pos[0]) + .5, float64(pos[1]), float64(pos[2]) + .5}
 			return true
 		}
@@ -277,10 +281,18 @@ func (g *drownedGoToBeachGoal) CanContinueToUse(m *Mob) bool {
 
 func (g *drownedGoToBeachGoal) validTarget(m *Mob, pos cube.Pos) bool {
 	above := pos.Side(cube.FaceUp)
-	if !isAir(m.tx.Block(above)) || !isAir(m.tx.Block(above.Side(cube.FaceUp))) {
+	aboveBl, loaded := m.tx.BlockLoaded(above)
+	if !loaded || !isAir(aboveBl) {
 		return false
 	}
-	b := m.tx.Block(pos)
+	above2Bl, loaded := m.tx.BlockLoaded(above.Side(cube.FaceUp))
+	if !loaded || !isAir(above2Bl) {
+		return false
+	}
+	b, loaded := m.tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
 	_, top := collisionTop(m.tx, pos, b)
 	return top && b.Model().FaceSolid(pos, cube.FaceUp, m.tx)
 }

@@ -428,7 +428,10 @@ func groundWalkableAndCost(tx *world.Tx, pos cube.Pos, p groundProfile, rng cube
 	if pos[1] < rng[0] || pos[1] > rng[1] {
 		return false, 0
 	}
-	b := tx.Block(pos)
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false, 0
+	}
 	fire := false
 	if !isAir(b) {
 		switch v := b.(type) {
@@ -454,15 +457,17 @@ func groundWalkableAndCost(tx *world.Tx, pos cube.Pos, p groundProfile, rng cube
 	if fire {
 		cost += 16
 	}
-	if liquid, ok := tx.Liquid(pos); ok {
-		switch liquid.(type) {
-		case block.Lava:
-			return false, 0
-		default:
-			if !p.AllowWater {
+	if _, ok := tx.LiquidRID(pos); ok {
+		if liquid, ok := tx.Liquid(pos); ok {
+			switch liquid.(type) {
+			case block.Lava:
 				return false, 0
+			default:
+				if !p.AllowWater {
+					return false, 0
+				}
+				cost += 8
 			}
-			cost += 8
 		}
 	}
 	for dx := -radius; dx <= radius; dx++ {
@@ -483,15 +488,18 @@ func groundWalkableAndCost(tx *world.Tx, pos cube.Pos, p groundProfile, rng cube
 
 func solidBelow(tx *world.Tx, pos cube.Pos) bool {
 	below := cube.Pos{pos[0], pos[1] - 1, pos[2]}
-	b := tx.Block(below)
-	if isAir(b) {
+	b, loaded := tx.BlockLoaded(below)
+	if !loaded || isAir(b) {
 		return false
 	}
 	return len(b.Model().BBox(below, tx)) > 0
 }
 
 func isPassable(tx *world.Tx, pos cube.Pos) bool {
-	b := tx.Block(pos)
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
 	if isAir(b) {
 		return true
 	}

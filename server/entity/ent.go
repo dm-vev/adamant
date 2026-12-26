@@ -68,7 +68,11 @@ func (e *Ent) Components() *ecs.Bag {
 }
 
 func (e *Ent) Behaviour() Behaviour {
-	return e.data.Data.(Behaviour)
+	if e == nil || e.data == nil {
+		return nil
+	}
+	b, _ := e.data.Data.(Behaviour)
+	return b
 }
 
 // ProjectileOwner exposes the projectile behaviour's owner without retaining
@@ -500,9 +504,11 @@ func (e *Ent) Close() error {
 			if d, ok := e.Behaviour().(dismounter); ok {
 				d.DismountAll(e, e.tx)
 			}
+			e.tx.RemoveEntity(e)
 		}
-		e.tx.RemoveEntity(e)
-		_ = e.handle.Close()
+		if e.handle != nil {
+			_ = e.handle.Close()
+		}
 	})
 	return nil
 }

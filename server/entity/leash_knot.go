@@ -60,9 +60,13 @@ func (k *leashKnot) fencePos() cube.Pos { return k.Behaviour().(leashKnotBehavio
 // Tick removes the knot when its supporting fence is gone.
 func (k *leashKnot) Tick(tx *world.Tx, current int64) { k.Ent.Tick(tx, current) }
 func (b leashKnotBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	if _, ok := tx.Block(b.pos).(interface{ IsFence() }); !ok {
-		if _, ok = tx.Block(b.pos).(block.WoodFence); !ok {
-			if _, ok = tx.Block(b.pos).(block.NetherBrickFence); !ok {
+	bl, loaded := tx.BlockLoaded(b.pos)
+	if !loaded {
+		return nil
+	}
+	if _, ok := bl.(interface{ IsFence() }); !ok {
+		if _, ok = bl.(block.WoodFence); !ok {
+			if _, ok = bl.(block.NetherBrickFence); !ok {
 				releaseKnotLeashes(e, tx)
 				_ = e.CloseIn(tx)
 				return nil
@@ -73,9 +77,12 @@ func (b leashKnotBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 }
 
 func releaseKnotLeashes(knot *Ent, tx *world.Tx) {
+	if knot == nil || knot.H() == nil {
+		return
+	}
 	id := knot.H().UniqueID()
-	for candidate := range tx.Entities() {
-		if mob, ok := candidate.(interface{ LeashEnt() *Ent }); ok && mob.LeashEnt().HolderLeashID() == id {
+	for candidate := range tx.EntitiesWithin(cube.Box(-32, -32, -32, 32, 32, 32).Translate(knot.Position())) {
+		if mob, ok := candidate.(interface{ LeashEnt() *Ent }); ok && mob.LeashEnt() != nil && mob.LeashEnt().HolderLeashID() == id {
 			mob.LeashEnt().DetachLeash(tx, true)
 		}
 	}
@@ -83,13 +90,13 @@ func releaseKnotLeashes(knot *Ent, tx *world.Tx) {
 
 // TransferLeashes attaches the knot's mobs to the interacting entity.
 func (k *leashKnot) TransferLeashes(holder world.Entity, tx *world.Tx) bool {
-	if holder == nil || holder.H() == nil {
+	if holder == nil || holder.H() == nil || k == nil || k.H() == nil {
 		return false
 	}
 	attached := false
 	id := k.H().UniqueID()
-	for candidate := range tx.Entities() {
-		if mob, ok := candidate.(interface{ LeashEnt() *Ent }); ok && mob.LeashEnt().HolderLeashID() == id {
+	for candidate := range tx.EntitiesWithin(cube.Box(-32, -32, -32, 32, 32, 32).Translate(k.Position())) {
+		if mob, ok := candidate.(interface{ LeashEnt() *Ent }); ok && mob.LeashEnt() != nil && mob.LeashEnt().HolderLeashID() == id {
 			mob.LeashEnt().setLeashHolder(holder.H().UniqueID())
 			mob.LeashEnt().refreshLeashMetadata(tx)
 			attached = true

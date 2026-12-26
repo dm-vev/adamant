@@ -3,10 +3,13 @@ package entity
 import (
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"sync"
 
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -64,7 +67,7 @@ func (m *EffectManager) Remove(e effect.Type, entity Living) {
 // ends, so that viewers see its effect particles and invisibility. Players
 // update their own state.
 func refreshEffectState(entity Living, action effectAction) {
-	if action.start == nil && action.end == nil {
+	if action.start == nil && action.end == nil && action.replace == nil {
 		return
 	}
 	mob, ok := entity.(interface{ currentTx() *world.Tx })
@@ -154,6 +157,23 @@ func (m *EffectManager) Tick(entity Living, tx *world.Tx) {
 		eff.Type().(effect.LastingType).End(entity, eff.Level())
 	}
 	for _, eff := range toApply {
+		if eff.Type() == effect.Freezing {
+			if !canFreeze(entity) || entityInPowderSnow(tx, entity) {
+				continue
+			}
+			// Sync the client freezing overlay without triggering TickFreezing's
+			// independent FreezeDamageSource damage: Ent.Tick/Player.Tick runs
+			// TickFreezing after EffectManager.Tick, subtracting 2 when outside
+			// powder snow so FrozenTicks stays capped at 138 (< 140).
+			if ft, ok := entity.(interface {
+				FrozenTicks() int
+				SetFrozenTicks(int)
+			}); ok {
+				if target := min(ticksRequiredToFreeze, eff.Tick()+1); ft.FrozenTicks() < target {
+					ft.SetFrozenTicks(target)
+				}
+			}
+		}
 		if contextual, ok := eff.Type().(interface {
 			ApplyWithTx(world.Entity, effect.Effect, *world.Tx)
 		}); ok {
@@ -180,6 +200,9 @@ type effectAction struct {
 	startLevel   int
 	end          effect.LastingType
 	endLevel     int
+	replace      effect.LastingType
+	replaceOld   int
+	replaceNew   int
 	// restarted is an effect kept as it was that LivingEntity.addEffect
 	// still starts again at the level added.
 	restarted      effect.LastingType
@@ -226,7 +249,19 @@ func (m *EffectManager) addLocked(e effect.Effect) (effect.Effect, effectAction)
 	if existing.Level() > e.Level() || (existing.Level() == e.Level() && ((existing.Duration() > e.Duration() && !e.Infinite()) || existing.Infinite())) {
 		return existing, effectAction{restarted: t, restartedLevel: e.Level()}
 	}
+	if p, ok := t.(interface {
+		PreserveOnReplace(next, existing effect.Effect) effect.Effect
+	}); ok {
+		e = p.PreserveOnReplace(e, existing)
+	}
 	m.effects[typ] = e
+	if _, ok := t.(interface{ Replace(world.Entity, int, int) }); ok {
+		return e, effectAction{
+			replace:    t,
+			replaceOld: existing.Level(),
+			replaceNew: e.Level(),
+		}
+	}
 	return e, effectAction{
 		end:        existing.Type().(effect.LastingType),
 		endLevel:   existing.Level(),
@@ -257,6 +292,11 @@ func (m *EffectManager) applyAction(entity Living, action effectAction) {
 	if action.applyInstant {
 		action.apply.Type().Apply(entity, action.apply)
 	}
+	if action.replace != nil {
+		if r, ok := action.replace.(interface{ Replace(world.Entity, int, int) }); ok {
+			r.Replace(entity, action.replaceOld, action.replaceNew)
+		}
+	}
 	if action.end != nil {
 		action.end.End(entity, action.endLevel)
 	}
@@ -266,6 +306,28 @@ func (m *EffectManager) applyAction(entity Living, action effectAction) {
 	if r, ok := action.restarted.(interface{ Restart(world.Entity, int) }); ok {
 		r.Restart(entity, action.restartedLevel)
 	}
+}
+
+// entityInPowderSnow reports whether e is currently inside powder snow so that
+// effect.Freezing does not double-damage or fight TickFreezing.
+func entityInPowderSnow(tx *world.Tx, e world.Entity) bool {
+	if ent, ok := entOf(e); ok && (ent.data.InPowderSnow || ent.data.WasInPowderSnow) {
+		return true
+	}
+	if tx == nil || e.H() == nil {
+		return false
+	}
+	box := e.H().Type().BBox(e).Translate(e.Position())
+	for x := int(math.Floor(box.Min()[0])); x < int(math.Ceil(box.Max()[0])); x++ {
+		for y := int(math.Floor(box.Min()[1])); y < int(math.Ceil(box.Max()[1])); y++ {
+			for z := int(math.Floor(box.Min()[2])); z < int(math.Ceil(box.Max()[2])); z++ {
+				if _, ok := tx.Block(cube.Pos{x, y, z}).(block.PowderSnow); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // mobEffectDamage ports the effect checks of LivingEntity.hurtServer: Fire

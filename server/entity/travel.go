@@ -193,18 +193,15 @@ func (t *PortalTravelComputer) travel(e Traveller, tx *world.Tx, destination *wo
 	origin := capturePortalTravelOrigin(e)
 	pos := translatePortalPosition(cube.PosFromVec3(origin.position), sourceDim, destinationDim)
 
-	transfer, ok := world.BeginTransfer(tx)
+	probe, ok := world.BeginTransfer(tx)
 	if !ok {
 		t.holdTravel()
 		return false
 	}
+	probe.Cancel()
 	t.beginTravel()
-	handle := transfer.Remove(tx, e)
-	if handle == nil {
-		t.resetFailedTravel()
-		return true
-	}
-	go t.transfer(handle, source, destination, origin, pos, sourceDim, destinationDim)
+	handle := e.H()
+	go t.preloadAndTransfer(handle, source, destination, origin, pos, sourceDim, destinationDim)
 	return true
 }
 
@@ -220,22 +217,17 @@ func (t *PortalTravelComputer) travelQueued(e Traveller, tx *world.Tx, destinati
 	t.beginTravel()
 	h := e.H()
 	tx.Defer(func(tx *world.Tx) {
-		e, ok := h.Entity(tx)
-		if !ok {
+		if _, ok := h.Entity(tx); !ok {
 			t.resetFailedTravel()
 			return
 		}
-		transfer, ok := world.BeginTransfer(tx)
+		probe, ok := world.BeginTransfer(tx)
 		if !ok {
 			t.holdTravel()
 			return
 		}
-		handle := transfer.Remove(tx, e)
-		if handle == nil {
-			t.resetFailedTravel()
-			return
-		}
-		go t.transfer(handle, source, destination, origin, pos, sourceDim, destinationDim)
+		probe.Cancel()
+		go t.preloadAndTransfer(h, source, destination, origin, pos, sourceDim, destinationDim)
 	})
 }
 
@@ -277,9 +269,31 @@ const maximumNetherPortalSize = 21
 // around it and builds a frame up to four blocks beyond.
 const portalCreationReach = 16 + 4
 
-func (t *PortalTravelComputer) transfer(handle *world.EntityHandle, source, destination *world.World, origin portalTravelOrigin, pos cube.Pos, sourceDim, destinationDim world.Dimension) {
-	// The chunks the destination reads are loaded, or generated, before it
-	// places the traveller, so that it does not wait for them on its tick.
+func removeForTransfer(handle *world.EntityHandle, source *world.World, origin portalTravelOrigin) (removed *world.EntityHandle, latest portalTravelOrigin, held bool) {
+	latest = origin
+	var err error
+	removed, err = safeWorldCall(source, func(tx *world.Tx) (*world.EntityHandle, error) {
+		e, ok := handle.Entity(tx)
+		if !ok {
+			return nil, nil
+		}
+		if tr, ok := e.(Traveller); ok {
+			latest = capturePortalTravelOrigin(tr)
+		}
+		transfer, ok := world.BeginTransfer(tx)
+		if !ok {
+			held = true
+			return nil, nil
+		}
+		return transfer.Remove(tx, e), nil
+	})
+	if err != nil {
+		return nil, latest, held
+	}
+	return removed, latest, held
+}
+
+func (t *PortalTravelComputer) preloadDestination(destination *world.World, sourceDim world.Dimension, pos cube.Pos) {
 	if ready, err := safeWorldCall(destination, func(tx *world.Tx) (<-chan struct{}, error) {
 		return t.loadDestinationArea(tx, sourceDim, pos), nil
 	}); err == nil && ready != nil {
@@ -288,6 +302,31 @@ func (t *PortalTravelComputer) transfer(handle *world.EntityHandle, source, dest
 		case <-time.After(portalPreloadTimeout):
 		}
 	}
+}
+
+func (t *PortalTravelComputer) preloadAndTransfer(handle *world.EntityHandle, source, destination *world.World, origin portalTravelOrigin, pos cube.Pos, sourceDim, destinationDim world.Dimension) {
+	// Preload destination chunks BEFORE calling BeginTransfer/Remove so
+	// source.transfersOut is not held for up to portalPreloadTimeout
+	// (exceeding checkpoint CaptureTimeout).
+	t.preloadDestination(destination, sourceDim, pos)
+	removed, latestOrigin, held := removeForTransfer(handle, source, origin)
+	if removed == nil {
+		if held {
+			t.holdTravel()
+		} else {
+			t.resetFailedTravel()
+		}
+		return
+	}
+	t.completeTransfer(removed, source, destination, latestOrigin, pos, sourceDim, destinationDim)
+}
+
+func (t *PortalTravelComputer) transfer(handle *world.EntityHandle, source, destination *world.World, origin portalTravelOrigin, pos cube.Pos, sourceDim, destinationDim world.Dimension) {
+	t.preloadDestination(destination, sourceDim, pos)
+	t.completeTransfer(handle, source, destination, origin, pos, sourceDim, destinationDim)
+}
+
+func (t *PortalTravelComputer) completeTransfer(handle *world.EntityHandle, source, destination *world.World, origin portalTravelOrigin, pos cube.Pos, sourceDim, destinationDim world.Dimension) {
 	travelled, err := safeWorldCall(destination, func(tx *world.Tx) (bool, error) {
 		spawn, ok := t.destinationSpawn(tx, sourceDim, pos)
 		if !ok {

@@ -81,6 +81,7 @@ func (f *FallingBlockBehaviour) solidify(e *Ent, pos mgl64.Vec3, tx *world.Tx) {
 		l.Landed(tx, bpos)
 	}
 	f.passive.close = true
+	_ = e.CloseIn(tx)
 
 	r, ok := tx.Block(bpos).(replaceable)
 	survives := true

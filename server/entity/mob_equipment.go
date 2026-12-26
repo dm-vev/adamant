@@ -299,7 +299,8 @@ func mobArmourAbsorb(h equipmentHolder, baseArmour, damage float64, src world.Da
 	armour += baseArmour
 	t := 2 + toughness/4
 	real := math.Min(math.Max(armour-damage/t, armour*.2), 20)
-	return damage * (1 - real/25)
+	reduction := (real / 25) * armourEffectivenessMultiplier(src)
+	return damage * (1 - reduction)
 }
 
 // mobProtectionAbsorb ports the enchantment half of
@@ -625,7 +626,9 @@ func hostileStackFromNative(native nativeMobItem) item.Stack {
 			raw = tag
 		}
 		if _, patterns := raw["Patterns"]; patterns {
-			banner = banner.DecodeNBT(raw).(block.Banner)
+			if decoded, ok := banner.DecodeNBT(raw).(block.Banner); ok {
+				banner = decoded
+			}
 		}
 		it = banner
 	}

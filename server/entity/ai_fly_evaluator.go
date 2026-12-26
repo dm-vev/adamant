@@ -64,7 +64,9 @@ func (w flyNodeEvaluator) startCandidates(out *[10]cube.Pos) int {
 	lo := cube.Pos{int(math.Floor(loV[0] - xPad)), int(math.Floor(loV[1] - yPad)), int(math.Floor(loV[2] - zPad))}
 	hi := cube.Pos{int(math.Floor(hiV[0] + xPad)), int(math.Floor(hiV[1] + yPad)), int(math.Floor(hiV[2] + zPad))}
 	r := m.Random()
-	dx, dy, dz := int32(hi[0]-lo[0]+1), int32(hi[1]-lo[1]+1), int32(hi[2]-lo[2]+1)
+	dx, dy, dz := int32(max(1, min(int64(hi[0])-int64(lo[0])+1, math.MaxInt32))),
+		int32(max(1, min(int64(hi[1])-int64(lo[1])+1, math.MaxInt32))),
+		int32(max(1, min(int64(hi[2])-int64(lo[2])+1, math.MaxInt32)))
 	for i := range 10 {
 		// BlockPos.randomBetweenClosed.
 		x := lo[0] + int(r.NextInt(dx))

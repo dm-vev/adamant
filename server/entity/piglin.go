@@ -268,9 +268,11 @@ func (p *Piglin) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if d, ok = s.ai.DamageCooldown(p.tx, d); !ok {
 		return 0, false
 	}
+	d = mobArmourAbsorb(s, 0, d, src)
 	if d, ok = mobEffectDamage(s.effects, d, src); !ok {
 		return 0, false
 	}
+	d = mobProtectionAbsorb(s, d, src)
 	self := s.self(p.Ent)
 	s.health.AddHealth(-d)
 	s.ai.Hurt(src)

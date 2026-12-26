@@ -1106,7 +1106,10 @@ func (piglinSpecificSensor) requires() []memoryType {
 }
 
 func (piglinSpecificSensor) doTick(m *Mob, b *brain) {
-	if p, ok := findManhattanBox(m.BlockPos(), 8, 4, func(p cube.Pos) bool { return piglinRepellent(m.tx.Block(p)) }); ok {
+	if p, ok := findManhattanBox(m.BlockPos(), 8, 4, func(p cube.Pos) bool {
+		bl, loaded := m.tx.BlockLoaded(p)
+		return loaded && piglinRepellent(bl)
+	}); ok {
 		b.set(memNearestRepellent, p)
 	} else {
 		b.erase(memNearestRepellent)

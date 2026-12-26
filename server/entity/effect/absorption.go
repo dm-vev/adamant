@@ -30,6 +30,12 @@ func (a absorption) Restart(e world.Entity, lvl int) {
 	a.Start(e, lvl)
 }
 
+// Replace tops up absorption to the new level without resetting a higher
+// existing absorption value to 0 first.
+func (a absorption) Replace(e world.Entity, _, newLevel int) {
+	a.Start(e, newLevel)
+}
+
 // End ...
 func (absorption) End(e world.Entity, _ int) {
 	if i, ok := e.(interface {

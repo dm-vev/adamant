@@ -16,6 +16,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"github.com/google/uuid"
 )
 
 // ProjectileBehaviourConfig allows the configuration of projectiles. Calling
@@ -153,6 +154,9 @@ type ProjectileBehaviour struct {
 
 	collidedEntities []*world.EntityHandle
 	portalTravel     bool
+	ownerID          int64
+	ownerIDSet       bool
+	ownerUUID        uuid.UUID
 }
 
 // Owner returns the owner of the projectile.
@@ -303,7 +307,10 @@ func (lt *ProjectileBehaviour) emitProjectileHitEvent(e *Ent, tx *world.Tx, res 
 // tickAttached performs the attached logic for a projectile. It checks if the
 // projectile is still attached to a block and if it can be picked up.
 func (lt *ProjectileBehaviour) tickAttached(e *Ent, tx *world.Tx) bool {
-	b := tx.Block(lt.collisionPos)
+	b, loaded := tx.BlockLoaded(lt.collisionPos)
+	if !loaded {
+		return true
+	}
 	boxes := b.Model().BBox(lt.collisionPos, tx)
 	if collider, ok := b.(world.ProjectileCollider); ok {
 		boxes = collider.ProjectileBBox(lt.collisionPos, tx, e)
@@ -358,7 +365,7 @@ func (lt *ProjectileBehaviour) hitBlockSurviving(e *Ent, r trace.BlockResult, m 
 	// for us to consider it as having collided for the final time. We take the
 	// square root because FloatEqualThreshold squares it, which is not what we
 	// want.
-	eps := math.Sqrt(0.1 * (1 - lt.conf.BlockCollisionVelocityMultiplier))
+	eps := math.Sqrt(max(0, 0.1*(1-lt.conf.BlockCollisionVelocityMultiplier)))
 	if mgl64.FloatEqualThreshold(e.Velocity().Len(), 0, eps) {
 		e.SetVelocity(mgl64.Vec3{})
 		lt.collisionPos, lt.collided = r.BlockPosition(), true
@@ -390,11 +397,26 @@ func (lt *ProjectileBehaviour) hitBlockSurviving(e *Ent, r trace.BlockResult, m 
 // entity and knocks it back. Additionally, it applies any potion effects and
 // fire if applicable.
 func (lt *ProjectileBehaviour) owner(tx *world.Tx) world.Entity {
-	if lt.conf.Owner == nil {
+	if lt.conf.Owner != nil {
+		owner, _ := lt.conf.Owner.Entity(tx)
+		return owner
+	}
+	if tx == nil {
 		return nil
 	}
-	owner, _ := lt.conf.Owner.Entity(tx)
-	return owner
+	if lt.ownerUUID != uuid.Nil {
+		if owner, ok := tx.EntityByUUID(lt.ownerUUID); ok {
+			lt.conf.Owner = owner.H()
+			return owner
+		}
+	}
+	if lt.ownerIDSet && lt.ownerID != -1 {
+		if owner, ok := tx.EntityByUniqueID(lt.ownerID); ok {
+			lt.conf.Owner = owner.H()
+			return owner
+		}
+	}
+	return nil
 }
 
 func (lt *ProjectileBehaviour) hitEntity(l Living, e *Ent, vel mgl64.Vec3, part string, tx *world.Tx) {
@@ -445,12 +467,25 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 	viewers := tx.Viewers(pos)
 
 	velBefore := vel
+	drag := lt.mc.Drag
 	_, nativeArrow := e.H().Type().(arrowType)
 	// ProjectileSystem traces the existing arrow velocity. Gravity and drag
 	// affect the following step, not the segment about to collide.
 	if !nativeArrow {
 		if lt.conf.Acceleration > 0 {
 			vel = lt.applyInertia(tx, pos, vel)
+		} else if l, ok := tx.Liquid(cube.PosFromVec3(pos)); ok && (l.LiquidType() == "water" || l.LiquidType() == "lava") {
+			inertia := lt.conf.LiquidInertia
+			if inertia == 0 {
+				if l.LiquidType() == "lava" {
+					inertia = 0.5
+				} else {
+					inertia = 0.8
+				}
+			}
+			drag = 1 - inertia
+			vel = vel.Mul(inertia)
+			vel[1] -= lt.mc.Gravity
 		} else {
 			vel = lt.mc.applyHorizontalForces(tx, pos, lt.mc.applyVerticalForces(vel))
 		}
@@ -475,8 +510,8 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 			if _, ok := hit.(trace.BlockResult); ok {
 				// Undo the gravity because the velocity as a result of gravity
 				// at the point of collision should be 0.
-				if !nativeArrow {
-					vel[1] = (vel[1] + lt.mc.Gravity) / (1 - lt.mc.Drag)
+				if !nativeArrow && drag != 1 {
+					vel[1] = (vel[1] + lt.mc.Gravity) / (1 - drag)
 				}
 				x, y, z := vel.Mul(lt.conf.BlockCollisionVelocityMultiplier).Elem()
 				// Calculate multipliers for all coordinates: 1 for the ones that
@@ -540,10 +575,22 @@ func (lt *ProjectileBehaviour) checkLeftOwner(e *Ent, tx *world.Tx) {
 		owner = vehicle
 	}
 	box := e.H().Type().BBox(e).Translate(e.Position()).Extend(e.Velocity()).Grow(1)
-	lt.leftOwner = !projectileOwnerOverlaps(tx, owner, box)
+	lt.leftOwner = !projectileOwnerOverlaps(tx, owner, box, 0, nil)
 }
 
-func projectileOwnerOverlaps(tx *world.Tx, owner world.Entity, box cube.BBox) bool {
+const maxProjectileOwnerDepth = 16
+
+func projectileOwnerOverlaps(tx *world.Tx, owner world.Entity, box cube.BBox, depth int, seen map[*world.EntityHandle]struct{}) bool {
+	if owner == nil || owner.H() == nil || depth >= maxProjectileOwnerDepth {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[*world.EntityHandle]struct{})
+	}
+	if _, dup := seen[owner.H()]; dup {
+		return false
+	}
+	seen[owner.H()] = struct{}{}
 	mode, hasMode := owner.(interface{ GameMode() world.GameMode })
 	_, living := owner.(Living)
 	_, destructible := owner.(Destructible)
@@ -553,10 +600,10 @@ func projectileOwnerOverlaps(tx *world.Tx, owner world.Entity, box cube.BBox) bo
 	}
 	if linker, ok := owner.(Linker); ok {
 		for _, link := range linker.Links() {
-			if link.Ridden != owner.H() {
+			if link.Ridden != owner.H() || link.Rider == nil {
 				continue
 			}
-			if passenger, ok := link.Rider.Entity(tx); ok && projectileOwnerOverlaps(tx, passenger, box) {
+			if passenger, ok := link.Rider.Entity(tx); ok && projectileOwnerOverlaps(tx, passenger, box, depth+1, seen) {
 				return true
 			}
 		}

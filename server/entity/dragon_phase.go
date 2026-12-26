@@ -278,14 +278,17 @@ func (b *enderDragonBehaviour) holdingPatternTarget(e *Ent, tx *world.Tx) {
 		if player != nil {
 			distSqr = distToCenterSqr(egg, player.Position()) / 512
 		}
-		if player != nil && (randInt(tx.RegionRandom(), int(distSqr+2)) == 0 || randInt(tx.RegionRandom(), crystals+2) == 0) {
-			b.strafePlayer(e, tx, player)
-			return
+		if player != nil {
+			bound := int(math.Min(math.Max(distSqr+2, 1), math.MaxInt32))
+			if randInt(tx.RegionRandom(), bound) == 0 || randInt(tx.RegionRandom(), crystals+2) == 0 {
+				b.strafePlayer(e, tx, player)
+				return
+			}
 		}
 	}
 	if ph.holdPath.missingOrDone() {
 		current := b.closestNode(tx, e)
-		target := b.circleNode(tx.RegionRandom(), current, &ph.holdClockwise, b.fight != nil && b.fight.AliveCrystals() >= 0)
+		target := b.circleNode(tx.RegionRandom(), current, &ph.holdClockwise, b.fight != nil && b.fight.AliveCrystals() > 0)
 		ph.holdPath = b.findPath(tx, current, target, nil)
 		if ph.holdPath.valid {
 			ph.holdPath.advance()
@@ -359,7 +362,7 @@ func (b *enderDragonBehaviour) tickStrafe(e *Ent, tx *world.Tx) {
 	yaw := float32(e.Rotation().Yaw()) * float32(math.Pi/180)
 	dir := normalizeVec3(mgl64.Vec3{float64(vanilla.Sin(float64(yaw))), 0, -float64(vanilla.Cos(float64(yaw)))})
 	dot := float32(dir.Dot(aim))
-	angle := float32(math.Acos(float64(dot))*180/math.Pi) + .5
+	angle := float32(math.Acos(max(-1, min(1, float64(dot))))*180/math.Pi) + .5
 	if ph.strafeCharge < 5 || angle < 0 || angle >= 10 {
 		return
 	}
@@ -491,7 +494,7 @@ func (b *enderDragonBehaviour) tickSittingScanning(e *Ent, tx *world.Tx) {
 		yawRad := yaw * float32(math.Pi/180)
 		dir := normalizeVec3(mgl64.Vec3{float64(vanilla.Sin(float64(yawRad))), 0, -float64(vanilla.Cos(float64(yawRad)))})
 		dot := float32(dir.Dot(aim))
-		angle := float32(math.Acos(float64(dot))*180/math.Pi) + .5
+		angle := float32(math.Acos(max(-1, min(1, float64(dot))))*180/math.Pi) + .5
 		if angle < 0 || angle > 10 {
 			head := b.parts[dragonPartHead]
 			xd, zd := tp[0]-head[0], tp[2]-head[2]
@@ -539,7 +542,12 @@ func (b *enderDragonBehaviour) tickSittingFlaming(e *Ent, tx *world.Tx) {
 	initialY := head[1] + .5
 	y := initialY
 	for {
-		if _, air := tx.Block(cube.Pos{int(math.Floor(x)), int(math.Floor(y)), int(math.Floor(z))}).(block.Air); !air {
+		bl, loaded := tx.BlockLoaded(cube.Pos{int(math.Floor(x)), int(math.Floor(y)), int(math.Floor(z))})
+		if !loaded {
+			y = initialY
+			break
+		}
+		if _, air := bl.(block.Air); !air {
 			break
 		}
 		if y--; y < 0 {

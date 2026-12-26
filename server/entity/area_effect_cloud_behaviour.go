@@ -64,15 +64,25 @@ func (conf AreaEffectCloudBehaviourConfig) Apply(data *world.EntityData) {
 	data.Data = conf.New()
 }
 
+const maxAreaEffectCloudRadius = 32.0
+
 // New creates an AreaEffectCloudBehaviour using the parameter in conf and t.
 func (conf AreaEffectCloudBehaviourConfig) New() *AreaEffectCloudBehaviour {
-	if conf.Radius == 0 {
+	if !isFiniteFloat(conf.Radius) || conf.Radius == 0 {
 		conf.Radius = 3.0
+	} else if conf.Radius > maxAreaEffectCloudRadius {
+		conf.Radius = maxAreaEffectCloudRadius
+	}
+	if !isFiniteFloat(conf.RadiusUseGrowth) {
+		conf.RadiusUseGrowth = 0
+	}
+	if !isFiniteFloat(conf.RadiusTickGrowth) {
+		conf.RadiusTickGrowth = 0
 	}
 	if conf.Duration == 0 {
 		conf.Duration = time.Second * 30
 	}
-	if conf.DurationScale == 0 {
+	if !isFiniteFloat(conf.DurationScale) || conf.DurationScale == 0 {
 		conf.DurationScale = 1
 	}
 	conf.Effects = append([]effect.Effect(nil), conf.Effects...)
@@ -111,6 +121,12 @@ func (a *AreaEffectCloudBehaviour) Radius() float64 {
 // SetRadius sets the radius of the cloud, which disappears once it is under
 // one half.
 func (a *AreaEffectCloudBehaviour) SetRadius(r float64) {
+	if !isFiniteFloat(r) {
+		return
+	}
+	if r > maxAreaEffectCloudRadius {
+		r = maxAreaEffectCloudRadius
+	}
 	a.radius = r
 	if a.radius < .5 {
 		a.stationary.close = true
@@ -151,9 +167,13 @@ func (a *AreaEffectCloudBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 
 	pos := e.Position()
 	if a.conf.RadiusTickGrowth != 0 {
-		if a.radius += a.conf.RadiusTickGrowth; a.radius < 0.5 {
+		a.radius += a.conf.RadiusTickGrowth
+		if !isFiniteFloat(a.radius) || a.radius < 0.5 {
 			a.stationary.close = true
 			return nil
+		}
+		if a.radius > maxAreaEffectCloudRadius {
+			a.radius = maxAreaEffectCloudRadius
 		}
 		a.viewState(e, tx)
 	}

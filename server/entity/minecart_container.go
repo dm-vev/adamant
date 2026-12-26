@@ -63,6 +63,7 @@ type minecartContainerBehaviour struct {
 	containerSize int32
 	lootTable     string
 	lootSeed      int64
+	destroyed     bool
 }
 
 // Base returns the base minecart behaviour.
@@ -163,7 +164,14 @@ func (m *minecartContainer) generateLoot(tx *world.Tx, user item.User) {
 	}
 	sequence, err := loot.RandomSequence(b.lootTable)
 	if err != nil {
-		panic(err)
+		if tx.World().Log() != nil {
+			tx.World().Log().Error("resolve minecart loot sequence", slog.String("table", b.lootTable), slog.Any("error", err))
+		}
+		b.lootTable, b.lootSeed = "", 0
+		delete(m.Ent.data.NativeNBT, "LootTable")
+		delete(m.Ent.data.NativeNBT, "LootTableSeed")
+		delete(m.Ent.data.NativeNBT, "Items")
+		return
 	}
 	random := tx.LootRandomSequence(sequence, b.lootSeed)
 	ctx := loot.Context{Random: random, RandomSequence: tx.LootRandomSequence, Origin: m.Position(), Biome: world.CanonicalBiomeName(tx.Biome(cube.PosFromVec3(m.Position())))}
@@ -175,7 +183,10 @@ func (m *minecartContainer) generateLoot(tx *world.Tx, user item.User) {
 	}
 	stacks, err := loot.Generate(b.lootTable, b.lootSeed, ctx)
 	if err != nil {
-		panic(err)
+		if tx.World().Log() != nil {
+			tx.World().Log().Error("generate minecart loot", slog.String("table", b.lootTable), slog.Any("error", err))
+		}
+		stacks = nil
 	}
 	fillMinecartInventory(tx.World().Log(), b.inv, stacks, random)
 	b.lootTable, b.lootSeed = "", 0
@@ -254,8 +265,12 @@ func (m *minecartContainer) Destroy(tx *world.Tx, src world.DamageSource, causer
 		_ = m.CloseIn(tx)
 		return true
 	}
+	if b.destroyed || m.H().Closed() {
+		return true
+	}
 	destroy := b.Hurt(minecartDamageFromSource(src, causer))
 	if destroy {
+		b.destroyed = true
 		m.generateLoot(tx, nil)
 		for _, stack := range b.inv.Clear() {
 			if stack.Empty() {

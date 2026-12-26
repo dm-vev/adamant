@@ -94,8 +94,10 @@ func (enderDragonType) BBox(world.Entity) cube.BBox { return cube.Box(-2.5, 0, -
 func (enderDragonType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	c := enderDragonBehaviourConfig{Phase: dragonHovering}
 	if _, ok := m["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(m, "Health"))
-		c.healthSet = true
+		if h := float64(nbtconv.Float32(m, "Health")); isFiniteFloat(h) {
+			c.Health = h
+			c.healthSet = true
+		}
 	}
 	if _, ok := m["DragonPhase"]; ok {
 		c.Phase = dragonPhase(nbtconv.Int32(m, "DragonPhase"))
@@ -104,7 +106,9 @@ func (enderDragonType) DecodeNBT(m map[string]any, data *world.EntityData) {
 		c.DeathTime = int(nbtconv.Int32(m, "DragonDeathTime"))
 	}
 	if _, ok := m["sitting_damage_received"]; ok {
-		c.SittingDamage = float64(nbtconv.Float32(m, "sitting_damage_received"))
+		if sd := float64(nbtconv.Float32(m, "sitting_damage_received")); isFiniteFloat(sd) {
+			c.SittingDamage = sd
+		}
 	}
 	if c.Phase < dragonHoldingPattern || c.Phase > dragonHovering {
 		c.Phase = dragonHovering
@@ -509,6 +513,15 @@ func (b *enderDragonBehaviour) knockBack(dragon *enderDragon, box cube.BBox) {
 	tx := dragon.tx
 	body := b.partBox(dragonPartBody)
 	xm, zm := (body.Min()[0]+body.Max()[0])/2, (body.Min()[2]+body.Max()[2])/2
+	if b.wingHitTicks == nil {
+		b.wingHitTicks = make(map[*world.EntityHandle]int64)
+	} else if len(b.wingHitTicks) > 0 {
+		for h, last := range b.wingHitTicks {
+			if b.tickCount-last > 2 {
+				delete(b.wingHitTicks, h)
+			}
+		}
+	}
 	for target := range tx.EntitiesWithin(box) {
 		if !dragonAffected(dragon, target) || !box.IntersectsWith(target.H().Type().BBox(target).Translate(target.Position())) {
 			continue
@@ -555,7 +568,10 @@ func (b *enderDragonBehaviour) checkWalls(tx *world.Tx, box cube.BBox) bool {
 				if pos.OutOfBounds(tx.Range()) {
 					continue
 				}
-				bl := tx.Block(pos)
+				bl, loaded := tx.BlockLoaded(pos)
+				if !loaded {
+					continue
+				}
 				if _, air := bl.(block.Air); air || blockInTag(bl, "minecraft:dragon_transparent") {
 					continue
 				}
@@ -651,11 +667,14 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 // blow to a flying dragon leaves it one point to fly to its death with.
 func (b *enderDragonBehaviour) reallyHurt(d *enderDragon, damage float32) bool {
 	if b.invulnerableTime > 10 {
-		if damage <= b.lastHurt {
+		if !isFiniteFloat(float64(damage)) || damage <= b.lastHurt {
 			return false
 		}
 		damage, b.lastHurt = damage-b.lastHurt, damage
 	} else {
+		if !isFiniteFloat(float64(damage)) {
+			return false
+		}
 		b.lastHurt, b.invulnerableTime = damage, 20
 		b.hurtTime = 10
 		d.viewAction(HurtAction{})
@@ -778,7 +797,12 @@ var _ Living = (*enderDragon)(nil)
 func dragonLineOfSight(tx *world.Tx, start, end mgl64.Vec3) bool {
 	blocked := false
 	trace.TraverseBlocks(start, end, func(pos cube.Pos) bool {
-		if trace.BlockIntersects(pos, tx, tx.Block(pos), start, end) {
+		bl, loaded := tx.BlockLoaded(pos)
+		if !loaded {
+			blocked = true
+			return false
+		}
+		if trace.BlockIntersects(pos, tx, bl, start, end) {
 			blocked = true
 			return false
 		}

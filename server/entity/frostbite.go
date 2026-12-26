@@ -129,9 +129,11 @@ func (frostbiteType) DecodeNBT(n map[string]any, d *world.EntityData) {
 
 func (frostbiteType) EncodeNBT(d *world.EntityData) map[string]any {
 	b := d.Data.(*frostbiteState)
+	maxHealth := b.health.MaxHealth()
+	maxSpeed := max(frostbiteSpeed, b.speed)
 	attrs := []nativeMobAttr{
-		{Name: "minecraft:health", Base: frostbiteHealth, Current: b.health.Health(), DefaultMin: 0, DefaultMax: frostbiteHealth, Min: 0, Max: frostbiteHealth},
-		{Name: "minecraft:movement", Base: frostbiteSpeed, Current: b.speed, DefaultMin: 0, DefaultMax: frostbiteSpeed, Min: 0, Max: frostbiteSpeed},
+		{Name: "minecraft:health", Base: maxHealth, Current: b.health.Health(), DefaultMin: 0, DefaultMax: frostbiteHealth, Min: 0, Max: maxHealth},
+		{Name: "minecraft:movement", Base: frostbiteSpeed, Current: b.speed, DefaultMin: 0, DefaultMax: frostbiteSpeed, Min: 0, Max: maxSpeed},
 		{Name: "minecraft:attack_damage", Base: frostbiteAttack, Current: frostbiteAttack, DefaultMin: 0, DefaultMax: frostbiteAttack, Min: 0, Max: frostbiteAttack},
 	}
 	equipment := readNativeMobEquipment(d.NativeNBT)
@@ -343,8 +345,8 @@ func (f *Frostbite) KnockBack(src mgl64.Vec3, force, height float64) {
 }
 
 func (f *Frostbite) AddEffect(e effect.Effect) {
-	// Undead mobs are immune to Poison and FatalPoison.
-	if e.Type() == effect.Poison || e.Type() == effect.FatalPoison {
+	// Undead mobs are immune to Poison and FatalPoison; Frostbites are also immune to Freezing.
+	if e.Type() == effect.Poison || e.Type() == effect.FatalPoison || e.Type() == effect.Freezing {
 		return
 	}
 	f.state().effects.Add(e, f)
@@ -377,6 +379,9 @@ func (f *Frostbite) dropDeathLoot(src world.DamageSource) {
 	xpAmount := frostbiteXPReward
 	if b.baby {
 		xpAmount = int(float64(xpAmount) * 2.5)
+	}
+	for range f.experienceEquipment() {
+		xpAmount += 1 + randInt(&b.random, 3)
 	}
 	xp := &world.DeathExperience{Amount: xpAmount, Eligible: true}
 	tx.EmitGameEvent(world.GameEventEntityDie, f.Position(), world.GameEventContext{Source: f, Experience: xp})
@@ -453,6 +458,20 @@ func (f *Frostbite) FinalizeSpawn(reason string, r *vanilla.Random) {
 func (b *frostbiteState) mobAI() *MobAI            { return &b.ai }
 func (b *frostbiteState) effectManager() *EffectManager { return b.effects }
 func (b *frostbiteState) headEmpty() bool          { return b.head.Empty() }
+func (b *frostbiteState) canPickUpLoot() bool      { return b.canPickupLoot }
+func (b *frostbiteState) setCanPickUpLoot(v bool)  { b.canPickupLoot = v }
+
+// experienceEquipment counts the worn items that may drop, which
+// Mob.getBaseExperienceReward rewards.
+func (f *Frostbite) experienceEquipment() int {
+	b, n := f.state(), 0
+	for slot := range equipmentSlots {
+		if !b.equipment(slot).Empty() && b.dropChance(slot) <= 1 {
+			n++
+		}
+	}
+	return n
+}
 
 func (b *frostbiteState) equipment(slot int) *item.Stack {
 	return [...]*item.Stack{&b.main, &b.off, &b.feet, &b.legs, &b.chest, &b.head}[slot]
@@ -574,18 +593,44 @@ func (b *frostbiteState) doHurtTarget(m *Mob, target world.Entity) bool {
 		return false
 	}
 	l.KnockBack(m.data.Pos, 0.4, 0.4)
+	if l.Dead() {
+		b.convertVillager(m.tx, target)
+	}
 	l.AddEffect(effect.New(effect.Freezing, 1, frostbiteMeleeFreezeTicks*time.Second/20))
 	return true
 }
 
+// convertVillager ports Zombie.convertVillagerToZombieVillager for a Frostbite
+// that killed a villager.
+func (b *frostbiteState) convertVillager(tx *world.Tx, target world.Entity) {
+	if target.H().Type().EncodeEntity() != "minecraft:villager" {
+		return
+	}
+	difficulty := tx.LocalDifficulty(cube.PosFromVec3(target.Position())).Base
+	if difficulty != world.DifficultyNormal && difficulty != world.DifficultyHard {
+		return
+	}
+	if difficulty == world.DifficultyNormal && !b.random.NextBoolean() {
+		return
+	}
+	villager, ok := target.(*Villager)
+	if !ok {
+		return
+	}
+	v := villager.behaviour()
+	opts := world.EntitySpawnOpts{Position: target.Position(), Rotation: target.Rotation(), SpawnReason: "conversion",
+		SpawnGroup: &world.EntitySpawnGroup{Data: &zombieSpawnGroupData{canSpawnJockey: true}}}
+	config := hostileConfig{kind: zombieVillagerType.id, baby: v.age < 0, profession: v.profession, villagerType: v.villagerType, villagerLevel: v.level, villagerXP: v.xp, villagerAge: v.age, offers: append([]MerchantOffer(nil), v.offers...)}
+	convertMob(tx, target, opts.New(zombieVillagerType, config), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
+}
+
 func (b *frostbiteState) shouldDoRangedAttack(m *Mob) bool {
-	// INTEGRATION HOOK: Once item.IceBall exists, gate ranged attacks strictly on
-	// holding minecraft:ice_ball to match RangedZombie.shouldDoRangedAttack.
-	if !b.main.Empty() {
-		name, _ := b.main.Item().EncodeItem()
-		if name != "minecraft:ice_ball" {
-			return false
-		}
+	if b.main.Empty() {
+		return false
+	}
+	name, _ := b.main.Item().EncodeItem()
+	if name != "minecraft:ice_ball" {
+		return false
 	}
 	target := m.Target()
 	if target == nil || !entityAlive(target) {
@@ -599,13 +644,7 @@ func (b *frostbiteState) shouldDoRangedAttack(m *Mob) bool {
 	if b.isRanged {
 		minDistSqr = 9.0
 	}
-	if distSqr >= minDistSqr {
-		return true
-	}
-	if m.WithinMeleeAttackRange(target) {
-		return false
-	}
-	return false
+	return distSqr >= minDistSqr
 }
 
 func (b *frostbiteState) performRangedAttack(m *Mob, target world.Entity) {
@@ -661,6 +700,9 @@ func (g *frostbiteRangedAttackGoal) CanContinueToUse(m *Mob) bool {
 	if g.CanUse(m) {
 		return true
 	}
+	if g.target == nil {
+		return false
+	}
 	t, ok := g.target.Entity(m.tx)
 	return ok && entityAlive(t) && g.state.shouldDoRangedAttack(m) && !m.AI.nav.IsDone()
 }
@@ -679,6 +721,9 @@ func (g *frostbiteRangedAttackGoal) Stop(m *Mob) {
 func (g *frostbiteRangedAttackGoal) RequiresUpdateEveryTick() bool { return true }
 
 func (g *frostbiteRangedAttackGoal) Tick(m *Mob) {
+	if g.target == nil {
+		return
+	}
 	target, ok := g.target.Entity(m.tx)
 	if !ok {
 		return
@@ -722,5 +767,6 @@ func isIronGolem(e world.Entity) bool {
 var (
 	_ Living           = (*Frostbite)(nil)
 	_ freezable        = (*Frostbite)(nil)
+	_ lootPicker       = (*frostbiteState)(nil)
 	_ world.EntityType = frostbiteType{}
 )

@@ -250,8 +250,10 @@ func (s *netherBeastState) walkTargetValue(m *Mob, pos cube.Pos) float64 {
 	if v, ok := s.br.get(memNearestRepellent); ok && distSqrPos(v.(cube.Pos), pos) < 64 {
 		return -1
 	}
-	if name, _ := m.tx.Block(pos.Side(cube.FaceDown)).EncodeBlock(); name == "minecraft:crimson_nylium" {
-		return 10
+	if bl, loaded := m.tx.BlockLoaded(pos.Side(cube.FaceDown)); loaded {
+		if name, _ := bl.EncodeBlock(); name == "minecraft:crimson_nylium" {
+			return 10
+		}
 	}
 	return 0
 }
@@ -428,7 +430,10 @@ func (hoglinSpecificSensor) requires() []memoryType {
 }
 
 func (hoglinSpecificSensor) doTick(m *Mob, b *brain) {
-	if p, ok := findManhattanBox(m.BlockPos(), 8, 4, func(p cube.Pos) bool { return blockInTag(m.tx.Block(p), "hoglin_repellents") }); ok {
+	if p, ok := findManhattanBox(m.BlockPos(), 8, 4, func(p cube.Pos) bool {
+		bl, loaded := m.tx.BlockLoaded(p)
+		return loaded && blockInTag(bl, "hoglin_repellents")
+	}); ok {
 		b.set(memNearestRepellent, p)
 	} else {
 		b.erase(memNearestRepellent)

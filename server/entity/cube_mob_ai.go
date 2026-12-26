@@ -107,7 +107,8 @@ func tickCube(m *Mob, c cubeMob) {
 	box := m.BBox()
 	// Player.aiStep touches the entities within its box grown by one block
 	// sideways and half a block up and down.
-	for p := range m.tx.Players() {
+	radius := math.Hypot(math.Max(box.Width(), box.Length()), box.Height()) + 3
+	for p := range m.tx.PlayersNear(m.data.Pos, radius) {
 		if spectator(p) || !entityAlive(p) {
 			continue
 		}

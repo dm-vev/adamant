@@ -188,7 +188,11 @@ func (b *beeBehaviour) beehive(m *Mob) (beeHome, bool) {
 	if b.hive == nil || tooFarAway(m, *b.hive) {
 		return nil, false
 	}
-	home, ok := m.tx.Block(*b.hive).(beeHome)
+	bl, loaded := m.tx.BlockLoaded(*b.hive)
+	if !loaded {
+		return nil, false
+	}
+	home, ok := bl.(beeHome)
 	return home, ok
 }
 
@@ -226,8 +230,10 @@ func (b *beeBehaviour) hiveNearFire(m *Mob) bool {
 	for x := -1; x <= 1; x++ {
 		for y := -1; y <= 1; y++ {
 			for z := -1; z <= 1; z++ {
-				if f, ok := m.tx.Block(b.hive.Add(cube.Pos{x, y, z})).(block.Fire); ok && f.Type == block.NormalFire() {
-					return true
+				if bl, loaded := m.tx.BlockLoaded(b.hive.Add(cube.Pos{x, y, z})); loaded {
+					if f, ok := bl.(block.Fire); ok && f.Type == block.NormalFire() {
+						return true
+					}
 				}
 			}
 		}
@@ -365,8 +371,11 @@ type beeGoToHiveGoal struct {
 
 func (g *beeGoToHiveGoal) CanUse(m *Mob) bool {
 	b := g.bee
-	return !b.angry() && b.hive != nil && !tooFarAway(m, *b.hive) && !m.AI.home.set() && b.wantsToEnterHive(m) &&
-		!g.reachedTarget(m, *b.hive) && blockInTag(m.tx.Block(*b.hive), "beehives")
+	if b.angry() || b.hive == nil || tooFarAway(m, *b.hive) || m.AI.home.set() || !b.wantsToEnterHive(m) || g.reachedTarget(m, *b.hive) {
+		return false
+	}
+	bl, loaded := m.tx.BlockLoaded(*b.hive)
+	return loaded && blockInTag(bl, "beehives")
 }
 
 func (g *beeGoToHiveGoal) CanContinueToUse(m *Mob) bool { return g.CanUse(m) }

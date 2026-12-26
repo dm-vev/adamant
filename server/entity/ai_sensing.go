@@ -82,11 +82,13 @@ func clipMissFluids(tx *world.Tx, from, to mgl64.Vec3) bool {
 			miss = false
 			return false
 		}
-		if l, ok := tx.Liquid(pos); ok {
-			box := cube.Box(0, 0, 0, 1, liquidHeight(tx, pos, l), 1).Translate(pos.Vec3())
-			if _, hit := trace.BBoxIntercept(box, from, to); hit {
-				miss = false
-				return false
+		if _, ok := tx.LiquidRID(pos); ok {
+			if l, ok := tx.Liquid(pos); ok {
+				box := cube.Box(0, 0, 0, 1, liquidHeight(tx, pos, l), 1).Translate(pos.Vec3())
+				if _, hit := trace.BBoxIntercept(box, from, to); hit {
+					miss = false
+					return false
+				}
 			}
 		}
 		return true

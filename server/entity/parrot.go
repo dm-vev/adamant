@@ -34,11 +34,13 @@ func (parrotType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	}
 	c := parrotConfig{Variant: int(nbtconv.Int32(m, "Variant")), Tame: nbtconv.Bool(s, "Tame"), Sitting: nbtconv.Bool(s, "Sitting"), Owner: catReadOwner(s["Owner"])}
 	if _, ok := s["Health"]; ok {
-		c.Health, c.healthSet = float64(nbtconv.Float32(s, "Health")), true
-	} else if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
+		if h := float64(nbtconv.Float32(s, "Health")); isFiniteFloat(h) {
+			c.Health, c.healthSet = h, true
+		}
+	} else if a, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(a.Current) {
 		c.Health, c.healthSet = a.Current, true
 	}
-	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
+	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(a.Base) {
 		c.MaxHealth = a.Base
 	}
 	c.Apply(d)

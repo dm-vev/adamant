@@ -183,7 +183,12 @@ func (p *phantom) AddEffect(e effect.Effect) {
 func (p *phantom) RemoveEffect(t effect.Type) { p.state().effects.Remove(t, p) }
 func (p *phantom) Effects() []effect.Effect   { return p.state().effects.Effects() }
 func (p *phantom) Speed() float64             { return p.state().speed }
-func (p *phantom) SetSpeed(v float64)         { p.state().speed = max(0, min(1024, v)) }
+func (p *phantom) SetSpeed(v float64) {
+	if !isFiniteFloat(v) {
+		return
+	}
+	p.state().speed = max(0, min(1024, v))
+}
 func (p *phantom) viewAction(a world.EntityAction) {
 	world.BroadcastEntityAction(p.tx, p, a)
 }
@@ -308,7 +313,11 @@ func (w *wither) updateBossBar() {
 	for handle := range s.viewers {
 		s.viewers[handle] = false
 	}
-	for viewer := range w.tx.EntitiesWithin(cube.Box(-64, -64, -64, 64, 64, 64).Translate(w.Position())) {
+	for viewer := range w.tx.PlayersNear(w.Position(), 64*math.Sqrt(3)) {
+		d := viewer.Position().Sub(w.Position())
+		if math.Abs(d[0]) > 64 || math.Abs(d[1]) > 64 || math.Abs(d[2]) > 64 {
+			continue
+		}
 		player, ok := viewer.(interface{ SendBossBar(bossbar.BossBar) })
 		if !ok {
 			continue
@@ -390,7 +399,7 @@ func (w *wither) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	}
 	if src.ReducedByArmour() {
 		// The 4 points of armour of the wither, as CombatRules.getDamageAfterAbsorb.
-		d *= 1 - math.Min(20, math.Max(4.0/5, 4-d/2))/25
+		d *= 1 - (math.Min(20, math.Max(4.0/5, 4-d/2))/25)*armourEffectivenessMultiplier(src)
 	}
 	s.health.AddHealth(-d)
 	s.ai.Hurt(src)
@@ -427,7 +436,12 @@ func (w *wither) AddEffect(effect.Effect)    {}
 func (w *wither) RemoveEffect(t effect.Type) { w.state().effects.Remove(t, w) }
 func (w *wither) Effects() []effect.Effect   { return w.state().effects.Effects() }
 func (w *wither) Speed() float64             { return w.state().speed }
-func (w *wither) SetSpeed(v float64)         { w.state().speed = max(0, min(1024, v)) }
+func (w *wither) SetSpeed(v float64) {
+	if !isFiniteFloat(v) {
+		return
+	}
+	w.state().speed = max(0, min(1024, v))
+}
 func (w *wither) viewAction(a world.EntityAction) {
 	world.BroadcastEntityAction(w.tx, w, a)
 }
@@ -443,7 +457,11 @@ func nativeBossMovementSpeed(n map[string]any, fallback float64) float64 {
 			continue
 		}
 		if current, ok := attribute["Current"]; ok {
-			return max(0, min(1024, nativeNBTNumber(current)))
+			v := nativeNBTNumber(current)
+			if !isFiniteFloat(v) {
+				return fallback
+			}
+			return max(0, min(1024, v))
 		}
 	}
 	return fallback
@@ -451,13 +469,13 @@ func nativeBossMovementSpeed(n map[string]any, fallback float64) float64 {
 
 func nativeBossHealth(n map[string]any, fallback float64) float64 {
 	for _, attr := range readNativeMobAttributes(n) {
-		if attr.Name == "minecraft:health" && attr.Current > 0 {
+		if attr.Name == "minecraft:health" && isFiniteFloat(attr.Current) && attr.Current > 0 {
 			return attr.Current
 		}
 	}
 	if _, ok := n["Health"]; ok {
 		h := float64(nbtconv.Float32(n, "Health"))
-		if h > 0 {
+		if isFiniteFloat(h) && h > 0 {
 			return h
 		}
 	}

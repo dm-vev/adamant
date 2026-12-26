@@ -68,14 +68,8 @@ func tickLeash(e *Ent, tx *world.Tx, movement *Movement) {
 	if id == 0 {
 		return
 	}
-	var holder world.Entity
-	for candidate := range tx.Entities() {
-		if candidate.H() != nil && candidate.H().UniqueID() == id {
-			holder = candidate
-			break
-		}
-	}
-	if holder == nil {
+	holder, _ := tx.EntityByUniqueID(id)
+	if holder == nil || holder.H() == nil {
 		e.DetachLeash(tx, true)
 		return
 	}
@@ -116,7 +110,7 @@ func tieLeashedEntities(pos cube.Pos, tx *world.Tx, user world.Entity) bool {
 	centre := pos.Vec3Centre()
 	var mobs []*Ent
 	for candidate := range tx.EntitiesWithin(cube.Box(-16, -16, -16, 16, 16, 16).Translate(centre)) {
-		if e, ok := candidate.(interface{ LeashEnt() *Ent }); ok && e.LeashEnt().HolderLeashID() == user.H().UniqueID() {
+		if e, ok := candidate.(interface{ LeashEnt() *Ent }); ok && e.LeashEnt() != nil && e.LeashEnt().HolderLeashID() == user.H().UniqueID() {
 			mobs = append(mobs, e.LeashEnt())
 		}
 	}

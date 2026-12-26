@@ -43,14 +43,18 @@ func (wardenType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	if extra := readNativeMobExtraState(n); extra != nil {
 		if anger, ok := extra["anger"].(map[string]any); ok {
 			suspects, _ := anger["suspects"].([]any)
+			const maxWardenSuspects = 64
 			for _, raw := range suspects {
+				if len(c.anger) >= maxWardenSuspects {
+					break
+				}
 				s, ok := raw.(map[string]any)
 				if !ok {
 					continue
 				}
 				id, err := uuid.Parse(uuidString(s["uuid"]))
 				if err == nil {
-					c.anger = append(c.anger, wardenSavedAnger{id, int(nbtconv.Int32(s, "anger"))})
+					c.anger = append(c.anger, wardenSavedAnger{id, max(0, min(150, int(nbtconv.Int32(s, "anger"))))})
 				}
 			}
 		}
@@ -987,16 +991,33 @@ func (a *angerManagement) sort(tx *world.Tx) {
 	}
 }
 
+const maxWardenSuspects = 64
+
 // increaseAnger ports AngerManagement.increaseAnger.
 func (a *angerManagement) increaseAnger(e world.Entity, increment int) int {
+	if increment < 0 {
+		increment = 0
+	} else if increment > 150 {
+		increment = 150
+	}
 	s := a.find(e)
 	if s == nil {
-		s = &angerSuspect{h: e.H(), anger: min(150, increment)}
-		s.anger += a.byUUID[e.H().UUID()]
+		anger := min(150, increment+max(0, min(150, a.byUUID[e.H().UUID()])))
+		if len(a.suspects) >= maxWardenSuspects {
+			a.sort(nil)
+			if len(a.suspects) >= maxWardenSuspects {
+				last := a.suspects[len(a.suspects)-1]
+				if last.anger >= anger {
+					return 0
+				}
+				a.suspects = a.suspects[:len(a.suspects)-1]
+			}
+		}
+		s = &angerSuspect{h: e.H(), anger: anger}
 		delete(a.byUUID, e.H().UUID())
 		a.suspects = append(a.suspects, s)
 	} else {
-		s.anger = min(150, s.anger+increment)
+		s.anger = max(0, min(150, s.anger+increment))
 	}
 	a.sort(nil)
 	return s.anger

@@ -76,6 +76,7 @@ func (b *witchBehaviour) tickPotions(m *Mob) {
 		}
 		m.tx.EmitGameEvent(world.GameEventDrink, m.data.Pos, world.GameEventContext{Source: m.Self})
 		m.updateState()
+		viewEquipment(m.tx, m.Self)
 		return
 	}
 	r := m.Random()
@@ -98,6 +99,7 @@ func (b *witchBehaviour) tickPotions(m *Mob) {
 	b.drinking, b.potionUseTime, b.drinkPotion = true, 32, drink
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.witch.drink", Volume: 1, Pitch: .8 + float64(r.NextFloat())*.4})
 	m.updateState()
+	viewEquipment(m.tx, m.Self)
 	if r.NextFloat() < 7.5e-4 {
 		(&witch{Ent: m.Ent}).viewAction(WitchMagicAction{})
 	}

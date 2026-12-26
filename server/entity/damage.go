@@ -215,6 +215,13 @@ func damageAfterBodyArmour(d float64, src world.DamageSource, armour item.Stack)
 	return damageAfterArmour(d, src, a.DefencePoints(), a.Toughness())
 }
 
+func armourEffectivenessMultiplier(src world.DamageSource) float64 {
+	if scaler, ok := src.(world.ArmourEffectivenessReducer); ok {
+		return max(0, min(1, scaler.ArmourEffectivenessMultiplier()))
+	}
+	return 1
+}
+
 // damageAfterArmour ports CombatRules.getDamageAfterAbsorb: damage armour
 // reduces is lowered by its defence points, less so the harder the hit
 // unless the armour is tough.
@@ -224,7 +231,8 @@ func damageAfterArmour(d float64, src world.DamageSource, defence, toughness flo
 	}
 	points, t := float32(defence), float32(2+toughness/4)
 	real := min(max(points-float32(d)/t, points*0.2), 20)
-	return d * float64(1-real/25)
+	reduction := float64(real/25) * armourEffectivenessMultiplier(src)
+	return d * (1 - reduction)
 }
 
 // DamageSourceKiller returns the entity credited with a kill: the attacker of

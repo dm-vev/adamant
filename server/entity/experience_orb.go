@@ -11,12 +11,23 @@ import (
 // orbSplitSizes contains split sizes used for dropping experience orbs.
 var orbSplitSizes = []int{2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1}
 
+const (
+	maxExperienceOrbAmount = 100000
+	maxExperienceOrbs      = 64
+)
+
 // NewExperienceOrbs takes in a position and an amount and automatically splits the amount into multiple orbs, returning
 // a slice of the created orbs. Each orb is thrown in a direction drawn from the
 // Level.random of the world of tx, as the constructor of ExperienceOrb does.
 func NewExperienceOrbs(tx *world.Tx, pos mgl64.Vec3, amount int) (orbs []*world.EntityHandle) {
+	if amount <= 0 {
+		return nil
+	}
+	if amount > maxExperienceOrbAmount {
+		amount = maxExperienceOrbAmount
+	}
 	r := tx.RegionRandom()
-	for amount > 0 {
+	for amount > 0 && len(orbs) < maxExperienceOrbs {
 		size := orbSplitSizes[slices.IndexFunc(orbSplitSizes, func(value int) bool {
 			return amount >= value
 		})]

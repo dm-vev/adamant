@@ -65,8 +65,8 @@ func (m *Movement) Send() {
 		m.releaseViewers()
 		return
 	}
-	posChanged := !m.dpos.ApproxEqualThreshold(zeroVec3, epsilon)
-	velChanged := !m.dvel.ApproxEqualThreshold(zeroVec3, epsilon)
+	posChanged := vecDeltaChanged(m.dpos, epsilon)
+	velChanged := vecDeltaChanged(m.dvel, epsilon)
 
 	var velB *world.Broadcast
 	if velChanged {
@@ -100,7 +100,7 @@ func (m *Movement) sendTracked(t *world.MoveTracker, interval int) {
 	if h, ok := m.e.(interface{ HeadYaw() float64 }); ok {
 		head = h.HeadYaw()
 	}
-	moving := !m.dpos.ApproxEqualThreshold(zeroVec3, epsilon) || m.rotChanged
+	moving := vecDeltaChanged(m.dpos, epsilon) || m.rotChanged
 	move, teleport := t.Move(m.pos, m.rot, head, m.vel, m.onGround, moving, interval)
 	switch {
 	case teleport:
@@ -160,6 +160,14 @@ func (c *MovementComputer) TickMovement(e world.Entity, pos, vel mgl64.Vec3, rot
 	}
 
 	velBefore := vel
+	if !isFiniteVec3(pos) {
+		c.lastMovement = Movement{v: viewers, releaseTx: tx, e: e,
+			pos: pos, vel: zeroVec3, rot: rot, onGround: c.onGround, rotChanged: rotationChanged(rot, prevRot)}
+		return &c.lastMovement
+	}
+	if !isFiniteVec3(vel) {
+		vel = zeroVec3
+	}
 	if c.nativeCollisions {
 		for axis := range 3 {
 			vel[axis] = float64(float32(vel[axis]))
@@ -247,6 +255,34 @@ var zeroVec3 mgl64.Vec3
 // epsilon is the epsilon used for thresholds for change used for change in position and velocity.
 const epsilon = 0.001
 
+// maxCollisionSpan caps the per-axis block span sampled during collision queries.
+const maxCollisionSpan = 64
+
+func isFiniteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFiniteVec3(v mgl64.Vec3) bool {
+	return isFiniteFloat(v[0]) && isFiniteFloat(v[1]) && isFiniteFloat(v[2])
+}
+
+func vecDeltaChanged(v mgl64.Vec3, threshold float64) bool {
+	if !isFiniteVec3(v) {
+		return false
+	}
+	return !v.ApproxEqualThreshold(zeroVec3, threshold)
+}
+
+func clampCollisionAxis(lo, hi int) (int, int) {
+	if hi <= lo {
+		return lo, lo
+	}
+	if int64(hi)-int64(lo) > maxCollisionSpan {
+		return lo, lo + maxCollisionSpan
+	}
+	return lo, hi
+}
+
 func rotationChanged(rot, prev cube.Rotation) bool {
 	const rotationEpsilon = 0.01
 	if math.Abs(rot.Yaw()-prev.Yaw()) > rotationEpsilon {
@@ -314,10 +350,16 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 	if c.nativeCollisions {
 		return c.checkNativeCollision(tx, e, pos, vel)
 	}
+	if !isFiniteVec3(pos) || !isFiniteVec3(vel) {
+		return zeroVec3, zeroVec3
+	}
 	deltaX, deltaY, deltaZ := vel[0], vel[1], vel[2]
 
 	// Entities only ever have a single bounding box.
 	entityBBox := e.H().Type().BBox(e).Translate(pos)
+	if !isFiniteVec3(entityBBox.Min()) || !isFiniteVec3(entityBBox.Max()) {
+		return zeroVec3, zeroVec3
+	}
 	var stackBlocks [32]cube.BBox
 	var blocks []cube.BBox
 	if !c.NoBlockCollisions {
@@ -391,11 +433,17 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 // blockBBoxsAround appends the collision boxes of all blocks around box to buf and returns the resulting slice.
 func blockBBoxsAround(source world.BlockSource, box cube.BBox, buf []cube.BBox) []cube.BBox {
 	grown := box.Grow(0.25)
-	min, max := grown.Min(), grown.Max()
-	minX, minY, minZ := int(math.Floor(min[0])), int(math.Floor(min[1])), int(math.Floor(min[2]))
+	minV, maxV := grown.Min(), grown.Max()
+	if !isFiniteVec3(minV) || !isFiniteVec3(maxV) {
+		return buf
+	}
+	minX, minY, minZ := int(math.Floor(minV[0])), int(math.Floor(minV[1])), int(math.Floor(minV[2]))
 	// The maximum bounds are exclusive: A block starting exactly at the box's
 	// maximum cannot collide with it.
-	maxX, maxY, maxZ := int(math.Ceil(max[0])), int(math.Ceil(max[1])), int(math.Ceil(max[2]))
+	maxX, maxY, maxZ := int(math.Ceil(maxV[0])), int(math.Ceil(maxV[1])), int(math.Ceil(maxV[2]))
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
 
 	if tx, ok := source.(*world.Tx); ok {
 		return blockBBoxsAroundTx(tx, minX, minY, minZ, maxX, maxY, maxZ, buf)
@@ -426,6 +474,9 @@ func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, bu
 	rng := tx.Range()
 	minY = max(minY, rng[0])
 	maxY = min(maxY, rng[1]+1)
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
 	for y := minY; y < maxY; y++ {
 		fy := float64(y)
 		for x := minX; x < maxX; x++ {
@@ -462,6 +513,9 @@ func blockBBoxsAroundView(v *world.ReadView, minX, minY, minZ, maxX, maxY, maxZ 
 	rng := v.Range()
 	minY = max(minY, rng[0])
 	maxY = min(maxY, rng[1]+1)
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
 	for y := minY; y < maxY; y++ {
 		fy := float64(y)
 		for x := minX; x < maxX; x++ {

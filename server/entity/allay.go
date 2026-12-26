@@ -36,14 +36,17 @@ func (allayType) DecodeNBT(m map[string]any, d *world.EntityData) {
 		source = extraState
 	}
 	if _, ok := source["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(source, "Health"))
-		c.healthSet = true
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
+		if h := float64(nbtconv.Float32(source, "Health")); isFiniteFloat(h) {
+			c.Health, c.healthSet = h, true
+		}
+	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(h.Current) {
 		c.Health, c.healthSet = h.Current, true
 	}
 	if _, ok := source["MaxHealth"]; ok {
-		c.MaxHealth = float64(nbtconv.Float32(source, "MaxHealth"))
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
+		if mh := float64(nbtconv.Float32(source, "MaxHealth")); isFiniteFloat(mh) {
+			c.MaxHealth = mh
+		}
+	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(h.Base) {
 		c.MaxHealth = h.Base
 	}
 	c.LikedPlayer = nbtconv.String(source, "LikedPlayer")
@@ -346,7 +349,11 @@ func (b *allayBehaviour) shouldStopDancing(m *Mob) bool {
 	if b.jukebox == nil {
 		return true
 	}
-	if _, ok := m.tx.Block(*b.jukebox).(block.Jukebox); !ok {
+	bl, loaded := m.tx.BlockLoaded(*b.jukebox)
+	if !loaded {
+		return true
+	}
+	if _, ok := bl.(block.Jukebox); !ok {
 		return true
 	}
 	return b.jukebox.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 10*10
@@ -396,7 +403,11 @@ func (b *allayBehaviour) shouldDepositAtNoteblock(m *Mob) bool {
 	if l.dim != m.tx.World().Dimension() || distSqrPos(l.pos, m.BlockPos()) >= 1024*1024 {
 		return false
 	}
-	if _, ok := m.tx.Block(l.pos).(block.Note); !ok {
+	bl, loaded := m.tx.BlockLoaded(l.pos)
+	if !loaded {
+		return false
+	}
+	if _, ok := bl.(block.Note); !ok {
 		return false
 	}
 	return m.brain().has(memLikedNoteblockCooldownTicks)
@@ -616,29 +627,14 @@ func (a *allay) AcceptItem(from world.Entity, tx *world.Tx, ctx *item.UseContext
 	if !ok {
 		return false
 	}
-	main, off := u.HeldItems()
-	stack := main
-	offHand := false
-	if stack.Empty() {
-		stack = off
-		offHand = true
-	}
+	// Do not fall back to the offhand item: UseContext only subtracts from
+	// the main hand, so using an offhand stack here would duplicate it.
+	main, _ := u.HeldItems()
 	b := a.b()
-	if b.dancing && inItemTag(stack, "duplicates_allays") && a.CanDuplicate() {
-		a.duplicate(tx)
-		a.viewAction(LoveHeartsAction{})
-		tx.PlaySound(a.Position(), sound.Custom{Name: "block.amethyst_block.chime", Volume: 2, Pitch: 1})
-		ctx.SubtractFromCount(1)
-		return true
-	}
-	if b.held.Empty() && !stack.Empty() {
-		ctx.SubtractFromCount(1)
-		tx.PlaySound(a.Position(), sound.Custom{Name: "entity.allay.item_given", Volume: 2, Pitch: 1})
-		b.br.set(memLikedPlayer, from.H().UUID())
-		a.setHeld(stack.Grow(1 - stack.Count()))
-		return true
-	}
-	if !b.held.Empty() && !offHand && main.Empty() {
+	if main.Empty() {
+		if b.held.Empty() {
+			return false
+		}
 		held := b.held
 		a.setHeld(item.Stack{})
 		tx.PlaySound(a.Position(), sound.Custom{Name: "entity.allay.item_taken", Volume: 2, Pitch: 1})
@@ -649,8 +645,28 @@ func (a *allay) AcceptItem(from world.Entity, tx *world.Tx, ctx *item.UseContext
 			b.inventory = item.Stack{}
 		}
 		b.br.erase(memLikedPlayer)
-		ctx.NewItem = held
-		ctx.ReplaceHeldItem = true
+		if ctx != nil {
+			ctx.NewItem = held
+			ctx.ReplaceHeldItem = true
+		}
+		return true
+	}
+	if b.dancing && inItemTag(main, "duplicates_allays") && a.CanDuplicate() {
+		a.duplicate(tx)
+		a.viewAction(LoveHeartsAction{})
+		tx.PlaySound(a.Position(), sound.Custom{Name: "block.amethyst_block.chime", Volume: 2, Pitch: 1})
+		if ctx != nil {
+			ctx.SubtractFromCount(1)
+		}
+		return true
+	}
+	if b.held.Empty() {
+		if ctx != nil {
+			ctx.SubtractFromCount(1)
+		}
+		tx.PlaySound(a.Position(), sound.Custom{Name: "entity.allay.item_given", Volume: 2, Pitch: 1})
+		b.br.set(memLikedPlayer, from.H().UUID())
+		a.setHeld(main.Grow(1 - main.Count()))
 		return true
 	}
 	return false

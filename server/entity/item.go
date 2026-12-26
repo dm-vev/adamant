@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"math"
 	"time"
 )
 
@@ -92,7 +93,14 @@ func (itemType) BBox(e world.Entity) cube.BBox {
 func (itemType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	conf := itemConf
 	conf.Item = item.MapNBT(m, "Item")
-	conf.PickupDelay = time.Duration(nbtconv.Int64(m, "PickupDelay")) * (time.Second / 20)
+	ticks := nbtconv.Int64(m, "PickupDelay")
+	const maxPickupDelayTicks = int64(math.MaxInt64 / (time.Second / 20))
+	if ticks < 0 {
+		ticks = 0
+	} else if ticks > maxPickupDelayTicks {
+		ticks = maxPickupDelayTicks
+	}
+	conf.PickupDelay = time.Duration(ticks) * (time.Second / 20)
 
 	data.Data = conf.New(world.BlockRegistryFromNBT(m))
 }

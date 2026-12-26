@@ -312,12 +312,18 @@ func partialCollision(t PathType) bool {
 func (w *walkNodeEvaluator) canReachWithoutCollision(to *pathNodeData) bool {
 	bb := w.m.BBox()
 	size := (bb.Width() + bb.Height() + bb.Length()) / 3
+	if !isFiniteFloat(size) || size <= 0 {
+		return false
+	}
 	delta := mgl64.Vec3{
 		float64(to.x) - w.m.data.Pos[0] + bb.Width()/2,
 		float64(to.y) - w.m.data.Pos[1] + bb.Height()/2,
 		float64(to.z) - w.m.data.Pos[2] + bb.Length()/2,
 	}
 	steps := int(math.Ceil(delta.Len() / size))
+	if steps <= 0 {
+		return true
+	}
 	delta = delta.Mul(1 / float64(steps))
 	for range steps {
 		bb = bb.Translate(delta)

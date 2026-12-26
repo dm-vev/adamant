@@ -84,14 +84,18 @@ type killSupporter interface {
 	supportKiller(target, killer world.Entity)
 }
 
-// supportKiller lets the mobs within 32 blocks of a mob killed by a player
+// killSupporterTypes lists the entity type names checked by supportKiller.
+var killSupporterTypes = []string{"minecraft:axolotl"}
+
+// supportKiller lets the axolotls within 32 blocks of a mob killed by a player
 // reward that player.
 func supportKiller(tx *world.Tx, target world.Entity, src world.DamageSource) {
 	killer := mobKiller(src)
 	if killer == nil || !isPlayerEntity(killer) {
 		return
 	}
-	for e := range tx.EntitiesWithin(cube.Box(-32, -32, -32, 32, 32, 32).Translate(target.Position())) {
+	box := cube.Box(-32, -32, -32, 32, 32, 32).Translate(target.Position())
+	for e := range tx.EntitiesOfTypesWithin(box, killSupporterTypes) {
 		if s, ok := e.(killSupporter); ok {
 			s.supportKiller(target, killer)
 		}
@@ -163,7 +167,7 @@ func mobIsBaby(e world.Entity) bool {
 var monsterTypes = map[string]bool{
 	"minecraft:blaze": true, "minecraft:bogged": true, "minecraft:breeze": true, "minecraft:cave_spider": true,
 	"minecraft:creaking": true, "minecraft:creeper": true, "minecraft:drowned": true, "minecraft:elder_guardian": true,
-	"minecraft:enderman": true, "minecraft:endermite": true, "minecraft:evoker": true, "minecraft:giant": true,
+	"minecraft:enderman": true, "minecraft:endermite": true, "minecraft:evoker": true, "minecraft:frostbite": true, "minecraft:giant": true,
 	"minecraft:guardian": true, "minecraft:husk": true, "minecraft:illusioner": true, "minecraft:parched": true,
 	"minecraft:piglin": true, "minecraft:piglin_brute": true, "minecraft:pillager": true, "minecraft:ravager": true,
 	"minecraft:silverfish": true, "minecraft:skeleton": true, "minecraft:spider": true, "minecraft:stray": true,
@@ -175,7 +179,7 @@ var monsterTypes = map[string]bool{
 // mobXPReward is the Java Mob.xpReward of mobs using
 // Mob.getBaseExperienceReward, which adds 1-3 per worn droppable item.
 var mobXPReward = map[string]int{
-	"minecraft:zombie": 5, "minecraft:husk": 5, "minecraft:drowned": 5, "minecraft:zombie_villager": 5,
+	"minecraft:zombie": 5, "minecraft:husk": 5, "minecraft:drowned": 5, "minecraft:zombie_villager": 5, "minecraft:frostbite": 5,
 	"minecraft:zombified_piglin": 5, "minecraft:skeleton": 5, "minecraft:stray": 5, "minecraft:wither_skeleton": 5,
 	"minecraft:bogged": 5, "minecraft:parched": 5, "minecraft:spider": 5, "minecraft:cave_spider": 5,
 	"minecraft:creeper": 5, "minecraft:enderman": 5, "minecraft:silverfish": 5, "minecraft:witch": 5,
@@ -206,7 +210,7 @@ var animalTypes = map[string]bool{
 // times the experience.
 var zombieClass = map[string]bool{
 	"minecraft:zombie": true, "minecraft:husk": true, "minecraft:drowned": true,
-	"minecraft:zombie_villager": true, "minecraft:zombified_piglin": true,
+	"minecraft:zombie_villager": true, "minecraft:zombified_piglin": true, "minecraft:frostbite": true,
 }
 
 // experienceRewarder is a mob whose class overrides getBaseExperienceReward, as

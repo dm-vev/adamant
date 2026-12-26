@@ -31,6 +31,9 @@ func convertMob(tx *world.Tx, from world.Entity, to *world.EntityHandle, c conve
 			l.DetachLeash(tx, true)
 		}
 	}
+	if to == nil {
+		return nil
+	}
 	converted := tx.AddEntity(to)
 	if !c.split {
 		convertSingle(tx, from, converted, c)

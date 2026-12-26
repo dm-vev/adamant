@@ -27,12 +27,8 @@ func (m *Mount) leashedToKnot(tx *world.Tx) bool {
 	if id == 0 {
 		return false
 	}
-	for e := range tx.Entities() {
-		if e.H().UniqueID() == id {
-			return e.H().Type() == entityLeashKnotType
-		}
-	}
-	return false
+	e, ok := tx.EntityByUniqueID(id)
+	return ok && e.H() != nil && e.H().Type() == entityLeashKnotType
 }
 
 // llamaMount returns the llama behind a caravan link, or nil if it is gone.

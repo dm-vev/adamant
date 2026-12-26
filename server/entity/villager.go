@@ -47,13 +47,15 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 	}
 	c := villagerBehaviourConfig{}
 	if _, ok := source["Health"]; ok {
-		c.Health, c.healthSet = float64(nbtconv.Float32(source, "Health")), true
+		if h := float64(nbtconv.Float32(source, "Health")); isFiniteFloat(h) {
+			c.Health, c.healthSet = h, true
+		}
 	}
-	if health, ok := nativeMobAttribute(nbt, "minecraft:health"); ok {
+	if health, ok := nativeMobAttribute(nbt, "minecraft:health"); ok && isFiniteFloat(health.Current) {
 		c.Health, c.healthSet = health.Current, true
 	}
 	if _, ok := source["Xp"]; ok {
-		c.XP = int(nbtconv.Int32(source, "Xp"))
+		c.XP = max(0, int(nbtconv.Int32(source, "Xp")))
 	}
 	if _, ok := source["Age"]; ok {
 		c.Age = int(nbtconv.Int32(source, "Age"))
@@ -84,7 +86,7 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 	if d, ok := source["VillagerData"].(map[string]any); ok {
 		c.Type = villagerString(d, "type", "minecraft:plains")
 		c.Profession = villagerString(d, "profession", "minecraft:none")
-		c.Level = int(nbtconv.Int32(d, "level"))
+		c.Level = max(1, min(5, int(nbtconv.Int32(d, "level"))))
 		if _, hasType := d["type"]; hasType {
 			if _, hasProfession := d["profession"]; hasProfession {
 				if _, hasLevel := d["level"]; hasLevel {
@@ -94,7 +96,11 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 		}
 	}
 	if raw, ok := source["Gossips"]; ok {
+		const maxGossips = 128
 		for _, row := range nbtconv.Slice(map[string]any{"Gossips": raw}, "Gossips") {
+			if len(c.Gossips) >= maxGossips {
+				break
+			}
 			g, ok := row.(map[string]any)
 			if !ok {
 				continue
@@ -103,7 +109,7 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 			kind := villagerString(g, "Type", "")
 			value := int(nbtconv.Int32(g, "Value"))
 			if target != "" && value >= 2 && villagerGossipType(kind) {
-				c.Gossips = append(c.Gossips, villagerGossip{target, kind, value})
+				c.Gossips = append(c.Gossips, villagerGossip{target, kind, min(value, 200)})
 			}
 		}
 	}
@@ -202,8 +208,12 @@ func readMerchantOffers(source map[string]any) []MerchantOffer {
 	if !ok {
 		return nil
 	}
+	const maxMerchantOffers = 64
 	var offers []MerchantOffer
 	for _, raw := range nbtconv.Slice(o, "Recipes") {
+		if len(offers) >= maxMerchantOffers {
+			break
+		}
 		m, ok := raw.(map[string]any)
 		if !ok {
 			continue
@@ -220,11 +230,15 @@ func readMerchantOffers(source map[string]any) []MerchantOffer {
 		if rawSecond, exists := m["buyB"]; exists {
 			second, _ = villagerStack(rawSecond)
 		}
+		pm := nbtconv.Float32(m, "priceMultiplier")
+		if !isFiniteFloat(float64(pm)) {
+			pm = 0
+		}
 		offers = append(offers, MerchantOffer{Input: a, SecondaryInput: second, Output: b,
 			Uses: int(nbtconv.Int32(m, "uses")), MaxUses: int(nbtconv.Int32(m, "maxUses")),
 			XP: int(nbtconv.Int32(m, "xp")), RewardXP: nbtconv.Bool(m, "rewardExp"),
 			Demand: int(nbtconv.Int32(m, "demand")), SpecialPrice: int(nbtconv.Int32(m, "specialPrice")),
-			PriceMultiplier: nbtconv.Float32(m, "priceMultiplier"), Tier: int(nbtconv.Int32(m, "tier"))})
+			PriceMultiplier: pm, Tier: int(nbtconv.Int32(m, "tier"))})
 	}
 	return offers
 }
@@ -845,7 +859,12 @@ func (v *Villager) MerchantOffersFor(user world.Entity) ([]MerchantOffer, error)
 	}
 	reputation := b.reputation(user.H().UUID().String())
 	for i := range offers {
-		offers[i].SpecialPrice -= int(math.Floor(float64(reputation) * float64(offers[i].PriceMultiplier)))
+		delta := math.Floor(float64(reputation) * float64(offers[i].PriceMultiplier))
+		if !isFiniteFloat(delta) {
+			continue
+		}
+		delta = max(-1e6, min(1e6, delta))
+		offers[i].SpecialPrice -= int(delta)
 	}
 	return offers, nil
 }
@@ -865,9 +884,15 @@ func (v *Villager) CompleteMerchantTrade(tx *world.Tx, user world.Entity, index 
 		return false, nil
 	}
 	oldLevel, oldXP, oldOffers := b.level, b.xp, len(b.offers)
-	newXP := b.xp + max(0, o.XP)
+	gain := max(0, o.XP)
+	newXP := b.xp
+	if newXP > math.MaxInt-gain {
+		newXP = math.MaxInt
+	} else {
+		newXP += gain
+	}
 	thresholds := [5]int{0, 10, 70, 150, 250}
-	newLevel := b.level
+	newLevel := max(1, min(5, b.level))
 	for newLevel < 5 && newXP >= thresholds[newLevel] {
 		newLevel++
 	}

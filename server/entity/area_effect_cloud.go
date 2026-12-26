@@ -80,6 +80,11 @@ func (t areaEffectCloudType) Open(tx *world.Tx, handle *world.EntityHandle, data
 func (areaEffectCloudType) EncodeEntity() string { return "minecraft:area_effect_cloud" }
 func (areaEffectCloudType) BBox(e world.Entity) cube.BBox {
 	r := e.(*Ent).Behaviour().(*AreaEffectCloudBehaviour).Radius()
+	if !isFiniteFloat(r) || r < 0 {
+		r = 0
+	} else if r > 32 {
+		r = 32
+	}
 	return cube.Box(-r, 0, -r, r, 0.5, r)
 }
 

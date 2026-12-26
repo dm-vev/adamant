@@ -765,11 +765,18 @@ func (testPortalCreatorConfig) Apply(data *world.EntityData) {
 
 func waitForEntityWorld(t *testing.T, handle *world.EntityHandle, w *world.World) {
 	t.Helper()
-	inWorld, err := world.CallEntity(context.Background(), handle, func(tx *world.Tx, _ world.Entity) (bool, error) {
-		return tx.World() == w, nil
-	})
-	if err != nil || !inWorld {
-		t.Fatalf("completed portal transfer: expected world=%p, inWorld=%v, err=%v", w, inWorld, err)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		inWorld, err := world.CallEntity(context.Background(), handle, func(tx *world.Tx, _ world.Entity) (bool, error) {
+			return tx.World() == w, nil
+		})
+		if err == nil && inWorld {
+			return
+		}
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("completed portal transfer: expected world=%p, inWorld=%v, err=%v", w, inWorld, err)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

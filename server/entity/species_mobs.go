@@ -195,7 +195,7 @@ func decodeSpecies(k speciesKind, n map[string]any, d *world.EntityData) {
 		c.swell = int(nbtconv.Int32(j, "Swell"))
 		c.attackCooldown = int(nbtconv.Int32(j, "AttackCooldown"))
 		if c.kind == slimeSpecies {
-			c.size = int(nbtconv.Int32(j, "Size"))
+			c.size = max(1, min(int(nbtconv.Int32(j, "Size")), 127))
 		}
 		if b, ok := j["Charged"].(bool); ok {
 			c.charged = b
@@ -210,7 +210,7 @@ func decodeSpecies(k speciesKind, n map[string]any, d *world.EntityData) {
 		c.carried = b
 	}
 	if k == slimeSpecies {
-		c.size = int(nbtconv.Int32(n, "Size")) + 1
+		c.size = max(1, min(int(int64(nbtconv.Int32(n, "Size"))+1), 127))
 	}
 	c.Apply(d)
 }
@@ -327,6 +327,7 @@ func (c speciesConfig) Apply(d *world.EntityData) {
 		if size < 1 {
 			size = 2
 		}
+		size = min(size, 127)
 		health, maxHealth, speed, attack = float64(size*size), float64(size*size), .2+.1*float64(size), float64(size)
 	}
 	if c.health > 0 {
@@ -339,6 +340,9 @@ func (c speciesConfig) Apply(d *world.EntityData) {
 	size := c.size
 	if size < 1 {
 		size = 1
+	}
+	if c.kind == slimeSpecies {
+		size = min(size, 127)
 	}
 	d.NativeNBT = cloneNativeMobNBT(c.native)
 	d.Data = &speciesState{kind: c.kind, health: NewHealthManager(health, maxHealth), effects: NewEffectManager(), mc: &MovementComputer{Gravity: .08, Drag: .02, DragBeforeGravity: true}, random: vanilla.NewLegacyRandom(0), speed: speed, attack: attack, fuse: fuse, swell: c.swell, cooldown: c.attackCooldown, size: size, charged: c.charged, ignited: c.ignited, climbing: c.climbing, loaded: c.loaded, carried: c.carried, neutralAnger: neutralAnger{angerTicks: c.angerTicks, angerTarget: c.angerTarget}, lastStareSound: math.MinInt32}

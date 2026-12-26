@@ -12,7 +12,9 @@ type strength struct {
 	nopLasting
 }
 
-// Multiplier returns the damage multiplier of the effect.
+// Multiplier returns the legacy percentage damage multiplier of the effect.
+// Note: Java Edition melee combat applies a flat +3 * lvl bonus instead
+// (see Player.attackDamage).
 func (strength) Multiplier(lvl int) float64 {
 	return 0.3 * float64(lvl)
 }

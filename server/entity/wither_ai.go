@@ -181,8 +181,8 @@ func (s *witherState) destroyBlocks(m *Mob) {
 		for y := 0; y <= height; y++ {
 			for z := -width; z <= width; z++ {
 				pos := base.Add(cube.Pos{x, y, z})
-				b := m.tx.Block(pos)
-				if isAir(b) || witherImmune(b) {
+				b, loaded := m.tx.BlockLoaded(pos)
+				if !loaded || isAir(b) || witherImmune(b) {
 					continue
 				}
 				breakBlockDropping(m.tx, pos)

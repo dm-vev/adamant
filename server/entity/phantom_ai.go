@@ -146,6 +146,9 @@ func (g *phantomAttackStrategyGoal) Stop(m *Mob) {
 		return
 	}
 	anchor := cube.PosFromVec3(s.anchor)
+	if !m.tx.ChunkLoaded(world.ChunkPos{int32(anchor[0]) >> 4, int32(anchor[2]) >> 4}) {
+		return
+	}
 	anchor[1] = m.tx.MotionBlockingHeight(anchor[0], anchor[2], false) + 10 + int(m.Random().NextInt(20))
 	s.anchor = anchor.Vec3()
 }

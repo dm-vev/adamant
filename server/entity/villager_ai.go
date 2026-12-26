@@ -470,7 +470,12 @@ func newValidateNearbyPoiAny(match func(world.POI) bool, mem memoryType) *oneSho
 // blocks of a POI it remembers forgets it once it is gone, or a bed somebody
 // else sleeps in.
 func newValidateNearbyPoi(_ *villagerBehaviour, match func(world.POI) bool, mem memoryType) *oneShot {
-	return newOneShot([]memoryCondition{{mem, memPresent}}, func(m *Mob, br *brain, _ int64) bool {
+	var nextCheck int64
+	return newOneShot([]memoryCondition{{mem, memPresent}}, func(m *Mob, br *brain, time int64) bool {
+		if time < nextCheck {
+			return false
+		}
+		nextCheck = time + 20
 		pos, here := villagerPoi(m, mem)
 		if !here || pos.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 256 {
 			return false
@@ -506,7 +511,12 @@ func villagerSleepsIn(tx *world.Tx, pos cube.Pos) bool {
 // newPoiCompetitorScan ports PoiCompetitorScan: of the villagers near that
 // claim the same job site, the one with the most experience keeps it.
 func newPoiCompetitorScan(b *villagerBehaviour) *oneShot {
-	return newOneShot([]memoryCondition{{memJobSite, memPresent}, {memNearestLivingEntities, memPresent}}, func(m *Mob, br *brain, _ int64) bool {
+	var nextCheck int64
+	return newOneShot([]memoryCondition{{memJobSite, memPresent}, {memNearestLivingEntities, memPresent}}, func(m *Mob, br *brain, time int64) bool {
+		if time < nextCheck {
+			return false
+		}
+		nextCheck = time + 20
 		v, _ := br.get(memJobSite)
 		site := v.(globalPos)
 		poi, ok := m.tx.POIs().At(site.pos)
@@ -732,8 +742,13 @@ func newGoToPotentialJobSite(b *villagerBehaviour, speed float64) *behavior {
 // newYieldJobSite ports YieldJobSite: an unemployed villager hands the job
 // site it found to a nearby villager of its profession that wants it.
 func newYieldJobSite(b *villagerBehaviour, speed float64) *oneShot {
+	var nextCheck int64
 	return newOneShot([]memoryCondition{{memPotentialJobSite, memPresent}, {memJobSite, memAbsent}, {memNearestLivingEntities, memPresent},
-		{memWalkTarget, memRegistered}, {memLookTarget, memRegistered}}, func(m *Mob, br *brain, _ int64) bool {
+		{memWalkTarget, memRegistered}, {memLookTarget, memRegistered}}, func(m *Mob, br *brain, time int64) bool {
+		if time < nextCheck {
+			return false
+		}
+		nextCheck = time + 20
 		if b.age < 0 || b.profession != "minecraft:none" {
 			return false
 		}
@@ -983,10 +998,12 @@ func newSetWalkTargetFromBlockMemoryAny(mem memoryType, speed float64, closeEnou
 // villager walks to the POI it remembers, towards it while it is far, and
 // gives it up when it has not reached it for too long.
 func newSetWalkTargetFromBlockMemory(_ *villagerBehaviour, mem memoryType, speed float64, closeEnough, tooFar, tooLong int) *oneShot {
+	var failedTries int
 	return newOneShot([]memoryCondition{{memCantReachWalkTargetSince, memRegistered}, {memWalkTarget, memAbsent}, {mem, memPresent}}, func(m *Mob, br *brain, time int64) bool {
 		v, _ := br.get(mem)
 		target := v.(globalPos)
 		giveUp := func() {
+			failedTries = 0
 			villagerOf(m).releasePoi(m, mem)
 			br.erase(mem)
 			br.set(memCantReachWalkTargetSince, time)
@@ -1002,13 +1019,20 @@ func newSetWalkTargetFromBlockMemory(_ *villagerBehaviour, mem memoryType, speed
 			found := false
 			for tries := 0; !found || manhattan(cube.PosFromVec3(towards), m.BlockPos()) > tooFar; {
 				towards, found = defaultRandomPosTowards(m, 15, 7, target.pos.Vec3Middle(), math.Pi/2)
-				if tries++; tries == 1000 {
+				tries++
+				failedTries++
+				if failedTries >= 1000 {
 					giveUp()
 					return true
 				}
+				if tries >= 16 {
+					return false
+				}
 			}
+			failedTries = 0
 			br.set(memWalkTarget, walkTarget{target: newVecTracker(towards), speed: speed, closeEnough: closeEnough})
 		case d > closeEnough:
+			failedTries = 0
 			br.set(memWalkTarget, walkTarget{target: newBlockPosTracker(target.pos), speed: speed, closeEnough: closeEnough})
 		}
 		return true
@@ -1930,6 +1954,9 @@ func newMoveToSkySeeingSpot(speed float64) *oneShot {
 
 // villagerNoBlocksAbove ports MoveToSkySeeingSpot.hasNoBlocksAbove.
 func villagerNoBlocksAbove(m *Mob, pos cube.Pos) bool {
+	if !m.tx.ChunkLoaded(world.ChunkPos{int32(pos[0]) >> 4, int32(pos[2]) >> 4}) {
+		return false
+	}
 	return canSeeSky(m.tx, pos) && float64(m.tx.MotionBlockingHeight(pos[0], pos[2], false)) <= m.data.Pos[1]
 }
 
