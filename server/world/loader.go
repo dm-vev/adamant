@@ -254,6 +254,9 @@ func (l *Loader) viewChunk(tx *Tx, pos ChunkPos, c *Column) {
 
 	l.mu.Lock()
 	if l.closed || l.changing || l.viewer != viewer || l.w != w || l.loaded[pos] != c || !l.withinLoadRadius(pos) {
+		if l.loaded[pos] == c {
+			delete(l.loaded, pos)
+		}
 		l.mu.Unlock()
 		return
 	}
@@ -467,7 +470,10 @@ func (l *Loader) populateLoadQueue() {
 	}
 }
 
+const maxLoaderRadius = 64
+
 func loaderOffsets(radius int, square bool) []ChunkPos {
+	radius = max(0, min(radius, maxLoaderRadius))
 	key := struct {
 		radius int
 		square bool

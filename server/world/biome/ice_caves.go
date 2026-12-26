@@ -27,7 +27,7 @@ func (IceCaves) Scale() float64 {
 
 // WaterColour ...
 func (IceCaves) WaterColour() color.RGBA {
-	return color.RGBA{R: 0x60, G: 0xb7, B: 0xff, A: 0xa6}
+	return color.RGBA{R: 0x14, G: 0x55, B: 0x9b, A: 0xa6}
 }
 
 // Tags ...

@@ -138,6 +138,9 @@ func fluidReplaceable(c *shapeContext, pos cube.Pos, existing, incoming fluidSta
 	if existing.kind == fluidEmpty {
 		return true
 	}
+	if existing.kind == incoming.kind {
+		return !existing.source && existing != incoming
+	}
 	if existing.kind == fluidWater {
 		return down && incoming.kind == fluidLava
 	}
@@ -268,8 +271,8 @@ func fluidNewLiquid(c *shapeContext, id fluidBlock, pos cube.Pos, fluid fluidSta
 func fluidSourceCount(c *shapeContext, pos cube.Pos, kind fluidKind) int {
 	count := 0
 	for _, d := range fluidHorizontal {
-		_, f := fluidStateAt(c, pos.Side(d.face))
-		if f.kind == kind && f.source {
+		_, f, ok := fluidStateLoadedAt(c, pos.Side(d.face))
+		if ok && f.kind == kind && f.source {
 			count++
 		}
 	}
@@ -433,6 +436,12 @@ func tickFluid(c *shapeContext, capturedBlock fluidBlock, fluid fluidState) {
 				} else {
 					c.beforeFluidDestroy(below, belowID, fluid)
 				}
+			} else if fluid.kind == fluidWater && belowFluid.kind == fluidLava {
+				replacement := stateDefault("cobblestone")
+				if belowFluid.source {
+					replacement = stateDefault("obsidian")
+				}
+				c.hardenFlow(pos, below, fluid, replacement)
 			} else {
 				fluidSpreadTo(c, pos, below, belowID, newBelow)
 			}

@@ -56,7 +56,11 @@ type Raid struct {
 	members          map[uuid.UUID]struct{}
 	heroes           map[uuid.UUID]struct{}
 	// leaders are the captains of the waves, as Raid.groupToLeaderMap.
-	leaders map[int]uuid.UUID
+	leaders    map[int]uuid.UUID
+	barViewers map[uuid.UUID]struct{}
+	barText    string
+	barPercent float64
+	barShown   bool
 }
 
 // Leader returns the captain of a wave of the raid, if it has one in the
@@ -364,12 +368,9 @@ func (tx *Tx) tickRaids() {
 			}
 		}
 		r.ticksActive++
-		for entity := range tx.Entities() {
-			if _, member := r.members[entity.H().UUID()]; !member {
-				continue
-			}
-			d := entity.Position().Sub(mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])})
-			if d.LenSqr() >= 12544 {
+		center := mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])}
+		for memberID := range r.members {
+			if entity, ok := tx.EntityByUUID(memberID); ok && entity.Position().Sub(center).LenSqr() >= 12544 {
 				tx.Raids().RaiderDied(entity)
 			}
 		}
@@ -568,8 +569,9 @@ func (tx *Tx) raidSpawnPosition(r *Raid) (cube.Pos, bool) {
 
 func (tx *Tx) updateRaidBar(r *Raid) {
 	currentHealth := 0.0
-	for entity := range tx.Entities() {
-		if _, member := r.members[entity.H().UUID()]; !member {
+	for memberID := range r.members {
+		entity, ok := tx.EntityByUUID(memberID)
+		if !ok {
 			continue
 		}
 		if health, ok := entity.(interface{ Health() float64 }); ok {
@@ -580,6 +582,7 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 	if r.totalHealth > 0 {
 		percentage = currentHealth / r.totalHealth
 	}
+	percentage = max(0.0, min(1.0, percentage))
 	text := "Raid"
 	if r.status == RaidVictory {
 		text = "Raid Victory"
@@ -587,33 +590,62 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 	if r.status == RaidDefeat {
 		text = "Raid Defeat"
 	}
-	bar := bossbar.New(text).WithID(fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)).WithColour(bossbar.Red()).WithHealthPercentage(max(0.0, min(1.0, percentage)))
+	barChanged := !r.barShown || text != r.barText || percentage != r.barPercent
+	r.barShown, r.barText, r.barPercent = true, text, percentage
 	id := fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)
+	var bar bossbar.BossBar
+	barReady := false
+	nextViewers := make(map[uuid.UUID]struct{}, len(r.barViewers))
 	for player := range tx.Players() {
+		pid := player.H().UUID()
+		_, wasShown := r.barViewers[pid]
 		distance := player.Position().Sub(mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])}).LenSqr()
-		if viewer, ok := player.(interface {
+		inRange := distance <= float64(raidVillageRadius*raidVillageRadius)
+		if inRange {
+			nextViewers[pid] = struct{}{}
+		}
+		viewer, ok := player.(interface {
 			SendBossBar(bossbar.BossBar)
 			RemoveBossBarID(string)
-		}); ok {
-			// Showing a player the bar is its own: a panic of it is blamed on it.
-			tx.ActOn(player, func() {
-				if distance <= float64(raidVillageRadius*raidVillageRadius) {
-					viewer.SendBossBar(bar)
-				} else {
-					viewer.RemoveBossBarID(id)
-				}
-			})
+		})
+		if !ok {
+			continue
 		}
-	}
-}
-
-func (tx *Tx) hideRaidBar(r *Raid) {
-	id := fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)
-	for player := range tx.Players() {
-		if viewer, ok := player.(interface{ RemoveBossBarID(string) }); ok {
+		// Showing a player the bar is its own: a panic of it is blamed on it.
+		if inRange && (!wasShown || barChanged) {
+			if !barReady {
+				bar = bossbar.New(text).WithID(id).WithColour(bossbar.Red()).WithHealthPercentage(percentage)
+				barReady = true
+			}
+			sent := false
+			tx.ActOn(player, func() {
+				viewer.SendBossBar(bar)
+				sent = true
+			})
+			if !sent {
+				delete(nextViewers, pid)
+			}
+		} else if !inRange && wasShown {
 			tx.ActOn(player, func() { viewer.RemoveBossBarID(id) })
 		}
 	}
+	r.barViewers = nextViewers
+}
+
+func (tx *Tx) hideRaidBar(r *Raid) {
+	if !r.barShown && len(r.barViewers) == 0 {
+		return
+	}
+	id := fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)
+	for pid := range r.barViewers {
+		if player, ok := tx.EntityByUUID(pid); ok {
+			if viewer, ok := player.(interface{ RemoveBossBarID(string) }); ok {
+				tx.ActOn(player, func() { viewer.RemoveBossBarID(id) })
+			}
+		}
+	}
+	clear(r.barViewers)
+	r.barShown = false
 }
 
 type raidSave struct {

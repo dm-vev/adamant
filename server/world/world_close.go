@@ -1,6 +1,7 @@
 package world
 
 import (
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -14,6 +15,7 @@ type lifecycle struct {
 	closed                    atomic.Bool
 	closeAcceptingEntityTasks atomic.Bool
 	o                         sync.Once
+	closeErr                  error
 	// closeStarted closes as soon as World.Close begins, before the close
 	// transaction runs; closing closes once the world stops ticking.
 	closeStarted chan struct{}
@@ -35,12 +37,13 @@ func (w *World) Close() error {
 		}
 	}
 	w.o.Do(w.close)
-	return nil
+	return w.closeErr
 }
 
 // close stops the World from ticking, saves all chunks to the Provider and
 // updates the world's settings.
 func (w *World) close() {
+	var errs []error
 	w.scheduleMu.Lock()
 	w.closed.Store(true)
 	close(w.closeStarted)
@@ -53,11 +56,19 @@ func (w *World) close() {
 	w.scheduleMu.Lock()
 	w.closeAcceptingEntityTasks.Store(true)
 	w.scheduleMu.Unlock()
+	var writeErr error
 	<-w.exec(func(tx *Tx) {
 		// Let user code run anything that needs to be finished before closing.
 		w.Handler().HandleClose(tx)
 		tx.runDeferred()
 		w.Handle(NopHandler{})
+		for _, requests := range w.chunkRequests {
+			for _, request := range requests {
+				if request.onClose != nil {
+					request.onClose()
+				}
+			}
+		}
 		clear(w.chunkRequests)
 		tx.LoadDragonArena(false)
 
@@ -67,11 +78,11 @@ func (w *World) close() {
 			}
 		} else {
 			// The saver writes the columns closed before it stops below.
-			_ = w.capture(tx, true, nil).write(false)
+			writeErr = w.capture(tx, true, nil).write(false)
 		}
 	})
-	if w.saver != nil {
-		w.saver.close()
+	if writeErr != nil {
+		errs = append(errs, writeErr)
 	}
 	w.scheduleMu.Lock()
 	w.closeAcceptingEntityTasks.Store(false)
@@ -81,13 +92,23 @@ func (w *World) close() {
 	close(w.closing)
 	w.running.Wait()
 
+	w.queueMu.Lock()
+	w.queueClosed = true
 	close(w.queueClosing)
+	w.queueMu.Unlock()
 	w.queueing.Wait()
+
+	if w.saver != nil {
+		if err := w.saver.close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
 
 	w.set.Lock()
 	w.set.unregisterWorldLocked(w)
 	w.set.Unlock()
 	if !releaseProvider(w.providerUse) {
+		w.closeErr = errors.Join(errs...)
 		return
 	}
 
@@ -96,14 +117,18 @@ func (w *World) close() {
 	if !w.conf.ReadOnly {
 		if err := w.providerUse.staging.write(w.conf.Provider, w.providerUse.staging.take()); err != nil {
 			w.saveLog.Error("save staged world data: " + err.Error())
+			errs = append(errs, err)
 		}
 	}
 	w.saveLog.Debug("Closing provider...")
 	saveErr, closeErr := w.providerUse.closeProvider(w.conf.Provider)
 	if saveErr != nil {
 		w.saveLog.Error("save position tracking data: " + saveErr.Error())
+		errs = append(errs, saveErr)
 	}
 	if closeErr != nil {
 		w.saveLog.Error("close world provider: " + closeErr.Error())
+		errs = append(errs, closeErr)
 	}
+	w.closeErr = errors.Join(errs...)
 }

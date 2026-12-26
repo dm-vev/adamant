@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/binary"
+	"errors"
 	"io"
 	"maps"
 	"math"
@@ -431,10 +432,21 @@ func (e *EntityHandle) Closed() bool {
 
 // Close closes the EntityHandle. Any subsequently scheduled work will fail
 // with ErrEntityClosed without the transaction function being called. Close
-// always returns nil.
+// returns an error if the handle is still in a world.
 func (e *EntityHandle) Close() error {
+	e.cond.L.Lock()
+	if e.w != nil && e.w != closeWorld {
+		e.cond.L.Unlock()
+		return errors.New("cannot close entity handle still in a world")
+	}
+	if e.w == nil {
+		e.w = closeWorld
+		e.worldReady = false
+		e.worldVersion.Add(1)
+		e.notifyWorldChangedLocked()
+	}
+	e.cond.L.Unlock()
 	e.closeOnce.Do(func() {
-		e.setAndUnlockWorld(closeWorld)
 		close(e.closed)
 		e.endTransfer()
 	})
@@ -775,7 +787,13 @@ func (e *EntityHandle) encodeNBT() map[string]any {
 	data["Rotation"] = []float32{float32(e.data.Rot[0]), float32(e.data.Rot[1])}
 	data["Yaw"] = float32(e.data.Rot[0])
 	data["Pitch"] = float32(e.data.Rot[1])
-	data["Fire"] = int16(e.data.FireDuration.Seconds() * 20)
+	fireTicks := e.data.FireDuration.Seconds() * 20
+	if math.IsNaN(fireTicks) || fireTicks < 0 {
+		fireTicks = 0
+	} else if fireTicks > math.MaxInt16 {
+		fireTicks = math.MaxInt16
+	}
+	data["Fire"] = int16(fireTicks)
 	data["Age"] = int16(min(e.data.Age/(time.Second/20), math.MaxInt16))
 	data["NameTag"] = e.data.Name
 	if e.data.Name != "" {

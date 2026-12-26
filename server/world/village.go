@@ -82,8 +82,7 @@ func (h POITransaction) At(pos cube.Pos) (POI, bool) {
 	tx := h.tx
 	tx.lockShared()
 	defer tx.unlockShared()
-	p, ok := tx.World().pois[pos]
-	return p, ok
+	return tx.World().getPOI(pos)
 }
 
 // InSquare yields the registered POIs of the namespaced type within
@@ -93,14 +92,17 @@ func (h POITransaction) At(pos cube.Pos) (POI, bool) {
 func (h POITransaction) InSquare(centre cube.Pos, radius int, typ string) iter.Seq2[cube.Pos, POI] {
 	tx := h.tx
 	return tx.lockedPOIs(func(yield func(cube.Pos, POI) bool) {
-		for pos, poi := range tx.World().pois {
-			if poi.Type != typ || absInt(pos[0]-centre[0]) > radius || absInt(pos[2]-centre[2]) > radius {
-				continue
-			}
-			if !yield(pos, poi) {
-				return
-			}
+		if radius < 0 {
+			return
 		}
+		minCX, maxCX := int32((centre[0]-radius)>>4), int32((centre[0]+radius)>>4)
+		minCZ, maxCZ := int32((centre[2]-radius)>>4), int32((centre[2]+radius)>>4)
+		tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
+			if poi.Type != typ || absInt(pos[0]-centre[0]) > radius || absInt(pos[2]-centre[2]) > radius {
+				return true
+			}
+			return yield(pos, poi)
+		})
 	})
 }
 
@@ -110,15 +112,18 @@ func (h POITransaction) InRange(centre cube.Pos, radius int) iter.Seq2[cube.Pos,
 	tx := h.tx
 	limit := radius * radius
 	return tx.lockedPOIs(func(yield func(cube.Pos, POI) bool) {
-		for pos, poi := range tx.World().pois {
+		if radius < 0 {
+			return
+		}
+		minCX, maxCX := int32((centre[0]-radius)>>4), int32((centre[0]+radius)>>4)
+		minCZ, maxCZ := int32((centre[2]-radius)>>4), int32((centre[2]+radius)>>4)
+		tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
 			dx, dy, dz := pos[0]-centre[0], pos[1]-centre[1], pos[2]-centre[2]
 			if dx*dx+dy*dy+dz*dz > limit {
-				continue
+				return true
 			}
-			if !yield(pos, poi) {
-				return
-			}
-		}
+			return yield(pos, poi)
+		})
 	})
 }
 
@@ -163,19 +168,22 @@ func (h POITransaction) Nearest(pos cube.Pos, kind POIKind, radius int, predicat
 	var best cube.Pos
 	var value POI
 	found := false
-	for candidate, poi := range tx.World().pois {
+	minCX, maxCX := int32((pos[0]-radius)>>4), int32((pos[0]+radius)>>4)
+	minCZ, maxCZ := int32((pos[2]-radius)>>4), int32((pos[2]+radius)>>4)
+	tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(candidate cube.Pos, poi POI) bool {
 		if poi.Kind != kind || predicate != nil && !predicate(poi) {
-			continue
+			return true
 		}
 		dx, dy, dz := int64(candidate[0]-pos[0]), int64(candidate[1]-pos[1]), int64(candidate[2]-pos[2])
 		distance := dx*dx + dy*dy + dz*dz
 		if distance > limit {
-			continue
+			return true
 		}
 		if !found || distance < bestDistance || distance == bestDistance && posLess(candidate, best) {
 			best, value, bestDistance, found = candidate, poi, distance, true
 		}
-	}
+		return true
+	})
 	return best, value, found
 }
 
@@ -195,7 +203,7 @@ func (h POITransaction) Claim(pos cube.Pos, owner uuid.UUID) bool {
 	tx.lockShared()
 	defer tx.unlockShared()
 	w := tx.World()
-	p, ok := w.pois[pos]
+	p, ok := w.getPOI(pos)
 	if !ok {
 		return false
 	}
@@ -209,7 +217,7 @@ func (h POITransaction) Claim(pos cube.Pos, owner uuid.UUID) bool {
 	}
 	p.Owners = append(p.Owners, owner)
 	normalizePOIOwners(&p)
-	w.pois[pos] = p
+	w.updateExistingPOI(pos, p)
 	return true
 }
 
@@ -219,7 +227,7 @@ func (h POITransaction) Release(pos cube.Pos, owner uuid.UUID) bool {
 	tx.lockShared()
 	defer tx.unlockShared()
 	w := tx.World()
-	p, ok := w.pois[pos]
+	p, ok := w.getPOI(pos)
 	if !ok {
 		return false
 	}
@@ -235,7 +243,7 @@ func (h POITransaction) Release(pos cube.Pos, owner uuid.UUID) bool {
 	}
 	p.Owners = append(p.Owners[:index], p.Owners[index+1:]...)
 	normalizePOIOwners(&p)
-	w.pois[pos] = p
+	w.updateExistingPOI(pos, p)
 	return true
 }
 
@@ -252,21 +260,23 @@ func (h POITransaction) VillageDistance(pos cube.Pos) int {
 	defer tx.unlockShared()
 	best := 7
 	sx, sy, sz := pos[0]>>4, pos[1]>>4, pos[2]>>4
-	for poiPos, poi := range tx.World().pois {
+	tx.World().forPOIsInChunks(int32(sx-6), int32(sz-6), int32(sx+6), int32(sz+6), true, func(poiPos cube.Pos, poi POI) bool {
 		if !isVillagePOI(poi) {
-			continue
+			return true
 		}
 		dx := absInt((poiPos[0] >> 4) - sx)
 		dy := absInt((poiPos[1] >> 4) - sy)
 		dz := absInt((poiPos[2] >> 4) - sz)
 		distance := max(dx, dy, dz)
 		if distance == 0 {
-			return 0
+			best = 0
+			return false
 		}
 		if distance < best {
 			best = distance
 		}
-	}
+		return true
+	})
 	return best
 }
 
@@ -285,15 +295,16 @@ func (h POITransaction) VillageSections(pos cube.Pos, radius int) []cube.Pos {
 	}
 	sections := make(map[cube.Pos]struct{})
 	centerX, centerY, centerZ := pos[0]>>4, pos[1]>>4, pos[2]>>4
-	for poiPos, poi := range tx.World().pois {
+	tx.World().forPOIsInChunks(int32(centerX-radius), int32(centerZ-radius), int32(centerX+radius), int32(centerZ+radius), true, func(poiPos cube.Pos, poi POI) bool {
 		if !isVillagePOI(poi) {
-			continue
+			return true
 		}
 		section := cube.Pos{(poiPos[0] >> 4) << 4, (poiPos[1] >> 4) << 4, (poiPos[2] >> 4) << 4}
 		if absInt((section[0]>>4)-centerX) <= radius && absInt((section[1]>>4)-centerY) <= radius && absInt((section[2]>>4)-centerZ) <= radius {
 			sections[section] = struct{}{}
 		}
-	}
+		return true
+	})
 	out := make([]cube.Pos, 0, len(sections))
 	for section := range sections {
 		out = append(out, section)
@@ -332,17 +343,120 @@ func (w *World) poiTypeOf(rid uint32) (POI, bool) {
 	return class.poi, class.ok
 }
 
-func (w *World) updatePOI(pos cube.Pos, b Block) {
-	next, ok := w.poiTypeOf(w.conf.Blocks.BlockRuntimeID(b))
-	if !ok {
+func (w *World) getPOI(pos cube.Pos) (POI, bool) {
+	cp := chunkPosFromBlockPos(pos)
+	if m := w.pois[cp]; m != nil {
+		if p, ok := m[pos]; ok {
+			return p, true
+		}
+	}
+	if m := w.savedPOIs[cp]; m != nil {
+		p, ok := m[pos]
+		return p, ok
+	}
+	return POI{}, false
+}
+
+func (w *World) setPOI(pos cube.Pos, poi POI) {
+	cp := chunkPosFromBlockPos(pos)
+	if w.pois == nil {
+		w.pois = make(map[ChunkPos]map[cube.Pos]POI)
+	}
+	m := w.pois[cp]
+	if m == nil {
+		m = make(map[cube.Pos]POI)
+		w.pois[cp] = m
+	}
+	m[pos] = poi
+	if saved := w.savedPOIs[cp]; saved != nil {
+		delete(saved, pos)
+		if len(saved) == 0 {
+			delete(w.savedPOIs, cp)
+		}
+	}
+}
+
+func (w *World) updateExistingPOI(pos cube.Pos, poi POI) {
+	cp := chunkPosFromBlockPos(pos)
+	if m := w.pois[cp]; m != nil {
+		if _, ok := m[pos]; ok {
+			m[pos] = poi
+			return
+		}
+	}
+	if m := w.savedPOIs[cp]; m != nil {
+		if _, ok := m[pos]; ok {
+			m[pos] = poi
+		}
+	}
+}
+
+func (w *World) deletePOI(pos cube.Pos) {
+	cp := chunkPosFromBlockPos(pos)
+	if m := w.pois[cp]; m != nil {
+		delete(m, pos)
+		if len(m) == 0 {
+			delete(w.pois, cp)
+		}
+	}
+	if m := w.savedPOIs[cp]; m != nil {
+		delete(m, pos)
+		if len(m) == 0 {
+			delete(w.savedPOIs, cp)
+		}
+	}
+}
+
+func (w *World) evictPOIChunk(pos ChunkPos) {
+	m := w.pois[pos]
+	if len(m) == 0 {
 		delete(w.pois, pos)
 		return
 	}
-	if current, exists := w.pois[pos]; exists && current.Kind == next.Kind && current.Type == next.Type {
+	if w.savedPOIs == nil {
+		w.savedPOIs = make(map[ChunkPos]map[cube.Pos]POI)
+	}
+	if existing := w.savedPOIs[pos]; existing != nil {
+		for p, poi := range m {
+			existing[p] = poi
+		}
+	} else {
+		w.savedPOIs[pos] = m
+	}
+	delete(w.pois, pos)
+}
+
+func (w *World) forPOIsInChunks(minCX, minCZ, maxCX, maxCZ int32, includeSaved bool, fn func(cube.Pos, POI) bool) {
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			cp := ChunkPos{cx, cz}
+			for pos, poi := range w.pois[cp] {
+				if !fn(pos, poi) {
+					return
+				}
+			}
+			if includeSaved {
+				for pos, poi := range w.savedPOIs[cp] {
+					if !fn(pos, poi) {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+func (w *World) updatePOI(pos cube.Pos, b Block) {
+	next, ok := w.poiTypeOf(w.conf.Blocks.BlockRuntimeID(b))
+	if !ok {
+		w.deletePOI(pos)
+		return
+	}
+	if current, exists := w.getPOI(pos); exists && current.Kind == next.Kind && current.Type == next.Type {
 		next.Owners = append([]uuid.UUID(nil), current.Owners...)
 	}
 	normalizePOIOwners(&next)
-	w.pois[pos] = next
+	w.setPOI(pos, next)
 }
 func normalizePOIOwners(p *POI) {
 	p.Owner = uuid.Nil
@@ -356,13 +470,21 @@ func normalizePOIOwners(p *POI) {
 // owners of POIs that remain.
 func (w *World) indexPOIChunk(pos ChunkPos, col *Column) {
 	col.poisIndexed = true
-	previous := make(map[cube.Pos]POI)
-	for poiPos, poi := range w.pois {
-		if int32(poiPos[0]>>4) == pos[0] && int32(poiPos[2]>>4) == pos[1] {
-			previous[poiPos] = poi
-			delete(w.pois, poiPos)
+	previous := w.pois[pos]
+	delete(w.pois, pos)
+	if saved := w.savedPOIs[pos]; len(saved) > 0 {
+		if previous == nil {
+			previous = saved
+		} else {
+			for p, poi := range saved {
+				if _, ok := previous[p]; !ok {
+					previous[p] = poi
+				}
+			}
 		}
+		delete(w.savedPOIs, pos)
 	}
+	var chunkPOIs map[cube.Pos]POI
 	for subIndex, sub := range col.Chunk.Sub() {
 		baseY := int(col.Chunk.SubY(int16(subIndex)))
 		minY, maxY := baseY, baseY+15
@@ -402,10 +524,19 @@ func (w *World) indexPOIChunk(pos ChunkPos, col *Column) {
 						poi.Owners = append([]uuid.UUID(nil), old.Owners...)
 					}
 					normalizePOIOwners(&poi)
-					w.pois[blockPos] = poi
+					if chunkPOIs == nil {
+						chunkPOIs = make(map[cube.Pos]POI)
+					}
+					chunkPOIs[blockPos] = poi
 				}
 			}
 		}
+	}
+	if len(chunkPOIs) > 0 {
+		if w.pois == nil {
+			w.pois = make(map[ChunkPos]map[cube.Pos]POI)
+		}
+		w.pois[pos] = chunkPOIs
 	}
 }
 
@@ -434,16 +565,39 @@ func (w *World) loadVillagePOIs() {
 	for _, record := range records {
 		poi := record.POI
 		normalizePOIOwners(&poi)
-		w.pois[record.Pos] = poi
+		cp := chunkPosFromBlockPos(record.Pos)
+		if w.savedPOIs == nil {
+			w.savedPOIs = make(map[ChunkPos]map[cube.Pos]POI)
+		}
+		m := w.savedPOIs[cp]
+		if m == nil {
+			m = make(map[cube.Pos]POI)
+			w.savedPOIs[cp] = m
+		}
+		m[record.Pos] = poi
 	}
 }
 
 // encodeVillagePOIs encodes the village points of interest of the world for
 // a save.
 func (w *World) encodeVillagePOIs() ([]byte, error) {
-	records := make([]villagePOI, 0, len(w.pois))
-	for pos, poi := range w.pois {
-		records = append(records, villagePOI{Pos: pos, POI: poi})
+	total := 0
+	for _, m := range w.pois {
+		total += len(m)
+	}
+	for _, m := range w.savedPOIs {
+		total += len(m)
+	}
+	records := make([]villagePOI, 0, total)
+	for _, m := range w.pois {
+		for pos, poi := range m {
+			records = append(records, villagePOI{Pos: pos, POI: poi})
+		}
+	}
+	for _, m := range w.savedPOIs {
+		for pos, poi := range m {
+			records = append(records, villagePOI{Pos: pos, POI: poi})
+		}
 	}
 	sort.Slice(records, func(i, j int) bool { return posLess(records[i].Pos, records[j].Pos) })
 	return json.Marshal(records)

@@ -1,7 +1,6 @@
 package world
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -137,6 +136,9 @@ type redstoneEngine struct {
 	currentTick           int64
 	dirty                 map[cube.Pos]redstoneDirty
 	dirtyScratch          map[cube.Pos]redstoneDirty
+	dirtyByChanged        map[ChunkPos]map[cube.Pos]struct{}
+	dirtyByChangedScratch map[ChunkPos]map[cube.Pos]struct{}
+	chunkIndex            map[ChunkPos]map[cube.Pos]struct{}
 	power                 map[cube.Pos]int
 	output                map[cube.Pos]int
 	evaluating            map[cube.Pos]struct{}
@@ -249,10 +251,18 @@ func (e *redstoneEngine) invalidate(pos cube.Pos, d redstoneDirty, r cube.Range)
 		return
 	}
 	if existing, ok := e.dirty[pos]; ok {
-		e.dirty[pos] = mergeRedstoneDirty(existing, d)
+		merged := mergeRedstoneDirty(existing, d)
+		e.dirty[pos] = merged
+		if merged.hasChanged {
+			e.trackDirtyChanged(pos, merged.changed)
+		}
 		return
 	}
 	e.dirty[pos] = d
+	e.trackPos(pos)
+	if d.hasChanged {
+		e.trackDirtyChanged(pos, d.changed)
+	}
 }
 
 // mergeRedstoneDirty keeps the strongest cause when multiple invalidations touch the same position before evaluation.
@@ -282,34 +292,62 @@ func redstoneDirtyPriority(d redstoneDirty) int {
 	}
 }
 
-// removeChunk drops transient redstone state tied to an unloaded chunk.
+func (e *redstoneEngine) trackPos(pos cube.Pos) {
+	cp := chunkPosFromBlockPos(pos)
+	if e.chunkIndex == nil {
+		e.chunkIndex = make(map[ChunkPos]map[cube.Pos]struct{})
+	}
+	m := e.chunkIndex[cp]
+	if m == nil {
+		m = make(map[cube.Pos]struct{})
+		e.chunkIndex[cp] = m
+	}
+	m[pos] = struct{}{}
+}
+
+func (e *redstoneEngine) trackDirtyChanged(pos, changed cube.Pos) {
+	cp := chunkPosFromBlockPos(changed)
+	if e.dirtyByChanged == nil {
+		e.dirtyByChanged = make(map[ChunkPos]map[cube.Pos]struct{})
+	}
+	m := e.dirtyByChanged[cp]
+	if m == nil {
+		m = make(map[cube.Pos]struct{})
+		e.dirtyByChanged[cp] = m
+	}
+	m[pos] = struct{}{}
+}
+
+// removeChunk drops transient redstone state tied to an unloaded chunk in O(R_chunk).
 func (e *redstoneEngine) removeChunk(chunkPos ChunkPos) {
 	if e == nil {
 		return
 	}
 	e.circuitTraversal.removeChunk(chunkPos)
-	maps.DeleteFunc(e.dirty, func(pos cube.Pos, dirty redstoneDirty) bool {
-		return chunkPosFromBlockPos(pos) == chunkPos ||
-			(dirty.hasChanged && chunkPosFromBlockPos(dirty.changed) == chunkPos)
-	})
-	maps.DeleteFunc(e.power, func(pos cube.Pos, _ int) bool {
-		return chunkPosFromBlockPos(pos) == chunkPos
-	})
-	maps.DeleteFunc(e.output, func(pos cube.Pos, _ int) bool {
-		return chunkPosFromBlockPos(pos) == chunkPos
-	})
-	maps.DeleteFunc(e.circuits, func(pos cube.Pos, _ RedstoneCircuitState) bool {
-		return chunkPosFromBlockPos(pos) == chunkPos
-	})
-	maps.DeleteFunc(e.circuitOutputs, func(pos cube.Pos, _ Block) bool {
-		return chunkPosFromBlockPos(pos) == chunkPos
-	})
-	maps.DeleteFunc(e.circuitPowers, func(pos cube.Pos, _ int) bool { return chunkPosFromBlockPos(pos) == chunkPos })
-	maps.DeleteFunc(e.producers, func(pos cube.Pos, _ redstoneProducer) bool { return chunkPosFromBlockPos(pos) == chunkPos })
-	maps.DeleteFunc(e.pendingProducers, func(pos cube.Pos, _ redstoneProducer) bool { return chunkPosFromBlockPos(pos) == chunkPos })
-	maps.DeleteFunc(e.circuitPowerOutputs, func(pos cube.Pos, _ int) bool { return chunkPosFromBlockPos(pos) == chunkPos })
-	maps.DeleteFunc(e.circuitCauses, func(pos cube.Pos, _ redstoneDirty) bool { return chunkPosFromBlockPos(pos) == chunkPos })
-	maps.DeleteFunc(e.circuitOutputCauses, func(pos cube.Pos, _ redstoneDirty) bool { return chunkPosFromBlockPos(pos) == chunkPos })
+	if positions := e.chunkIndex[chunkPos]; len(positions) != 0 {
+		for pos := range positions {
+			delete(e.dirty, pos)
+			delete(e.power, pos)
+			delete(e.output, pos)
+			delete(e.circuits, pos)
+			delete(e.circuitOutputs, pos)
+			delete(e.circuitPowers, pos)
+			delete(e.producers, pos)
+			delete(e.pendingProducers, pos)
+			delete(e.circuitPowerOutputs, pos)
+			delete(e.circuitCauses, pos)
+			delete(e.circuitOutputCauses, pos)
+		}
+		delete(e.chunkIndex, chunkPos)
+	}
+	if dirtyPositions := e.dirtyByChanged[chunkPos]; len(dirtyPositions) != 0 {
+		for pos := range dirtyPositions {
+			if d, ok := e.dirty[pos]; ok && d.hasChanged && chunkPosFromBlockPos(d.changed) == chunkPos {
+				delete(e.dirty, pos)
+			}
+		}
+		delete(e.dirtyByChanged, chunkPos)
+	}
 }
 
 // forget clears cached redstone input and output power for pos.
@@ -327,6 +365,7 @@ func (e *redstoneEngine) forget(pos cube.Pos) {
 func (e *redstoneEngine) dropDirty() {
 	if e != nil {
 		clear(e.dirty)
+		clear(e.dirtyByChanged)
 	}
 }
 
@@ -340,12 +379,18 @@ func (e *redstoneEngine) swapDirty() map[cube.Pos]redstoneDirty {
 	} else {
 		e.dirty = make(map[cube.Pos]redstoneDirty, len(dirty))
 	}
+	e.dirtyByChangedScratch = e.dirtyByChanged
+	e.dirtyByChanged = nil
 	return dirty
 }
 
 func (e *redstoneEngine) releaseDirty(dirty map[cube.Pos]redstoneDirty) {
 	clear(dirty)
 	e.dirtyScratch = dirty
+	if e.dirtyByChangedScratch != nil {
+		clear(e.dirtyByChangedScratch)
+		e.dirtyByChangedScratch = nil
+	}
 }
 
 // tick evaluates all dirty redstone positions for the current world tick.
@@ -710,8 +755,9 @@ func (e *redstoneEngine) update(tx *Tx, pos cube.Pos, d redstoneDirty, newPower 
 				e.circuitCauses = make(map[cube.Pos]redstoneDirty)
 			}
 			e.circuitCauses[pos] = d
+			e.trackPos(pos)
 		}
-		storeRedstonePower(e.power, pos, newPower)
+		e.storePower(e.power, pos, newPower)
 		return
 	}
 
@@ -736,7 +782,7 @@ func (e *redstoneEngine) update(tx *Tx, pos cube.Pos, d redstoneDirty, newPower 
 	}
 
 	if !blockChanged && !shouldRunAction {
-		storeRedstonePower(e.power, pos, newPower)
+		e.storePower(e.power, pos, newPower)
 		return
 	}
 
@@ -748,13 +794,13 @@ func (e *redstoneEngine) update(tx *Tx, pos cube.Pos, d redstoneDirty, newPower 
 		}
 	}
 	if hasContextAction {
-		storeRedstonePower(e.power, pos, newPower)
+		e.storePower(e.power, pos, newPower)
 		contextAction.RedstonePowerActionUpdate(pos, tx, update)
 	} else if shouldRunAction {
-		storeRedstonePower(e.power, pos, newPower)
+		e.storePower(e.power, pos, newPower)
 		action.RedstonePowerAction(pos, tx, oldPower, newPower)
 	} else if blockChanged {
-		storeRedstonePower(e.power, pos, newPower)
+		e.storePower(e.power, pos, newPower)
 	}
 }
 
@@ -800,9 +846,19 @@ func (e *redstoneEngine) updateSource(tx *Tx, pos cube.Pos, d redstoneDirty) boo
 	if !e.redstoneUpdateAllowed(tx, update) {
 		return false
 	}
-	storeRedstonePower(e.output, pos, newPower)
+	e.storePower(e.output, pos, newPower)
 	e.invalidateAroundWith(pos, d.propagatedFrom(pos), tx.Range())
 	return true
+}
+
+// storePower stores non-zero redstone power, indexes pos by chunk, and removes zero entries.
+func (e *redstoneEngine) storePower(cache map[cube.Pos]int, pos cube.Pos, power int) {
+	if power == 0 {
+		delete(cache, pos)
+		return
+	}
+	cache[pos] = power
+	e.trackPos(pos)
 }
 
 // storeRedstonePower stores non-zero redstone power and removes zero entries from cache maps.
@@ -1220,7 +1276,11 @@ func (e *redstoneEngine) powerFrom(pos cube.Pos, tx *Tx, face cube.Face) int {
 // redstonePower reads source power while guarding against recursive source evaluation.
 func (e *redstoneEngine) redstonePower(source RedstonePowerSource, pos cube.Pos, tx *Tx, face cube.Face) int {
 	if producer, ok := source.(RedstoneCircuitProducer); ok {
-		source = e.producerBlock(pos, producer).(RedstonePowerSource)
+		if next, ok := e.producerBlock(pos, producer).(RedstonePowerSource); ok {
+			source = next
+		} else {
+			return 0
+		}
 	}
 	if e.readingCircuitOutputs {
 		if pending, ok := e.circuitOutputs[pos].(RedstonePowerSource); ok {

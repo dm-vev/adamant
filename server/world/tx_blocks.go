@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -132,7 +133,11 @@ func (tx *Tx) applyBlock(pos cube.Pos, rid uint32, b Block, customBlock bool, op
 	oldFlags := w.conf.Blocks.BlockFlags(oldRID)
 	newIsNBT := afterFlags.IsNBT()
 	if !customBlock && newIsNBT {
-		b = DecodeNBT(b.(NBTer), map[string]any{}, w.conf.Blocks).(Block)
+		if nb, ok := b.(NBTer); ok {
+			if decoded, ok := DecodeNBT(nb, map[string]any{}, w.conf.Blocks).(Block); ok {
+				b = decoded
+			}
+		}
 	}
 
 	oldBlock := w.conf.Blocks.BlockByRuntimeIDOrAir(oldRID)
@@ -245,9 +250,11 @@ func (w *World) displaceLiquidOnSet(c *Column, pos cube.Pos, b Block, rid, befor
 	} else if w.conf.Blocks.LiquidDisplacingBlock(rid) {
 		if w.conf.Blocks.LiquidBlock(before) {
 			l := w.conf.Blocks.BlockByRuntimeIDOrAir(before)
-			if b.(LiquidDisplacer).CanDisplace(l.(Liquid)) {
-				c.SetBlock(x, y, z, 1, before)
-				secondLayer = l
+			if displacer, ok := b.(LiquidDisplacer); ok {
+				if liq, ok := l.(Liquid); ok && displacer.CanDisplace(liq) {
+					c.SetBlock(x, y, z, 1, before)
+					secondLayer = l
+				}
 			}
 		}
 	} else if li := c.Block(x, y, z, 1); li != airRID {
@@ -310,7 +317,6 @@ func (tx *Tx) setBlockEntity(pos cube.Pos, b Block) {
 	}
 	b = w.replacePositionTrackingBlock(tx, pos, c.BlockEntities[pos], b)
 	c.updateBlockEntity(pos, b)
-	c.blockVersion = blockVersionClock.Add(1)
 	// Chunk and sub-chunk responses cache encoded block entities.
 	c.invalidateBlockEntityPayloads()
 	c.setModified()
@@ -399,48 +405,13 @@ func (tx *Tx) buildStructure(pos cube.Pos, s Structure) {
 								continue
 							}
 							b, liq := s.At(xOffset-pos[0], yOffset-pos[1], zOffset-pos[2], f)
-							lightPos := cube.Pos{xOffset, yOffset, zOffset}
-							oldLight := w.cellLightAt(c, lightPos)
-							if b != nil {
-								nbtPos := cube.Pos{xOffset, yOffset, zOffset}
-								oldRID := sub.Block(uint8(xOffset), uint8(yOffset), uint8(zOffset), 0)
-								oldBlock := w.conf.Blocks.BlockByRuntimeIDOrAir(oldRID)
-								if w.conf.Blocks.NBTBlock(oldRID) {
-									if blockEntity, ok := c.BlockEntities[nbtPos]; ok {
-										oldBlock = blockEntity
-									}
-								}
-								b = w.replacePositionTrackingBlock(tx, nbtPos, oldBlock, b)
-								if handler, ok := oldBlock.(BlockRemovalHandler); ok {
-									handler.Removed(nbtPos, tx, b)
-								}
-								rid := w.conf.Blocks.BlockRuntimeID(b)
-								sub.SetBlock(uint8(xOffset), uint8(yOffset), uint8(zOffset), 0, rid)
-								c.invalidateRandomTickSubChunks()
-								c.invalidateSubChunkHeightMaps()
-								c.invalidateSubChunk(int16(i))
-
-								if w.conf.Blocks.NBTBlock(rid) {
-									c.updateBlockEntity(nbtPos, b)
-									c.invalidateBlockEntityPayloads()
-								} else {
-									c.updateBlockEntity(nbtPos, nil)
-									c.invalidateBlockEntityPayloads()
-								}
-								w.updatePOI(nbtPos, b)
-								w.redstone.replaceCircuit(nbtPos, oldBlock, b, false)
-							}
-							if liq != nil {
-								sub.SetBlock(uint8(xOffset), uint8(yOffset), uint8(zOffset), 1, w.conf.Blocks.BlockRuntimeID(liq))
-							} else if len(sub.Layers()) > 1 {
-								sub.SetBlock(uint8(xOffset), uint8(yOffset), uint8(zOffset), 1, w.conf.Blocks.AirRuntimeID())
-							}
-							w.relightIfChanged(c, lightPos, oldLight)
+							tx.setStructureBlock(c, sub, i, cube.Pos{xOffset, yOffset, zOffset}, b, liq)
 						}
 					}
 				}
 			}
-			c.SetBlock(0, 0, 0, 0, c.Block(0, 0, 0, 0)) // Make sure the heightmap is recalculated.
+			minY := int16(w.Range()[0])
+			c.SetBlock(0, minY, 0, 0, c.Block(0, minY, 0, 0)) // Make sure the heightmap is recalculated.
 			// The structure set its blocks past SetBlock.
 			c.surface = nil
 			c.setModified()
@@ -449,10 +420,50 @@ func (tx *Tx) buildStructure(pos cube.Pos, s Structure) {
 			// After setting all blocks of the structure within a single chunk,
 			// we show the new chunk to all viewers once.
 			for viewer := range c.viewers {
-				viewer.ViewChunk(chunkPos, w.Dimension(), c)
+				w.view(viewer, func(v Viewer) { v.ViewChunk(chunkPos, w.Dimension(), c) })
 			}
 		}
 	}
+}
+
+func (tx *Tx) setStructureBlock(c *Column, sub *chunk.SubChunk, subIndex int, pos cube.Pos, b, liq Block) {
+	w := tx.World()
+	x, y, z := uint8(pos[0]), uint8(pos[1]), uint8(pos[2])
+	oldLight := w.cellLightAt(c, pos)
+	if b != nil {
+		oldRID := sub.Block(x, y, z, 0)
+		oldBlock := w.conf.Blocks.BlockByRuntimeIDOrAir(oldRID)
+		if w.conf.Blocks.NBTBlock(oldRID) {
+			if blockEntity, ok := c.BlockEntities[pos]; ok {
+				oldBlock = blockEntity
+			}
+		}
+		b = w.replacePositionTrackingBlock(tx, pos, oldBlock, b)
+		if handler, ok := oldBlock.(BlockRemovalHandler); ok {
+			handler.Removed(pos, tx, b)
+		}
+		rid := w.conf.Blocks.BlockRuntimeID(b)
+		sub.SetBlock(x, y, z, 0, rid)
+		c.invalidateRandomTickSubChunks()
+		c.invalidateSubChunkHeightMaps()
+		c.invalidateSubChunk(int16(subIndex))
+
+		if w.conf.Blocks.NBTBlock(rid) {
+			c.updateBlockEntity(pos, b)
+			c.invalidateBlockEntityPayloads()
+		} else {
+			c.updateBlockEntity(pos, nil)
+			c.invalidateBlockEntityPayloads()
+		}
+		w.updatePOI(pos, b)
+		w.redstone.replaceCircuit(pos, oldBlock, b, false)
+	}
+	if liq != nil {
+		sub.SetBlock(x, y, z, 1, w.conf.Blocks.BlockRuntimeID(liq))
+	} else if len(sub.Layers()) > 1 {
+		sub.SetBlock(x, y, z, 1, w.conf.Blocks.AirRuntimeID())
+	}
+	w.relightIfChanged(c, pos, oldLight)
 }
 
 // liquid attempts to return a Liquid block at the position passed. This
@@ -709,6 +720,10 @@ func (tx *Tx) chunk(pos ChunkPos) *Column {
 func (tx *Tx) LoadArea(min, max cube.Pos) <-chan struct{} {
 	w := tx.World()
 	done := make(chan struct{})
+	if w.closed.Load() {
+		close(done)
+		return done
+	}
 	if tx.region != nil {
 		// Regions load no chunks: the owner starts loading them after the
 		// phase.
@@ -722,20 +737,26 @@ func (tx *Tx) LoadArea(min, max cube.Pos) <-chan struct{} {
 		return done
 	}
 	minX, minZ, maxX, maxZ := int32(min[0]>>4), int32(min[2]>>4), int32(max[0]>>4), int32(max[2]>>4)
-	pending := int((maxX - minX + 1) * (maxZ - minZ + 1))
+	if minX > maxX || minZ > maxZ {
+		close(done)
+		return done
+	}
+	pending := (int64(maxX) - int64(minX) + 1) * (int64(maxZ) - int64(minZ) + 1)
 	if pending <= 0 {
 		close(done)
 		return done
 	}
+	var closeOnce sync.Once
+	finish := func() { closeOnce.Do(func() { close(done) }) }
 	ready := func(*Tx, *Column) {
 		if pending--; pending == 0 {
-			close(done)
+			finish()
 		}
 	}
 	for x := minX; x <= maxX; x++ {
 		for z := minZ; z <= maxZ; z++ {
 			pos := ChunkPos{x, z}
-			if !w.loadChunkAsync(tx, pos, ready) {
+			if !w.loadChunkAsyncCancel(tx, pos, ready, finish) {
 				ready(tx, nil)
 				continue
 			}
@@ -787,7 +808,33 @@ func (tx *Tx) FillRID(lo, hi cube.Pos, rid uint32) int {
 	flags := w.conf.Blocks.BlockFlags(rid)
 	minCX, maxCX := int32(lo[0]>>4), int32(hi[0]>>4)
 	minCZ, maxCZ := int32(lo[2]>>4), int32(hi[2]>>4)
-	touched := make([]ChunkPos, 0, int(maxCX-minCX+1)*int(maxCZ-minCZ+1))
+	const maxFillChunks = 1 << 16
+	chunkCount := (int64(maxCX) - int64(minCX) + 1) * (int64(maxCZ) - int64(minCZ) + 1)
+	if chunkCount <= 0 || chunkCount > maxFillChunks {
+		return 0
+	}
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			cp := ChunkPos{cx, cz}
+			for pos := range w.pois[cp] {
+				if posInBox(pos, lo, hi) {
+					delete(w.pois[cp], pos)
+				}
+			}
+			if len(w.pois[cp]) == 0 {
+				delete(w.pois, cp)
+			}
+			for pos := range w.savedPOIs[cp] {
+				if posInBox(pos, lo, hi) {
+					delete(w.savedPOIs[cp], pos)
+				}
+			}
+			if len(w.savedPOIs[cp]) == 0 {
+				delete(w.savedPOIs, cp)
+			}
+		}
+	}
+	touched := make([]ChunkPos, 0, int(chunkCount))
 	total := 0
 	for cx := minCX; cx <= maxCX; cx++ {
 		for cz := minCZ; cz <= maxCZ; cz++ {
@@ -870,23 +917,22 @@ func (tx *Tx) clearFillChunkState(c *Column, chunkPos ChunkPos, lo, hi cube.Pos,
 			delete(c.missingBlockStates, pos)
 		}
 	}
-	for pos := range w.pois {
-		if int32(pos[0]>>4) == chunkPos[0] && int32(pos[2]>>4) == chunkPos[1] && posInBox(pos, lo, hi) {
-			delete(w.pois, pos)
-		}
-	}
 	return beInvalidated
 }
 
 func (tx *Tx) populateFillBlockEntities(c *Column, baseX, subY, baseZ int, x0, y0, z0, x1, y1, z1 byte, proto Block) {
 	w := tx.World()
-	nb := proto.(NBTer)
+	nb, ok := proto.(NBTer)
+	if !ok {
+		return
+	}
 	for x := x0; x <= x1; x++ {
 		for z := z0; z <= z1; z++ {
 			for y := y0; y <= y1; y++ {
 				pos := cube.Pos{baseX + int(x), subY + int(y), baseZ + int(z)}
-				b := DecodeNBT(nb, map[string]any{}, w.conf.Blocks).(Block)
-				c.updateBlockEntity(pos, b)
+				if b, ok := DecodeNBT(nb, map[string]any{}, w.conf.Blocks).(Block); ok {
+					c.updateBlockEntity(pos, b)
+				}
 			}
 		}
 	}
@@ -1098,6 +1144,8 @@ func (tx *Tx) ScheduleBlockUpdate(pos cube.Pos, b Block, delay time.Duration) {
 // The event clock is unchanged, and the ordinary queue clock is restored even
 // if the activation panics. Nested activations share the same input clock.
 func (tx *Tx) WithBlockInteraction(activate func()) {
+	tx.lockShared()
+	defer tx.unlockShared()
 	queue := tx.World().scheduledBlockTicks
 	clock := queue.currentTick
 	queue.currentTick = queue.processedTick

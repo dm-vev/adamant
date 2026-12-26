@@ -224,7 +224,7 @@ func (w *World) UntrackPosition(pos cube.Pos) {
 	}
 	w.viewerMu.Unlock()
 	for viewer := range viewers {
-		viewer.ViewBlockAction(pos, action)
+		w.view(viewer, func(v Viewer) { v.ViewBlockAction(pos, action) })
 	}
 }
 

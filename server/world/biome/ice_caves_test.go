@@ -41,12 +41,12 @@ func TestIceCavesProperties(t *testing.T) {
 	if got := b.Scale(); got != 0.2 {
 		t.Fatalf("Scale() = %v, want 0.2", got)
 	}
-	wantWater := color.RGBA{R: 0x60, G: 0xb7, B: 0xff, A: 0xa6}
+	wantWater := color.RGBA{R: 0x14, G: 0x55, B: 0x9b, A: 0xa6}
 	if got := b.WaterColour(); got != wantWater {
 		t.Fatalf("WaterColour() = %#v, want %#v", got, wantWater)
 	}
-	if b.HasPrecipitation() {
-		t.Fatal("HasPrecipitation() = true, want false (matches BDS 1.26.71.1 rain=false)")
+	if !b.HasPrecipitation() {
+		t.Fatal("HasPrecipitation() = false, want true (matches Java 26.4.1)")
 	}
 	wantTags := []string{
 		"caves",

@@ -86,6 +86,9 @@ func (cp *Checkpoint) Committed(err error) {
 	if w.saver != nil {
 		w.saver.committed(cp.commit, err)
 	}
+	if err == nil && cp.tracking != nil {
+		w.providerUse.markPositionTrackerSaved(cp.tracking.version)
+	}
 	if cp.staged != nil {
 		retry := cp.retry
 		if err != nil {

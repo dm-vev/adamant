@@ -19,7 +19,10 @@ type scanIteration struct {
 func multiAxisScan(framePos cube.Pos, tx *world.Tx, matchers []string) (cube.Axis, []cube.Pos, int, int, bool, bool) {
 	positions, width, height, completed := scan(cube.Z, framePos, tx, matchers)
 	positionsTwo, widthTwo, heightTwo, completedTwo := scan(cube.X, framePos, tx, matchers)
-	if len(positions) < minimumArea && len(positionsTwo) >= minimumArea {
+	if !completed && completedTwo {
+		return cube.X, positionsTwo, widthTwo, heightTwo, completedTwo, len(positionsTwo) > 0
+	}
+	if !completed && len(positions) < minimumArea && len(positionsTwo) >= minimumArea {
 		return cube.X, positionsTwo, widthTwo, heightTwo, completedTwo, len(positionsTwo) > 0
 	}
 	return cube.Z, positions, width, height, completed, len(positions) > 0

@@ -51,6 +51,18 @@ func (b fluidBlock) solid(c *shapeContext, pos cube.Pos) bool {
 	return c.solid(b.state)
 }
 
+func fluidStateLoadedAt(c *shapeContext, pos cube.Pos) (fluidBlock, fluidState, bool) {
+	if c.generation != nil {
+		id := c.at(pos)
+		return fluidBlock{state: id}, fluidForState(id), true
+	}
+	if _, ok := c.tx.BlockLoaded(pos); !ok {
+		return fluidBlock{}, fluidState{}, false
+	}
+	b, f := fluidStateAt(c, pos)
+	return b, f, true
+}
+
 func fluidStateAt(c *shapeContext, pos cube.Pos) (fluidBlock, fluidState) {
 	if c.generation != nil {
 		id := c.at(pos)

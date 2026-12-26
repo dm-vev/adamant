@@ -199,13 +199,24 @@ func (o *circuitTraversal) positions(states map[cube.Pos]RedstoneCircuitState) [
 }
 
 func (o *circuitTraversal) removeChunk(chunk ChunkPos) {
+	if len(o.kinds) == 0 && len(o.entries) == 0 && o.pending.head == nil && o.chunks.head == nil {
+		return
+	}
 	o.cachedValid = false
 	origin := cube.Pos{int(chunk[0]) * 16, 0, int(chunk[1]) * 16}
-	for pos := range o.kinds {
-		if circuitChunkOrigin(pos) == origin {
+	if len(o.kinds) > 0 {
+		for _, pos := range o.entries[origin] {
 			o.pending.remove(pos)
 			delete(o.kinds, pos)
 		}
+	}
+	for node := o.pending.head; node != nil; {
+		next := node.next
+		if circuitChunkOrigin(node.pos) == origin {
+			o.pending.remove(node.pos)
+			delete(o.kinds, node.pos)
+		}
+		node = next
 	}
 	delete(o.entries, origin)
 	o.chunks.remove(origin)

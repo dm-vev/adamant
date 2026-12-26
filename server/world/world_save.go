@@ -347,6 +347,7 @@ func (w *World) closeChunk(tx *Tx, pos ChunkPos, c *Column) {
 	w.scheduledBlockTicks.removeChunk(pos)
 	w.scheduledFluidTicks.removeChunk(pos)
 	w.redstone.removeChunk(pos)
+	w.evictPOIChunk(pos)
 	w.removeActiveColumn(pos)
 	w.removeEntityColumn(pos)
 	// Note: We close c.Entities here because some entities may remove

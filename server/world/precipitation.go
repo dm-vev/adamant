@@ -12,7 +12,7 @@ import (
 // A panic of an attempt ends it: it is blamed on the block it was at, as a
 // random tick, and the next attempt runs.
 func (w *World) tickChunkPrecipitation(tx *Tx, tick int64, chunk ChunkPos) {
-	for n := max(w.conf.RandomTickSpeed, 0); n > 0; {
+	for n := max(int(w.randomTickSpeed.Load()), 0); n > 0; {
 		n = w.tickPrecipitationFrom(tx, tick, chunk, n)
 	}
 }

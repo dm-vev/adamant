@@ -27,9 +27,10 @@ import (
 type chunkSaver struct {
 	w *World
 
-	mu    sync.Mutex
-	cond  sync.Cond
-	queue []*pendingColumn
+	mu        sync.Mutex
+	cond      sync.Cond
+	queue     []*pendingColumn
+	queueHead int
 	// waiting holds the queued write of each position.
 	waiting map[ChunkPos]*pendingColumn
 	// staged holds the column of each position unloaded since the world
@@ -98,11 +99,12 @@ func (p *pendingColumn) empty() bool {
 // encoding. seq orders the staged columns, saved is the savedIn of the
 // column.
 type stagedColumn struct {
-	pos   ChunkPos
-	seq   uint64
-	saved uint64
-	col   *chunk.Column
-	enc   *encodedColumn
+	pos    ChunkPos
+	seq    uint64
+	saved  uint64
+	col    *chunk.Column
+	enc    *encodedColumn
+	queued bool
 }
 
 // encodedColumn is a column encoded as a provider stores it: its blocks and
@@ -301,6 +303,7 @@ func (s *chunkSaver) restore(p pendingColumn) {
 	}
 	s.staged[p.pos] = sc
 	if sc.enc == nil {
+		sc.queued = true
 		s.queue = append(s.queue, &pendingColumn{pos: p.pos, stage: sc})
 		s.cond.Broadcast()
 	}
@@ -311,11 +314,22 @@ func (s *chunkSaver) restore(p pendingColumn) {
 func (s *chunkSaver) stage(pos ChunkPos, col *chunk.Column, saved uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.staged[pos]; ok && old.enc != nil {
-		s.stagedBytes -= old.enc.size
+	if old, ok := s.staged[pos]; ok {
+		if old.enc != nil {
+			s.stagedBytes -= old.enc.size
+		} else if s.encoding != old {
+			s.stagedSeq++
+			old.seq, old.saved, old.col = s.stagedSeq, saved, col
+			if !old.queued {
+				old.queued = true
+				s.queue = append(s.queue, &pendingColumn{pos: pos, stage: old})
+				s.cond.Broadcast()
+			}
+			return
+		}
 	}
 	s.stagedSeq++
-	sc := &stagedColumn{pos: pos, seq: s.stagedSeq, saved: saved, col: col}
+	sc := &stagedColumn{pos: pos, seq: s.stagedSeq, saved: saved, col: col, queued: true}
 	s.staged[pos] = sc
 	s.queue = append(s.queue, &pendingColumn{pos: pos, stage: sc})
 	s.cond.Broadcast()
@@ -376,8 +390,12 @@ func (s *chunkSaver) takeStaged(pos ChunkPos) (*chunk.Column, bool, Provider, er
 	}
 	s.mu.Unlock()
 	if !ok {
+		col, fromMemory, c, err := s.writeNow(pos)
+		if fromMemory || err != nil {
+			return col, fromMemory, nil, err
+		}
 		var from Provider
-		if c := s.writeNow(pos); c != nil {
+		if c != nil {
 			from = c
 		}
 		return nil, false, from, nil
@@ -386,22 +404,35 @@ func (s *chunkSaver) takeStaged(pos ChunkPos) (*chunk.Column, bool, Provider, er
 	if enc == nil {
 		var err error
 		if enc, err = encodeColumn(sc.col); err != nil {
+			s.restoreStaged(pos, sc)
 			return nil, true, nil, fmt.Errorf("load staged column: %w", err)
 		}
 	}
 	col, err := enc.decode(s.w.conf.Blocks, s.w.Range())
 	if err != nil {
+		s.restoreStaged(pos, sc)
 		return nil, true, nil, fmt.Errorf("load staged column: %w", err)
 	}
 	return col, true, nil, nil
 }
 
-// writeNow writes the save of pos still waiting, if any, or else the last
-// one that failed to write, before the world goroutine reads the column back
-// from the provider: the one that failed first if it holds blocks the one
-// waiting does not. It returns the commit not yet committed that holds the
-// last write of pos, which the column is to be read back through.
-func (s *chunkSaver) writeNow(pos ChunkPos) Commit {
+func (s *chunkSaver) restoreStaged(pos ChunkPos, sc *stagedColumn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, replaced := s.staged[pos]; !replaced {
+		s.staged[pos] = sc
+		if sc.enc != nil {
+			s.stagedBytes += sc.enc.size
+		}
+		s.cond.Broadcast()
+	}
+}
+
+// writeNow returns a full pending/failed column directly in memory when
+// available, avoiding data loss if the provider write fails. Otherwise it
+// writes pending/failed actor-only saves, re-inserting them into failed on
+// error. It returns the uncommitted commit holding the last write of pos.
+func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error) {
 	s.mu.Lock()
 	p, ok := s.waiting[pos]
 	var now, before pendingColumn
@@ -424,15 +455,83 @@ func (s *chunkSaver) writeNow(pos ChunkPos) Commit {
 		}
 	}
 	s.mu.Unlock()
+	if ok && now.hasBlocks() {
+		col, err := s.materializePending(now)
+		if err != nil {
+			s.mu.Lock()
+			now.commit = nil
+			s.failLocked(now)
+			s.mu.Unlock()
+			return nil, true, nil, err
+		}
+		return col, true, nil, nil
+	}
+	if !before.empty() && !ok {
+		col, err := s.materializePending(before)
+		if err != nil {
+			s.mu.Lock()
+			before.commit = nil
+			s.failLocked(before)
+			s.mu.Unlock()
+			return nil, true, nil, err
+		}
+		return col, true, nil, nil
+	}
+	if !before.empty() && ok {
+		merged := before
+		merged.actors = now.col
+		merged.saved = now.saved
+		col, err := s.materializePending(merged)
+		if err != nil {
+			s.mu.Lock()
+			before.commit = nil
+			s.failLocked(before)
+			s.mu.Unlock()
+			return nil, true, nil, err
+		}
+		return col, true, nil, nil
+	}
 	if !before.empty() {
-		_, _ = s.write(before)
+		if _, err := s.write(before); err != nil {
+			s.mu.Lock()
+			before.commit = nil
+			s.failLocked(before)
+			if ok {
+				now.commit = nil
+				s.failLocked(now)
+			}
+			s.mu.Unlock()
+			return nil, false, nil, err
+		}
 	}
 	if ok {
-		_, _ = s.write(now)
+		if _, err := s.write(now); err != nil {
+			s.mu.Lock()
+			now.commit = nil
+			s.failLocked(now)
+			s.mu.Unlock()
+			return nil, false, nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.inCommit[pos]
+	return nil, false, s.inCommit[pos], nil
+}
+
+func (s *chunkSaver) materializePending(p pendingColumn) (*chunk.Column, error) {
+	col := p.col
+	if p.enc != nil {
+		var err error
+		if col, err = p.enc.decode(s.w.conf.Blocks, s.w.Range()); err != nil {
+			return nil, err
+		}
+	}
+	if a := p.actors; a != nil {
+		merged := *col
+		merged.Entities, merged.BlockEntities, merged.ScheduledTicks, merged.InhabitedTime, merged.Components = a.Entities, a.BlockEntities, a.ScheduledTicks, a.InhabitedTime, a.Components
+		col = &merged
+	}
+	return col, nil
 }
 
 // idle reports whether the saver holds nothing of the column at pos that the
@@ -541,37 +640,59 @@ func (s *chunkSaver) takeFailed() map[ChunkPos]pendingColumn {
 // flush waits until every column saved so far was written.
 func (s *chunkSaver) flush() {
 	s.mu.Lock()
-	for len(s.queue) != 0 || s.busy {
+	for len(s.queue)-s.queueHead != 0 || s.busy {
 		s.cond.Wait()
 	}
 	s.mu.Unlock()
 }
 
 // close writes the columns still waiting or staged and stops the saver.
-func (s *chunkSaver) close() {
+func (s *chunkSaver) close() error {
 	s.commitStaged(nil)
 	s.mu.Lock()
 	s.closed = true
 	s.cond.Broadcast()
 	s.mu.Unlock()
 	<-s.done
+	s.mu.Lock()
+	failed := len(s.failed)
+	s.mu.Unlock()
+	if failed > 0 {
+		return fmt.Errorf("world: %d chunk save(s) failed", failed)
+	}
+	return nil
+}
+
+func (s *chunkSaver) popQueueLocked() *pendingColumn {
+	p := s.queue[s.queueHead]
+	s.queue[s.queueHead] = nil
+	s.queueHead++
+	if s.queueHead == len(s.queue) {
+		s.queue = s.queue[:0]
+		s.queueHead = 0
+	} else if s.queueHead >= cap(s.queue)/2 {
+		n := copy(s.queue, s.queue[s.queueHead:])
+		clear(s.queue[n:])
+		s.queue = s.queue[:n]
+		s.queueHead = 0
+	}
+	return p
 }
 
 func (s *chunkSaver) run() {
 	defer close(s.done)
 	for {
 		s.mu.Lock()
-		for len(s.queue) == 0 && !s.closed {
+		for len(s.queue)-s.queueHead == 0 && !s.closed {
 			s.cond.Wait()
 		}
-		if len(s.queue) == 0 {
+		if len(s.queue)-s.queueHead == 0 {
 			s.mu.Unlock()
 			return
 		}
-		p := s.queue[0]
-		s.queue[0] = nil
-		s.queue = s.queue[1:]
+		p := s.popQueueLocked()
 		if sc := p.stage; sc != nil {
+			sc.queued = false
 			if s.staged[sc.pos] != sc || sc.enc != nil {
 				// Taken back or committed already.
 				s.cond.Broadcast()
@@ -621,18 +742,36 @@ func (s *chunkSaver) run() {
 }
 
 // encodeStaged encodes sc, the column s.encoding names. A column that
-// fails to encode stays staged as it is, to be written as it is.
+// fails to encode or panics stays staged as it is, to be written as it is.
 func (s *chunkSaver) encodeStaged(sc *stagedColumn) {
-	sc.col.Chunk.Compact()
-	enc, err := encodeColumn(sc.col)
-	if err != nil {
+	var (
+		enc      *encodedColumn
+		err      error
+		panicked any
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = r
+			}
+		}()
+		if sc.col != nil && sc.col.Chunk != nil {
+			sc.col.Chunk.Compact()
+		}
+		enc, err = encodeColumn(sc.col)
+	}()
+	if panicked != nil {
+		f := newFault(FaultSave, panicked)
+		f.Type, f.Pos = "chunk encoder", cube.Pos{int(sc.pos[0]) << 4, 0, int(sc.pos[1]) << 4}
+		s.w.reportFault(f, quarantineKey{})
+	} else if err != nil {
 		s.w.saveLog.Error("stage chunk: "+err.Error(), "X", sc.pos[0], "Z", sc.pos[1])
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.encoding = nil
 	s.cond.Broadcast()
-	if err != nil {
+	if panicked != nil || err != nil {
 		return
 	}
 	sc.enc, sc.col = enc, nil

@@ -1,7 +1,6 @@
 package world
 
 import (
-	"errors"
 	"github.com/df-mc/goleveldb/leveldb"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world/chunk"
@@ -216,7 +215,8 @@ func (r *providerRef) capturePositionTracker(provider Provider) (*positionTracki
 }
 
 // writePositionTracker writes the position tracking data captured, unless
-// the provider was closed or data captured later was written already.
+// the provider was closed or data captured later was written already. For a
+// Commit, trackerSaved is advanced only when Checkpoint.Committed(nil) runs.
 func (r *providerRef) writePositionTracker(provider Provider, c *positionTrackingCapture) error {
 	r.trackerMu.Lock()
 	defer r.trackerMu.Unlock()
@@ -226,8 +226,20 @@ func (r *providerRef) writePositionTracker(provider Provider, c *positionTrackin
 	if err := provider.(positionTrackingProvider).SavePositionTrackingData(c.data); err != nil {
 		return err
 	}
-	r.trackerSaved.Store(c.version)
+	if _, isCommit := provider.(Commit); !isCommit {
+		r.trackerSaved.Store(c.version)
+	}
 	return nil
+}
+
+// markPositionTrackerSaved advances trackerSaved once a Commit succeeds.
+func (r *providerRef) markPositionTrackerSaved(version uint64) {
+	for {
+		cur := r.trackerSaved.Load()
+		if version <= cur || r.trackerSaved.CompareAndSwap(cur, version) {
+			return
+		}
+	}
 }
 
 func (r *providerRef) savePositionTrackerLocked(provider Provider) error {
@@ -360,7 +372,7 @@ func (n NopProvider) SaveWorldData(namespace string, data []byte) error {
 		store = &n.Set.worldData
 	}
 	if store == nil {
-		return errors.New("nil in-memory world data store")
+		return nil
 	}
 	store.save(namespace, data)
 	return nil

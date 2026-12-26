@@ -49,9 +49,10 @@ type rules struct {
 	scoreboardOnce     sync.Once
 	scoreboardModel    *scoreboard.Model
 	// gameRules caches persisted non-native Java gamerules.
-	gameRulesMu sync.Mutex
-	gameRules   map[string]any
-	handler     atomic.Pointer[Handler]
+	gameRulesMu     sync.Mutex
+	gameRules       map[string]any
+	randomTickSpeed atomic.Int32
+	handler         atomic.Pointer[Handler]
 }
 
 // currentTickLocked returns the tick used to update this world. The caller
@@ -149,12 +150,13 @@ func (w *World) enableTimeCycle(v bool) {
 		return
 	}
 	w.set.Lock()
-	defer w.set.Unlock()
 	w.set.TimeCycle = v
+	w.set.Unlock()
+
 	viewers, _ := w.allViewers()
 	defer w.releaseViewers(viewers)
 	for _, viewer := range viewers {
-		viewer.ViewTimeCycle(v)
+		w.view(viewer, func(vw Viewer) { vw.ViewTimeCycle(v) })
 	}
 }
 

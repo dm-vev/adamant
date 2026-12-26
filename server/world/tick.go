@@ -366,15 +366,28 @@ func (w *World) controlPlayers(tx *Tx) {
 func (w *World) controlPlayersFrom(tx *Tx, list []*EntityHandle, i int) (next int) {
 	defer func() {
 		if r := recover(); r != nil {
+			if i < 0 || i >= len(list) || list[i] == nil {
+				f := newFault(FaultPlayer, r)
+				f.Type = panicSite()
+				w.reportFault(f, quarantineKey{})
+				next = i + 1
+				return
+			}
 			h := list[i]
 			f := newFault(FaultPlayer, r)
-			f.Type, f.Pos, f.Entity = h.t.EncodeEntity(), cube.PosFromVec3(h.data.Pos), h
+			if h.t != nil {
+				f.Type = h.t.EncodeEntity()
+			}
+			f.Pos, f.Entity = cube.PosFromVec3(h.data.Pos), h
 			w.blameEntity(tx, tx.CurrentTick(), h, f)
 			next = i + 1
 		}
 	}()
 	for ; i < len(list); i++ {
 		h := list[i]
+		if h == nil {
+			continue
+		}
 		c := h.controller.Load()
 		if c == nil {
 			continue
@@ -437,7 +450,8 @@ func (t ticker) tickInhabitedTime(w *World, loaders []*Loader) {
 		return
 	}
 	simRadius := int32(w.tickRange())
-	players := w.scratchInhabitedPlayers[:0]
+	w.inhabitedStamp++
+	stamp := w.inhabitedStamp
 	for _, loader := range loaders {
 		player, ok := loader.viewer.(interface {
 			GameMode() GameMode
@@ -451,22 +465,42 @@ func (t ticker) tickInhabitedTime(w *World, loaders []*Loader) {
 		if area.radius == 0 {
 			continue
 		}
-		players = append(players, inhabitedTimePlayer{pos: player.Position(), area: area})
-	}
-	w.scratchInhabitedPlayers = players
-	for _, ref := range w.activeColumns {
-		for _, player := range players {
-			area := player.area
-			dx, dz := int64(ref.pos[0])-int64(area.pos[0]), int64(ref.pos[1])-int64(area.pos[1])
-			if dx*dx+dz*dz > area.radiusSq {
+		ppos := player.Position()
+		pc := chunkPosFromVec3(ppos)
+		minCX, maxCX := max(pc[0]-8, area.pos[0]-area.radius), min(pc[0]+8, area.pos[0]+area.radius)
+		minCZ, maxCZ := max(pc[1]-8, area.pos[1]-area.radius), min(pc[1]+8, area.pos[1]+area.radius)
+		for cx := minCX; cx <= maxCX; cx++ {
+			dx := int64(cx) - int64(area.pos[0])
+			dxSq := dx * dx
+			if dxSq > area.radiusSq {
 				continue
 			}
-			chunkX, chunkZ := float64(ref.pos[0])*16+8, float64(ref.pos[1])*16+8
-			x, z := player.pos[0]-chunkX, player.pos[2]-chunkZ
-			if x*x+z*z < 128*128 {
-				ref.col.InhabitedTime++
-				ref.col.touch()
-				break
+			chunkX := float64(cx)*16 + 8
+			px := ppos[0] - chunkX
+			pxSq := px * px
+			if pxSq >= 128*128 {
+				continue
+			}
+			for cz := minCZ; cz <= maxCZ; cz++ {
+				dz := int64(cz) - int64(area.pos[1])
+				if dxSq+dz*dz > area.radiusSq {
+					continue
+				}
+				idx, ok := w.activeColumnIndex[ChunkPos{cx, cz}]
+				if !ok {
+					continue
+				}
+				col := w.activeColumns[idx].col
+				if col.inhabitedStamp == stamp {
+					continue
+				}
+				chunkZ := float64(cz)*16 + 8
+				pz := ppos[2] - chunkZ
+				if pxSq+pz*pz < 128*128 {
+					col.inhabitedStamp = stamp
+					col.InhabitedTime++
+					col.touch()
+				}
 			}
 		}
 	}
@@ -561,7 +595,7 @@ func (t ticker) tickBlocksRandomly(tx *Tx, loaders []*Loader, tick int64) {
 	} else if len(w.activeColumns) == 0 && len(w.forcedChunks) == 0 {
 		return
 	}
-	randomTickSpeed := w.conf.RandomTickSpeed
+	randomTickSpeed := int(w.randomTickSpeed.Load())
 	doRandomTicks := randomTickSpeed > 0
 
 	areas := w.scratchLoaderAreas[:0]
@@ -1213,7 +1247,7 @@ func (t ticker) tickEntitiesInPhase(tx *Tx, tick int64, afterBlocks bool) {
 	// We iterate over the cached entity column list to partition entity handles. The references keep track of the
 	// originating column so that we can update viewer lists or perform removals without having to search for the
 	// owning chunk again later in the tick.
-	for _, ref := range w.entityColumns {
+	for _, ref := range slices.Clone(w.entityColumns) {
 		col := ref.col
 		if col == nil || len(col.Entities) == 0 || !col.Ready() {
 			continue
@@ -1675,6 +1709,8 @@ type scheduledTickQueue struct {
 	tickTypeByRID     []string
 	dispatch          []scheduledTick
 	run               []scheduledTick
+	runIndex          map[scheduledTickIndex]int
+	runIndexBuilt     bool
 	selected          []scheduledTick
 	groups            []scheduledTickGroup
 	groupHeap         []int
@@ -1829,12 +1865,16 @@ func (queue *scheduledTickQueue) tickPhase(tx *Tx, tick int64, circuitPhase bool
 	}
 	// Preserve scratch capacity when the phase finishes.
 	// Collect due ticks from chunks eligible under the precomputed area set.
+	const maxScheduledTickCollect = maxScheduledTicksPerTick * 4
 	queue.dispatch = queue.dispatch[:0]
 	if circuitChunk != nil {
 		queue.collectChunk(w, tick, circuitPhase, circuitChunk, areaSet, *circuitChunk, queue.chunks[*circuitChunk])
 	} else {
 		for pos, list := range queue.chunks {
 			queue.collectChunk(w, tick, circuitPhase, nil, areaSet, pos, list)
+			if len(queue.dispatch) >= maxScheduledTickCollect {
+				break
+			}
 		}
 	}
 	slices.SortFunc(queue.dispatch, compareScheduledTickDispatch)
@@ -1875,10 +1915,15 @@ func (queue *scheduledTickQueue) tickPhase(tx *Tx, tick int64, circuitPhase bool
 	}
 
 	queue.processing = true
+	queue.runIndexBuilt = false
 	for i := 0; i >= 0; {
 		i = queue.dispatchFrom(tx, w, tick, i)
 	}
 	queue.processing = false
+	if queue.runIndexBuilt {
+		clear(queue.runIndex)
+		queue.runIndexBuilt = false
+	}
 	for _, t := range queue.pendingTicks {
 		queue.push(t)
 	}
@@ -1991,11 +2036,23 @@ func (queue *scheduledTickQueue) cancel(index scheduledTickIndex) bool {
 	}
 	queue.pendingTicks = slices.DeleteFunc(queue.pendingTicks, drop)
 	if queue.processing {
-		for i, t := range queue.run {
-			if match(t) {
-				queue.run[i] = scheduledTick{}
-				removed = true
+		if !queue.runIndexBuilt {
+			if queue.runIndex == nil {
+				queue.runIndex = make(map[scheduledTickIndex]int, len(queue.run))
+			} else {
+				clear(queue.runIndex)
 			}
+			for i, t := range queue.run {
+				if t.btype != "" {
+					queue.runIndex[scheduledTickIndex{pos: t.pos, typeName: t.btype}] = i
+				}
+			}
+			queue.runIndexBuilt = true
+		}
+		if i, ok := queue.runIndex[index]; ok {
+			queue.run[i] = scheduledTick{}
+			delete(queue.runIndex, index)
+			removed = true
 		}
 	}
 	return removed
@@ -2055,6 +2112,9 @@ func (queue *scheduledTickQueue) collectChunk(w *World, tick int64, circuitPhase
 		return
 	}
 	for i, t := range list.ticks {
+		if len(queue.dispatch) >= maxScheduledTicksPerTick*4 {
+			return
+		}
 		if t.deferred || t.t > tick {
 			continue
 		}
@@ -2415,9 +2475,10 @@ func (queue *scheduledTickQueue) appendFromChunk(dst []chunk.SavedScheduledTick,
 		if !t.deferred {
 			delay -= queue.currentTick
 		}
+		clampedDelay := int32(max(math.MinInt32, min(math.MaxInt32, delay)))
 		dst = append(dst, chunk.SavedScheduledTick{
 			ScheduledTick: chunk.ScheduledTick{Pos: t.pos, Kind: kind, Type: t.btype, Priority: t.priority},
-			Delay:         int32(delay),
+			Delay:         clampedDelay,
 		})
 	}
 	clear(ordered)

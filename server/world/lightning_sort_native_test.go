@@ -19,7 +19,7 @@ func TestLightningSearchDoesNotLoadAnUnloadedIndexedRod(t *testing.T) {
 		// The persisted POI index may outlive its loaded terrain. Native block
 		// enumeration only visits available chunks, and must not resurrect it.
 		pos := cube.Pos{1, 100, 1}
-		w.pois[pos] = POI{Kind: Other, Type: "minecraft:lightning_rod"}
+		w.setPOI(pos, POI{Kind: Other, Type: "minecraft:lightning_rod"})
 		if loaded, _ := tx.ChunkState(ChunkPos{}); loaded {
 			t.Fatal("fixture unexpectedly loaded terrain")
 		}

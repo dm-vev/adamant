@@ -186,8 +186,9 @@ func ChunkPosition(pos cube.Pos) ChunkPos { return chunkPosFromBlockPos(pos) }
 // ResendChunk sends the current chunk contents to all viewers of the chunk.
 func (tx *Tx) ResendChunk(pos ChunkPos) {
 	if c, ok := tx.lightReadyColumn(pos); ok {
+		w := tx.World()
 		for viewer := range c.viewers {
-			viewer.ViewChunk(pos, tx.World().Dimension(), c)
+			w.view(viewer, func(v Viewer) { v.ViewChunk(pos, w.Dimension(), c) })
 		}
 	}
 }

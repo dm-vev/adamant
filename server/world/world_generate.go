@@ -151,6 +151,8 @@ func (w *World) runGenerationTask(task generationTask) {
 	task.col.BlockEntities = w.generatedBlockEntities(task.pos, task.col.Chunk)
 	if task.col.BlockEntities == nil {
 		task.col.BlockEntities = map[cube.Pos]Block{}
+	} else {
+		task.col.recountGameEventActors()
 	}
 	task.col.invalidateNetworkBiomePayload()
 	task.col.invalidateNetworkSubChunkPayloads()
@@ -202,7 +204,14 @@ func (w *World) generatedBlockEntities(pos ChunkPos, c *chunk.Chunk) map[cube.Po
 					if _, ok := blockEntities[worldPos]; ok {
 						continue
 					}
-					nbtB := DecodeNBT(w.conf.Blocks.BlockByRuntimeIDOrAir(rid).(NBTer), map[string]any{}, w.conf.Blocks).(Block)
+					nb, ok := w.conf.Blocks.BlockByRuntimeIDOrAir(rid).(NBTer)
+					if !ok {
+						continue
+					}
+					nbtB, ok := DecodeNBT(nb, map[string]any{}, w.conf.Blocks).(Block)
+					if !ok {
+						continue
+					}
 					nbtB = restoreCanonicalBlockActor(c, worldPos, nbtB)
 					if blockEntities == nil {
 						blockEntities = make(map[cube.Pos]Block, 8)

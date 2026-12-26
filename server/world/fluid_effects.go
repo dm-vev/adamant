@@ -51,7 +51,7 @@ func (c *shapeContext) hardenFlow(src, dst cube.Pos, fluid fluidState, replaceme
 	result := registry.BlockByRuntimeIDOrAir(native.Block)
 	before, present := c.tx.Liquid(dst)
 	if !present {
-		panic(fmt.Sprintf("Java fluid hardening without target fluid at %v", dst))
+		return false
 	}
 	incoming := c.nativeFluid(fluid)
 	event := c.tx.Event()
@@ -65,6 +65,8 @@ func (c *shapeContext) hardenFlow(src, dst cube.Pos, fluid fluidState, replaceme
 	if before.LiquidType() == "lava" {
 		lava = before
 	}
-	lava.LiquidRemoveBlock(dst, c.tx, result)
+	if lava != nil {
+		lava.LiquidRemoveBlock(dst, c.tx, result)
+	}
 	return true
 }

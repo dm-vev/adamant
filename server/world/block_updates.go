@@ -2,15 +2,52 @@ package world
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 )
 
 // BlockUpdate is a change of a block on a layer of its position.
 type BlockUpdate struct {
-	Pos   cube.Pos
-	Block Block
-	Layer int
+	Pos              cube.Pos
+	Block            Block
+	Layer            int
+	NotifyNeighbours bool
+}
+
+type neighbourUpdateKey struct {
+	w   *World
+	pos cube.Pos
+}
+
+var (
+	neighbourUpdates      sync.Map
+	neighbourUpdateCount  atomic.Int32
+)
+
+// WithNeighbourBlockUpdate marks block updates at pos in w emitted during fn
+// as requiring neighbour notification flags on the wire (e.g. Bell removal).
+func WithNeighbourBlockUpdate(w *World, pos cube.Pos, fn func()) {
+	key := neighbourUpdateKey{w: w, pos: pos}
+	neighbourUpdates.Store(key, struct{}{})
+	neighbourUpdateCount.Add(1)
+	defer func() {
+		if _, loaded := neighbourUpdates.LoadAndDelete(key); loaded {
+			neighbourUpdateCount.Add(-1)
+		}
+	}()
+	fn()
+}
+
+func consumeNeighbourBlockUpdate(w *World, pos cube.Pos) bool {
+	if neighbourUpdateCount.Load() == 0 {
+		return false
+	}
+	if _, loaded := neighbourUpdates.LoadAndDelete(neighbourUpdateKey{w: w, pos: pos}); loaded {
+		neighbourUpdateCount.Add(-1)
+		return true
+	}
+	return false
 }
 
 // BlockUpdates are the changes of the blocks of a column that its viewers are
@@ -52,9 +89,10 @@ func (w *World) viewBlockUpdate(c *Column, pos cube.Pos, b Block, layer int) {
 	if len(c.viewers) == 0 {
 		return
 	}
+	notify := layer == 0 && consumeNeighbourBlockUpdate(w, pos)
 	if _, ordered := b.(UpdateNBTer); ordered {
 		for v := range c.viewers {
-			v.ViewBlockUpdate(pos, b, layer)
+			w.view(v, func(vw Viewer) { vw.ViewBlockUpdate(pos, b, layer) })
 		}
 		return
 	}
@@ -62,6 +100,9 @@ func (w *World) viewBlockUpdate(c *Column, pos cube.Pos, b Block, layer int) {
 	key := blockUpdateKey{pos: pos, layer: uint8(layer)}
 	if i, ok := p.index[key]; ok {
 		p.updates[i].Block = b
+		if notify {
+			p.updates[i].NotifyNeighbours = true
+		}
 		return
 	}
 	if len(p.updates) == 0 {
@@ -73,7 +114,7 @@ func (w *World) viewBlockUpdate(c *Column, pos cube.Pos, b Block, layer int) {
 		p.index = make(map[blockUpdateKey]int)
 	}
 	p.index[key] = len(p.updates)
-	p.updates = append(p.updates, BlockUpdate{Pos: pos, Block: b, Layer: layer})
+	p.updates = append(p.updates, BlockUpdate{Pos: pos, Block: b, Layer: layer, NotifyNeighbours: notify})
 }
 
 // flushBlockUpdates shows the viewers of columns the changes of their blocks

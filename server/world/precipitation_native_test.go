@@ -81,6 +81,7 @@ func TestChunkSnowRandomBudgetMatchesOwnedBDS(t *testing.T) {
 				t.Fatal("invalid native chunk/age controls")
 			}
 			w.conf.RandomTickSpeed = previousSpeed
+			w.randomTickSpeed.Store(int32(previousSpeed))
 			random.count = 0
 			for pos, want := range states {
 				col := tx.chunk(pos)

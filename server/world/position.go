@@ -54,10 +54,24 @@ func (p SubChunkPos) Z() int32 {
 	return p[2]
 }
 
+func safeChunkCoord(v float64) int32 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	f := math.Floor(v)
+	if f < math.MinInt32 {
+		return math.MinInt32 >> 4
+	}
+	if f > math.MaxInt32 {
+		return math.MaxInt32 >> 4
+	}
+	return int32(f) >> 4
+}
+
 // chunkPosFromVec3 returns a chunk position from the Vec3 passed. The coordinates of the chunk position are
 // those of the Vec3 divided by 16, then rounded down.
 func chunkPosFromVec3(vec3 mgl64.Vec3) ChunkPos {
-	return ChunkPos{int32(math.Floor(vec3[0])) >> 4, int32(math.Floor(vec3[2])) >> 4}
+	return ChunkPos{safeChunkCoord(vec3[0]), safeChunkCoord(vec3[2])}
 }
 
 // chunkPosFromBlockPos returns the ChunkPos of the chunk that a block at a cube.Pos is in.

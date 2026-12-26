@@ -614,3 +614,103 @@ func TestHugeMushroomVariantsAreEnumerated(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalIcicleDirectionAndThickness(t *testing.T) {
+	t.Parallel()
+	nativeSchema := map[string]any{
+		"hanging":             false,
+		"dripstone_thickness": "tip",
+		"attached_bit":        false,
+	}
+	for _, dir := range []struct {
+		vertical string
+		hanging  bool
+	}{
+		{"up", false},
+		{"down", true},
+	} {
+		for _, thick := range []struct {
+			java, native string
+		}{
+			{"tip", "tip"},
+			{"frustum", "frustum"},
+			{"middle", "middle"},
+			{"base", "base"},
+			{"tip_merge", "merge"},
+		} {
+			c := ruleCtx{
+				canonical:      "minecraft:icicle",
+				native:         "minecraft:icicle",
+				canonicalProps: map[string]any{"vertical_direction": dir.vertical, "thickness": thick.java},
+				nativeProps:    nativeSchema,
+				out:            map[string]any{},
+			}
+			dirKey, dirVal, err := c.forward("vertical_direction", dir.vertical)
+			if err != nil || dirKey != "hanging" || dirVal != dir.hanging {
+				t.Fatalf("forward(vertical_direction=%q) = (%q, %v, %v), want (\"hanging\", %v, nil)", dir.vertical, dirKey, dirVal, err, dir.hanging)
+			}
+			thKey, thVal, err := c.forward("thickness", thick.java)
+			if err != nil || thKey != "dripstone_thickness" || thVal != thick.native {
+				t.Fatalf("forward(thickness=%q) = (%q, %v, %v), want (\"dripstone_thickness\", %q, nil)", thick.java, thKey, thVal, err, thick.native)
+			}
+			back, err := canonicalProperties("minecraft:icicle", "minecraft:icicle", map[string]any{
+				"hanging":             dir.hanging,
+				"dripstone_thickness": thick.native,
+			})
+			if err != nil {
+				t.Fatalf("canonicalProperties(icicle) error: %v", err)
+			}
+			if back["vertical_direction"] != dir.vertical || back["thickness"] != thick.java {
+				t.Fatalf("canonicalProperties(icicle) = %v, want vertical_direction=%q thickness=%q", back, dir.vertical, thick.java)
+			}
+		}
+	}
+}
+
+func TestCanonicalScaffoldingBottomPreservedWhenPresent(t *testing.T) {
+	t.Parallel()
+	// When the native palette has a bottom property, canonicalProperties must preserve it.
+	for _, want := range []bool{false, true} {
+		props, err := canonicalProperties("minecraft:scaffolding", "minecraft:scaffolding", map[string]any{
+			"stability": int32(2),
+			"bottom":    want,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if props["bottom"] != want {
+			t.Fatalf("bottom=%v, want %v (props=%v)", props["bottom"], want, props)
+		}
+		if props["distance"] != int32(2) {
+			t.Fatalf("distance=%v, want 2 (props=%v)", props["distance"], props)
+		}
+	}
+	// When the native palette lacks bottom, it restores to false.
+	props, err := canonicalProperties("minecraft:scaffolding", "minecraft:scaffolding", map[string]any{
+		"stability": int32(1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if props["bottom"] != false {
+		t.Fatalf("missing bottom restored to %v, want false", props["bottom"])
+	}
+	// Forward mapping also preserves bottom when the native schema has it.
+	c := ruleCtx{
+		canonical:      "minecraft:scaffolding",
+		native:         "minecraft:scaffolding",
+		canonicalProps: map[string]any{"bottom": true},
+		nativeProps:    map[string]any{"bottom": false, "stability": int32(0)},
+		out:            map[string]any{},
+	}
+	target, mapped, err := c.forward("bottom", true)
+	if err != nil || target != "bottom" || mapped != true {
+		t.Fatalf("forward(bottom=true) = (%q, %v, %v), want (\"bottom\", true, nil)", target, mapped, err)
+	}
+	// Forward mapping consumes bottom when the native schema lacks it.
+	c.nativeProps = map[string]any{"stability": int32(0)}
+	target, mapped, err = c.forward("bottom", true)
+	if err != nil || mapped != consumed {
+		t.Fatalf("forward(bottom=true) without native prop = (%q, %v, %v), want consumed", target, mapped, err)
+	}
+}

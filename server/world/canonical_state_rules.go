@@ -518,7 +518,7 @@ func canonicalProperties(nativeName, canonicalName string, nativeProps map[strin
 		}
 	}
 	for _, r := range restoreRules {
-		if r.selects(c) {
+		if r.selects(c) && (r.when == nil || r.when(c)) {
 			c.prop = r.prop
 			if err := r.restore(c); err != nil {
 				return nil, err
@@ -785,7 +785,7 @@ func setNative(v any) func(ruleCtx) error {
 
 // Families of Java blocks.
 var (
-	dripstones      = blocks("pointed_dripstone", "sulfur_spike")
+	dripstones      = blocks("pointed_dripstone", "sulfur_spike", "icicle")
 	sculkSensors    = blocks("sculk_sensor", "calibrated_sculk_sensor")
 	candles         = blocks("candle").or(blocksWithSuffix("_candle"))
 	facingKeys      = []string{"minecraft:cardinal_direction", "facing_direction", "minecraft:facing_direction"}
@@ -1068,7 +1068,7 @@ var propertyRules = []propertyRule{
 	{canonical: blocks("turtle_egg", "sniffer_egg"), prop: "hatch", native: "cracked_state", do: eggHatch,
 		back: fromStrings(eggHatches, "invalid native turtle egg crack state {v}", "unsupported native turtle egg crack state {q}")},
 	{canonical: blocks("scaffolding"), prop: "distance", native: "stability", gate: gateBefore, do: schemaValue, back: toInt},
-	{canonical: blocks("scaffolding"), prop: "bottom", do: consume, restore: fixed(false)},
+	{canonical: blocks("scaffolding"), prop: "bottom", when: lacks("bottom"), do: consume, restore: fixed(false)},
 	// Bedrock distinguishes native fan orientation; Java coral fans do not.
 	{canonical: blocksWithSuffix("_coral_fan"), prop: "coral_fan_direction", native: "coral_fan_direction", do: consume, back: drop},
 	{canonical: blocks("dried_ghast"), prop: "hydration", native: "rehydration_level", gate: gateBefore, do: schemaValue, back: toInt},

@@ -1,7 +1,6 @@
 package world
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -27,6 +26,7 @@ type tickQueues struct {
 	deferredNeighbours []neighbourUpdate
 	activeColumns      []columnRef
 	activeColumnIndex  map[ChunkPos]int
+	inhabitedStamp     uint64
 }
 
 // scheduleBlockUpdate schedules a live update after a specific delay. Liquids
@@ -63,7 +63,7 @@ func (w *World) resolveScheduledTickBlock(tick chunk.ScheduledTick) (Block, bool
 	}
 	key := scheduledTickTypeKey{kind: tick.Kind, typeName: tick.Type}
 	if b, ok := w.scheduledTickBlocks[key]; ok {
-		return b, true
+		return b, b != nil
 	}
 	if tick.Kind == chunk.BlockTick {
 		if _, err := gamedata.BlockStateID(tick.Type, nil); err == nil {
@@ -102,6 +102,10 @@ func (w *World) resolveScheduledTickBlock(tick chunk.ScheduledTick) (Block, bool
 			return b, true
 		}
 	}
+	if w.scheduledTickBlocks == nil {
+		w.scheduledTickBlocks = make(map[scheduledTickTypeKey]Block)
+	}
+	w.scheduledTickBlocks[key] = nil
 	return nil, false
 }
 
@@ -146,9 +150,9 @@ func (w *World) blockTickHasHandler(typeName string) bool {
 // scheduleGeneratedTick installs a worldless generation result on the owner
 // thread. Source ProtoChunkTicks converts every generated delay to zero.
 func (w *World) scheduleGeneratedTick(tick chunk.ScheduledTick) {
-	_, ok := w.resolveScheduledTickBlock(tick)
-	if !ok {
-		panic(fmt.Sprintf("generated tick: unknown %v type %q", tick.Kind, tick.Type))
+	if _, ok := w.resolveScheduledTickBlock(tick); !ok {
+		w.log.Warn("generated tick: unknown type", "kind", tick.Kind, "type", tick.Type, "pos", tick.Pos)
+		return
 	}
 	queue := w.scheduledBlockTicks
 	if tick.Kind == chunk.FluidTick {
@@ -200,6 +204,7 @@ func (w *World) removeActiveColumn(pos ChunkPos) {
 		w.activeColumns[idx] = w.activeColumns[last]
 		w.activeColumnIndex[w.activeColumns[idx].pos] = idx
 	}
+	w.activeColumns[last] = columnRef{}
 	w.activeColumns = w.activeColumns[:last]
 	delete(w.activeColumnIndex, pos)
 }

@@ -156,12 +156,16 @@ func (w *World) blockInChunk(c *Column, pos cube.Pos) Block {
 		}
 		// Despite being a block with NBT, the block didn't actually have any
 		// stored NBT yet. We add it here and update the block.
-		nbtB := DecodeNBT(w.conf.Blocks.BlockByRuntimeIDOrAir(rid).(NBTer), map[string]any{}, w.conf.Blocks).(Block)
-		nbtB = restoreCanonicalBlockActor(c.Chunk, pos, nbtB)
-		c.updateBlockEntity(pos, nbtB)
-		c.invalidateBlockEntityPayloads()
-		w.viewBlockUpdate(c, pos, nbtB, 0)
-		return nbtB
+		if nb, ok := w.conf.Blocks.BlockByRuntimeIDOrAir(rid).(NBTer); ok {
+			if nbtB, ok := DecodeNBT(nb, map[string]any{}, w.conf.Blocks).(Block); ok {
+				nbtB = restoreCanonicalBlockActor(c.Chunk, pos, nbtB)
+				c.updateBlockEntity(pos, nbtB)
+				c.invalidateBlockEntityPayloads()
+				w.viewBlockUpdate(c, pos, nbtB, 0)
+				return nbtB
+			}
+		}
+		return w.conf.Blocks.BlockByRuntimeIDOrAir(rid)
 	}
 	return w.conf.Blocks.BlockByRuntimeIDOrAir(rid)
 }

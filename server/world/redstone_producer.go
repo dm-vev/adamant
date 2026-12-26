@@ -40,6 +40,7 @@ func (e *redstoneEngine) replaceProducer(pos cube.Pos, before, after Block) {
 		e.pendingProducers = make(map[cube.Pos]redstoneProducer)
 	}
 	e.pendingProducers[pos] = redstoneProducer{power: ClampRedstonePower(p.RedstoneProducerPower()), output: p}
+	e.trackPos(pos)
 }
 
 func (e *redstoneEngine) activateProducers() {
@@ -51,6 +52,7 @@ func (e *redstoneEngine) activateProducers() {
 	}
 	for p, state := range e.pendingProducers {
 		e.producers[p] = state
+		e.trackPos(p)
 		delete(e.pendingProducers, p)
 	}
 }
@@ -125,8 +127,10 @@ func (r RedstoneTransaction) SetProducerBlock(pos cube.Pos, b Block) {
 			e.producers = make(map[cube.Pos]redstoneProducer)
 		}
 		e.producers[pos] = state
+		e.trackPos(pos)
 		delete(e.pendingProducers, pos)
 	} else if pending {
 		e.pendingProducers[pos] = initial
+		e.trackPos(pos)
 	}
 }

@@ -168,6 +168,9 @@ var nativeToCanonicalBlockNames = map[string]string{
 	"minecraft:lit_redstone_lamp":            "minecraft:redstone_lamp",
 	"minecraft:lit_redstone_ore":             "minecraft:redstone_ore",
 	"minecraft:lit_deepslate_redstone_ore":   "minecraft:deepslate_redstone_ore",
+	"minecraft:lit_furnace":                  "minecraft:furnace",
+	"minecraft:lit_smoker":                   "minecraft:smoker",
+	"minecraft:lit_blast_furnace":            "minecraft:blast_furnace",
 }
 var redFlowerNativeTypes = map[string]string{
 	"minecraft:poppy":              "poppy",

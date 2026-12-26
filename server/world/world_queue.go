@@ -11,6 +11,7 @@ type txQueue struct {
 	queue         chan transaction
 	queueClosing  chan struct{}
 	queueMu       sync.Mutex
+	queueClosed   bool
 	queueOverflow []transaction
 	queueWake     chan struct{}
 	queueing      sync.WaitGroup
@@ -68,9 +69,7 @@ func (w *World) execNormal(ntx normalTransaction) <-chan struct{} {
 		ntx.Run(w)
 		return c
 	}
-	select {
-	case w.queue <- ntx:
-	case <-w.queueClosing:
+	if !w.enqueueTransaction(ntx) {
 		close(c)
 	}
 	return c
@@ -100,22 +99,27 @@ func (w *World) weakExec(valid func() bool, cond *sync.Cond, f execFunc, allowCl
 		return c
 	}
 	wtx := weakTransaction{c: c, f: f, valid: valid, cond: cond}
-	w.enqueueTransaction(wtx)
+	if !w.enqueueTransaction(wtx) {
+		c <- false
+	}
 	w.scheduleMu.Unlock()
 	return c
 }
 
 // enqueueTransaction queues tx without blocking the owner. Once the bounded
 // channel fills, the owner drains the overflow itself instead of creating one
-// blocked goroutine per request.
-func (w *World) enqueueTransaction(tx transaction) {
+// blocked goroutine per request. It returns false if the queue is closed.
+func (w *World) enqueueTransaction(tx transaction) bool {
 	w.queueMu.Lock()
 	defer w.queueMu.Unlock()
+	if w.queueClosed {
+		return false
+	}
 
 	if len(w.queueOverflow) == 0 {
 		select {
 		case w.queue <- tx:
-			return
+			return true
 		default:
 		}
 	}
@@ -125,6 +129,7 @@ func (w *World) enqueueTransaction(tx transaction) {
 	case w.queueWake <- struct{}{}:
 	default:
 	}
+	return true
 }
 
 func (w *World) nextOverflowTransaction() (transaction, bool) {
@@ -177,7 +182,22 @@ func (w *World) handleTransactions() {
 			w.runOverflowTransaction()
 		case <-w.queueWake:
 		case <-w.queueClosing:
+			w.drainQueue()
 			w.queueing.Done()
+			return
+		}
+	}
+}
+
+func (w *World) drainQueue() {
+	for {
+		select {
+		case tx := <-w.queue:
+			w.runTransaction(tx)
+			continue
+		default:
+		}
+		if !w.runOverflowTransaction() {
 			return
 		}
 	}

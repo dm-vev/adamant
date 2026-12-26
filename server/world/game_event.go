@@ -297,7 +297,7 @@ func (tx *Tx) EmitGameEvent(event GameEvent, position mgl64.Vec3, context GameEv
 	for x := (sourcePos.X() - radius) >> 4; x <= (sourcePos.X()+radius)>>4; x++ {
 		for z := (sourcePos.Z() - radius) >> 4; z <= (sourcePos.Z()+radius)>>4; z++ {
 			col, ok := tx.readyColumn(ChunkPos{int32(x), int32(z)})
-			if !ok {
+			if !ok || col.gameEventActors == 0 {
 				continue
 			}
 			for listenerPos, actor := range col.BlockEntities {
@@ -358,11 +358,13 @@ func (tx *Tx) EmitGameEvent(event GameEvent, position mgl64.Vec3, context GameEv
 	}
 }
 
+var vibrationEntityTypes = []string{"minecraft:warden", "minecraft:allay"}
+
 // scheduleEntityVibrations offers a game event to the entity listeners in
 // reach, as VibrationSystem.Listener.handleGameEvent does for each.
 func (w *World) scheduleEntityVibrations(tx *Tx, event GameEvent, position mgl64.Vec3, sourcePos cube.Pos, context GameEventContext) {
 	reach := mgl64.Vec3{entityVibrationReach, entityVibrationReach, entityVibrationReach}
-	for e := range tx.EntitiesWithin(cube.Box(position[0]-reach[0], position[1]-reach[1], position[2]-reach[2], position[0]+reach[0], position[1]+reach[1], position[2]+reach[2])) {
+	for e := range tx.EntitiesOfTypesWithin(cube.Box(position[0]-reach[0], position[1]-reach[1], position[2]-reach[2], position[0]+reach[0], position[1]+reach[1], position[2]+reach[2]), vibrationEntityTypes) {
 		listener, ok := e.(EntityVibrationListener)
 		if !ok {
 			continue

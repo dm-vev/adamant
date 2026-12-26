@@ -129,7 +129,7 @@ func (w *World) GameRule(name string) (any, bool) {
 	case "players_sleeping_percentage":
 		return int(w.PlayersSleepingPercentage()), true
 	case "random_tick_speed":
-		return max(w.conf.RandomTickSpeed, 0), true
+		return max(int(w.randomTickSpeed.Load()), 0), true
 	case "spawn_monsters", "spawn_wardens", "water_source_conversion", "lava_source_conversion":
 		return w.nativeBoolRule(name), true
 	}
@@ -243,10 +243,11 @@ func (w *World) SetGameRule(name string, value any) error {
 		return nil
 	case "random_tick_speed":
 		// Dragonfly disables random ticks with a negative speed.
-		w.conf.RandomTickSpeed = value.(int)
-		if w.conf.RandomTickSpeed == 0 {
-			w.conf.RandomTickSpeed = -1
+		speed := value.(int)
+		if speed == 0 {
+			speed = -1
 		}
+		w.randomTickSpeed.Store(int32(speed))
 	}
 	w.loadGameRules()
 	w.gameRulesMu.Lock()
@@ -259,7 +260,7 @@ func (w *World) SetGameRule(name string, value any) error {
 	viewers, _ := w.allViewers()
 	for _, viewer := range viewers {
 		if v, ok := viewer.(interface{ ViewGameRule(string, any) }); ok {
-			v.ViewGameRule(name, value)
+			w.view(viewer, func(Viewer) { v.ViewGameRule(name, value) })
 		}
 	}
 	w.releaseViewers(viewers)

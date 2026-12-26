@@ -234,6 +234,11 @@ func (w *World) loadBorder() error {
 	if err = json.Unmarshal(data, &settings); err != nil {
 		return fmt.Errorf("decode world border: %w", err)
 	}
+	for _, v := range [...]float64{settings.CenterX, settings.CenterZ, settings.Size, settings.LerpTarget, settings.DamagePerBlock, settings.SafeZone} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("world border contains non-finite value")
+		}
+	}
 	if math.Abs(settings.CenterX) > MaxBorderCoordinate || math.Abs(settings.CenterZ) > MaxBorderCoordinate {
 		return fmt.Errorf("world border center outside Source codec bounds")
 	}

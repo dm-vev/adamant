@@ -2,6 +2,7 @@ package world
 
 import (
 	"iter"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -328,8 +329,14 @@ func (w *World) forEachEntityWithin(tx *Tx, box cube.BBox, yield func(Entity) bo
 			iterCol.entityIterators--
 		}
 	}()
-	minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
 	minV, maxV := box.Min(), box.Max()
+	if math.IsNaN(minV[0]) || math.IsNaN(minV[1]) || math.IsNaN(minV[2]) ||
+		math.IsNaN(maxV[0]) || math.IsNaN(maxV[1]) || math.IsNaN(maxV[2]) ||
+		math.IsInf(minV[0], 0) || math.IsInf(minV[2], 0) ||
+		math.IsInf(maxV[0], 0) || math.IsInf(maxV[2], 0) {
+		return
+	}
+	minPos, maxPos := chunkPosFromVec3(minV), chunkPosFromVec3(maxV)
 	minX, minY, minZ := minV[0], minV[1], minV[2]
 	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
 	for x := minPos[0]; x <= maxPos[0]; x++ {
@@ -395,8 +402,14 @@ func (w *World) forEachEntityOfTypesWithin(tx *Tx, box cube.BBox, types []string
 			iterCol.entityIterators--
 		}
 	}()
-	minPos, maxPos := chunkPosFromVec3(box.Min()), chunkPosFromVec3(box.Max())
 	minV, maxV := box.Min(), box.Max()
+	if math.IsNaN(minV[0]) || math.IsNaN(minV[1]) || math.IsNaN(minV[2]) ||
+		math.IsNaN(maxV[0]) || math.IsNaN(maxV[1]) || math.IsNaN(maxV[2]) ||
+		math.IsInf(minV[0], 0) || math.IsInf(minV[2], 0) ||
+		math.IsInf(maxV[0], 0) || math.IsInf(maxV[2], 0) {
+		return
+	}
+	minPos, maxPos := chunkPosFromVec3(minV), chunkPosFromVec3(maxV)
 	minX, minY, minZ := minV[0], minV[1], minV[2]
 	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
 	for x := minPos[0]; x <= maxPos[0]; x++ {
@@ -574,8 +587,9 @@ func (w *World) untrackPlayer(handle *EntityHandle) {
 		return
 	}
 	delete(w.players, handle)
-	i := slices.Index(w.playerList, handle)
-	w.playerList = slices.Concat(w.playerList[:i], w.playerList[i+1:])
+	if i := slices.Index(w.playerList, handle); i >= 0 {
+		w.playerList = slices.Concat(w.playerList[:i], w.playerList[i+1:])
+	}
 	w.playerMoves.Add(1)
 }
 
@@ -608,6 +622,7 @@ func (w *World) removeEntityColumn(pos ChunkPos) {
 		w.entityColumns[idx] = w.entityColumns[last]
 		w.entityColumnIndex[w.entityColumns[idx].pos] = idx
 	}
+	w.entityColumns[last] = columnRef{}
 	w.entityColumns = w.entityColumns[:last]
 	delete(w.entityColumnIndex, pos)
 }

@@ -46,6 +46,7 @@ type chunkCallback func(tx *Tx, col *Column)
 type chunkRequest struct {
 	loader   *Loader
 	callback chunkCallback
+	onClose  func()
 }
 
 // LoadedChunkCount returns the number of chunks currently kept in memory by the
@@ -207,9 +208,9 @@ func (w *World) attachLoadedColumnEntities(pos ChunkPos, col *Column) {
 func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err error) {
 	if w.saver != nil {
 		var from Provider
-		if column, staged, from, err = w.saver.takeStaged(pos); staged {
+		if column, staged, from, err = w.saver.takeStaged(pos); staged || err != nil {
 			delete(w.prefetched, pos)
-			return column, true, err
+			return column, staged, err
 		}
 		if from != nil {
 			if column, _, ahead, err := w.takePrefetchedState(pos, from); ahead {
@@ -231,16 +232,24 @@ func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err
 // loadChunkAsync loads or generates the chunk at pos in the background,
 // calling callback once ready. It returns false if it could not be scheduled.
 func (w *World) loadChunkAsync(tx *Tx, pos ChunkPos, callback chunkCallback) bool {
-	return w.loadChunkFor(tx, pos, nil, callback)
+	return w.loadChunkForCancel(tx, pos, nil, callback, nil)
+}
+
+func (w *World) loadChunkAsyncCancel(tx *Tx, pos ChunkPos, callback chunkCallback, onClose func()) bool {
+	return w.loadChunkForCancel(tx, pos, nil, callback, onClose)
 }
 
 // loadChunkFor is loadChunkAsync for a request of the loader l, which
 // releaseChunkRequests takes back.
 func (w *World) loadChunkFor(tx *Tx, pos ChunkPos, l *Loader, callback chunkCallback) bool {
+	return w.loadChunkForCancel(tx, pos, l, callback, nil)
+}
+
+func (w *World) loadChunkForCancel(tx *Tx, pos ChunkPos, l *Loader, callback chunkCallback, onClose func()) bool {
 	if w.closed.Load() {
 		return false
 	}
-	request := chunkRequest{loader: l, callback: callback}
+	request := chunkRequest{loader: l, callback: callback, onClose: onClose}
 	if c, ok := w.chunks[pos]; ok {
 		w.chunkRequests[pos] = append(w.chunkRequests[pos], request)
 		if c.Ready() {
@@ -288,12 +297,21 @@ func (w *World) finishChunkRequest(tx *Tx, pos ChunkPos, c *Column) {
 	}
 	delete(w.chunkRequests, pos)
 	if w.closed.Load() {
+		for _, request := range requests {
+			if request.onClose != nil {
+				request.onClose()
+			}
+		}
 		return
 	}
 	for _, request := range requests {
 		callback := request.callback
+		onClose := request.onClose
 		tx.Defer(func(tx *Tx) {
 			if w.closed.Load() {
+				if onClose != nil {
+					onClose()
+				}
 				return
 			}
 			callback(tx, c)

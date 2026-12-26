@@ -161,6 +161,7 @@ func (e *redstoneEngine) replaceCircuit(pos cube.Pos, before, after Block, publi
 	delete(e.circuitCauses, pos)
 	delete(e.circuitOutputCauses, pos)
 	e.circuits[pos] = component.RedstoneCircuit()
+	e.trackPos(pos)
 }
 
 func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
@@ -177,7 +178,7 @@ func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
 			if e.circuitPowers == nil {
 				e.circuitPowers = make(map[cube.Pos]int)
 			}
-			storeRedstonePower(e.circuitPowers, pos, power)
+			e.storePower(e.circuitPowers, pos, power)
 			e.invalidateAroundBlockChange(pos, b, b, RedstoneUpdateCauseScheduledTick, tx.Range())
 		}
 	}
@@ -213,35 +214,7 @@ func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
 	// Transporter sources are a flattened graph with accumulated attenuation,
 	// including nonadjacent dust steps. Cache the whole network once rather
 	// than treating a wire's six immediate faces as its complete source list.
-	relayers := e.scratchRelayersPos[:0]
-	for _, pos := range positions {
-		if b, loaded := tx.BlockLoaded(pos); loaded {
-			if _, ok := b.(RedstonePowerRelayer); ok {
-				relayers = append(relayers, pos)
-			}
-		}
-	}
-	e.scratchRelayersPos = relayers
-	if len(relayers) != 0 {
-		graph := e.compile(tx, relayers)
-		powers := e.graphPower(tx, graph)
-		if e.circuitInputs == nil {
-			e.circuitInputs = make(map[cube.Pos]int)
-		}
-		for i, node := range graph.nodes {
-			if b, loaded := tx.BlockLoaded(node.pos); loaded {
-				if _, ok := b.(RedstonePowerRelayer); ok {
-					e.circuitInputs[node.pos] = powers[i]
-					if e.power[node.pos] != powers[i] {
-						if e.circuitCauses == nil {
-							e.circuitCauses = make(map[cube.Pos]redstoneDirty)
-						}
-						e.circuitCauses[node.pos] = redstoneDirtyContext(e.dirty, node.pos)
-					}
-				}
-			}
-		}
-	}
+	e.cacheRelayerInputs(tx, positions)
 	var groupCached map[cube.Pos]bool
 	for _, pos := range positions {
 		state := e.circuits[pos]
@@ -263,6 +236,7 @@ func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
 				}
 				for member, next := range snapshots {
 					e.circuits[member], groupCached[member] = next, true
+					e.trackPos(member)
 				}
 				continue
 			}
@@ -286,20 +260,10 @@ func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
 		next, output := state.Evaluate()
 		e.circuits[pos] = next
 		if source, ok := next.(RedstoneCircuitStrength); ok {
-			if e.circuitPowerOutputs == nil {
-				e.circuitPowerOutputs = make(map[cube.Pos]int)
-			}
-			e.circuitPowerOutputs[pos] = ClampRedstonePower(source.CircuitStrength())
+			e.setCircuitPowerOutput(pos, ClampRedstonePower(source.CircuitStrength()))
 		}
 		if output != nil {
-			if e.circuitOutputs == nil {
-				e.circuitOutputs = make(map[cube.Pos]Block)
-			}
-			e.circuitOutputs[pos] = output
-			if e.circuitOutputCauses == nil {
-				e.circuitOutputCauses = make(map[cube.Pos]redstoneDirty)
-			}
-			e.circuitOutputCauses[pos] = e.circuitCauses[pos]
+			e.setCircuitOutput(pos, output)
 		}
 	}
 	e.cacheLateCircuitInputs(tx, positions)
@@ -311,14 +275,70 @@ func (e *redstoneEngine) tickCircuits(tx *Tx, tick int64) {
 		next, output := state.Evaluate()
 		e.circuits[pos] = next
 		if output != nil {
-			if e.circuitOutputs == nil {
-				e.circuitOutputs = make(map[cube.Pos]Block)
+			e.setCircuitOutput(pos, output)
+		}
+	}
+}
+
+func (e *redstoneEngine) setCircuitPowerOutput(pos cube.Pos, power int) {
+	if e.circuitPowerOutputs == nil {
+		e.circuitPowerOutputs = make(map[cube.Pos]int)
+	}
+	e.circuitPowerOutputs[pos] = power
+	e.trackPos(pos)
+}
+
+func (e *redstoneEngine) setCircuitOutput(pos cube.Pos, output Block) {
+	if e.circuitOutputs == nil {
+		e.circuitOutputs = make(map[cube.Pos]Block)
+	}
+	e.circuitOutputs[pos] = output
+	if e.circuitOutputCauses == nil {
+		e.circuitOutputCauses = make(map[cube.Pos]redstoneDirty)
+	}
+	e.circuitOutputCauses[pos] = e.circuitCauses[pos]
+	e.trackPos(pos)
+}
+
+func (e *redstoneEngine) cacheRelayerInputs(tx *Tx, positions []cube.Pos) {
+	relayers := e.scratchRelayersPos[:0]
+	for _, pos := range positions {
+		if b, loaded := tx.BlockLoaded(pos); loaded {
+			if _, ok := b.(RedstonePowerRelayer); ok {
+				relayers = append(relayers, pos)
 			}
-			e.circuitOutputs[pos] = output
-			if e.circuitOutputCauses == nil {
-				e.circuitOutputCauses = make(map[cube.Pos]redstoneDirty)
+		}
+	}
+	e.scratchRelayersPos = relayers
+	if len(relayers) == 0 {
+		return
+	}
+	graph := e.compile(tx, relayers)
+	powers := e.graphPower(tx, graph)
+	if e.circuitInputs == nil {
+		e.circuitInputs = make(map[cube.Pos]int)
+	}
+	dirtyList := e.scratchDirtyList[:0]
+	for dirtyPos, d := range e.dirty {
+		dirtyList = append(dirtyList, redstoneDirtyEntry{pos: dirtyPos, d: d})
+	}
+	e.scratchDirtyList = dirtyList
+	defer func() {
+		clear(dirtyList)
+		e.scratchDirtyList = dirtyList[:0]
+	}()
+	for i, node := range graph.nodes {
+		if b, loaded := tx.BlockLoaded(node.pos); loaded {
+			if _, ok := b.(RedstonePowerRelayer); ok {
+				e.circuitInputs[node.pos] = powers[i]
+				if e.power[node.pos] != powers[i] {
+					if e.circuitCauses == nil {
+						e.circuitCauses = make(map[cube.Pos]redstoneDirty)
+					}
+					e.circuitCauses[node.pos] = redstoneDirtyContextSlice(e.dirty, dirtyList, node.pos)
+					e.trackPos(node.pos)
+				}
 			}
-			e.circuitOutputCauses[pos] = e.circuitCauses[pos]
 		}
 	}
 }

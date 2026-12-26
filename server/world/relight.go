@@ -173,12 +173,12 @@ func (w *World) relightTogether(pending map[ChunkPos]pendingChunkLight) bool {
 		totalPos += len(entry.positions)
 		anySky = anySky || entry.sky
 	}
-	size := max(maxX-minX, maxZ-minZ) + 1
+	size := max(int64(maxX)-int64(minX), int64(maxZ)-int64(minZ)) + 1
 	if size > maxRelightArea {
 		return false
 	}
 	// A square area with a margin of a chunk, which light changes reach.
-	width := size + 2
+	width := int32(size) + 2
 	baseX, baseZ := minX-1, minZ-1
 	area := make([]*chunk.Chunk, 0, width*width)
 	for z := int32(0); z < width; z++ {

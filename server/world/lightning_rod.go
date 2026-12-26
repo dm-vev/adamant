@@ -25,19 +25,22 @@ func (tx *Tx) findLightningRod(center cube.Pos) (cube.Pos, bool) {
 		return cube.Pos{}, false
 	}
 	positions := make([]cube.Pos, 0)
-	for pos, poi := range w.pois {
+	minCX, maxCX := int32((center[0]-64)>>4), int32((center[0]+64)>>4)
+	minCZ, maxCZ := int32((center[2]-64)>>4), int32((center[2]+64)>>4)
+	w.forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, false, func(pos cube.Pos, poi POI) bool {
 		if poi.Kind != Other || !lightningRodName(poi.Type) {
-			continue
+			return true
 		}
 		b, loaded := w.blockLoaded(pos)
 		if !loaded {
-			continue
+			return true
 		}
 		name, _ := b.EncodeBlock()
 		if lightningRodName(name) {
 			positions = append(positions, pos)
 		}
-	}
+		return true
+	})
 	for _, candidate := range orderLightningRods(center, positions) {
 		pos := candidate.pos
 		above := pos.Side(cube.FaceUp)

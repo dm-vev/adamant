@@ -212,7 +212,7 @@ func TestRedstoneEngineRemoveChunkKeepsUnchangedDirtyOutsideChunk(t *testing.T) 
 	unloadedChunk := chunkPosFromBlockPos(cube.Pos{0, 64, 0})
 	dirtyPos := cube.Pos{32, 64, 0}
 	unchanged := redstoneDirty{cause: RedstoneUpdateCauseCompilerRebuild}
-	engine.dirty[dirtyPos] = unchanged
+	engine.invalidate(dirtyPos, unchanged, Overworld.Range())
 
 	engine.removeChunk(unloadedChunk)
 	if got, ok := engine.dirty[dirtyPos]; !ok || got != unchanged {
@@ -220,7 +220,7 @@ func TestRedstoneEngineRemoveChunkKeepsUnchangedDirtyOutsideChunk(t *testing.T) 
 	}
 
 	changed := redstoneDirty{changed: cube.Pos{0, 64, 0}, hasChanged: true, cause: RedstoneUpdateCauseBlockUpdate}
-	engine.dirty[dirtyPos] = changed
+	engine.invalidate(dirtyPos, changed, Overworld.Range())
 	engine.removeChunk(unloadedChunk)
 	if _, ok := engine.dirty[dirtyPos]; ok {
 		t.Fatalf("dirty[%v] with changed position in unloaded chunk was not removed", dirtyPos)
@@ -234,12 +234,14 @@ func TestRedstoneEngineRemoveChunkClearsTransientStateInChunk(t *testing.T) {
 	keptPos := cube.Pos{32, 64, 0}
 	unloadedChunk := chunkPosFromBlockPos(unloadedPos)
 
-	engine.power[unloadedPos] = 15
-	engine.output[unloadedPos] = 14
+	engine.storePower(engine.power, unloadedPos, 15)
+	engine.storePower(engine.output, unloadedPos, 14)
 	engine.circuits = map[cube.Pos]RedstoneCircuitState{unloadedPos: nil, keptPos: nil}
+	engine.trackPos(unloadedPos)
+	engine.trackPos(keptPos)
 
-	engine.power[keptPos] = 13
-	engine.output[keptPos] = 12
+	engine.storePower(engine.power, keptPos, 13)
+	engine.storePower(engine.output, keptPos, 12)
 	engine.removeChunk(unloadedChunk)
 
 	if _, ok := engine.power[unloadedPos]; ok {

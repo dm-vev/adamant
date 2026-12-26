@@ -68,7 +68,8 @@ type Column struct {
 	// generated again. loadErrLogged is set once that was logged.
 	loadErr       error
 	loadErrLogged bool
-	InhabitedTime uint64
+	InhabitedTime  uint64
+	inhabitedStamp uint64
 	// Native LevelChunk::mSnowRandomValue is independent of the level RNG
 	// and initialized from a fixed constant by the chunk constructor.
 	snowRandomValue uint32
@@ -123,6 +124,7 @@ type Column struct {
 	// list as it was when they began without copying it themselves.
 	entityIterators                 int
 	BlockEntities                   map[cube.Pos]Block
+	gameEventActors                 int
 	missingBlockStates              map[cube.Pos]pendingMissingBlockState
 	randomTickSubChunksDirty        bool
 	cachedRandomTickSubChunkIndices []int
@@ -374,11 +376,38 @@ func (c *Column) updateBlockEntity(pos cube.Pos, b Block) {
 			c.cachedTickerBlockEntities = append(c.cachedTickerBlockEntities, c.newTickerBlockEntityRef(pos))
 		}
 	}
+	if isGameEventActor(old) {
+		c.gameEventActors--
+	}
+	if isGameEventActor(b) {
+		c.gameEventActors++
+	}
 	if b == nil {
 		delete(c.BlockEntities, pos)
 	} else {
 		c.BlockEntities[pos] = b
 	}
+}
+
+func isGameEventActor(b Block) bool {
+	if b == nil {
+		return false
+	}
+	if _, ok := b.(GameEventHandler); ok {
+		return true
+	}
+	_, ok := b.(VibrationListener)
+	return ok
+}
+
+func (c *Column) recountGameEventActors() {
+	n := 0
+	for _, b := range c.BlockEntities {
+		if isGameEventActor(b) {
+			n++
+		}
+	}
+	c.gameEventActors = n
 }
 
 func (c *Column) invalidateSubChunkHeightMaps() {

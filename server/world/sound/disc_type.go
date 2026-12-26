@@ -5,7 +5,7 @@ import (
 	"golang.org/x/text/language"
 )
 
-// DiscType represents the type of music disc. Typically, Minecraft has a total of 15 music discs.
+// DiscType represents the type of music disc. Typically, Minecraft has a total of 23 music discs.
 type DiscType struct {
 	disc
 }

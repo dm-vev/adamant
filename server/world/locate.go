@@ -95,18 +95,24 @@ func (tx *Tx) FindNearestPOIByType(origin cube.Pos, name string, radius int) (cu
 	var best cube.Pos
 	var value POI
 	found := false
-	for pos, poi := range tx.World().pois {
+	if radius < 0 {
+		return cube.Pos{}, POI{}, false
+	}
+	minCX, maxCX := int32((origin[0]-radius)>>4), int32((origin[0]+radius)>>4)
+	minCZ, maxCZ := int32((origin[2]-radius)>>4), int32((origin[2]+radius)>>4)
+	tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
 		if poi.Type != name {
-			continue
+			return true
 		}
 		dx, dy, dz := int64(pos[0]-origin[0]), int64(pos[1]-origin[1]), int64(pos[2]-origin[2])
 		distance := dx*dx + dy*dy + dz*dz
 		if distance > limit {
-			continue
+			return true
 		}
 		if !found || distance < bestDistance || distance == bestDistance && posLess(pos, best) {
 			best, bestDistance, value, found = pos, distance, poi, true
 		}
-	}
+		return true
+	})
 	return best, value, found
 }

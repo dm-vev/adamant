@@ -307,7 +307,13 @@ func abandonWorld(w *World, providerUse *providerRef, provider Provider) {
 	if w != nil {
 		w.closed.Store(true)
 		close(w.closeStarted)
+		if w.generatorQueue != nil {
+			w.drainGenerationQueue()
+		}
 		w.generatorRunning.Wait()
+		if w.saver != nil {
+			_ = w.saver.close()
+		}
 		w.set.Lock()
 		w.set.unregisterWorldLocked(w)
 		w.set.Unlock()
@@ -345,7 +351,8 @@ func newWorldState(conf Config, s *Settings, providerUse *providerRef) *World {
 		entitiesByUUID:      make(map[uuid.UUID]*EntityHandle),
 		entitiesByUniqueID:  make(map[int64]*EntityHandle),
 		lootSequences:       make(map[string]*vanilla.Random),
-		pois:                make(map[cube.Pos]POI),
+		pois:                make(map[ChunkPos]map[cube.Pos]POI),
+		savedPOIs:           make(map[ChunkPos]map[cube.Pos]POI),
 		raids:               make(map[int64]*Raid),
 		raidByRaider:        make(map[uuid.UUID]int64),
 		viewers:             make(map[*Loader]Viewer),
@@ -372,6 +379,7 @@ func newWorldState(conf Config, s *Settings, providerUse *providerRef) *World {
 		entityColumnIndex:   make(map[ChunkPos]int),
 	}
 	w.currentTick.Store(currentTick)
+	w.randomTickSpeed.Store(int32(conf.RandomTickSpeed))
 	return w
 }
 

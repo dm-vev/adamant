@@ -166,7 +166,8 @@ func (w *World) nativeScheduledTickState(col *Column, tick chunk.ScheduledTick) 
 	}
 	b, ok := w.resolveScheduledTickBlock(tick)
 	if !ok {
-		panic(fmt.Sprintf("save scheduled tick: unknown %v type %q", tick.Kind, tick.Type))
+		w.saveLog.Warn("save scheduled tick: unknown type", "kind", tick.Kind, "type", tick.Type, "pos", tick.Pos)
+		return w.conf.Blocks.AirRuntimeID()
 	}
 	return w.conf.Blocks.BlockRuntimeID(b)
 }

@@ -8,7 +8,11 @@ import (
 
 // poiState is the points of interest of the world.
 type poiState struct {
-	pois map[cube.Pos]POI
+	// pois holds POIs of currently loaded chunks, partitioned by ChunkPos.
+	pois map[ChunkPos]map[cube.Pos]POI
+	// savedPOIs holds persisted POIs of unloaded chunks so eviction from pois
+	// bounds live memory while preserving claims, portal search, and save output.
+	savedPOIs map[ChunkPos]map[cube.Pos]POI
 	// poiClasses classifies the POI of every block state by runtime ID. It is
 	// built on first use, once the block registry is final.
 	poiClasses     []poiClass
