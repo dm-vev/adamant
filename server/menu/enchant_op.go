@@ -17,6 +17,9 @@ func (t *Tx) Enchant(option int) error {
 	if err := t.refused(); err != nil {
 		return err
 	}
+	if t.enchanted {
+		return fmt.Errorf("cannot enchant twice in the same transaction")
+	}
 	m := t.o.Menu
 	if m == nil {
 		return fmt.Errorf("no enchanting table opened")
@@ -93,6 +96,7 @@ func (t *Tx) Enchant(option int) error {
 	if err := t.createResults(input.WithEnchantments(enchants...)); err != nil {
 		return err
 	}
+	t.enchanted = true
 	if !creative {
 		t.pendingLevelCost += cost
 	}

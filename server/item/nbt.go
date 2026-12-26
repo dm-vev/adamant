@@ -519,10 +519,21 @@ func nbtString(m map[string]any, k string) string {
 	return v
 }
 
-// nbtInt16 reads an int16 value from a map at key k.
+// nbtInt16 reads an int16 value from a map at key k, accepting integer types
+// produced by NBT decoders across Bedrock and Java formats.
 func nbtInt16(m map[string]any, k string) int16 {
-	v, _ := m[k].(int16)
-	return v
+	switch v := m[k].(type) {
+	case int16:
+		return v
+	case int32:
+		return int16(v)
+	case int8:
+		return int16(v)
+	case uint8:
+		return int16(v)
+	default:
+		return 0
+	}
 }
 
 // nbtInt32 reads an int32 value from a map at key k.

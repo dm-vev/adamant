@@ -183,6 +183,9 @@ func speleothemScheduledTick(s speleothem, pos cube.Pos, tx *world.Tx) {
 		}
 		return
 	}
+	if speleothemPlacementValid(s, tx, pos, true) {
+		return
+	}
 	create := tx.World().EntityRegistry().Config().FallingBlock
 	if create == nil {
 		return

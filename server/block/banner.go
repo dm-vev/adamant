@@ -51,7 +51,7 @@ func (b Banner) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 	if face == cube.FaceUp {
 		b.Attach = StandingAttachment(user.Rotation().Orientation().Opposite())
 		place(tx, pos, b, user, ctx)
-		return
+		return placed(ctx)
 	}
 	b.Attach = WallAttachment(face.Direction())
 	place(tx, pos, b, user, ctx)

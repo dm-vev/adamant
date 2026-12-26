@@ -407,12 +407,18 @@ func TestMoveFromFurnaceResult(t *testing.T) {
 		if err := b.Move(ref(m.Inventory(), 2, 0), ref(inv.Main, 1, 0), 1); err != nil {
 			t.Fatal(err)
 		}
+		if n, _ := orbs(); n != 0 {
+			t.Fatalf("%d orbs before Commit, want 0", n)
+		}
+		b.Commit()
 		if n, xp := orbs(); n == 0 || xp != 7 {
 			t.Fatalf("%d orbs of %d experience, want the 7 the furnace collected", n, xp)
 		}
-		if err := b.Swap(ref(inv.Main, 1, 0), ref(m.Inventory(), 2, 0)); err != nil {
+		b, inv = ownerBatch(tx, m, o)
+		if err := b.Swap(ref(inv.Main, 2, 0), ref(m.Inventory(), 2, 0)); err != nil {
 			t.Fatal(err)
 		}
+		b.Commit()
 		if _, xp := orbs(); xp != 7 {
 			t.Errorf("%d experience after the furnace gave its 7", xp)
 		}

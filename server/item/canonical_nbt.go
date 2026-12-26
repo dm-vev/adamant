@@ -59,6 +59,7 @@ func StackFromStructureNBT(data map[string]any) (Stack, error) {
 			}
 		}
 	}
+	s = applyComponentNames(s, components)
 	for key, value := range components {
 		switch key {
 		case "minecraft:damage":
@@ -66,9 +67,8 @@ func StackFromStructureNBT(data map[string]any) (Stack, error) {
 				return Stack{}, fmt.Errorf("item %q: %w", id, err)
 			}
 		case "minecraft:custom_name", "minecraft:item_name":
-			if name, ok := componentText(value); ok {
-				s = s.WithCustomName(name)
-			}
+			// Applied deterministically before the loop so custom_name wins
+			// over item_name regardless of map iteration order.
 		case "minecraft:lore":
 			s = withComponentLore(s, value)
 		case "minecraft:repair_cost":
@@ -617,4 +617,18 @@ func normalizeResourceID(id string) (string, bool) {
 		}
 	}
 	return namespace + ":" + path, true
+}
+
+func applyComponentNames(s Stack, components map[string]any) Stack {
+	if value, ok := components["minecraft:item_name"]; ok {
+		if name, ok := componentText(value); ok {
+			s = s.WithCustomName(name)
+		}
+	}
+	if value, ok := components["minecraft:custom_name"]; ok {
+		if name, ok := componentText(value); ok {
+			s = s.WithCustomName(name)
+		}
+	}
+	return s
 }

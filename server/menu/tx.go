@@ -125,6 +125,10 @@ type Tx struct {
 	ended   bool
 	// multiCraft is the special recipe the batch crafts, nil if none.
 	multiCraft *MultiCraft
+	// enchanted reports whether an enchanting operation already ran in this batch.
+	enchanted bool
+	// undo records block-state reversals to run in reverse order on Rollback.
+	undo []func()
 }
 
 // deferCommit schedules fn to run only when the batch commits.
@@ -216,9 +220,20 @@ func (t *Tx) set(r Ref, s item.Stack) error {
 	if m := t.o.Menu; m != nil && r.Inv == m.Inventory() && !s.Empty() {
 		pos := m.Pos()
 		if crafter, ok := t.o.Tx.Block(pos).(block.Crafter); ok && crafter.DisabledSlots&(1<<r.Index) != 0 {
-			crafter.DisabledSlots &^= 1 << r.Index
+			slot := r.Index
+			crafter.DisabledSlots &^= 1 << slot
 			t.o.Tx.SetBlock(pos, crafter, nil)
-			crafter.NotifySlotState(r.Index)
+			t.undo = append(t.undo, func() {
+				if cur, ok := t.o.Tx.Block(pos).(block.Crafter); ok {
+					cur.DisabledSlots |= 1 << slot
+					t.o.Tx.SetBlock(pos, cur, nil)
+				}
+			})
+			t.deferCommit(func() {
+				if cur, ok := t.o.Tx.Block(pos).(block.Crafter); ok {
+					cur.NotifySlotState(slot)
+				}
+			})
 		}
 	}
 	if err := r.Inv.SetItem(r.Index, s); err != nil {
@@ -238,6 +253,7 @@ func (t *Tx) Commit() {
 	defer t.end()
 	fns := t.postCommit
 	t.postCommit = nil
+	t.undo = nil
 	for _, fn := range fns {
 		fn()
 	}
@@ -276,6 +292,10 @@ func (t *Tx) Rollback() {
 	}
 	defer t.end()
 	t.postCommit = nil
+	for i := len(t.undo) - 1; i >= 0; i-- {
+		t.undo[i]()
+	}
+	t.undo = nil
 	for i := len(t.changes) - 1; i >= 0; i-- {
 		c := t.changes[i]
 		if c.Ref.Inv != nil {

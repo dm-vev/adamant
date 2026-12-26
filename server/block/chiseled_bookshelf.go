@@ -184,8 +184,8 @@ func (b ChiseledBookshelf) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) boo
 		if b.Items[slot].Empty() {
 			continue
 		}
-		if _, err := h.inventory.AddItem(b.Items[slot]); err != nil {
-			return false
+		if _, err := h.inventory.AddItemInSlotOrder(b.Items[slot]); err != nil {
+			continue
 		}
 		b.Items[slot] = item.Stack{}
 		b.StoredMask &^= 1 << slot

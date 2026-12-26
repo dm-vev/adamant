@@ -393,6 +393,9 @@ func detachAndClearMovedContainer(pos cube.Pos, b world.Block, oldPairInv *inven
 			return
 		}
 		mu.Lock()
+		// ContainerViewer implementations are typically sessions whose
+		// CloseMenu takes (*menu.Menu, bool), which server/block cannot import;
+		// player.checkMenuReach closes stale menus on the server side.
 		var closers []interface{ CloseMenu(bool) }
 		for v := range viewers {
 			if cl, ok := v.(interface{ CloseMenu(bool) }); ok {

@@ -59,11 +59,17 @@ func (c Crafter) WithName(a ...any) world.Item {
 	return c
 }
 func (c Crafter) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if c.viewerMu == nil {
+		return
+	}
 	c.viewerMu.Lock()
 	defer c.viewerMu.Unlock()
 	c.viewers[v] = struct{}{}
 }
 func (c Crafter) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if c.viewerMu == nil {
+		return
+	}
 	c.viewerMu.Lock()
 	defer c.viewerMu.Unlock()
 	delete(c.viewers, v)
@@ -71,7 +77,7 @@ func (c Crafter) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
 
 // SetSlotDisabled changes an empty slot's enabled state to the requested value.
 func (c Crafter) SetSlotDisabled(slot int, disabled bool) (Crafter, bool) {
-	if slot < 0 || slot >= 9 {
+	if c.inventory == nil || slot < 0 || slot >= 9 {
 		return c, false
 	}
 	stack, _ := c.inventory.Item(slot)
@@ -92,6 +98,9 @@ func (c Crafter) SetSlotDisabled(slot int, disabled bool) (Crafter, bool) {
 
 // NotifySlotState broadcasts a slot's disabled state to current viewers.
 func (c Crafter) NotifySlotState(slot int) {
+	if c.viewerMu == nil {
+		return
+	}
 	disabled := c.DisabledSlots&(1<<slot) != 0
 	c.viewerMu.RLock()
 	defer c.viewerMu.RUnlock()
@@ -103,6 +112,9 @@ func (c Crafter) NotifySlotState(slot int) {
 }
 
 func (c Crafter) NotifyTriggered() {
+	if c.viewerMu == nil {
+		return
+	}
 	c.viewerMu.RLock()
 	defer c.viewerMu.RUnlock()
 	for viewer := range c.viewers {
@@ -139,8 +151,10 @@ func (c Crafter) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *worl
 
 func (c Crafter) BreakInfo() BreakInfo {
 	return newBreakInfo(3.5, pickaxeHarvestable, pickaxeEffective, oneOf(Crafter{})).withBlastResistance(3.5).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
-		for _, stack := range c.Inventory(tx, pos).Clear() {
-			dropItem(tx, stack, pos.Vec3())
+		if inv := c.Inventory(tx, pos); inv != nil {
+			for _, stack := range inv.Clear() {
+				dropItem(tx, stack, pos.Vec3())
+			}
 		}
 	})
 }
@@ -174,6 +188,9 @@ func (c Crafter) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 }
 
 func (c Crafter) craft(pos cube.Pos, tx *world.Tx) {
+	if c.inventory == nil {
+		return
+	}
 	input := make([]item.Stack, 9)
 	for slot := range 9 {
 		input[slot], _ = c.inventory.Item(slot)
@@ -460,6 +477,9 @@ func (c Crafter) eject(pos cube.Pos, tx *world.Tx, stack item.Stack) {
 
 // InsertItem receives one item from a hopper into an enabled, least-filled matching crafter slot.
 func (c Crafter) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if c.inventory == nil {
+		return false
+	}
 	for sourceSlot := range h.inventory.Size() {
 		source, _ := h.inventory.Item(sourceSlot)
 		if source.Empty() {
@@ -501,7 +521,10 @@ func (c Crafter) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 func (c Crafter) ComparatorOutput(*world.Tx, cube.Pos) uint8 {
 	count := 0
 	for slot := range 9 {
-		stack, _ := c.inventory.Item(slot)
+		var stack item.Stack
+		if c.inventory != nil {
+			stack, _ = c.inventory.Item(slot)
+		}
 		if !stack.Empty() || c.DisabledSlots&(1<<slot) != 0 {
 			count++
 		}

@@ -31,8 +31,8 @@ func (t *Tx) Repair(name *string) (err error) {
 	tx := t.o.Tx
 
 	pos := m.Pos()
-	anvil, ok := tx.Block(pos).(block.Anvil)
-	if !ok {
+	// Re-read inside applyAnvilOutcome so deferred wear skips missing blocks.
+	if _, ok := tx.Block(pos).(block.Anvil); !ok {
 		return fmt.Errorf("no anvil container opened")
 	}
 	hasRename := name != nil
@@ -84,7 +84,7 @@ func (t *Tx) Repair(name *string) (err error) {
 	}
 
 	// Calculate the total cost. (action cost + anvil cost)
-	cost := actionCost + anvilCost
+	cost := saturatingAdd(actionCost, anvilCost)
 	if cost <= 0 {
 		return fmt.Errorf("no action was taken")
 	}
@@ -141,17 +141,28 @@ func (t *Tx) Repair(name *string) (err error) {
 	// Defer XP deduction, sounds and anvil damage until Commit so rollback loses nothing.
 	shouldBreak := !c && rand.Float64() < 0.12
 	t.deferCommit(func() {
-		applyAnvilOutcome(tx, co, pos, anvil, cost, c, shouldBreak)
+		applyAnvilOutcome(tx, co, pos, cost, c, shouldBreak)
 	})
 	return nil
 }
 
-func applyAnvilOutcome(tx *world.Tx, co Owner, pos cube.Pos, anvil block.Anvil, cost int, creative, shouldBreak bool) {
+func saturatingAdd(a, b int) int {
+	if b > 0 && a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
+func applyAnvilOutcome(tx *world.Tx, co Owner, pos cube.Pos, cost int, creative, shouldBreak bool) {
 	if !creative {
 		co.SetExperienceLevel(max(0, co.ExperienceLevel()-cost))
 	}
 	if !shouldBreak {
 		tx.PlaySound(pos.Vec3Centre(), sound.AnvilUse{})
+		return
+	}
+	anvil, ok := tx.Block(pos).(block.Anvil)
+	if !ok {
 		return
 	}
 	damaged := anvil.Break()

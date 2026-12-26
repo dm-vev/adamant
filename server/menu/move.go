@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/event"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
+	"github.com/dm-vev/adamant/server/item/recipe"
 	"github.com/dm-vev/adamant/server/world/sound"
 )
 
@@ -67,6 +68,9 @@ func (t *Tx) Move(from, to Ref, count int) error {
 	if dest.Empty() {
 		dest = i.Grow(-math.MaxInt32)
 	}
+	if err := t.ensureMenuSlotAccepts(to, dest.Grow(count), true); err != nil {
+		return err
+	}
 	if err := ensureAccepts(to, dest.Grow(count)); err != nil {
 		return err
 	}
@@ -107,7 +111,9 @@ func (t *Tx) moveIntoBundle(from, to Ref, count int, incoming, bundleStack item.
 	if err := t.set(to, updated); err != nil {
 		return err
 	}
-	t.o.Tx.PlaySound(t.o.Owner.Position(), sound.Custom{Name: "item.bundle.insert", Volume: 0.8, Pitch: 1})
+	t.deferCommit(func() {
+		t.o.Tx.PlaySound(t.o.Owner.Position(), sound.Custom{Name: "item.bundle.insert", Volume: 0.8, Pitch: 1})
+	})
 	t.collectRewards(from.Slot)
 	return nil
 }
@@ -129,6 +135,9 @@ func (t *Tx) moveOutOfBundle(from, to Ref, count int, bundleStack, destination i
 	if !destination.Empty() {
 		placed = destination.Grow(extracted.Count())
 	}
+	if err := t.ensureMenuSlotAccepts(to, placed, true); err != nil {
+		return err
+	}
 	if err := ensureAccepts(to, placed); err != nil {
 		return err
 	}
@@ -143,7 +152,9 @@ func (t *Tx) moveOutOfBundle(from, to Ref, count int, bundleStack, destination i
 	if err := t.set(to, placed); err != nil {
 		return err
 	}
-	t.o.Tx.PlaySound(t.o.Owner.Position(), sound.Custom{Name: "item.bundle.remove_one", Volume: 0.8, Pitch: 1})
+	t.deferCommit(func() {
+		t.o.Tx.PlaySound(t.o.Owner.Position(), sound.Custom{Name: "item.bundle.remove_one", Volume: 0.8, Pitch: 1})
+	})
 	t.collectRewards(from.Slot)
 	return nil
 }
@@ -171,6 +182,12 @@ func (t *Tx) Swap(a, b Ref) error {
 		return err
 	}
 	if err := t.ensureUnlockedForInventoryMove(dest, b.Slot, a.Slot); err != nil {
+		return err
+	}
+	if err := t.ensureMenuSlotAccepts(a, dest, false); err != nil {
+		return err
+	}
+	if err := t.ensureMenuSlotAccepts(b, i, false); err != nil {
 		return err
 	}
 	if err := ensureAccepts(a, dest); err != nil {
@@ -220,18 +237,70 @@ type smelter interface {
 	ResetExperience() int
 }
 
-// collectRewards drops the experience the smelter of the menu collected at
-// the player's feet if s, the slot items were taken from, is its result
-// slot, the last of its inventory.
-func (t *Tx) collectRewards(s Slot) {
-	if m := t.o.Menu; m != nil && s.Inv == m.Inventory() && s.Index == s.Inv.Size()-1 {
-		if f, ok := t.o.Tx.Block(m.Pos()).(smelter); ok {
-			// AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience
-			// spawns the orbs at the player's feet.
-			for _, o := range entity.NewExperienceOrbs(t.o.Tx, t.o.Owner.Position(), f.ResetExperience()) {
-				t.o.Tx.AddEntity(o)
+// ensureMenuSlotAccepts enforces player placement restrictions on furnace and
+// brewing stand container menus without breaking raw NBT loading, internal
+// smelting/brewing remainders, or native comparator tests.
+func (t *Tx) ensureMenuSlotAccepts(r Ref, s item.Stack, blockSmelterOutput bool) error {
+	m := t.o.Menu
+	if m == nil || r.Inv != m.Inventory() || s.Empty() {
+		return nil
+	}
+	switch m.Kind() {
+	case Furnace, BlastFurnace, Smoker:
+		switch r.Index {
+		case 1:
+			if item.CookingBurnTime(s.Item(), false) > 0 {
+				return nil
+			}
+			if b, ok := s.Item().(item.Bucket); ok && b.Empty() {
+				return nil
+			}
+			return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
+		case 2:
+			if blockSmelterOutput {
+				return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
 			}
 		}
+	case BrewingStand:
+		switch r.Index {
+		case 0:
+			if !recipe.ValidBrewingReagent(s.Item()) {
+				return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
+			}
+		case 1, 2, 3:
+			if s.Count() > 1 {
+				return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
+			}
+			switch s.Item().(type) {
+			case item.Potion, item.SplashPotion, item.LingeringPotion, item.GlassBottle:
+				return nil
+			}
+			return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
+		case 4:
+			if _, ok := s.Item().(item.BlazePowder); !ok {
+				return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
+			}
+		}
+	}
+	return nil
+}
+
+// collectRewards drops the experience the smelter of the menu collected at
+// the player's feet if s, the slot items were taken from, is its result
+// slot, the last of its inventory. It is deferred until Commit so rollback
+// never consumes smelter experience.
+func (t *Tx) collectRewards(s Slot) {
+	if m := t.o.Menu; m != nil && s.Inv == m.Inventory() && s.Index == s.Inv.Size()-1 {
+		pos := m.Pos()
+		t.deferCommit(func() {
+			if f, ok := t.o.Tx.Block(pos).(smelter); ok {
+				// AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience
+				// spawns the orbs at the player's feet.
+				for _, o := range entity.NewExperienceOrbs(t.o.Tx, t.o.Owner.Position(), f.ResetExperience()) {
+					t.o.Tx.AddEntity(o)
+				}
+			}
+		})
 	}
 }
 

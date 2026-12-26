@@ -183,6 +183,9 @@ func (mc *MultiCraft) result(check func(result item.Stack) bool) (item.Stack, er
 	}
 	switch mc.recipe.UUID().String() {
 	case mapExtendingMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
+		if len(mc.t.results) > 0 && mc.t.results[0].Empty() {
+			return item.Stack{}, fmt.Errorf("tried duplicating created result: 0")
+		}
 		for _, stack := range mc.input {
 			if _, ok := stack.Item().(item.FilledMap); ok {
 				return changedMapResult(stack, mc.recipe.UUID().String(), mc.t.o.Tx)

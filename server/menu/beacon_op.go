@@ -45,17 +45,21 @@ func (t *Tx) PayBeacon(primary, secondary effect.LastingType) error {
 		return fmt.Errorf("secondary effect selected is not allowed: %v for level %v", secondary, beacon.Level())
 	}
 
-	if primary != nil {
-		beacon.Primary = primary
-	}
-	if secondary != nil {
-		beacon.Secondary = secondary
-	}
 	if err := t.set(t.named(slot, RoleBeaconPayment), payment.Grow(-1)); err != nil {
 		return err
 	}
 	t.deferCommit(func() {
-		t.o.Tx.SetBlock(pos, beacon, nil)
+		live, ok := t.o.Tx.Block(pos).(block.Beacon)
+		if !ok {
+			return
+		}
+		if primary != nil {
+			live.Primary = primary
+		}
+		if secondary != nil {
+			live.Secondary = secondary
+		}
+		t.o.Tx.SetBlock(pos, live, nil)
 	})
 	return nil
 }

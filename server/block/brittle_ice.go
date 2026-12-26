@@ -31,7 +31,7 @@ func markBrittleIceChain(tx *world.Tx, pos cube.Pos) {
 	brittleIceChainMu.Lock()
 	if len(brittleIceChains) > 256 {
 		for k, tick := range brittleIceChains {
-			if k.w.Value() == nil || now-tick > 200 {
+			if w := k.w.Value(); w == nil || (w == tx.World() && now-tick > 200) {
 				delete(brittleIceChains, k)
 			}
 		}

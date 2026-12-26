@@ -105,6 +105,9 @@ func (r RespawnAnchor) CanRespawnOn() bool {
 }
 
 func (r RespawnAnchor) RespawnOn(pos cube.Pos, u item.User, w *world.Tx) {
+	if r.Charge <= 0 {
+		return
+	}
 	w.SetBlock(pos, RespawnAnchor{Charge: r.Charge - 1}, nil)
 	notifyComparatorUpdate(pos, w)
 	w.PlaySound(pos.Vec3(), sound.RespawnAnchorDeplete{Charge: r.Charge - 1})

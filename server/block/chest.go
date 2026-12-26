@@ -401,8 +401,10 @@ func (c Chest) dropContents(pos cube.Pos, tx *world.Tx, owner chestBlock) {
 		}
 		c.paired = false
 	}
-	for _, stack := range c.Inventory(tx, pos).Clear() {
-		dropItem(tx, stack, pos.Vec3Centre())
+	if inv := c.Inventory(tx, pos); inv != nil {
+		for _, stack := range inv.Clear() {
+			dropItem(tx, stack, pos.Vec3Centre())
+		}
 	}
 }
 
@@ -431,6 +433,9 @@ func (c Chest) pair(tx *world.Tx, pos, pairPos cube.Pos, owner chestBlock) (ch, 
 	}
 	pair := other.chestData()
 	if c.Facing != pair.Facing || pair.paired && (pair.pairX != pos[0] || pair.pairZ != pos[2]) {
+		return owner, other, false
+	}
+	if c.inventory == nil || pair.inventory == nil {
 		return owner, other, false
 	}
 	oldC, oldPair := c, pair
@@ -493,6 +498,9 @@ func (c Chest) unpair(tx *world.Tx, pos cube.Pos, owner chestBlock) (ch, other c
 		return owner, other, false
 	}
 
+	if c.inventory == nil || pair.inventory == nil {
+		return owner, other, false
+	}
 	oldC, oldPair := c, pair
 	oldCInv, oldPairHalfInv, oldPairInv := c.inventory, pair.inventory, c.pairInv
 

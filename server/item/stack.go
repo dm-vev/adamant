@@ -134,6 +134,7 @@ func (s Stack) Damage(d int) Stack {
 	if next <= 0 {
 		if info.Persistent {
 			// Persistent items can't be broken.
+			s.damage = max(0, info.MaxDurability-1)
 			return s
 		}
 		// A durability of 0, so the item is broken.

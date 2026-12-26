@@ -40,7 +40,9 @@ type StructureBlockEdit struct {
 // integrity to 0-100, the duration of the animation to at least 0, and the
 // modes and rotation taken modulo the number of their values.
 func (b StructureBlock) Edited(e StructureBlockEdit) StructureBlock {
-	b.Mode = e.Mode
+	if e.Mode <= StructureBlockExport {
+		b.Mode = e.Mode
+	}
 	b.Name = clampStringLen(e.Name, maxStructureNameLen)
 	b.DataField = clampStringLen(e.DataField, maxStructureDataFieldLen)
 	b.IncludePlayers, b.ShowBoundingBox = e.IncludePlayers, e.ShowBoundingBox
