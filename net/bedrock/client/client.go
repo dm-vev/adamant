@@ -84,11 +84,7 @@ const (
 	playerSpawn  = 3
 )
 
-// Responses of ResourcePackClientResponse.
-const (
-	allPacksDownloaded = 3
-	packsCompleted     = 4
-)
+// Responses of ResourcePackClientResponse are mc.PackResponse*.
 
 // DisconnectError is the message of a server that ended the connection.
 type DisconnectError string
@@ -229,15 +225,17 @@ func (c *Conn) join(cfg Config, request []byte) error {
 			// answer turns nothing on.
 			err = c.send(&mc.ClientToServerHandshakePacket{})
 		case *mc.ResourcePacksInfoPacket:
-			err = c.send(&mc.ResourcePackClientResponsePacket{Response: allPacksDownloaded})
+			err = c.send(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseAllPacksDownloaded})
 		case *mc.ResourcePackStackPacket:
-			err = c.send(&mc.ResourcePackClientResponsePacket{Response: packsCompleted})
+			err = c.send(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseCompleted})
 		case *mc.ItemRegistryPacket:
 			c.items = pk.Items
 			// Shields carry one more field, so their ID must be known.
+			// Propagate to c.proto and newer codecs because SameLayout packets
+			// decode/encode with the model codec.
 			for _, item := range pk.Items {
 				if item.Name == "minecraft:shield" {
-					codec.SetShieldID(c.proto, int32(item.RuntimeID))
+					setCodecShieldID(c.proto, int32(item.RuntimeID))
 				}
 			}
 			if started {
@@ -400,3 +398,40 @@ func (c *Conn) send(pk proto.Packet) error {
 
 // Close closes the connection.
 func (c *Conn) Close() error { return c.nn.Close() }
+
+const (
+	shieldIDUnset uint8 = iota
+	shieldIDFallback
+	shieldIDExact
+)
+
+// shieldIDMu guards shieldIDState (0=unset, 1=fallback, 2=exact) and
+// codec.SetShieldID calls so older clients propagate a fallback shield ID to
+// newer codecs (including the model) without overwriting an exact ID set for
+// a newer protocol.
+var (
+	shieldIDMu    sync.Mutex
+	shieldIDState = make(map[int32]uint8)
+)
+
+func setCodecShieldID(c *codec.Codec, id int32) {
+	if c == nil {
+		return
+	}
+	shieldIDMu.Lock()
+	defer shieldIDMu.Unlock()
+	if shieldIDState[c.Number] == shieldIDExact {
+		return
+	}
+	shieldIDState[c.Number] = shieldIDExact
+	codec.SetShieldID(c, id)
+	for _, other := range codec.All() {
+		if other.Number <= c.Number {
+			continue
+		}
+		if shieldIDState[other.Number] == shieldIDUnset {
+			shieldIDState[other.Number] = shieldIDFallback
+			codec.SetShieldID(other, id)
+		}
+	}
+}

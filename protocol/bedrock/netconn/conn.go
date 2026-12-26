@@ -795,9 +795,12 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 
 	// A cancelled context ends the wait for the client.
 	stop := context.AfterFunc(ctx, func() { _ = c.t.SetReadDeadline(time.Now()) })
+	stopped := false
 	defer func() {
-		stop()
-		_ = c.t.SetReadDeadline(time.Time{})
+		if !stopped {
+			stop()
+			_ = c.t.SetReadDeadline(time.Time{})
+		}
 	}()
 	for {
 		pk, err := c.read(mc.IDRequestChunkRadius, mc.IDSetLocalPlayerAsInitialised)
@@ -827,6 +830,12 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 			if pk.EntityRuntimeID != c.runtimeID {
 				return fmt.Errorf("netconn: client initialised runtime ID %d, not %d", pk.EntityRuntimeID, c.runtimeID)
 			}
+			stopped = true
+			if !stop() {
+				_ = c.Close()
+				return ctx.Err()
+			}
+			_ = c.t.SetReadDeadline(time.Time{})
 			return nil
 		}
 	}

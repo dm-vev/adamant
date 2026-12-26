@@ -78,8 +78,14 @@ func (s *Session) SendToast(title, message text.Text) {
 	})
 }
 
+type scoreboardState struct {
+	shown      bool
+	name       string
+	descending bool
+}
+
 var (
-	emptyScoreboardName      string
+	emptyScoreboardState     scoreboardState
 	emptyScoreboardLineSlice []string
 	// colours holds a list of colour codes to be filled out for empty lines in a scoreboard.
 	colours = [15]string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"}
@@ -94,20 +100,21 @@ func (s *Session) SendScoreboard(sb *scoreboard.Scoreboard) {
 	if s == nop || sb == nil {
 		return
 	}
-	currentScoreboard := s.currentScoreboard.Load()
+	cur := s.scoreboard.Load()
 	currentLinesPtr := s.currentLines.Load()
-	if currentScoreboard == nil || currentLinesPtr == nil {
+	if cur == nil || currentLinesPtr == nil {
 		// Ensure scoreboard state is initialized to avoid nil dereferences if the session was not built via New().
-		s.currentScoreboard.Store(&emptyScoreboardName)
+		s.scoreboard.Store(&emptyScoreboardState)
 		s.currentLines.Store(&emptyScoreboardLineSlice)
-		currentScoreboard = &emptyScoreboardName
+		cur = &emptyScoreboardState
 		currentLinesPtr = &emptyScoreboardLineSlice
 	}
-	currentName, currentLines := *currentScoreboard, *currentLinesPtr
+	currentName, currentLines := cur.name, *currentLinesPtr
 	name := bedrocktext.String(sb.Name())
-	lines := scoreboardLines(sb.Lines(), name, sb.Padding(), sb.Descending())
+	descending := sb.Descending()
+	lines := scoreboardLines(sb.Lines(), name, sb.Padding(), descending)
 
-	if currentName != name {
+	if !cur.shown || currentName != name || cur.descending != descending {
 		s.RemoveScoreboard()
 		pk := &mc.SetDisplayObjectivePacket{
 			DisplaySlot:   "sidebar",
@@ -115,14 +122,13 @@ func (s *Session) SendScoreboard(sb *scoreboard.Scoreboard) {
 			DisplayName:   name,
 			CriteriaName:  "dummy",
 		}
-		if sb.Descending() {
+		if descending {
 			pk.SortOrder = mc.ScoreboardSortOrderDescending
 		} else {
 			pk.SortOrder = mc.ScoreboardSortOrderAscending
 		}
 		s.writePacket(pk)
-		nameCopy := name
-		s.currentScoreboard.Store(&nameCopy)
+		s.scoreboard.Store(&scoreboardState{shown: true, name: name, descending: descending})
 	} else if len(currentLines) > 0 {
 		// Remove all current lines from the scoreboard and write the replacements together.
 		allEntries := make([]mc.ScoreboardEntry, len(currentLines)+len(lines))
@@ -217,12 +223,12 @@ func (s *Session) RemoveScoreboard() {
 	if s == nop {
 		return
 	}
-	current := s.currentScoreboard.Load()
-	if current == nil {
+	cur := s.scoreboard.Load()
+	if cur == nil || !cur.shown {
 		return
 	}
-	s.writePacket(&mc.RemoveObjectivePacket{ObjectiveName: *current})
-	s.currentScoreboard.Store(&emptyScoreboardName)
+	s.writePacket(&mc.RemoveObjectivePacket{ObjectiveName: cur.name})
+	s.scoreboard.Store(&emptyScoreboardState)
 	s.currentLines.Store(&emptyScoreboardLineSlice)
 }
 

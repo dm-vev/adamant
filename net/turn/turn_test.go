@@ -435,6 +435,92 @@ func TestGrantedLifetimeAndZeroLifetime(t *testing.T) {
 	}
 }
 
+func TestCreatePermissionFailureBackoff(t *testing.T) {
+	s := &fakeServer{t: t, nonce: "nonce-1"}
+	now := time.Unix(1000, 0)
+	c, toServer := allocate(t, s, now)
+	peer := peerAddr.Addr()
+	c.Permit(peer, now)
+	exchange(t, s, c, toServer, now)
+
+	sendError := func(raw []byte, code int, reason string, at time.Time) {
+		var m stun.Message
+		if err := stun.Parse(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		b := stun.NewBuilder(nil, msgType(method(m.Type), classError), m.Transaction)
+		b.AddErrorCode(code, reason)
+		b.AddIntegrity(hmac.New(sha1.New, s.key()))
+		c.HandleDatagram(b.Bytes(), at)
+	}
+
+	// Renewal at 4m is rejected with 403 Forbidden: must back off until +permitRetry.
+	renewAt := now.Add(permitLifetime - permitRefresh)
+	c.HandleTimeout(renewAt)
+	if len(*toServer) != 1 {
+		t.Fatalf("expected 1 CreatePermission, got %d", len(*toServer))
+	}
+	req := (*toServer)[0]
+	*toServer = (*toServer)[:0]
+	sendError(req, 403, "Forbidden", renewAt)
+
+	wantRetry := renewAt.Add(permitRetry)
+	if got := c.Deadline(); !got.Equal(wantRetry) {
+		t.Fatalf("Deadline after rejected renewal = %v, want %v", got, wantRetry)
+	}
+	// Early HandleTimeout and Permit must not bypass backoff.
+	c.HandleTimeout(renewAt.Add(10 * time.Millisecond))
+	c.Permit(peer, renewAt.Add(20*time.Millisecond))
+	if len(*toServer) != 0 {
+		t.Fatalf("retried CreatePermission during backoff: sent %d packets", len(*toServer))
+	}
+	// Once backoff elapses, retry succeeds and clears retryAfter.
+	c.HandleTimeout(wantRetry)
+	if len(*toServer) != 1 {
+		t.Fatalf("expected retry at %v, got %d packets", wantRetry, len(*toServer))
+	}
+	exchange(t, s, c, toServer, wantRetry)
+	if _, ok := c.retryAfter[peer]; ok {
+		t.Fatal("retryAfter not cleared after CreatePermission success")
+	}
+
+	// Initial failure (no existing permit) backs off via Deadline() and clears on Release.
+	peer2 := netip.MustParseAddr("192.0.2.20")
+	c.Permit(peer2, wantRetry)
+	if len(*toServer) != 1 {
+		t.Fatalf("expected initial CreatePermission for peer2, got %d", len(*toServer))
+	}
+	req2 := (*toServer)[0]
+	*toServer = (*toServer)[:0]
+	sendError(req2, 403, "Forbidden", wantRetry)
+	wantRetry2 := wantRetry.Add(permitRetry)
+	if got := c.Deadline(); !got.Equal(wantRetry2) {
+		t.Fatalf("Deadline after initial rejection = %v, want %v", got, wantRetry2)
+	}
+	c.HandleTimeout(wantRetry.Add(time.Second))
+	if len(*toServer) != 0 {
+		t.Fatalf("retried peer2 during backoff: sent %d packets", len(*toServer))
+	}
+	c.Release(peer2)
+	if _, ok := c.retryAfter[peer2]; ok {
+		t.Fatal("retryAfter not cleared on Release")
+	}
+
+	// Failure arriving after Release must not record retryAfter.
+	peer3 := netip.MustParseAddr("192.0.2.30")
+	c.Permit(peer3, wantRetry)
+	if len(*toServer) != 1 {
+		t.Fatalf("expected CreatePermission for peer3, got %d", len(*toServer))
+	}
+	req3 := (*toServer)[0]
+	*toServer = (*toServer)[:0]
+	c.Release(peer3)
+	sendError(req3, 403, "Forbidden", wantRetry)
+	if _, ok := c.retryAfter[peer3]; ok {
+		t.Fatal("retryAfter recorded for released peer")
+	}
+}
+
 func FuzzHandleDatagram(f *testing.F) {
 	f.Add([]byte{0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
 	f.Fuzz(func(t *testing.T, b []byte) {

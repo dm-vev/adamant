@@ -85,8 +85,8 @@ type Session struct {
 	// abilities is an immutable snapshot for clients joining the player list.
 	abilities atomic.Pointer[mc.AbilityData]
 
-	currentScoreboard atomic.Pointer[string]
-	currentLines      atomic.Pointer[[]string]
+	scoreboard   atomic.Pointer[scoreboardState]
+	currentLines atomic.Pointer[[]string]
 
 	chunkLoader *world.Loader
 	// chunkRadius is updated by packet handlers while the background tick reads it.
@@ -382,9 +382,8 @@ func (conf Config) New(conn Conn) *Session {
 	s.chunkRadius.Store(int32(r))
 	s.noWindow = inventory.New(1, nil)
 
-	var scoreboardName string
+	s.scoreboard.Store(&emptyScoreboardState)
 	var scoreboardLines []string
-	s.currentScoreboard.Store(&scoreboardName)
 	s.currentLines.Store(&scoreboardLines)
 	var origin mc.CommandOrigin
 	s.commandOrigin.Store(&origin)

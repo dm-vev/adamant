@@ -116,6 +116,9 @@ type Client struct {
 	asked map[netip.Addr]bool
 	// wanted holds the peer addresses whose permissions are kept alive.
 	wanted map[netip.Addr]bool
+	// retryAfter holds when a rejected CreatePermission for a wanted peer
+	// may be retried.
+	retryAfter map[netip.Addr]time.Time
 
 	msg stun.Message
 }
@@ -137,22 +140,25 @@ const (
 	maxSends = 7
 )
 
-// permitLifetime is how long a permission lasts on the server, and
-// permitRefresh how long before that the client renews one wanted.
+// permitLifetime is how long a permission lasts on the server,
+// permitRefresh how long before that the client renews one wanted, and
+// permitRetry how long the client waits after a rejected CreatePermission.
 const (
 	permitLifetime = 5 * time.Minute
 	permitRefresh  = time.Minute
+	permitRetry    = 30 * time.Second
 )
 
 // New returns a Client that sends datagrams to the server with send.
 func New(cfg Config, send func(b []byte, to netip.AddrPort)) *Client {
 	return &Client{
-		cfg:     cfg,
-		send:    send,
-		pending: make(map[[12]byte]*transaction),
-		permits: make(map[netip.Addr]time.Time),
-		asked:   make(map[netip.Addr]bool),
-		wanted:  make(map[netip.Addr]bool),
+		cfg:        cfg,
+		send:       send,
+		pending:    make(map[[12]byte]*transaction),
+		permits:    make(map[netip.Addr]time.Time),
+		asked:      make(map[netip.Addr]bool),
+		wanted:     make(map[netip.Addr]bool),
+		retryAfter: make(map[netip.Addr]time.Time),
 	}
 }
 
@@ -196,7 +202,11 @@ func (c *Client) Permit(peer netip.Addr, now time.Time) {
 
 // Release stops renewing the permission of peer, which lapses on the
 // server by itself.
-func (c *Client) Release(peer netip.Addr) { delete(c.wanted, peer.Unmap()) }
+func (c *Client) Release(peer netip.Addr) {
+	peer = peer.Unmap()
+	delete(c.wanted, peer)
+	delete(c.retryAfter, peer)
+}
 
 // maxPermits bounds the peers of an allocation: the owner bounds what it
 // asks for well below.
@@ -211,6 +221,10 @@ func (c *Client) ask(peer netip.Addr, now time.Time) {
 	if until, ok := c.permits[peer]; ok && now.Add(permitRefresh).Before(until) {
 		return
 	}
+	if retry, ok := c.retryAfter[peer]; ok && now.Before(retry) {
+		return
+	}
+	delete(c.retryAfter, peer)
 	c.asked[peer] = true
 	c.request(methodCreatePermission, peer, now)
 }
@@ -315,6 +329,7 @@ func (c *Client) succeeded(t *transaction, now time.Time) {
 		c.expires = now.Add(lifetime)
 	case methodCreatePermission:
 		delete(c.asked, t.peer)
+		delete(c.retryAfter, t.peer)
 		c.permits[t.peer] = now.Add(permitLifetime)
 	}
 }
@@ -353,6 +368,11 @@ func (c *Client) failed(t *transaction, now time.Time) {
 		c.fail(fmt.Errorf("turn: refresh failed with error %d", code))
 	case methodCreatePermission:
 		delete(c.asked, t.peer)
+		if c.wanted[t.peer] {
+			c.retryAfter[t.peer] = now.Add(permitRetry)
+		} else {
+			delete(c.retryAfter, t.peer)
+		}
 	}
 }
 
@@ -432,8 +452,20 @@ func (c *Client) Deadline() time.Time {
 			earlier(c.refreshAt())
 		}
 		for peer, until := range c.permits {
+			if !c.wanted[peer] || c.asked[peer] {
+				continue
+			}
+			due := until.Add(-permitRefresh)
+			if retry, ok := c.retryAfter[peer]; ok && retry.After(due) {
+				due = retry
+			}
+			earlier(due)
+		}
+		for peer, retry := range c.retryAfter {
 			if c.wanted[peer] && !c.asked[peer] {
-				earlier(until.Add(-permitRefresh))
+				if _, ok := c.permits[peer]; !ok {
+					earlier(retry)
+				}
 			}
 		}
 	}
@@ -483,6 +515,11 @@ func (c *Client) renew(now time.Time) {
 	for peer, until := range c.permits {
 		if !now.Before(until) {
 			delete(c.permits, peer)
+		}
+	}
+	for peer := range c.retryAfter {
+		if !c.wanted[peer] {
+			delete(c.retryAfter, peer)
 		}
 	}
 	for peer := range c.wanted {

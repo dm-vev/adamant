@@ -170,6 +170,7 @@ func reencode(pk proto.Packet, makeNew func(uint32) proto.Packet) proto.Packet {
 	var w wire.Writer
 	pk.Encode(&w)
 	r := wire.NewReader(w.B)
+	r.MaxString = len(w.B)
 	dst.Decode(r)
 	if r.Err() != nil {
 		return nil

@@ -66,23 +66,22 @@ func (board *oldScoreboard) Lines() []string {
 	return lines
 }
 
-// oldSendScoreboard is SendScoreboard as it was.
+// oldSendScoreboard is SendScoreboard as it was, updated for scoreboardState.
 func oldSendScoreboard(s *Session, sb *oldScoreboard) {
-	currentScoreboard := s.currentScoreboard.Load()
+	cur := s.scoreboard.Load()
 	currentLinesPtr := s.currentLines.Load()
-	if currentScoreboard == nil || currentLinesPtr == nil {
-		var name string
+	if cur == nil || currentLinesPtr == nil {
 		var lines []string
-		s.currentScoreboard.Store(&name)
+		cur = &scoreboardState{}
+		s.scoreboard.Store(cur)
 		s.currentLines.Store(&lines)
-		currentScoreboard = &name
 		currentLinesPtr = &lines
 	}
-	currentName, currentLines := *currentScoreboard, *currentLinesPtr
+	currentName, currentLines := cur.name, *currentLinesPtr
 	name := sb.name
 	lines := sb.Lines()
 
-	if currentName != name {
+	if !cur.shown || currentName != name || cur.descending != sb.descending {
 		s.RemoveScoreboard()
 		pk := &mc.SetDisplayObjectivePacket{
 			DisplaySlot:   "sidebar",
@@ -128,7 +127,7 @@ func oldSendScoreboard(s *Session, sb *oldScoreboard) {
 	if len(pk.Entries) > 0 {
 		s.writePacket(pk)
 	}
-	s.currentScoreboard.Store(&name)
+	s.scoreboard.Store(&scoreboardState{shown: true, name: name, descending: sb.descending})
 	s.currentLines.Store(&displayLines)
 }
 
@@ -233,6 +232,72 @@ var scoreboardSeeds = []struct {
 func TestScoreboardPackets(t *testing.T) {
 	for _, s := range scoreboardSeeds {
 		checkScoreboardInput(t, s.name, s.lines, s.name2, s.flags)
+	}
+}
+
+func TestRemoveScoreboardNoOpWhenHidden(t *testing.T) {
+	s := newCaptureSession()
+	s.RemoveScoreboard()
+	if got := s.taken(); len(got) != 0 {
+		t.Fatalf("RemoveScoreboard on hidden scoreboard sent %d packets: %#v", len(got), got)
+	}
+	s.SendScoreboard(scoreboard.New(""))
+	_ = s.taken()
+	s.RemoveScoreboard()
+	rm := s.taken()
+	if len(rm) != 1 {
+		t.Fatalf("RemoveScoreboard after empty-title scoreboard sent %d packets: %#v", len(rm), rm)
+	}
+	if p, ok := rm[0].(*mc.RemoveObjectivePacket); !ok || p.ObjectiveName != "" {
+		t.Fatalf("got %#v, want RemoveObjectivePacket{ObjectiveName: \"\"}", rm[0])
+	}
+	s.RemoveScoreboard()
+	if got := s.taken(); len(got) != 0 {
+		t.Fatalf("second RemoveScoreboard sent %d packets: %#v", len(got), got)
+	}
+}
+
+func TestScoreboardEmptyTitleAndDescending(t *testing.T) {
+	s := newCaptureSession()
+
+	// Empty title must send SetDisplayObjective without a prior RemoveObjective.
+	empty := scoreboard.New("")
+	empty.Set(0, "one")
+	s.SendScoreboard(empty)
+	pks := s.taken()
+	if len(pks) != 2 {
+		t.Fatalf("empty title send wrote %d packets: %#v", len(pks), pks)
+	}
+	disp, ok := pks[0].(*mc.SetDisplayObjectivePacket)
+	if !ok || disp.ObjectiveName != "" || disp.SortOrder != mc.ScoreboardSortOrderAscending {
+		t.Fatalf("first packet = %#v, want SetDisplayObjective empty ascending", pks[0])
+	}
+
+	// Same empty title and sort order updates lines without resending SetDisplayObjective.
+	empty2 := scoreboard.New("")
+	empty2.Set(0, "two")
+	s.SendScoreboard(empty2)
+	pks = s.taken()
+	for _, pk := range pks {
+		if _, isDisp := pk.(*mc.SetDisplayObjectivePacket); isDisp {
+			t.Fatalf("unexpected SetDisplayObjective resend: %#v", pks)
+		}
+	}
+
+	// Switching Descending on the same (empty) title must remove and resend SetDisplayObjective.
+	emptyDesc := scoreboard.New("")
+	emptyDesc.Set(0, "two")
+	emptyDesc.SetDescending()
+	s.SendScoreboard(emptyDesc)
+	pks = s.taken()
+	if len(pks) != 3 {
+		t.Fatalf("descending flip wrote %d packets: %#v", len(pks), pks)
+	}
+	if rm, ok := pks[0].(*mc.RemoveObjectivePacket); !ok || rm.ObjectiveName != "" {
+		t.Fatalf("packet 0 = %#v, want RemoveObjectivePacket", pks[0])
+	}
+	if d, ok := pks[1].(*mc.SetDisplayObjectivePacket); !ok || d.ObjectiveName != "" || d.SortOrder != mc.ScoreboardSortOrderDescending {
+		t.Fatalf("packet 1 = %#v, want SetDisplayObjective descending", pks[1])
 	}
 }
 

@@ -2,6 +2,7 @@ package codec
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dm-vev/adamant/net/bedrock/proto"
@@ -214,5 +215,18 @@ func TestSetShieldIDDoesNotMutateNewerCodecs(t *testing.T) {
 	}
 	if got2259 != 0 {
 		t.Fatalf("V2259 shield ID mutated to %d when setting V2168", got2259)
+	}
+}
+
+func TestReencodeLargeString(t *testing.T) {
+	msg := strings.Repeat("a", wire.DefaultMaxString+1024)
+	src := &v2259.TextPacket{Message: msg}
+	got := reencode(src, v2259.New)
+	if got == nil {
+		t.Fatal("reencode returned nil for packet larger than wire.DefaultMaxString")
+	}
+	dst, ok := got.(*v2259.TextPacket)
+	if !ok || len(dst.Message) != len(msg) || dst.Message != msg {
+		t.Fatalf("reencode TextPacket mismatch: ok=%v len=%d want=%d", ok, len(dst.Message), len(msg))
 	}
 }
