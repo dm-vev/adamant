@@ -373,3 +373,202 @@ func TestReorderedCCSAheadOfCertificateVerify(t *testing.T) {
 		t.Fatal("server kept accepting epoch-0 handshake after CertificateVerify with readCipher set")
 	}
 }
+
+func TestDuplicateAndOutOfOrderHandshakeMessages(t *testing.T) {
+	client, server := pairConfigs(t)
+	now := time.Unix(1_700_000_000, 0)
+	check := func(name string, fn func() error) {
+		t.Helper()
+		err := fn()
+		var ae *AlertError
+		if !errors.As(err, &ae) || ae.Description != alertUnexpectedMessage {
+			t.Fatalf("%s: err = %v, want alertUnexpectedMessage", name, err)
+		}
+	}
+
+	check("client duplicate Certificate (peerKey set)", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.peerKey = struct{}{}
+		return c.clientMessage(&partial{typ: typeCertificate}, now)
+	})
+	check("client Certificate after premaster", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.premaster = []byte{1}
+		return c.clientMessage(&partial{typ: typeCertificate}, now)
+	})
+	check("client Certificate after certRequested", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.certRequested = true
+		return c.clientMessage(&partial{typ: typeCertificate}, now)
+	})
+	check("client SKE without peerKey", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		return c.clientMessage(&partial{typ: typeServerKeyExchange}, now)
+	})
+	check("client duplicate SKE (premaster set)", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.peerKey = struct{}{}
+		c.premaster = []byte{1}
+		return c.clientMessage(&partial{typ: typeServerKeyExchange}, now)
+	})
+	check("client SKE after certRequested", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.peerKey = struct{}{}
+		c.certRequested = true
+		return c.clientMessage(&partial{typ: typeServerKeyExchange}, now)
+	})
+	check("client CertificateRequest before premaster", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		return c.clientMessage(&partial{typ: typeCertificateRequest}, now)
+	})
+	check("client duplicate CertificateRequest", func() error {
+		c := Client(client, func([]byte) {})
+		c.state = stateWaitServerHelloDone
+		c.premaster = []byte{1}
+		c.certRequested = true
+		return c.clientMessage(&partial{typ: typeCertificateRequest}, now)
+	})
+	check("server duplicate Certificate (peerKey set)", func() error {
+		s := Server(server, func([]byte) {})
+		s.state = stateWaitClientFinished
+		s.peerKey = struct{}{}
+		return s.serverMessage(&partial{typ: typeCertificate}, now)
+	})
+	check("server Certificate after premaster", func() error {
+		s := Server(server, func([]byte) {})
+		s.state = stateWaitClientFinished
+		s.premaster = []byte{1}
+		return s.serverMessage(&partial{typ: typeCertificate}, now)
+	})
+	check("server duplicate ClientKeyExchange", func() error {
+		s := Server(server, func([]byte) {})
+		s.state = stateWaitClientFinished
+		s.peerKey = struct{}{}
+		s.premaster = []byte{1}
+		return s.serverMessage(&partial{typ: typeClientKeyExchange}, now)
+	})
+}
+
+func TestTranscriptCapAndHelloVerifyLimit(t *testing.T) {
+	client, _ := pairConfigs(t)
+	now := time.Unix(1_700_000_000, 0)
+
+	c := Client(client, func([]byte) {})
+	err := c.addTranscript(typeCertificate, 1, make([]byte, maxTranscript))
+	var ae *AlertError
+	if !errors.As(err, &ae) || ae.Description != alertDecodeError {
+		t.Fatalf("oversized transcript err = %v, want alertDecodeError", err)
+	}
+	if len(c.transcript) != 0 {
+		t.Fatalf("transcript grew to %d bytes after rejection", len(c.transcript))
+	}
+
+	c2 := Client(client, func([]byte) {})
+	c2.Start(now)
+	hvr := marshalHelloVerifyRequest([]byte("cookie"))
+	for i := range maxHelloVerifyRetries {
+		if err := c2.clientMessage(&partial{typ: typeHelloVerifyRequest, body: hvr}, now); err != nil {
+			t.Fatalf("HVR retry %d failed unexpectedly: %v", i, err)
+		}
+	}
+	err = c2.clientMessage(&partial{typ: typeHelloVerifyRequest, body: hvr}, now)
+	if !errors.As(err, &ae) || ae.Description != alertUnexpectedMessage {
+		t.Fatalf("HVR past limit err = %v, want alertUnexpectedMessage", err)
+	}
+}
+
+func TestEstablishedAndFailClearHandshakeBuffers(t *testing.T) {
+	client, server := pairConfigs(t)
+	n := newNetwork(t, 11, client, server)
+	n.start()
+	n.run(time.Minute, n.established)
+	if !n.established() {
+		t.Fatal("not established")
+	}
+	for name, c := range map[string]*Conn{"client": n.ends[0].conn, "server": n.ends[1].conn} {
+		if c.transcript != nil || c.hello != nil || c.queued != nil {
+			t.Fatalf("%s retained handshake buffers after established(): transcript=%v hello=%v queued=%v",
+				name, c.transcript != nil, c.hello != nil, c.queued != nil)
+		}
+	}
+
+	f := Client(client, func([]byte) {})
+	f.transcript = []byte{1, 2, 3}
+	f.hello = &clientHello{}
+	f.queued = [][]byte{{1}}
+	f.partials = []*partial{{}}
+	f.premaster = []byte{4}
+	_ = f.fail(&AlertError{Description: alertDecodeError, Remote: true})
+	if f.transcript != nil || f.hello != nil || f.queued != nil || f.partials != nil || f.premaster != nil {
+		t.Fatal("fail() retained handshake buffers")
+	}
+}
+
+func TestInstallReadCipherStopsAfterCloseNotify(t *testing.T) {
+	client, _ := pairConfigs(t)
+	now := time.Unix(1_700_000_000, 0)
+	key := make([]byte, 16)
+	iv := make([]byte, 4)
+	writer, err := newCipherState(key, iv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := newCipherState(key, iv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c := Client(client, func([]byte) {})
+	c.state = stateEstablished
+	c.ccsReceived = true
+	c.pendingRead = reader
+	var delivered [][]byte
+	c.deliver = func(b []byte) { delivered = append(delivered, bytes.Clone(b)) }
+	closeRec := writer.seal(nil, contentAlert, 1, 1, []byte{1, alertCloseNotify})
+	appRec := writer.seal(nil, contentApplicationData, 1, 2, []byte("must-not-deliver"))
+	c.queued = [][]byte{closeRec, appRec}
+
+	if err := c.installReadCipher(now); err != nil {
+		t.Fatalf("installReadCipher err = %v", err)
+	}
+	if !errors.Is(c.Err(), ErrClosed) {
+		t.Fatalf("conn err = %v, want ErrClosed", c.Err())
+	}
+	if len(delivered) != 0 {
+		t.Fatalf("delivered %q after queued close_notify", delivered)
+	}
+}
+
+func TestRecordLengthLimits(t *testing.T) {
+	tooLongEpoch0 := appendRecordHeader(nil, contentHandshake, 0, 1, maxPlaintextLen+1)
+	if _, err := parseRecordHeader(tooLongEpoch0); !errors.Is(err, errRecordTooLong) {
+		t.Fatalf("epoch-0 len %d: err = %v, want errRecordTooLong", maxPlaintextLen+1, err)
+	}
+	tooLongEpoch1 := appendRecordHeader(nil, contentApplicationData, 1, 1, maxCiphertextLen+1)
+	if _, err := parseRecordHeader(tooLongEpoch1); !errors.Is(err, errRecordTooLong) {
+		t.Fatalf("epoch-1 len %d: err = %v, want errRecordTooLong", maxCiphertextLen+1, err)
+	}
+	okEpoch1 := appendRecordHeader(nil, contentApplicationData, 1, 1, maxCiphertextLen)
+	okEpoch1 = append(okEpoch1, make([]byte, maxCiphertextLen)...)
+	if h, err := parseRecordHeader(okEpoch1); err != nil || h.length != maxCiphertextLen {
+		t.Fatalf("epoch-1 max len: h=%+v err=%v", h, err)
+	}
+
+	client, server := pairConfigs(t)
+	n := newNetwork(t, 12, client, server)
+	n.start()
+	n.run(time.Minute, n.established)
+	if !n.established() {
+		t.Fatal("not established")
+	}
+	if err := n.ends[0].conn.Write(make([]byte, maxPlaintextLen+1)); !errors.Is(err, errRecordTooLong) {
+		t.Fatalf("Write len %d: err = %v, want errRecordTooLong", maxPlaintextLen+1, err)
+	}
+}

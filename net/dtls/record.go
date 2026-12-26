@@ -35,9 +35,18 @@ const (
 // maxSequence is the largest record sequence number, 48 bits.
 const maxSequence = 1<<48 - 1
 
+// RFC 6347 section 4.1 (from RFC 5246 sections 6.2.1 and 6.2.3): the
+// maximum plaintext length is 2^14 bytes; the maximum encrypted record
+// payload length adds the AEAD explicit nonce and tag overhead.
+const (
+	maxPlaintextLen  = 16384
+	maxCiphertextLen = maxPlaintextLen + sealOverhead
+)
+
 var (
-	errRecordShort = errors.New("dtls: record too short")
-	errDecrypt     = errors.New("dtls: record failed authentication")
+	errRecordShort   = errors.New("dtls: record too short")
+	errRecordTooLong = errors.New("dtls: record too large")
+	errDecrypt       = errors.New("dtls: record failed authentication")
 )
 
 // recordHeader is the header of a DTLS record.
@@ -60,6 +69,9 @@ func parseRecordHeader(b []byte) (recordHeader, error) {
 		epoch:   binary.BigEndian.Uint16(b[3:]),
 		seq:     uint64(binary.BigEndian.Uint16(b[5:]))<<32 | uint64(binary.BigEndian.Uint32(b[7:])),
 		length:  int(binary.BigEndian.Uint16(b[11:])),
+	}
+	if h.length > maxCiphertextLen || (h.epoch == 0 && h.length > maxPlaintextLen) {
+		return recordHeader{}, errRecordTooLong
 	}
 	if recordHeaderSize+h.length > len(b) {
 		return recordHeader{}, errRecordShort

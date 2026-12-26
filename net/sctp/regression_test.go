@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -229,13 +230,13 @@ func TestOutOfOrderStateBounded(t *testing.T) {
 		p.addChunk(chunkData, flagBegin|flagEnd|flagUnordered, head[:], []byte{1})
 		_ = b.assoc.HandlePacket(p.finish(), n.now)
 	}
-	send(b.assoc.peerCum + tsnWindow + 1)
+	send(b.assoc.peerCum + math.MaxUint16 + 1)
 	if len(b.assoc.received) != 0 {
-		t.Fatal("kept a TSN beyond the window")
+		t.Fatal("kept a TSN beyond the uint16 SACK gap window")
 	}
-	send(b.assoc.peerCum + tsnWindow)
+	send(b.assoc.peerCum + math.MaxUint16)
 	if len(b.assoc.received) != 1 {
-		t.Fatal("dropped the last TSN of the window")
+		t.Fatal("dropped the last TSN of the uint16 SACK gap window")
 	}
 	for i := range uint32(maxOutOfOrder + 100) {
 		send(b.assoc.peerCum + 2 + 2*i)
@@ -598,6 +599,88 @@ func TestPartialReliabilityNeedsPeerSupport(t *testing.T) {
 	sack(t, a, now, first, 1<<20)
 	if a.Buffered() != 0 {
 		t.Fatalf("%d bytes buffered after the peer acknowledged the message", a.Buffered())
+	}
+}
+
+func TestAddSackClampsToMaxUint16(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := connectTo(t, now)
+	// Insert a valid run ending at MaxUint16 and an out-of-range TSN right
+	// after it directly into the tree to verify addSack closes and stops.
+	a.receivedTree.insert(a.peerCum + math.MaxUint16 - 1)
+	a.receivedTree.insert(a.peerCum + math.MaxUint16)
+	a.receivedTree.insert(a.peerCum + math.MaxUint16 + 1)
+	a.receivedTree.insert(a.peerCum + math.MaxUint16 + 2)
+	var got sackChunk
+	a.send = func(p []byte) {
+		if s, ok := sackIn(p); ok {
+			got = s
+		}
+	}
+	a.sackNow = true
+	a.flush(now)
+	want := []uint16{math.MaxUint16 - 1, math.MaxUint16}
+	if !slices.Equal(got.gaps, want) {
+		t.Fatalf("addSack gaps = %v, want %v", got.gaps, want)
+	}
+}
+
+func TestParseSackCapAndUnsortedNormalization(t *testing.T) {
+	// Rejects more than maxSackGaps blocks.
+	tooMany := make([]uint16, 2*(maxSackGaps+1))
+	for i := range maxSackGaps + 1 {
+		off := uint16(2*i + 2)
+		tooMany[2*i], tooMany[2*i+1] = off, off
+	}
+	if _, ok := parseSack(appendSack(nil, 100, 1<<20, tooMany, nil), nil); ok {
+		t.Fatalf("parseSack accepted %d gaps (limit %d)", maxSackGaps+1, maxSackGaps)
+	}
+
+	// Normalizes unsorted and overlapping gap blocks.
+	raw := appendSack(nil, 100, 1<<20, []uint16{10, 12, 2, 5, 4, 7, 12, 15}, nil)
+	s, ok := parseSack(raw, nil)
+	if !ok {
+		t.Fatal("parseSack rejected unsorted overlapping gaps")
+	}
+	want := []uint16{2, 7, 10, 15}
+	if !slices.Equal(s.gaps, want) {
+		t.Fatalf("normalized gaps = %v, want %v", s.gaps, want)
+	}
+}
+
+func TestAckGapsTwoPointerWraparoundAndReneging(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := connectTo(t, now)
+	// Position TSNs across uint32 wraparound.
+	a.nextTSN = math.MaxUint32 - 2
+	a.cumAck = a.nextTSN - 1
+	a.advancedAck = a.cumAck
+	msg := &outMessage{stream: 1}
+	for range 8 {
+		a.outstanding = append(a.outstanding, outChunk{tsn: a.nextTSN, msg: msg, data: []byte{1}, inFlight: true})
+		a.flight += dataHeaderSize + 1
+		a.nextTSN++
+	}
+	// TSNs: FFFFFFFD, FFFFFFFE, FFFFFFFF, 00000000, 00000001, 00000002, 00000003, 00000004
+	// cumTSN = FFFFFFFC -> gaps [2,3] covers FFFFFFFE, FFFFFFFF; [6,7] covers 00000002, 00000003.
+	s, ok := parseSack(appendSack(nil, a.cumAck, 1<<20, []uint16{2, 3, 6, 7}, nil), nil)
+	if !ok {
+		t.Fatal("parseSack failed")
+	}
+	g := a.ackGaps(s, now)
+	if !g.acked || g.newly != 4 || g.reneged || g.highest != 3 || g.highestGap != 3 {
+		t.Fatalf("first ackGaps = %+v, want acked=true newly=4 reneged=false highest=3 highestGap=3", g)
+	}
+	// Second SACK drops [2,3] and shifts to [4,4] (TSN 0): reneges FFFFFFFE, FFFFFFFF.
+	s2, _ := parseSack(appendSack(nil, a.cumAck, 1<<20, []uint16{4, 4, 6, 7}, nil), nil)
+	g2 := a.ackGaps(s2, now)
+	if !g2.acked || g2.newly != 1 || !g2.reneged || g2.highest != 0 || g2.highestGap != 3 {
+		t.Fatalf("second ackGaps = %+v, want acked=true newly=1 reneged=true highest=0 highestGap=3", g2)
+	}
+	for i, want := range []bool{false, false, false, true, false, true, true, false} {
+		if a.outstanding[i].acked != want {
+			t.Fatalf("chunk %d (tsn %#x) acked=%v, want %v", i, a.outstanding[i].tsn, a.outstanding[i].acked, want)
+		}
 	}
 }
 

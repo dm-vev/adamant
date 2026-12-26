@@ -288,6 +288,9 @@ type sackChunk struct {
 	dups []uint32
 }
 
+// maxSackGaps bounds the gap ack blocks parsed from a single SACK chunk.
+const maxSackGaps = 512
+
 func parseSack(v []byte, gaps []uint16) (sackChunk, bool) {
 	if len(v) < 12 {
 		return sackChunk{}, false
@@ -295,19 +298,61 @@ func parseSack(v []byte, gaps []uint16) (sackChunk, bool) {
 	s := sackChunk{cumTSN: binary.BigEndian.Uint32(v), window: binary.BigEndian.Uint32(v[4:])}
 	nGaps := int(binary.BigEndian.Uint16(v[8:]))
 	nDups := int(binary.BigEndian.Uint16(v[10:]))
-	if len(v) < 12+4*nGaps+4*nDups {
+	if nGaps > maxSackGaps || len(v) < 12+4*nGaps+4*nDups {
 		return sackChunk{}, false
 	}
 	s.gaps = gaps[:0]
+	sorted := true
+	var prevEnd uint16
 	for i := range nGaps {
 		start := binary.BigEndian.Uint16(v[12+4*i:])
 		end := binary.BigEndian.Uint16(v[14+4*i:])
 		if start == 0 || end < start {
 			return sackChunk{}, false
 		}
+		if i > 0 && start <= prevEnd {
+			sorted = false
+		}
+		prevEnd = end
 		s.gaps = append(s.gaps, start, end)
 	}
+	if !sorted {
+		s.gaps = sortAndMergeGaps(s.gaps)
+	}
 	return s, true
+}
+
+func sortAndMergeGaps(gaps []uint16) []uint16 {
+	n := len(gaps) / 2
+	pairs := make([][2]uint16, n)
+	for i := range n {
+		pairs[i] = [2]uint16{gaps[2*i], gaps[2*i+1]}
+	}
+	slices.SortFunc(pairs, func(a, b [2]uint16) int {
+		switch {
+		case a[0] < b[0]:
+			return -1
+		case a[0] > b[0]:
+			return 1
+		case a[1] < b[1]:
+			return -1
+		case a[1] > b[1]:
+			return 1
+		default:
+			return 0
+		}
+	})
+	gaps = gaps[:0]
+	cur := pairs[0]
+	for _, p := range pairs[1:] {
+		if p[0] <= cur[1] {
+			cur[1] = max(cur[1], p[1])
+			continue
+		}
+		gaps = append(gaps, cur[0], cur[1])
+		cur = p
+	}
+	return append(gaps, cur[0], cur[1])
 }
 
 func appendSack(dst []byte, cumTSN, window uint32, gaps []uint16, dups []uint32) []byte {

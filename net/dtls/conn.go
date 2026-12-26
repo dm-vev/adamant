@@ -93,6 +93,11 @@ const (
 	// reorderWindow bounds how far ahead of the next message a fragment is
 	// kept.
 	reorderWindow = 8
+	// maxTranscript bounds the accumulated handshake transcript bytes.
+	maxTranscript = 64 << 10
+	// maxHelloVerifyRetries bounds HelloVerifyRequest retries accepted by
+	// a client in stateWaitServerHello.
+	maxHelloVerifyRetries = 8
 )
 
 // flightMessage is a message of the last flight sent, kept to send again.
@@ -172,14 +177,15 @@ type Conn struct {
 	srtpProfile uint16
 	master      [48]byte
 	// verifyLen is the length of the transcript a CertificateVerify signs.
-	verifyLen   int
-	cookieKey   [32]byte
-	flight      []flightMessage
-	retransmit  time.Time
-	interval    time.Duration
-	lastResend  time.Time
-	deadline    time.Time
-	ccsReceived bool
+	verifyLen        int
+	helloVerifyCount int
+	cookieKey        [32]byte
+	flight           []flightMessage
+	retransmit       time.Time
+	interval         time.Duration
+	lastResend       time.Time
+	deadline         time.Time
+	ccsReceived      bool
 
 	// Records.
 	writeSeq     [2]uint64
@@ -245,7 +251,7 @@ func (c *Conn) Start(now time.Time) {
 		ext:          extensions{groups: supportedGroups, signatures: supportedSignatures, srtpProfiles: srtpProfiles},
 	}
 	c.newFlight()
-	c.queueHandshake(0, typeClientHello, c.hello.marshal())
+	_ = c.queueHandshake(0, typeClientHello, c.hello.marshal())
 	c.state = stateWaitServerHello
 	c.sendFlight(now, true)
 }
@@ -391,11 +397,13 @@ func (c *Conn) handleAlert(b []byte) error {
 	if b[1] == alertCloseNotify {
 		c.state = stateFailed
 		c.err = ErrClosed
+		c.clearHandshakeBuffers()
 		return nil
 	}
 	if b[0] == 2 {
 		c.state = stateFailed
 		c.err = &AlertError{Description: b[1], Remote: true}
+		c.clearHandshakeBuffers()
 	}
 	return nil
 }
@@ -432,6 +440,9 @@ func (c *Conn) installReadCipher(now time.Time) error {
 		}
 		if err := c.handleRecord(h, record, now); err != nil {
 			return err
+		}
+		if c.err != nil {
+			return nil
 		}
 	}
 	return nil
@@ -533,9 +544,13 @@ func (c *Conn) peerRetransmitted(now time.Time) {
 
 // addTranscript appends a handshake message to the transcript as an
 // unfragmented message.
-func (c *Conn) addTranscript(typ byte, seq uint16, body []byte) {
+func (c *Conn) addTranscript(typ byte, seq uint16, body []byte) error {
+	if len(c.transcript)+handshakeHeaderSize+len(body) > maxTranscript {
+		return &AlertError{Description: alertDecodeError}
+	}
 	c.transcript = appendHandshakeHeader(c.transcript, typ, len(body), seq, 0, len(body))
 	c.transcript = append(c.transcript, body...)
+	return nil
 }
 
 func (c *Conn) handleMessage(m *partial, now time.Time) error {
@@ -555,16 +570,22 @@ func (c *Conn) handleMessage(m *partial, now time.Time) error {
 func (c *Conn) clientMessage(m *partial, now time.Time) error {
 	switch {
 	case c.state == stateWaitServerHello && m.typ == typeHelloVerifyRequest:
+		if c.helloVerifyCount >= maxHelloVerifyRetries {
+			return &AlertError{Description: alertUnexpectedMessage}
+		}
 		cookie, ok := parseHelloVerifyRequest(m.body)
 		if !ok || len(cookie) > 255 {
 			return &AlertError{Description: alertDecodeError}
 		}
+		c.helloVerifyCount++
 		// RFC 6347 section 4.2.1: the first ClientHello and the request
 		// are left out of the transcript.
 		c.transcript = c.transcript[:0]
 		c.hello.cookie = bytes.Clone(cookie)
 		c.newFlight()
-		c.queueHandshake(0, typeClientHello, c.hello.marshal())
+		if err := c.queueHandshake(0, typeClientHello, c.hello.marshal()); err != nil {
+			return err
+		}
 		c.sendFlight(now, true)
 		return nil
 	case c.state == stateWaitServerHello && m.typ == typeServerHello:
@@ -585,25 +606,32 @@ func (c *Conn) clientMessage(m *partial, now time.Time) error {
 		if len(hello.ext.srtpProfiles) == 1 {
 			c.srtpProfile = hello.ext.srtpProfiles[0]
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		c.serverRandom = hello.random
 		c.extendedMaster = hello.ext.extendedMasterSecret
 		c.state = stateWaitServerHelloDone
 		return nil
 	case c.state == stateWaitServerHelloDone && m.typ == typeCertificate:
+		if c.peerKey != nil || c.premaster != nil || c.certRequested {
+			return &AlertError{Description: alertUnexpectedMessage}
+		}
 		chain, ok := parseCertificate(m.body)
 		if !ok {
 			return &AlertError{Description: alertDecodeError}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		return c.acceptPeerChain(chain)
 	case c.state == stateWaitServerHelloDone && m.typ == typeServerKeyExchange:
+		if c.peerKey == nil || c.premaster != nil || c.certRequested {
+			return &AlertError{Description: alertUnexpectedMessage}
+		}
 		ske, ok := parseServerKeyExchange(m.body)
 		if !ok {
 			return &AlertError{Description: alertDecodeError}
-		}
-		if c.peerKey == nil {
-			return &AlertError{Description: alertUnexpectedMessage}
 		}
 		signed := make([]byte, 0, 64+len(ske.params))
 		signed = append(append(append(signed, c.clientRandom[:]...), c.serverRandom[:]...), ske.params...)
@@ -624,29 +652,34 @@ func (c *Conn) clientMessage(m *partial, now time.Time) error {
 		if c.premaster, err = c.ecdhKey.ECDH(peer); err != nil {
 			return &AlertError{Description: alertIllegalParameter}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
-		return nil
+		return c.addTranscript(m.typ, m.seq, m.body)
 	case c.state == stateWaitServerHelloDone && m.typ == typeCertificateRequest:
+		if c.premaster == nil || c.certRequested {
+			return &AlertError{Description: alertUnexpectedMessage}
+		}
 		req, ok := parseCertificateRequest(m.body)
 		if !ok {
 			return &AlertError{Description: alertDecodeError}
 		}
 		c.certRequested = true
 		c.requestedSignatures = req.signatures
-		c.addTranscript(m.typ, m.seq, m.body)
-		return nil
+		return c.addTranscript(m.typ, m.seq, m.body)
 	case c.state == stateWaitServerHelloDone && m.typ == typeServerHelloDone:
 		if len(m.body) != 0 || c.premaster == nil {
 			return &AlertError{Description: alertUnexpectedMessage}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		return c.sendClientFinished(now)
 	case c.state == stateWaitServerFinished && m.typ == typeFinished:
 		want := verifyData(c.suite, c.master[:], false, c.transcript)
 		if !hmac.Equal(want, m.body) {
 			return &AlertError{Description: alertDecryptError}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		c.established()
 		return nil
 	case c.state == stateEstablished:
@@ -663,9 +696,13 @@ func (c *Conn) clientMessage(m *partial, now time.Time) error {
 func (c *Conn) sendClientFinished(now time.Time) error {
 	c.newFlight()
 	if c.certRequested {
-		c.queueHandshake(0, typeCertificate, marshalCertificate(c.cfg.Certificate.Chain))
+		if err := c.queueHandshake(0, typeCertificate, marshalCertificate(c.cfg.Certificate.Chain)); err != nil {
+			return err
+		}
 	}
-	c.queueHandshake(0, typeClientKeyExchange, appendVec8(nil, c.ecdhKey.PublicKey().Bytes()))
+	if err := c.queueHandshake(0, typeClientKeyExchange, appendVec8(nil, c.ecdhKey.PublicKey().Bytes())); err != nil {
+		return err
+	}
 	if err := c.deriveKeys(now); err != nil {
 		return err
 	}
@@ -678,10 +715,14 @@ func (c *Conn) sendClientFinished(now time.Time) error {
 		if err != nil {
 			return &AlertError{Description: alertInternalError}
 		}
-		c.queueHandshake(0, typeCertificateVerify, digitallySigned{scheme: scheme, sig: sig}.marshal())
+		if err := c.queueHandshake(0, typeCertificateVerify, digitallySigned{scheme: scheme, sig: sig}.marshal()); err != nil {
+			return err
+		}
 	}
 	c.flight = append(c.flight, flightMessage{ccs: true})
-	c.queueHandshake(1, typeFinished, verifyData(c.suite, c.master[:], true, c.transcript))
+	if err := c.queueHandshake(1, typeFinished, verifyData(c.suite, c.master[:], true, c.transcript)); err != nil {
+		return err
+	}
 	c.state = stateWaitServerFinished
 	c.sendFlight(now, true)
 	return nil
@@ -692,16 +733,24 @@ func (c *Conn) serverMessage(m *partial, now time.Time) error {
 	case c.state == stateWaitClientHello && m.typ == typeClientHello:
 		return c.handleClientHello(m, now)
 	case c.state == stateWaitClientFinished && m.typ == typeCertificate:
+		if c.peerKey != nil || c.premaster != nil {
+			return &AlertError{Description: alertUnexpectedMessage}
+		}
 		chain, ok := parseCertificate(m.body)
 		if !ok {
 			return &AlertError{Description: alertDecodeError}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		return c.acceptPeerChain(chain)
 	case c.state == stateWaitClientFinished && m.typ == typeClientKeyExchange:
 		if c.peerKey == nil {
 			// WebRTC requires the client certificate.
 			return &AlertError{Description: alertHandshakeFailure}
+		}
+		if c.premaster != nil {
+			return &AlertError{Description: alertUnexpectedMessage}
 		}
 		r := newReader(m.body)
 		public := r.vec8()
@@ -715,7 +764,9 @@ func (c *Conn) serverMessage(m *partial, now time.Time) error {
 		if c.premaster, err = c.ecdhKey.ECDH(peer); err != nil {
 			return &AlertError{Description: alertIllegalParameter}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		c.verifyLen = len(c.transcript)
 		return c.deriveKeys(now)
 	case c.state == stateWaitClientFinished && m.typ == typeCertificateVerify:
@@ -729,7 +780,9 @@ func (c *Conn) serverMessage(m *partial, now time.Time) error {
 		if verify(c.peerKey, d.scheme, c.transcript[:c.verifyLen], d.sig) != nil {
 			return &AlertError{Description: alertDecryptError}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		c.verifyLen = -1
 		return nil
 	case c.state == stateWaitClientFinished && m.typ == typeFinished:
@@ -741,10 +794,14 @@ func (c *Conn) serverMessage(m *partial, now time.Time) error {
 		if !hmac.Equal(want, m.body) {
 			return &AlertError{Description: alertDecryptError}
 		}
-		c.addTranscript(m.typ, m.seq, m.body)
+		if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+			return err
+		}
 		c.newFlight()
 		c.flight = append(c.flight, flightMessage{ccs: true})
-		c.queueHandshake(1, typeFinished, verifyData(c.suite, c.master[:], false, c.transcript))
+		if err := c.queueHandshake(1, typeFinished, verifyData(c.suite, c.master[:], false, c.transcript)); err != nil {
+			return err
+		}
 		c.sendFlight(now, false)
 		c.established()
 		return nil
@@ -813,7 +870,9 @@ func (c *Conn) handleClientHello(m *partial, now time.Time) error {
 	c.clientRandom = hello.random
 	_, _ = rand.Read(c.serverRandom[:])
 	c.extendedMaster = hello.ext.extendedMasterSecret
-	c.addTranscript(m.typ, m.seq, m.body)
+	if err := c.addTranscript(m.typ, m.seq, m.body); err != nil {
+		return err
+	}
 
 	renegotiation := hello.ext.renegotiationInfo
 	for _, id := range hello.cipherSuites {
@@ -849,11 +908,21 @@ func (c *Conn) handleClientHello(m *partial, now time.Time) error {
 	// The server numbers its messages from the ClientHello it answers.
 	c.msgSeqSend = m.seq
 	c.newFlight()
-	c.queueHandshake(0, typeServerHello, reply.marshal())
-	c.queueHandshake(0, typeCertificate, marshalCertificate(c.cfg.Certificate.Chain))
-	c.queueHandshake(0, typeServerKeyExchange, append(params, digitallySigned{scheme: scheme, sig: sig}.marshal()...))
-	c.queueHandshake(0, typeCertificateRequest, marshalCertificateRequest())
-	c.queueHandshake(0, typeServerHelloDone, nil)
+	if err := c.queueHandshake(0, typeServerHello, reply.marshal()); err != nil {
+		return err
+	}
+	if err := c.queueHandshake(0, typeCertificate, marshalCertificate(c.cfg.Certificate.Chain)); err != nil {
+		return err
+	}
+	if err := c.queueHandshake(0, typeServerKeyExchange, append(params, digitallySigned{scheme: scheme, sig: sig}.marshal()...)); err != nil {
+		return err
+	}
+	if err := c.queueHandshake(0, typeCertificateRequest, marshalCertificateRequest()); err != nil {
+		return err
+	}
+	if err := c.queueHandshake(0, typeServerHelloDone, nil); err != nil {
+		return err
+	}
 	c.state = stateWaitClientFinished
 	c.sendFlight(now, true)
 	return nil
@@ -905,12 +974,19 @@ func (c *Conn) deriveKeys(now time.Time) error {
 	return c.installReadCipher(now)
 }
 
+func (c *Conn) clearHandshakeBuffers() {
+	c.premaster = nil
+	c.partials = nil
+	c.transcript = nil
+	c.hello = nil
+	c.queued = nil
+}
+
 func (c *Conn) established() {
 	c.state = stateEstablished
 	c.retransmit = time.Time{}
 	c.deadline = time.Time{}
-	c.premaster = nil
-	c.partials = nil
+	c.clearHandshakeBuffers()
 	if c.client {
 		// The server sent the last flight: nothing of ours is resent.
 		c.flight = nil
@@ -921,11 +997,11 @@ func (c *Conn) newFlight() {
 	c.flight = c.flight[:0]
 }
 
-func (c *Conn) queueHandshake(epoch uint16, typ byte, body []byte) {
+func (c *Conn) queueHandshake(epoch uint16, typ byte, body []byte) error {
 	seq := c.msgSeqSend
 	c.msgSeqSend++
 	c.flight = append(c.flight, flightMessage{epoch: epoch, typ: typ, seq: seq, body: body})
-	c.addTranscript(typ, seq, body)
+	return c.addTranscript(typ, seq, body)
 }
 
 // sendFlight sends the last flight, fragmenting messages to the MTU, with
@@ -1002,6 +1078,9 @@ func (c *Conn) Write(data []byte) error {
 	if c.writeSeq[1] >= maxSequence {
 		return c.fail(errors.New("dtls: sequence numbers exhausted"))
 	}
+	if len(data) > maxPlaintextLen {
+		return errRecordTooLong
+	}
 	c.writeRecord(1, contentApplicationData, data)
 	c.flushDatagram()
 	return nil
@@ -1041,6 +1120,7 @@ func (c *Conn) fail(err error) error {
 	}
 	c.state = stateFailed
 	c.err = err
+	c.clearHandshakeBuffers()
 	return err
 }
 

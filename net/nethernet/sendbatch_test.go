@@ -131,3 +131,43 @@ func TestSendBatchOneSocket(t *testing.T) {
 		seen[msg[0]] = true
 	}
 }
+
+func TestSendBatchSegmentsBrokenFallback(t *testing.T) {
+	if !segmentsSupported {
+		t.Skip("UDP_SEGMENT not supported on this platform")
+	}
+	prev := segmentsBroken.Swap(true)
+	defer segmentsBroken.Store(prev)
+
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pc.Close() }()
+	sock := pc.(*net.UDPConn)
+
+	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = peer.Close() }()
+	to := peer.LocalAddr().(*net.UDPAddr).AddrPort()
+
+	b := NewSendBatch()
+	g := &sendGroup{socks: []*net.UDPConn{sock}, count: []func(int, int){func(int, int) {}}}
+	// Larger than a single m.size segment (and larger than typical MTU).
+	const seg = 500
+	payload := append(append(bytes.Repeat([]byte{1}, seg), bytes.Repeat([]byte{2}, seg)...), bytes.Repeat([]byte{3}, 250)...)
+	b.add(g, payload, seg, 3, to)
+	b.Flush()
+
+	want := [][]byte{payload[:seg], payload[seg : 2*seg], payload[2*seg:]}
+	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 4096)
+	for i, w := range want {
+		n, err := peer.Read(buf)
+		if err != nil || !bytes.Equal(buf[:n], w) {
+			t.Fatalf("datagram %d: got %d bytes (err=%v), want %d bytes", i, n, err, len(w))
+		}
+	}
+}

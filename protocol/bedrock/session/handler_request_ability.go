@@ -13,8 +13,16 @@ type RequestAbilityHandler struct{}
 func (a RequestAbilityHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, c Controllable) error {
 	pk := p.(*mc.RequestAbilityPacket)
 	if pk.Ability == mc.AbilityFlyingIndex {
-		// The game refuses a flight the game mode does not allow.
-		c.StartFlying()
+		flying, ok := pk.Value.(bool)
+		if !ok {
+			return nil
+		}
+		if flying {
+			// The game refuses a flight the game mode does not allow.
+			c.StartFlying()
+		} else {
+			c.StopFlying()
+		}
 	}
 	return nil
 }

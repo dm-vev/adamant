@@ -58,6 +58,18 @@ func (sb *sockBatch) send() {
 		}
 	}
 	n := len(sb.msgs)
+	segmented := !segmentsBroken.Load()
+	if !segmented {
+		// Without UDP_SEGMENT, sendmmsg would emit unsegmented jumbo UDP
+		// datagrams for messages with m.n > m.size; fall back so each
+		// message is split into m.size-byte datagrams.
+		for _, m := range sb.msgs {
+			if m.n > m.size {
+				sb.sendEach(0)
+				return
+			}
+		}
+	}
 	if cap(s.hdrs) < n {
 		s.hdrs = make([]mmsghdr, n)
 		s.iovs = make([]syscall.Iovec, n)
@@ -65,7 +77,6 @@ func (sb *sockBatch) send() {
 		s.oob = make([]byte, n*segmentSpace)
 	}
 	hdrs, iovs, names := s.hdrs[:n], s.iovs[:n], s.names[:n]
-	segmented := !segmentsBroken.Load()
 	for i, m := range sb.msgs {
 		iovs[i] = syscall.Iovec{Base: &sb.buf[m.off]}
 		iovs[i].SetLen(m.n)
@@ -82,6 +93,7 @@ func (sb *sockBatch) send() {
 			h.SetControllen(len(oob))
 		}
 	}
+	var fallback bool
 	sent := 0
 	err = rc.Write(func(fd uintptr) bool {
 		for sent < n {
@@ -99,12 +111,14 @@ func (sb *sockBatch) send() {
 				continue
 			case errno != 0:
 				// The message at sent failed: segmented, the kernel may
-				// not take UDP_SEGMENT, and it goes as a connection
-				// sends it; else it is lost, as a datagram may be.
+				// not take UDP_SEGMENT, so exit RawWrite and send the
+				// remainder one connection-style write at a time; else it
+				// is lost, as a datagram may be.
 				if hdrs[sent].hdr.Controllen != 0 && (errors.Is(errno, syscall.EINVAL) || errors.Is(errno, syscall.EIO) ||
 					errors.Is(errno, syscall.EOPNOTSUPP) || errors.Is(errno, syscall.ENOPROTOOPT)) {
 					segmentsBroken.Store(true)
-					sb.sendOne(sb.msgs[sent])
+					fallback = true
+					return true
 				}
 				sent++
 			default:
@@ -113,7 +127,7 @@ func (sb *sockBatch) send() {
 		}
 		return true
 	})
-	if err != nil && sent < n {
+	if fallback || (err != nil && sent < n) {
 		sb.sendEach(sent)
 	}
 	// The headers point into the buffer of the batch, which is kept.

@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"time"
 )
@@ -1192,7 +1193,7 @@ func (a *Association) track(f inFragment) (bool, error) {
 // trackOutOfOrder keeps the TSN of a fragment above a gap if there is room
 // for it, and has the gap reported at once.
 func (a *Association) trackOutOfOrder(f inFragment) bool {
-	if f.tsn-a.peerCum > tsnWindow || len(a.received) >= maxOutOfOrder || a.held+f.size() > int(a.cfg.ReceiveWindow) {
+	if f.tsn-a.peerCum > math.MaxUint16 || len(a.received) >= maxOutOfOrder || a.held+f.size() > int(a.cfg.ReceiveWindow) {
 		return false
 	}
 	a.received[f.tsn] = struct{}{}
@@ -1523,9 +1524,13 @@ type gapAcks struct {
 // order, so the last one met is the highest.
 func (a *Association) ackGaps(s sackChunk, now time.Time) gapAcks {
 	g := gapAcks{highest: s.cumTSN, highestGap: s.cumTSN}
+	j := 0
 	for i := a.outstandingHead; i < len(a.outstanding); i++ {
 		ch := &a.outstanding[i]
-		covered := gapCovers(s, ch.tsn)
+		for j+1 < len(s.gaps) && tsnLess(s.cumTSN+uint32(s.gaps[j+1]), ch.tsn) {
+			j += 2
+		}
+		covered := j+1 < len(s.gaps) && tsnLessEq(s.cumTSN+uint32(s.gaps[j]), ch.tsn)
 		switch {
 		case covered && !ch.acked:
 			g.acked = true
@@ -1590,17 +1595,6 @@ func (a *Association) growWindow(advanced, fullyUsed bool, newly int) {
 		a.partialAcked -= a.cwnd
 		a.cwnd += a.cfg.MaxPacketSize
 	}
-}
-
-// gapCovers reports whether a gap ack block of a SACK covers tsn.
-func gapCovers(s sackChunk, tsn uint32) bool {
-	for i := 0; i+1 < len(s.gaps); i += 2 {
-		start, end := s.cumTSN+uint32(s.gaps[i]), s.cumTSN+uint32(s.gaps[i+1])
-		if tsnLessEq(start, tsn) && tsnLessEq(tsn, end) {
-			return true
-		}
-	}
-	return false
 }
 
 // ackCumulative releases the chunks up to cum, and returns the bytes newly
@@ -1977,6 +1971,9 @@ func (a *Association) addSack() {
 	var runStart, runEnd uint32
 	inRun := false
 	a.receivedTree.walk(func(tsn uint32) bool {
+		if tsn-a.peerCum > math.MaxUint16 {
+			return false
+		}
 		if !inRun {
 			runStart, runEnd, inRun = tsn, tsn, true
 			return true
