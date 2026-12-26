@@ -165,6 +165,40 @@ func TestActivatedPortalCleanupOnBrokenFrame(t *testing.T) {
 	})
 }
 
+func TestUnboundedPortalScanStopsQuickly(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	mustDo(t, w, func(tx *world.Tx) {
+		p, ok := portal.NetherPortalFromPos(tx, cube.Pos{8, 10, 8})
+		if ok || p.Framed() {
+			t.Fatalf("expected unbounded open air scan to fail, got ok=%v framed=%v", ok, p.Framed())
+		}
+	})
+}
+
+func TestPortalScanHandlesOutOfBoundsWithoutPanic(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	mustDo(t, w, func(tx *world.Tx) {
+		top := cube.Pos{8, tx.Range().Max(), 8}
+		// Build obsidian around the top position so the only open edge is above world max Y.
+		tx.SetBlock(top.Side(cube.FaceNorth), block.Obsidian{}, nil)
+		tx.SetBlock(top.Side(cube.FaceSouth), block.Obsidian{}, nil)
+		tx.SetBlock(top.Side(cube.FaceEast), block.Obsidian{}, nil)
+		tx.SetBlock(top.Side(cube.FaceWest), block.Obsidian{}, nil)
+		tx.SetBlock(top.Side(cube.FaceDown), block.Obsidian{}, nil)
+		p, ok := portal.NetherPortalFromPos(tx, top)
+		if !ok {
+			return
+		}
+		if p.Framed() {
+			t.Fatalf("portal touching out-of-bounds Y must not be reported as framed")
+		}
+	})
+}
+
 func buildVerticalFrame(tx *world.Tx, origin cube.Pos, axis cube.Axis, width, height int) {
 	for x := 0; x < width; x++ {
 		p := origin.Add(widthOffset(axis, x))

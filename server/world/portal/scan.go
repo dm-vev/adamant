@@ -30,8 +30,15 @@ func multiAxisScan(framePos cube.Pos, tx *world.Tx, matchers []string) (cube.Axi
 
 // scan performs a scan on the given axis for any of the provided matchers using a position and a world.
 func scan(axis cube.Axis, framePos cube.Pos, tx *world.Tx, matchers []string) ([]cube.Pos, int, int, bool) {
-	var width, height int
+	var minAxis, maxAxis, minY, maxY int
 	positionsMap := make(map[cube.Pos]bool)
+	bounds := tx.Range()
+	axisCoord := func(pos cube.Pos) int {
+		if axis == cube.Z {
+			return pos.Z()
+		}
+		return pos.X()
+	}
 
 	completed := true
 	queue := list.New()
@@ -46,24 +53,30 @@ func scan(axis cube.Axis, framePos cube.Pos, tx *world.Tx, matchers []string) ([
 		if !iteration.first {
 			pos = pos.Side(iteration.face)
 		}
+		if pos.OutOfBounds(bounds) {
+			completed = false
+			continue
+		}
+		if positionsMap[pos] {
+			continue
+		}
 
 		b := tx.Block(pos)
-		if _, ok := positionsMap[pos]; !ok && satisfiesMatchers(b, matchers) {
+		if satisfiesMatchers(b, matchers) {
 			// Add the position to the map.
 			positionsMap[pos] = true
 
-			// If we are on the same X or Z axis as the portal, we can assume that our height is being changed.
-			if pos.X() == framePos.X() && pos.Z() == framePos.Z() && iteration.face < cube.FaceNorth {
-				height++
-			}
-
-			// If we are on the same Y axis as the portal, we can assume that our width is being changed.
-			if pos.Y() == framePos.Y() {
-				width++
+			ac, y := axisCoord(pos), pos.Y()
+			if len(positionsMap) == 1 {
+				minAxis, maxAxis = ac, ac
+				minY, maxY = y, y
+			} else {
+				minAxis, maxAxis = min(minAxis, ac), max(maxAxis, ac)
+				minY, maxY = min(minY, y), max(maxY, y)
 			}
 
 			// Make sure we don't exceed the maximum portal width or height.
-			if width > maximumNetherPortalWidth || height > maximumNetherPortalHeight {
+			if maxAxis-minAxis+1 > maximumNetherPortalWidth || maxY-minY+1 > maximumNetherPortalHeight || len(positionsMap) > maximumNetherPortalWidth*maximumNetherPortalHeight {
 				return []cube.Pos{}, 0, 0, false
 			}
 
@@ -78,9 +91,15 @@ func scan(axis cube.Axis, framePos cube.Pos, tx *world.Tx, matchers []string) ([
 			}
 			queue.PushBack(scanIteration{lastPos: pos, face: cube.FaceUp})
 			queue.PushBack(scanIteration{lastPos: pos, face: cube.FaceDown})
-		} else if _, ok = positionsMap[pos]; !ok && b != obsidian() {
+		} else if b != obsidian() {
 			completed = false
 		}
+	}
+
+	var width, height int
+	if len(positionsMap) > 0 {
+		width = maxAxis - minAxis + 1
+		height = maxY - minY + 1
 	}
 
 	// Make sure we at least reach the minimum portal width and height.

@@ -58,8 +58,10 @@ type chunkSaver struct {
 	// writing is the position being written, valid while busy.
 	writing ChunkPos
 	busy    bool
-	closed  bool
-	done    chan struct{}
+	// inFlight counts synchronous writes running in writeNow outside mu.
+	inFlight int
+	closed   bool
+	done     chan struct{}
 }
 
 // pendingColumn is a column waiting to be written, as a column or, if it
@@ -428,6 +430,82 @@ func (s *chunkSaver) restoreStaged(pos ChunkPos, sc *stagedColumn) {
 	}
 }
 
+func (s *chunkSaver) writeNowCommit(pos ChunkPos, now, before pendingColumn) (*chunk.Column, bool, Commit, error) {
+	target := now
+	if !before.empty() {
+		target = before
+		target.actors = now.col
+		target.saved = now.saved
+		target.commit = now.commit
+	}
+	s.inFlight++
+	s.mu.Unlock()
+	_, err := s.write(target)
+	s.mu.Lock()
+	if err != nil {
+		target.commit = nil
+		s.failLocked(target)
+		s.inFlight--
+		s.cond.Broadcast()
+		s.mu.Unlock()
+		return nil, false, nil, err
+	}
+	if target.hasBlocks() {
+		col, err := s.materializePending(target)
+		if err == nil && target.enc == nil && col != nil && col.Chunk != nil {
+			// Return an independent copy so the world cannot mutate the
+			// column retained in s.committing while the commit is in flight.
+			cloned := *col
+			cloned.Chunk = col.Chunk.Clone()
+			col = &cloned
+		}
+		if err != nil {
+			target.commit = nil
+			s.failLocked(target)
+		}
+		s.inFlight--
+		s.cond.Broadcast()
+		s.mu.Unlock()
+		return col, true, nil, err
+	}
+	commit := s.inCommit[pos]
+	if commit == nil {
+		if f, failed := s.failed[pos]; failed {
+			delete(s.failed, pos)
+			if f.hasBlocks() {
+				col, err := s.materializePending(f)
+				if err != nil {
+					f.commit = nil
+					s.failLocked(f)
+				}
+				s.inFlight--
+				s.cond.Broadcast()
+				s.mu.Unlock()
+				return col, true, nil, err
+			}
+			f.commit = nil
+			s.mu.Unlock()
+			_, err := s.write(f)
+			s.mu.Lock()
+			if err != nil {
+				s.failLocked(f)
+			}
+			commit = s.inCommit[pos]
+			s.inFlight--
+			s.cond.Broadcast()
+			s.mu.Unlock()
+			if err != nil {
+				return nil, false, nil, err
+			}
+			return nil, false, commit, nil
+		}
+	}
+	s.inFlight--
+	s.cond.Broadcast()
+	s.mu.Unlock()
+	return nil, false, commit, nil
+}
+
 // writeNow returns a full pending/failed column directly in memory when
 // available, avoiding data loss if the provider write fails. Otherwise it
 // writes pending/failed actor-only saves, re-inserting them into failed on
@@ -454,27 +532,11 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 			before = f
 		}
 	}
-	s.mu.Unlock()
 	if ok && now.commit != nil {
-		target := now
-		if !before.empty() {
-			target = before
-			target.actors = now.col
-			target.saved = now.saved
-			target.commit = now.commit
-		}
-		if _, err := s.write(target); err != nil {
-			s.mu.Lock()
-			target.commit = nil
-			s.failLocked(target)
-			s.mu.Unlock()
-			return nil, false, nil, err
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return nil, false, s.inCommit[pos], nil
+		return s.writeNowCommit(pos, now, before)
 	}
 	if ok && now.hasBlocks() {
+		s.mu.Unlock()
 		col, err := s.materializePending(now)
 		if err != nil {
 			s.mu.Lock()
@@ -486,6 +548,7 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 		return col, true, nil, nil
 	}
 	if !before.empty() && ok {
+		s.mu.Unlock()
 		merged := before
 		merged.actors = now.col
 		merged.saved = now.saved
@@ -500,17 +563,27 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 		return col, true, nil, nil
 	}
 	if ok {
-		if _, err := s.write(now); err != nil {
-			s.mu.Lock()
+		s.inFlight++
+		s.mu.Unlock()
+		_, err := s.write(now)
+		s.mu.Lock()
+		if err != nil {
 			now.commit = nil
 			s.failLocked(now)
+			s.inFlight--
+			s.cond.Broadcast()
 			s.mu.Unlock()
 			return nil, false, nil, err
 		}
+		commit := s.inCommit[pos]
+		s.inFlight--
+		s.cond.Broadcast()
+		s.mu.Unlock()
+		return nil, false, commit, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return nil, false, s.inCommit[pos], nil
+	commit := s.inCommit[pos]
+	s.mu.Unlock()
+	return nil, false, commit, nil
 }
 
 func (s *chunkSaver) materializePending(p pendingColumn) (*chunk.Column, error) {
@@ -635,7 +708,7 @@ func (s *chunkSaver) takeFailed() map[ChunkPos]pendingColumn {
 // flush waits until every column saved so far was written.
 func (s *chunkSaver) flush() {
 	s.mu.Lock()
-	for len(s.queue)-s.queueHead != 0 || s.busy {
+	for len(s.queue)-s.queueHead != 0 || s.busy || s.inFlight != 0 {
 		s.cond.Wait()
 	}
 	s.mu.Unlock()

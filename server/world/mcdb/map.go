@@ -489,9 +489,7 @@ func mapDataToNBT(root map[string]any, data world.MapData) error {
 	root["xCenter"], root["zCenter"] = data.CenterX, data.CenterZ
 	root["scale"] = data.Scale
 	root["mapLocked"] = mapByte(data.Locked)
-	if _, exists := root["trackingPosition"]; exists {
-		root["trackingPosition"] = mapByte(data.Tracking)
-	}
+	root["trackingPosition"] = mapByte(data.Tracking)
 	root["unlimitedTracking"] = mapByte(data.UnlimitedTracking)
 	if _, exists := root["fullyExplored"]; exists {
 		if _, ok := root["fullyExplored"].(byte); !ok {

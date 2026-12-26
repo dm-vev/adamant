@@ -283,7 +283,7 @@ func (w *World) takePrefetchedState(pos ChunkPos, from Provider) (col *chunk.Col
 		return nil, false, false, nil
 	}
 	delete(w.prefetched, pos)
-	if from != nil && r.from != from {
+	if r.from != from {
 		return nil, false, false, nil
 	}
 	if time.Since(r.at) > prefetchLife {

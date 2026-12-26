@@ -504,9 +504,12 @@ func (w *World) tickVibration(tx *Tx, pos cube.Pos, destination mgl64.Vec3, user
 	changed := data.TravelTime > 0
 	if data.ReloadParticle {
 		initialTravel := int(math.Floor(float64(data.Current.Distance)))
-		alpha := 1 - float64(data.TravelTime)/float64(initialTravel)
-		origin := data.Current.Position
-		origin = origin.Add(destination.Sub(origin).Mul(alpha))
+		origin := destination
+		if initialTravel > 0 {
+			alpha := 1 - float64(data.TravelTime)/float64(initialTravel)
+			origin = data.Current.Position
+			origin = origin.Add(destination.Sub(origin).Mul(alpha))
+		}
 		if w.sendVibrationParticle(tx, user, origin, destination, data.TravelTime) {
 			data.ReloadParticle = false
 		}

@@ -50,11 +50,14 @@ func TestWriteNowWithActiveCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("writeNow error: %v", err)
 	}
-	if fromMem || gotCol != nil {
-		t.Fatalf("expected commit write rather than memory return, got col=%v fromMem=%v", gotCol, fromMem)
+	if !fromMem || gotCol == nil || gotCol.Chunk == nil {
+		t.Fatalf("expected full column materialized from memory, got col=%v fromMem=%v", gotCol, fromMem)
 	}
-	if gotCommit != commit {
-		t.Fatalf("gotCommit = %v, want %v", gotCommit, commit)
+	if gotCommit != nil {
+		t.Fatalf("gotCommit = %v, want nil", gotCommit)
+	}
+	if gotCol.Chunk == col.Chunk {
+		t.Fatalf("writeNow returned aliased chunk pointer retained by committing")
 	}
 	commit.mu.Lock()
 	stored := len(commit.stored)
@@ -84,9 +87,12 @@ func TestWriteNowWithActiveCommitMergesFailedBefore(t *testing.T) {
 	s.waiting[pos] = &pendingColumn{pos: pos, col: actorsOnly, saved: 2, commit: commit}
 	s.mu.Unlock()
 
-	_, fromMem, gotCommit, err := s.writeNow(pos)
-	if err != nil || fromMem || gotCommit != commit {
-		t.Fatalf("writeNow = (fromMem=%v, commit=%v, err=%v), want (false, commit, nil)", fromMem, gotCommit, err)
+	gotCol, fromMem, gotCommit, err := s.writeNow(pos)
+	if err != nil || !fromMem || gotCol == nil || gotCommit != nil {
+		t.Fatalf("writeNow = (col=%v, fromMem=%v, commit=%v, err=%v), want (non-nil, true, nil, nil)", gotCol, fromMem, gotCommit, err)
+	}
+	if gotCol.InhabitedTime != 42 {
+		t.Fatalf("returned column InhabitedTime = %d, want 42", gotCol.InhabitedTime)
 	}
 	if gotInhabited != 42 {
 		t.Fatalf("merged column InhabitedTime = %d, want 42", gotInhabited)

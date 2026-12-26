@@ -509,6 +509,82 @@ func TestCommitEndedClearsBuffersAndRejectsWrites(t *testing.T) {
 	if err := c.SaveWorldData("test:k2", []byte("v2")); !errors.Is(err, errCommitEnded) {
 		t.Errorf("SaveWorldData after Discard = %v, want errCommitEnded", err)
 	}
+	if _, err := c.get([]byte("test:k")); !errors.Is(err, errCommitEnded) {
+		t.Errorf("get after Discard = %v, want errCommitEnded", err)
+	}
+	if err := c.keys([]byte("test:"), func([]byte) {}); !errors.Is(err, errCommitEnded) {
+		t.Errorf("keys after Discard = %v, want errCommitEnded", err)
+	}
+}
+
+func TestCommitConcurrentReadsAndAbortedFlag(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Seed a key directly in DB so an aborted commit must NOT fall through to it.
+	if err := db.SaveWorldData("test:base", []byte("disk")); err != nil {
+		t.Fatal(err)
+	}
+
+	c := db.BeginCommit().(*Commit)
+	for i := range 1200 {
+		if err := c.SaveWorldData("test:k"+string(rune('a'+(i%26)))+string(rune('0'+(i/26))), []byte("val")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SaveWorldData("test:base", []byte("mem")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read concurrently while Commit sorts a cloned slice and writes to LevelDB.
+	done := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(done)
+		for range 50 {
+			if _, err := c.get(worldDataKey("test:base")); err != nil {
+				errCh <- err
+				return
+			}
+			if err := c.keys(worldDataKey("test:"), func([]byte) {}); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+	if err := c.Commit(1); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	select {
+	case err := <-errCh:
+		t.Fatalf("concurrent read during successful Commit failed: %v", err)
+	default:
+	}
+
+	// Calling Discard/Close after a successful Commit must not mark it aborted.
+	c.Discard()
+	got, err := c.get(worldDataKey("test:base"))
+	if err != nil || string(got) != "mem" {
+		t.Fatalf("get after Commit+Discard = (%q, %v), want (\"mem\", nil)", got, err)
+	}
+
+	// Aborting a commit causes get/keys to return errCommitEnded instead of disk value.
+	c2 := db.BeginCommit().(*Commit)
+	if err := c2.SaveWorldData("test:base", []byte("pending")); err != nil {
+		t.Fatal(err)
+	}
+	c2.Discard()
+	if _, err := c2.get(worldDataKey("test:base")); !errors.Is(err, errCommitEnded) {
+		t.Fatalf("get on discarded commit = %v, want errCommitEnded", err)
+	}
+	if err := c2.keys(worldDataKey("test:"), func([]byte) {}); !errors.Is(err, errCommitEnded) {
+		t.Fatalf("keys on discarded commit = %v, want errCommitEnded", err)
+	}
 }
 
 func TestReconcileSameTickWithCheckpointID(t *testing.T) {

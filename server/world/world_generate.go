@@ -121,6 +121,9 @@ func (w *World) runGenerationTask(task generationTask) {
 		task.col.markReady()
 		if !w.closed.Load() {
 			w.Do(func(tx *Tx) {
+				if w.chunks[task.pos] != task.col {
+					return
+				}
 				task.col.ensureLight(w, task.pos)
 				w.finishGeneration(tx, task.col)
 				w.reconcileMissingBlockStates(task.pos)

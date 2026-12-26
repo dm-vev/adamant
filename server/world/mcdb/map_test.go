@@ -139,3 +139,34 @@ func TestLegacyMapKeysFallbackAndMigrate(t *testing.T) {
 		t.Fatalf("next JavaMapID(-99) = %d, %v; want 8", nextID, err)
 	}
 }
+
+func TestMapTrackingPositionWrittenUnconditionally(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	db, err := (mcdb.Config{}).Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	data := world.MapData{
+		ID:             -100,
+		CanonicalID:    1,
+		HasCanonicalID: true,
+		ParentID:       -1,
+		Dimension:      0,
+		Scale:          0,
+		Tracking:       true,
+		NativeColors:   make([]byte, 128*128*4),
+	}
+	if err := db.StoreMap(data); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.LoadMap(data.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Tracking {
+		t.Fatalf("LoadMap.Tracking = false, want true when trackingPosition was absent from initial NBT")
+	}
+}

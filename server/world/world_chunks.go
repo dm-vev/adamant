@@ -214,11 +214,17 @@ func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err
 		}
 		if from != nil {
 			if column, _, ahead, err := w.takePrefetchedState(pos, from); ahead {
+				if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+					return w.retryReadAfterCommitError(pos, from, column, err)
+				}
 				return column, true, err
 			}
 			// The commit may still fail: the column is saved whole by the
 			// next capture, as one taken from staging is.
 			column, err = from.LoadColumn(pos, w.conf.Dim)
+			if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+				return w.retryReadAfterCommitError(pos, from, column, err)
+			}
 			return column, true, err
 		}
 	}
@@ -227,6 +233,25 @@ func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err
 	}
 	column, err = w.conf.Provider.LoadColumn(pos, w.conf.Dim)
 	return column, false, err
+}
+
+// retryReadAfterCommitError re-checks saver state once after a commit read
+// fails, so a column restored to failed saves or committed to Provider is read
+// cleanly instead of surfacing an ended-commit error.
+func (w *World) retryReadAfterCommitError(pos ChunkPos, from Provider, origCol *chunk.Column, origErr error) (*chunk.Column, bool, error) {
+	col, staged, retryFrom, retryErr := w.saver.takeStaged(pos)
+	if staged || retryErr != nil {
+		return col, staged, retryErr
+	}
+	if retryFrom == from {
+		return origCol, true, origErr
+	}
+	if retryFrom != nil {
+		col, retryErr = retryFrom.LoadColumn(pos, w.conf.Dim)
+		return col, true, retryErr
+	}
+	col, retryErr = w.conf.Provider.LoadColumn(pos, w.conf.Dim)
+	return col, false, retryErr
 }
 
 // loadChunkAsync loads or generates the chunk at pos in the background,

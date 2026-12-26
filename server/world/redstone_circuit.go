@@ -90,6 +90,8 @@ type RedstoneCircuitConsumer interface {
 // ConsumerPower reads the scene component, independently of the actor's visible
 // state. The actor observes a circuit evaluation on its next tick.
 func (r RedstoneTransaction) ConsumerPower(pos cube.Pos) (int, bool) {
+	r.tx.lockShared()
+	defer r.tx.unlockShared()
 	consumer, ok := r.tx.World().redstone.circuits[pos].(RedstoneCircuitConsumer)
 	if !ok {
 		return 0, false
@@ -418,6 +420,8 @@ func (e *redstoneEngine) publishCircuitOutputs(tx *Tx, tick int64) {
 // SampleAnalogInput runs the component's block-actor input read at its position
 // in the chunk tick order, rather than sampling all comparators after all actors.
 func (r RedstoneTransaction) SampleAnalogInput(pos cube.Pos) {
+	r.tx.lockShared()
+	defer r.tx.unlockShared()
 	e := r.tx.World().redstone
 	if actor, ok := e.circuits[pos].(RedstoneCircuitAnalogInput); ok {
 		e.circuits[pos] = actor.SampleAnalogInput(pos, r.tx)

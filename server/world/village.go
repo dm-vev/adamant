@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"sort"
 	"strings"
 
@@ -95,8 +96,8 @@ func (h POITransaction) InSquare(centre cube.Pos, radius int, typ string) iter.S
 		if radius < 0 {
 			return
 		}
-		minCX, maxCX := int32((centre[0]-radius)>>4), int32((centre[0]+radius)>>4)
-		minCZ, maxCZ := int32((centre[2]-radius)>>4), int32((centre[2]+radius)>>4)
+		minCX, maxCX := chunkRange(centre[0], radius)
+		minCZ, maxCZ := chunkRange(centre[2], radius)
 		tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
 			if poi.Type != typ || absInt(pos[0]-centre[0]) > radius || absInt(pos[2]-centre[2]) > radius {
 				return true
@@ -110,21 +111,56 @@ func (h POITransaction) InSquare(centre cube.Pos, radius int, typ string) iter.S
 // of centre, as Java's PoiManager.getInRange.
 func (h POITransaction) InRange(centre cube.Pos, radius int) iter.Seq2[cube.Pos, POI] {
 	tx := h.tx
-	limit := radius * radius
 	return tx.lockedPOIs(func(yield func(cube.Pos, POI) bool) {
 		if radius < 0 {
 			return
 		}
-		minCX, maxCX := int32((centre[0]-radius)>>4), int32((centre[0]+radius)>>4)
-		minCZ, maxCZ := int32((centre[2]-radius)>>4), int32((centre[2]+radius)>>4)
+		minCX, maxCX := chunkRange(centre[0], radius)
+		minCZ, maxCZ := chunkRange(centre[2], radius)
 		tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
-			dx, dy, dz := pos[0]-centre[0], pos[1]-centre[1], pos[2]-centre[2]
-			if dx*dx+dy*dy+dz*dz > limit {
+			if !withinSphericalRadius(pos, centre, radius) {
 				return true
 			}
 			return yield(pos, poi)
 		})
 	})
+}
+
+// withinSphericalRadius reports whether pos is within Euclidean radius of
+// centre without overflowing int64 for large radii.
+func withinSphericalRadius(pos, centre cube.Pos, radius int) bool {
+	if radius < 0 {
+		return false
+	}
+	r := int64(radius)
+	adx := absDiffInt64(int64(pos[0]), int64(centre[0]))
+	ady := absDiffInt64(int64(pos[1]), int64(centre[1]))
+	adz := absDiffInt64(int64(pos[2]), int64(centre[2]))
+	if adx > r || ady > r || adz > r {
+		return false
+	}
+	if r > math.MaxInt32 {
+		return true
+	}
+	rem := r * r
+	x2 := adx * adx
+	if x2 > rem {
+		return false
+	}
+	rem -= x2
+	y2 := ady * ady
+	if y2 > rem {
+		return false
+	}
+	rem -= y2
+	return adz*adz <= rem
+}
+
+func absDiffInt64(a, b int64) int64 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
 }
 
 // lockedPOIs returns seq as is for a transaction of the world owner. In a
@@ -163,22 +199,21 @@ func (h POITransaction) Nearest(pos cube.Pos, kind POIKind, radius int, predicat
 	if radius < 0 {
 		return cube.Pos{}, POI{}, false
 	}
-	limit := int64(radius) * int64(radius)
-	bestDistance := int64(1<<63 - 1)
+	bestDistance := int64(math.MaxInt64)
 	var best cube.Pos
 	var value POI
 	found := false
-	minCX, maxCX := int32((pos[0]-radius)>>4), int32((pos[0]+radius)>>4)
-	minCZ, maxCZ := int32((pos[2]-radius)>>4), int32((pos[2]+radius)>>4)
+	minCX, maxCX := chunkRange(pos[0], radius)
+	minCZ, maxCZ := chunkRange(pos[2], radius)
 	tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(candidate cube.Pos, poi POI) bool {
 		if poi.Kind != kind || predicate != nil && !predicate(poi) {
 			return true
 		}
-		dx, dy, dz := int64(candidate[0]-pos[0]), int64(candidate[1]-pos[1]), int64(candidate[2]-pos[2])
-		distance := dx*dx + dy*dy + dz*dz
-		if distance > limit {
+		if !withinSphericalRadius(candidate, pos, radius) {
 			return true
 		}
+		dx, dy, dz := int64(candidate[0]-pos[0]), int64(candidate[1]-pos[1]), int64(candidate[2]-pos[2])
+		distance := dx*dx + dy*dy + dz*dz
 		if !found || distance < bestDistance || distance == bestDistance && posLess(candidate, best) {
 			best, value, bestDistance, found = candidate, poi, distance, true
 		}
@@ -260,23 +295,26 @@ func (h POITransaction) VillageDistance(pos cube.Pos) int {
 	defer tx.unlockShared()
 	best := 7
 	sx, sy, sz := pos[0]>>4, pos[1]>>4, pos[2]>>4
-	tx.World().forPOIsInChunks(int32(sx-6), int32(sz-6), int32(sx+6), int32(sz+6), true, func(poiPos cube.Pos, poi POI) bool {
-		if !isVillagePOI(poi) {
+	tx.World().forPOIsInChunks(
+		clampChunkCoord(int64(sx)-6), clampChunkCoord(int64(sz)-6),
+		clampChunkCoord(int64(sx)+6), clampChunkCoord(int64(sz)+6),
+		true, func(poiPos cube.Pos, poi POI) bool {
+			if !isVillagePOI(poi) {
+				return true
+			}
+			dx := absInt((poiPos[0] >> 4) - sx)
+			dy := absInt((poiPos[1] >> 4) - sy)
+			dz := absInt((poiPos[2] >> 4) - sz)
+			distance := max(dx, dy, dz)
+			if distance == 0 {
+				best = 0
+				return false
+			}
+			if distance < best {
+				best = distance
+			}
 			return true
-		}
-		dx := absInt((poiPos[0] >> 4) - sx)
-		dy := absInt((poiPos[1] >> 4) - sy)
-		dz := absInt((poiPos[2] >> 4) - sz)
-		distance := max(dx, dy, dz)
-		if distance == 0 {
-			best = 0
-			return false
-		}
-		if distance < best {
-			best = distance
-		}
-		return true
-	})
+		})
 	return best
 }
 
@@ -295,7 +333,9 @@ func (h POITransaction) VillageSections(pos cube.Pos, radius int) []cube.Pos {
 	}
 	sections := make(map[cube.Pos]struct{})
 	centerX, centerY, centerZ := pos[0]>>4, pos[1]>>4, pos[2]>>4
-	tx.World().forPOIsInChunks(int32(centerX-radius), int32(centerZ-radius), int32(centerX+radius), int32(centerZ+radius), true, func(poiPos cube.Pos, poi POI) bool {
+	minCX, maxCX := sectionRange(centerX, radius)
+	minCZ, maxCZ := sectionRange(centerZ, radius)
+	tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(poiPos cube.Pos, poi POI) bool {
 		if !isVillagePOI(poi) {
 			return true
 		}
@@ -311,6 +351,20 @@ func (h POITransaction) VillageSections(pos cube.Pos, radius int) []cube.Pos {
 	}
 	sort.Slice(out, func(i, j int) bool { return posLess(out[i], out[j]) })
 	return out
+}
+
+func sectionRange(center, radius int) (int32, int32) {
+	c, r := int64(center), int64(radius)
+	minS, maxS := c-r, c+r
+	if r > 0 {
+		if minS > c {
+			minS = math.MinInt64
+		}
+		if maxS < c {
+			maxS = math.MaxInt64
+		}
+	}
+	return clampChunkCoord(minS), clampChunkCoord(maxS)
 }
 
 func absInt(v int) int {

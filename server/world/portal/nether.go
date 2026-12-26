@@ -193,7 +193,7 @@ func CreateNetherPortal(tx *world.Tx, pos cube.Pos) (Nether, bool) {
 						coEff2 := 1 - coEff1
 
 						if !valid(entryPos, riv, coEff1, coEff2) {
-							break
+							continue
 						}
 
 						offsetY := float64(tempY-pos.Y()) + 0.5

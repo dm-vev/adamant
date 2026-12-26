@@ -152,6 +152,7 @@ type Commit struct {
 	ticks    map[world.Dimension]int64
 	fight    map[string]any
 	done     bool
+	aborted  bool
 	// ended is set with done, for writes to refuse a commit ended.
 	ended atomic.Bool
 }
@@ -185,6 +186,10 @@ func (db *DB) BeginCommit() world.Commit {
 
 func (c *Commit) get(key []byte) ([]byte, error) {
 	c.mu.Lock()
+	if c.aborted {
+		c.mu.Unlock()
+		return nil, errCommitEnded
+	}
 	i, ok := c.index[string(key)]
 	var op commitOp
 	if ok {
@@ -277,6 +282,12 @@ func (c *Commit) add(op commitOp) error {
 }
 
 func (c *Commit) keys(prefix []byte, f func(key []byte)) error {
+	c.mu.Lock()
+	if c.aborted {
+		c.mu.Unlock()
+		return errCommitEnded
+	}
+	c.mu.Unlock()
 	held := map[string]bool{}
 	err := c.db.prefixKeys(prefix, func(key []byte) {
 		held[string(key)] = true
@@ -286,6 +297,10 @@ func (c *Commit) keys(prefix []byte, f func(key []byte)) error {
 	}
 	pfx := string(prefix)
 	c.mu.Lock()
+	if c.aborted {
+		c.mu.Unlock()
+		return errCommitEnded
+	}
 	for key, i := range c.index {
 		if strings.HasPrefix(key, pfx) {
 			held[key] = !c.ops[i].del
@@ -499,15 +514,25 @@ func (c *Commit) Discard() {
 	defer c.db.cmu.Unlock()
 	if !c.done {
 		c.db.restorePlayers(c)
+		c.end()
 	}
-	c.end()
 }
 
-// end ends the commit. The caller holds cmu.
+// end ends the commit as aborted. The caller holds cmu.
 func (c *Commit) end() {
+	c.endState(true)
+}
+
+// endState ends the commit, marking it aborted when aborted is true so reads
+// fail with errCommitEnded rather than falling through to the database. The
+// caller holds cmu.
+func (c *Commit) endState(aborted bool) {
 	c.done = true
 	c.mu.Lock()
 	c.ended.Store(true)
+	if aborted {
+		c.aborted = true
+	}
 	c.ops = nil
 	c.index = nil
 	c.keySlabs = nil
@@ -530,7 +555,8 @@ func (c *Commit) Commit(id uint64) error {
 	if c.done {
 		return errCommitEnded
 	}
-	defer c.end()
+	aborted := true
+	defer func() { c.endState(aborted) }()
 
 	db.lmu.Lock()
 	ldat := *db.ldat
@@ -564,17 +590,15 @@ func (c *Commit) Commit(id uint64) error {
 	playerOps := c.collectPlayerOpsLocked()
 	ops := c.ops
 	size := c.size
-	c.ops = nil
-	c.index = nil
-	c.keySlabs = nil
-	c.keySlab = nil
 	c.mu.Unlock()
 	if size <= commitBatchLimit {
 		if len(ops) > 1024 {
+			ops = slices.Clone(ops)
 			sortCommitOps(ops)
 		}
 		err = db.ldb.Write(batchOf(ops, size), &opt.WriteOptions{Sync: true})
 	} else {
+		ops = slices.Clone(ops)
 		err = db.commitTransaction(ops)
 	}
 	if err != nil {
@@ -589,6 +613,7 @@ func (c *Commit) Commit(id uint64) error {
 		db.endFight = fight
 		db.lmu.Unlock()
 	}
+	aborted = false
 	return nil
 }
 

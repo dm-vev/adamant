@@ -60,6 +60,8 @@ func (e *redstoneEngine) activateProducers() {
 // SetProducerStrength follows the native active-map lookup. A callback before
 // the first scene-graph update cannot modify the pending setup component.
 func (r RedstoneTransaction) SetProducerStrength(pos cube.Pos, power int) {
+	r.tx.lockShared()
+	defer r.tx.unlockShared()
 	e := r.tx.World().redstone
 	before, active := e.producers[pos]
 	if !active {
@@ -106,6 +108,8 @@ func (e *redstoneEngine) producerState(pos cube.Pos) redstoneProducer {
 // ProducerStrength returns the current producer strength and whether its
 // component is active. Before registration, strength is the pending setup value.
 func (r RedstoneTransaction) ProducerStrength(pos cube.Pos) (power int, active bool) {
+	r.tx.lockShared()
+	defer r.tx.unlockShared()
 	e := r.tx.World().redstone
 	_, active = e.producers[pos]
 	return e.producerPower(pos), active
@@ -115,6 +119,12 @@ func (r RedstoneTransaction) ProducerStrength(pos cube.Pos) (power int, active b
 // producer, as the native daylight interaction does under the circuit lock.
 // Ordinary identifier replacements still run normal producer setup.
 func (r RedstoneTransaction) SetProducerBlock(pos cube.Pos, b Block) {
+	if r.tx.region != nil && !r.tx.regionWrites(pos) {
+		r.tx.deferToOwner(func(tx *Tx) { tx.Redstone().SetProducerBlock(pos, b) })
+		return
+	}
+	r.tx.lockShared()
+	defer r.tx.unlockShared()
 	e := r.tx.World().redstone
 	state, active := e.producers[pos]
 	initial, pending := e.pendingProducers[pos]
