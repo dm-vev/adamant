@@ -360,12 +360,10 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	}
 
 	b := c.BeginMenu(s.nameMenuSlot)
-	err := s.applyContainerClick(b, pk, m, c)
+	err := s.applyContainerClick(&b, pk, m, c)
 	if err != nil {
 		b.Rollback()
 		ex.mu.Lock()
-		ex.anvilName = ""
-		ex.anvilNameSet = false
 		ex.anvilNameUsed = false
 		ex.mu.Unlock()
 		s.ResyncInventory()
@@ -406,7 +404,8 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	return nil
 }
 
-func (s *Session) applyContainerClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, c Controllable) error {
+func (s *Session) applyContainerClick(bPtr **menu.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, c Controllable) error {
+	b := *bPtr
 	cursorSlot := menu.Slot{Inv: s.ui, Index: menu.UICursor}
 	cursorRef := menu.Ref{Slot: cursorSlot, Name: s.nameMenuSlot(cursorSlot, 0)}
 
@@ -429,7 +428,7 @@ func (s *Session) applyContainerClick(b *menu.Tx, pk *v777.PlayC2SContainerClick
 	case v777.ContainerInputPickup:
 		return s.applyPickupClick(b, pk.ButtonNum, m, c, targetRef, cursorRef)
 	case v777.ContainerInputQuickMove:
-		return s.applyQuickMoveClick(b, m, c, int(pk.SlotNum), targetRef)
+		return s.applyQuickMoveClick(bPtr, m, c, int(pk.SlotNum), targetRef)
 	case v777.ContainerInputSwap:
 		return s.applySwapClick(b, pk.ButtonNum, targetRef)
 	case v777.ContainerInputThrow:
@@ -677,10 +676,11 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 	}
 }
 
-func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
+func (s *Session) applyQuickMoveClick(bPtr **menu.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
 	if srcRef.Inv == s.ui && srcRef.Index == menu.UIResult {
-		return s.applyResultQuickMove(b, m, c)
+		return s.applyResultQuickMove(bPtr, m, c)
 	}
+	b := *bPtr
 	srcStack, err := b.Item(srcRef.Slot)
 	if err != nil || srcStack.Empty() {
 		return nil
@@ -688,25 +688,34 @@ func (s *Session) applyQuickMoveClick(b *menu.Tx, m *menu.Menu, c Controllable, 
 	return s.moveStackToTargets(b, srcRef, srcStack, s.quickMoveTargets(m, clickSlot))
 }
 
-func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable) error {
+func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controllable) error {
 	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
 	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
 	targets := s.quickMoveTargets(m, 0)
 	preview, hasPreview, craft := s.resolveMenuCraftAction(m, c)
 	for crafted := range 64 {
+		b := *bPtr
+		if crafted > 0 {
+			// Bedrock's menu.Tx.createResults enforces one craft per batch, so
+			// commit each completed craft and open a fresh batch for the next.
+			b.Commit()
+			b = c.BeginMenu(s.nameMenuSlot)
+			*bPtr = b
+		}
 		existing, _ := b.Item(resSlot)
 		if existing.Empty() {
 			if hasPreview && !s.canFitEntireStack(b, preview, targets) {
 				break
 			}
+			beforeChanges := len(b.Changes())
 			if err := craft(b); err != nil {
-				break
-			}
-			if err := s.materializePrimaryResult(b); err != nil {
-				if crafted == 0 {
+				if crafted == 0 || len(b.Changes()) > beforeChanges {
 					return err
 				}
 				break
+			}
+			if err := s.materializePrimaryResult(b); err != nil {
+				return err
 			}
 		}
 		res, err := b.Item(resSlot)

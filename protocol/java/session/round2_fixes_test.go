@@ -343,8 +343,8 @@ func TestAnvilRenameNilVsNonNil(t *testing.T) {
 			ButtonNum:   0,
 			ContainerIn: v777.ContainerInputPickup,
 		}, tx, c)
-		if c.xp != 10 || s.extras().anvilNameSet {
-			t.Fatalf("same-name anvil click: xp=%d anvilNameSet=%v, want 10/false", c.xp, s.extras().anvilNameSet)
+		if c.xp != 10 || !s.extras().anvilNameSet || s.extras().anvilName != "Excalibur" {
+			t.Fatalf("same-name anvil click: xp=%d anvilNameSet=%v anvilName=%q, want 10/true/Excalibur", c.xp, s.extras().anvilNameSet, s.extras().anvilName)
 		}
 
 		// Sending RenameItem with a new name renames the item, charges 1 XP, and clears anvilNameSet.

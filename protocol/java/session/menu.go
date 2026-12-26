@@ -342,7 +342,7 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 	data := s.table()
 	wireOffers := make([]v777.MerchantOffer, 0, len(offers))
 	for _, o := range offers {
-		costA := encodeItemStack(data, o.CostA())
+		costA := encodeItemStack(data, o.Input)
 		var costB java.Optional[v777.ItemCost]
 		if !o.SecondaryInput.Empty() {
 			stB := encodeItemStack(data, o.SecondaryInput)

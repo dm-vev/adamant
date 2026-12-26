@@ -117,6 +117,8 @@ func decodeCapturedS2C(id int32, body []byte) v777.Packet {
 		pk = new(v777.PlayS2COpenScreenPacket)
 	case v777.PlayS2CContainerClose:
 		pk = new(v777.PlayS2CContainerClosePacket)
+	case v777.PlayS2CMerchantOffers:
+		pk = new(v777.PlayS2CMerchantOffersPacket)
 	case v777.PlayS2CPlayerInfoUpdate:
 		pk = new(v777.PlayS2CPlayerInfoUpdatePacket)
 	case v777.PlayS2CPlayerInfoRemove:
