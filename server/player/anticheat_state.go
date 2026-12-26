@@ -147,7 +147,8 @@ func (p *Player) recordImpulse(vel mgl64.Vec3) {
 		copy(live, live[len(live)-maxPendingImpulses+1:])
 		live = live[:maxPendingImpulses-1]
 	}
-	ac.impulses = append(live, impulse{vel: vel, until: now + p.latencyTicks(ac)})
+	ac.impulses = live
+	ac.impulses = append(ac.impulses, impulse{vel: vel, until: now + p.latencyTicks(ac)})
 }
 
 // liveImpulses returns the impulses that have not expired at tick now.

@@ -291,14 +291,15 @@ func treeCherryBranch(origin featurePos, height, trunkHeight, offset int32, midd
 		}
 		distance := abs32(end.x-pos.x) + abs32(end.y-pos.y) + abs32(end.z-pos.z)
 		chance := float32(abs32(end.y-pos.y)) / float32(distance)
-		if r.NextFloat() < chance && vert {
+		switch {
+		case r.NextFloat() < chance && vert:
 			pos.y += vertical
 			placeLog(pos, "")
-		} else if horiz {
+		case horiz:
 			pos.x += dir[0]
 			pos.z += dir[1]
 			placeLog(pos, axis)
-		} else if vert {
+		case vert:
 			pos.y += vertical
 			placeLog(pos, "")
 		}

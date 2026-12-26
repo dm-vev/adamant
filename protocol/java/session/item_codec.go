@@ -406,12 +406,12 @@ func encodeArmorTrimRaw(data *javadata.Table, trim item.ArmourTrim) []byte {
 }
 
 const (
-	maxDecodedItemCount   = 99
-	maxCustomNameBytes    = 256
-	maxLoreLines          = 32
-	maxLoreLineBytes      = 256
-	maxLegacyNBTDepth     = 16
-	maxLegacyNBTOutBytes  = 1024
+	maxDecodedItemCount  = 99
+	maxCustomNameBytes   = 256
+	maxLoreLines         = 32
+	maxLoreLineBytes     = 256
+	maxLegacyNBTDepth    = 16
+	maxLegacyNBTOutBytes = 1024
 )
 
 // decodeItemStack converts a protocol-aware wire ItemStack into a server item.Stack.

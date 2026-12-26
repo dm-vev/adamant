@@ -139,12 +139,13 @@ func (p *Player) StartFishing(tx *world.Tx, rod item.Stack) bool {
 	yCos, ySin := math.Cos(-yaw-math.Pi), math.Sin(-yaw-math.Pi)
 	xCos, xSin := -math.Cos(-pitch), math.Sin(-pitch)
 	pos := mgl64.Vec3{p.Position()[0] - ySin*0.3, p.Position()[1] + p.EyeHeight(), p.Position()[2] - yCos*0.3}
-	vy := 0.0
-	if math.Abs(xCos) > 1e-6 {
+	var vy float64
+	switch {
+	case math.Abs(xCos) > 1e-6:
 		vy = max(min(-(xSin/xCos), 5), -5)
-	} else if xSin > 0 {
+	case xSin > 0:
 		vy = 5
-	} else {
+	default:
 		vy = -5
 	}
 	dir := mgl64.Vec3{-ySin, vy, -yCos}

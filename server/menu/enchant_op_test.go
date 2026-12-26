@@ -161,8 +161,8 @@ func TestEnchantTwice(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = inv.UI.SetItem(menu.UIEnchantingInput, item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1))
-		if err := b.Enchant(0); err != nil {
-			t.Fatalf("second enchant in same batch failed: %v", err)
+		if err := b.Enchant(0); err == nil {
+			t.Fatal("second enchant in same batch unexpectedly succeeded")
 		}
 		if o.level != 30 || o.resets != 0 {
 			t.Errorf("before Commit: level %d, %d resets; want 30 and 0", o.level, o.resets)

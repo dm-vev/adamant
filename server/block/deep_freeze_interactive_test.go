@@ -174,11 +174,11 @@ func (brittleIceTestEntityType) BBox(world.Entity) cube.BBox {
 }
 func (brittleIceTestEntityType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (brittleIceTestEntityType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
-func (e *brittleIceTestEntity) H() *world.EntityHandle  { return e.h }
-func (e *brittleIceTestEntity) Position() mgl64.Vec3    { return e.data.Pos }
-func (e *brittleIceTestEntity) Rotation() cube.Rotation { return e.data.Rot }
-func (e *brittleIceTestEntity) Sneaking() bool          { return e.sneaking }
-func (e *brittleIceTestEntity) Close() error            { return nil }
+func (e *brittleIceTestEntity) H() *world.EntityHandle                       { return e.h }
+func (e *brittleIceTestEntity) Position() mgl64.Vec3                         { return e.data.Pos }
+func (e *brittleIceTestEntity) Rotation() cube.Rotation                      { return e.data.Rot }
+func (e *brittleIceTestEntity) Sneaking() bool                               { return e.sneaking }
+func (e *brittleIceTestEntity) Close() error                                 { return nil }
 
 func TestBrittleIceCracksAndShatters(t *testing.T) {
 	t.Parallel()

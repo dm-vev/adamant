@@ -229,7 +229,7 @@ func (w Water) Harden(pos cube.Pos, tx *world.Tx, flownIntoBy *cube.Pos) bool {
 			return false
 		}
 		tx.SetBlock(*flownIntoBy, result, nil)
-		tx.PlaySound((*flownIntoBy).Vec3Centre(), sound.Fizz{})
+		tx.PlaySound(flownIntoBy.Vec3Centre(), sound.Fizz{})
 		return true
 	}
 	return false

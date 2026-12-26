@@ -84,7 +84,8 @@ func (s *Session) enqueueBlockUpdateWithFlags(pos cube.Pos, b world.Block, layer
 		prior := previous.prior
 		previous.prior = nil
 		previous.afterPackets = nil
-		update.prior = append(prior, previous)
+		update.prior = append(update.prior[:0], prior...)
+		update.prior = append(update.prior, previous)
 	}
 	// The newer state supersedes actor data, but an already queued sound
 	// still belongs to the earlier accepted interaction and must be heard.

@@ -122,11 +122,12 @@ func decodeNether(k netherKind, n map[string]any, d *world.EntityData) {
 		c.explosionPower = int(nbtconv.Int32(n, "ExplosionPower"))
 	case magmaKind:
 		size, _ := nbtconv.Integer(n, "Size")
-		if size >= 126 {
+		switch {
+		case size >= 126:
 			c.size = 127
-		} else if size < 0 {
+		case size < 0:
 			c.size = 1
-		} else {
+		default:
 			c.size = int(size) + 1
 		}
 	}

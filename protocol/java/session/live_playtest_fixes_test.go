@@ -26,10 +26,10 @@ type stubNamedEntityType struct {
 func (t stubNamedEntityType) Open(*world.Tx, *world.EntityHandle, *world.EntityData) world.Entity {
 	return nil
 }
-func (t stubNamedEntityType) EncodeEntity() string            { return t.id }
-func (t stubNamedEntityType) BBox(world.Entity) cube.BBox     { return cube.BBox{} }
+func (t stubNamedEntityType) EncodeEntity() string                        { return t.id }
+func (t stubNamedEntityType) BBox(world.Entity) cube.BBox                 { return cube.BBox{} }
 func (t stubNamedEntityType) DecodeNBT(map[string]any, *world.EntityData) {}
-func (t stubNamedEntityType) EncodeNBT(*world.EntityData) map[string]any { return nil }
+func (t stubNamedEntityType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 
 type stubLivingEntity struct {
 	h          *world.EntityHandle
@@ -39,27 +39,27 @@ type stubLivingEntity struct {
 	usingOff   bool
 }
 
-func (e *stubLivingEntity) H() *world.EntityHandle             { return e.h }
-func (e *stubLivingEntity) Position() mgl64.Vec3               { return e.pos }
-func (e *stubLivingEntity) Rotation() cube.Rotation            { return cube.Rotation{} }
-func (e *stubLivingEntity) Health() float64                    { return 20 }
-func (e *stubLivingEntity) MaxHealth() float64                 { return 20 }
-func (e *stubLivingEntity) SetMaxHealth(float64)               {}
-func (e *stubLivingEntity) Dead() bool                         { return false }
-func (e *stubLivingEntity) Effects() []effect.Effect           { return nil }
-func (e *stubLivingEntity) Aggressive() bool                   { return e.aggressive }
-func (e *stubLivingEntity) UsingItem() bool                    { return e.usingItem }
-func (e *stubLivingEntity) UsingOffHand() bool                 { return e.usingOff }
+func (e *stubLivingEntity) H() *world.EntityHandle                           { return e.h }
+func (e *stubLivingEntity) Position() mgl64.Vec3                             { return e.pos }
+func (e *stubLivingEntity) Rotation() cube.Rotation                          { return cube.Rotation{} }
+func (e *stubLivingEntity) Health() float64                                  { return 20 }
+func (e *stubLivingEntity) MaxHealth() float64                               { return 20 }
+func (e *stubLivingEntity) SetMaxHealth(float64)                             {}
+func (e *stubLivingEntity) Dead() bool                                       { return false }
+func (e *stubLivingEntity) Effects() []effect.Effect                         { return nil }
+func (e *stubLivingEntity) Aggressive() bool                                 { return e.aggressive }
+func (e *stubLivingEntity) UsingItem() bool                                  { return e.usingItem }
+func (e *stubLivingEntity) UsingOffHand() bool                               { return e.usingOff }
 func (e *stubLivingEntity) Hurt(float64, world.DamageSource) (float64, bool) { return 0, false }
-func (e *stubLivingEntity) Heal(float64, world.HealingSource) float64 { return 0 }
-func (e *stubLivingEntity) KnockBack(mgl64.Vec3, float64, float64) {}
-func (e *stubLivingEntity) Velocity() mgl64.Vec3               { return mgl64.Vec3{} }
-func (e *stubLivingEntity) SetVelocity(mgl64.Vec3)             {}
-func (e *stubLivingEntity) AddEffect(effect.Effect)            {}
-func (e *stubLivingEntity) RemoveEffect(effect.Type)           {}
-func (e *stubLivingEntity) Speed() float64                     { return 0.1 }
-func (e *stubLivingEntity) SetSpeed(float64)                   {}
-func (e *stubLivingEntity) Close() error                       { return nil }
+func (e *stubLivingEntity) Heal(float64, world.HealingSource) float64        { return 0 }
+func (e *stubLivingEntity) KnockBack(mgl64.Vec3, float64, float64)           {}
+func (e *stubLivingEntity) Velocity() mgl64.Vec3                             { return mgl64.Vec3{} }
+func (e *stubLivingEntity) SetVelocity(mgl64.Vec3)                           {}
+func (e *stubLivingEntity) AddEffect(effect.Effect)                          {}
+func (e *stubLivingEntity) RemoveEffect(effect.Type)                         {}
+func (e *stubLivingEntity) Speed() float64                                   { return 0.1 }
+func (e *stubLivingEntity) SetSpeed(float64)                                 {}
+func (e *stubLivingEntity) Close() error                                     { return nil }
 
 type stubConfig struct{}
 
