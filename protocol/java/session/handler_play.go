@@ -280,6 +280,9 @@ func (s *Session) updateSwimmingState(tx *world.Tx, c Controllable) {
 		return
 	}
 	if c.Flying() || c.Gliding() || isRidingEntity(c) {
+		if c.Swimming() {
+			c.StopSwimming()
+		}
 		return
 	}
 	if isSubmergedInWater(tx, c) && !c.Swimming() {

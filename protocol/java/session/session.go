@@ -579,10 +579,12 @@ func (s *Session) writeBatch(batch []v777.Packet) {
 	defer s.connWriteMu.Unlock()
 	_ = s.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	defer func() { _ = s.conn.SetWriteDeadline(time.Time{}) }()
-	s.conn.SetBuffered(true)
+	_ = s.conn.SetBuffered(true)
 	defer func() {
 		err := s.conn.Flush()
-		s.conn.SetBuffered(false)
+		if setErr := s.conn.SetBuffered(false); err == nil {
+			err = setErr
+		}
 		if err != nil && !s.closing.Load() {
 			s.conf.Log.Debug("flush packet batch failed", "err", err)
 			if s.closing.CompareAndSwap(false, true) {

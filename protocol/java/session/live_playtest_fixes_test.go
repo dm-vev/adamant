@@ -367,6 +367,9 @@ type creativeDestroyControllable struct {
 
 func (c *creativeDestroyControllable) GameMode() world.GameMode { return c.gm }
 func (c *creativeDestroyControllable) CanReach(mgl64.Vec3) bool { return true }
+func (c *creativeDestroyControllable) HeldItems() (item.Stack, item.Stack) {
+	return item.Stack{}, item.Stack{}
+}
 func (c *creativeDestroyControllable) DestroyBlock(pos cube.Pos) {
 	c.destroyed = append(c.destroyed, pos)
 }

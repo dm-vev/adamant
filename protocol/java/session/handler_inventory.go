@@ -7,7 +7,6 @@ import (
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/menu"
@@ -51,6 +50,7 @@ func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *
 	ex.mu.Lock()
 	ex.dragSlots = nil
 	ex.anvilName = ""
+	ex.anvilNameUsed = false
 	ex.selectedTrade = 0
 	ex.selectedStonecutter = 0
 	ex.selectedLoom = -1
@@ -182,6 +182,7 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 			}
 		}
 		b.Commit()
+		s.ViewEnchantmentOptions([3]menu.EnchantmentOption{})
 		s.ResyncInventory()
 	case menu.Lectern:
 		_ = c.TurnLecternPage(m.Pos(), int(pk.ButtonID))
@@ -195,12 +196,17 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 		ex.mu.Unlock()
 		s.ResyncInventory()
 	case menu.Loom:
-		patterns := block.BannerPatternTypes()
+		patterns := loomSelectablePatterns(s.table(), s.ui)
 		if pk.ButtonID >= 0 && int(pk.ButtonID) < len(patterns) {
 			ex := s.extras()
 			ex.mu.Lock()
 			ex.selectedLoom = int(pk.ButtonID)
 			ex.mu.Unlock()
+			s.writePacket(&v777.PlayS2CContainerSetDataPacket{
+				ContainerID: pk.ContainerID,
+				IDField:     0,
+				Value:       int16(pk.ButtonID),
+			})
 			s.ResyncInventory()
 		}
 	}
@@ -301,14 +307,27 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	ex.inInventoryTx.Store(true)
 	defer ex.inInventoryTx.Store(false)
 
+	ex.mu.Lock()
+	ex.anvilNameUsed = false
+	ex.mu.Unlock()
+
 	b := c.BeginMenu(s.nameMenuSlot)
 	err := s.applyContainerClick(b, pk, m, c)
 	if err != nil {
 		b.Rollback()
+		ex.mu.Lock()
+		ex.anvilNameUsed = false
+		ex.mu.Unlock()
 		s.ResyncInventory()
 		return nil
 	}
 	b.Commit()
+	ex.mu.Lock()
+	if ex.anvilNameUsed {
+		ex.anvilName = ""
+		ex.anvilNameUsed = false
+	}
+	ex.mu.Unlock()
 	s.ResyncInventory()
 	return nil
 }
@@ -444,9 +463,14 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		ex := s.extras()
 		ex.mu.Lock()
 		name := ex.anvilName
-		ex.anvilName = ""
 		ex.mu.Unlock()
-		return b.Repair(&name)
+		if err := b.Repair(&name); err != nil {
+			return err
+		}
+		ex.mu.Lock()
+		ex.anvilNameUsed = true
+		ex.mu.Unlock()
+		return nil
 	case menu.Grindstone:
 		return b.Grind()
 	case menu.Stonecutter:
@@ -466,7 +490,7 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		ex.mu.Lock()
 		sel := ex.selectedLoom
 		ex.mu.Unlock()
-		if pat, _, ok := matchLoomPreview(s.ui, sel); ok {
+		if pat, _, ok := matchLoomPreview(s.table(), s.ui, sel); ok {
 			return b.Weave(pat, 1)
 		}
 		return fmt.Errorf("no matching loom pattern")
@@ -512,7 +536,7 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 		ex.mu.Lock()
 		sel := ex.selectedLoom
 		ex.mu.Unlock()
-		if pat, p, ok := matchLoomPreview(s.ui, sel); ok {
+		if pat, p, ok := matchLoomPreview(s.table(), s.ui, sel); ok {
 			return p, true, func(b *menu.Tx) error { return b.Weave(pat, 1) }
 		}
 		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching loom pattern") }
@@ -561,6 +585,9 @@ func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable)
 			return err
 		}
 		if rem, _ := b.Item(resSlot); !rem.Empty() {
+			break
+		}
+		if !hasPreview {
 			break
 		}
 	}
@@ -630,8 +657,10 @@ func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
 		for i := 0; i < 9; i++ {
 			out = append(out, menu.Slot{Inv: s.inv, Index: i})
 		}
-		for i := 9; i < 36; i++ {
-			out = append(out, menu.Slot{Inv: s.inv, Index: i})
+		if clickSlot < 9 || clickSlot > 35 {
+			for i := 9; i < 36; i++ {
+				out = append(out, menu.Slot{Inv: s.inv, Index: i})
+			}
 		}
 		return out
 	}

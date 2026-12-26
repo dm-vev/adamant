@@ -162,13 +162,17 @@ func (s *Session) ViewEntity(e world.Entity) {
 		vel = v.Velocity()
 	}
 	onGround := entityOnGround(e)
+	spawnPos := pos
+	if p, ok := e.(*entity.Painting); ok {
+		spawnPos = paintingAnchorPos(p)
+	}
 	s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: headYaw, onGround: onGround})
 
 	s.writePacket(&v777.PlayS2CAddEntityPacket{
 		EntityID: id,
 		UUID:     e.H().UUID(),
 		TypeID:   javaEntityTypeID(s.table(), e),
-		Pos:      v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]},
+		Pos:      v777.Vec3{X: spawnPos[0], Y: spawnPos[1], Z: spawnPos[2]},
 		Movement: v777.Vec3{X: vel[0], Y: vel[1], Z: vel[2]},
 		XRot:     float32(rot.Pitch()),
 		YRot:     float32(rot.Yaw()),
@@ -178,6 +182,24 @@ func (s *Session) ViewEntity(e world.Entity) {
 	s.ViewEntityState(e)
 	s.ViewEntityItems(e)
 	s.ViewEntityArmour(e)
+}
+
+func paintingAnchorPos(p *entity.Painting) mgl64.Vec3 {
+	m := p.Motive()
+	facing := p.Facing()
+	step := cube.Pos{}.Side(facing.Face()).Vec3()
+	left := cube.Pos{}.Side(facing.RotateLeft().Face()).Vec3()
+	offset := func(size int) float64 {
+		if size%2 == 0 {
+			return 0.5
+		}
+		return 0
+	}
+	anchor := p.Position().
+		Add(step.Mul(0.46875)).
+		Sub(left.Mul(offset(m.Width))).
+		Sub(mgl64.Vec3{0, offset(m.Height)})
+	return mgl64.Vec3{math.Floor(anchor[0]), math.Floor(anchor[1]), math.Floor(anchor[2])}
 }
 
 func (s *Session) ensurePlayerProfileListed(c Controllable) {

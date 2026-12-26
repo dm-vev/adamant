@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 // States a handshake picks.
@@ -354,7 +353,7 @@ func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 			if err != nil {
 				return err
 			}
-			if utf8.RuneCount(b) > 32767 && st.Favicon != "" {
+			if utf16Len(string(b)) > 32767 && st.Favicon != "" {
 				delete(resp, "favicon")
 				b, err = json.Marshal(resp)
 				if err != nil {

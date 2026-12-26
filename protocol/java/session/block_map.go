@@ -294,6 +294,9 @@ func (m *blockMap) mapCell(rid, liquidRID, retainedStateID uint32) (int32, uint8
 		return 0, 0
 	}
 	if wet && len(m.wet) > 0 {
+		if rid == m.airRID && int(liquidRID) < len(m.dry) {
+			return m.dry[liquidRID], hmWorldSurface | hmMotionBlocking | hmMotionBlockingNoLeaves
+		}
 		return m.wet[rid], hmWorldSurface | hmMotionBlocking | hmMotionBlockingNoLeaves
 	}
 	return m.dry[rid], m.dryHM[rid]

@@ -3,12 +3,17 @@ package session
 import (
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -18,7 +23,37 @@ func validCursorCoord(v float32) bool {
 	return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= -0.5000001 && f <= 1.5000001
 }
 
-func isInstantBreakBlock(tx *world.Tx, pos cube.Pos) bool {
+func breakContextFor(tx *world.Tx, c Controllable) block.BreakContext {
+	ctx := block.BreakContext{
+		Flying: c.Flying(),
+	}
+	if g, ok := c.(interface{ OnGround() bool }); ok {
+		ctx.Airborne = !g.OnGround()
+	}
+	if a, ok := c.(interface{ Armour() *inventory.Armour }); ok && a.Armour() != nil {
+		_, ctx.AquaAffinity = a.Armour().Helmet().Enchantment(enchantment.AquaAffinity)
+	}
+	if tx != nil {
+		eyePos := cube.PosFromVec3(entity.EyePosition(c))
+		if rid, ok := tx.LiquidRID(eyePos); ok {
+			kind, _, _ := tx.World().BlockRegistry().LiquidInfo(rid)
+			ctx.Underwater = kind == 1
+		}
+	}
+	for _, ef := range c.Effects() {
+		switch ef.Type() {
+		case effect.Haste:
+			ctx.HasteLevel = ef.Level()
+		case effect.ConduitPower:
+			ctx.ConduitPowerLevel = ef.Level()
+		case effect.MiningFatigue:
+			ctx.MiningFatigueLevel = ef.Level()
+		}
+	}
+	return ctx
+}
+
+func isInstantBreakBlock(tx *world.Tx, c Controllable, pos cube.Pos) bool {
 	if tx == nil {
 		return false
 	}
@@ -29,8 +64,16 @@ func isInstantBreakBlock(tx *world.Tx, pos cube.Pos) bool {
 	if _, isAir := b.(block.Air); isAir {
 		return false
 	}
-	br, ok := b.(block.Breakable)
-	return ok && br.BreakInfo().Hardness == 0
+	if _, ok := b.(block.Breakable); !ok {
+		return false
+	}
+	var held item.Stack
+	var ctx block.BreakContext
+	if c != nil {
+		held, _ = c.HeldItems()
+		ctx = breakContextFor(tx, c)
+	}
+	return block.BreakDuration(b, held, ctx) <= 50*time.Millisecond
 }
 
 func (s *Session) startShieldBlock(c Controllable, offhand bool) {
@@ -89,7 +132,28 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
-		if c.GameMode().CreativeInventory() || isInstantBreakBlock(tx, pos) {
+		if tx != nil {
+			if adj, loaded := tx.BlockLoaded(pos.Side(face)); loaded {
+				if _, isFire := adj.(block.Fire); isFire {
+					s.breaking = false
+					c.StartBreaking(pos, face)
+					s.ackBlockChange(pk.Sequence)
+					return nil
+				}
+			}
+		}
+		if c.GameMode().CreativeInventory() {
+			s.breaking = false
+			held, _ := c.HeldItems()
+			if _, isSword := held.Item().(item.Sword); isSword {
+				c.AbortBreaking()
+			} else {
+				c.DestroyBlock(pos)
+			}
+			s.ackBlockChange(pk.Sequence)
+			return nil
+		}
+		if isInstantBreakBlock(tx, c, pos) {
 			s.breaking = false
 			c.DestroyBlock(pos)
 			s.ackBlockChange(pk.Sequence)
@@ -124,7 +188,7 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		}
 		_ = c.DropFromInventory(slot, count)
 	case v777.ActionReleaseUseItem:
-		if !s.stopShieldBlock(c) {
+		if !s.stopShieldBlock(c) || c.UsingItem() {
 			c.ReleaseItem()
 		}
 	case v777.ActionSwapItemWithOffhand:
@@ -150,7 +214,7 @@ func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, _ *world.Tx, 
 		face := cube.Face(max(0, min(pk.Hit.Direction, 5)))
 		clickPos := mgl64.Vec3{float64(pk.Hit.CursorX), float64(pk.Hit.CursorY), float64(pk.Hit.CursorZ)}
 		c.UseItemOnBlock(pos, face, clickPos)
-	} else if pk.Hand == v777.HandOff && !c.Dead() && c.GameMode().AllowsInteraction() {
+	} else if pk.Hand == v777.HandOff && !c.Dead() && c.GameMode().AllowsInteraction() && !c.UsingItem() {
 		if _, offHand := c.HeldItems(); offHand.Item() != nil {
 			if _, isShield := offHand.Item().(item.Shield); isShield {
 				s.startShieldBlock(c, true)
@@ -175,8 +239,10 @@ func (s *Session) handleUseItem(pk *v777.PlayC2SUseItemPacket, _ *world.Tx, c Co
 				c.UseItem()
 			}
 		case v777.HandOff:
-			if _, isShield := offHand.Item().(item.Shield); isShield {
-				s.startShieldBlock(c, true)
+			if !c.UsingItem() {
+				if _, isShield := offHand.Item().(item.Shield); isShield {
+					s.startShieldBlock(c, true)
+				}
 			}
 		}
 	}

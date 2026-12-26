@@ -2,9 +2,11 @@ package session
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
@@ -28,6 +30,7 @@ var blockRecipeCache struct {
 func invalidateRecipeCache() {
 	blockRecipeCache.mu.Lock()
 	blockRecipeCache.built = false
+	blockRecipeCache.count = -1
 	blockRecipeCache.mu.Unlock()
 }
 
@@ -39,19 +42,20 @@ func recipesForBlock(kind string) []recipe.Recipe {
 		blockRecipeCache.loadedAt = time.Now()
 		blockRecipeCache.built = true
 		if blockRecipeCache.count != len(all) {
-			blockRecipeCache.crafting = blockRecipeCache.crafting[:0]
-			blockRecipeCache.cutter = blockRecipeCache.cutter[:0]
-			blockRecipeCache.smithing = blockRecipeCache.smithing[:0]
+			var crafting, cutter, smithing []recipe.Recipe
 			for _, r := range all {
 				switch r.Block() {
 				case "crafting_table":
-					blockRecipeCache.crafting = append(blockRecipeCache.crafting, r)
+					crafting = append(crafting, r)
 				case "stonecutter":
-					blockRecipeCache.cutter = append(blockRecipeCache.cutter, r)
+					cutter = append(cutter, r)
 				case "smithing_table":
-					blockRecipeCache.smithing = append(blockRecipeCache.smithing, r)
+					smithing = append(smithing, r)
 				}
 			}
+			blockRecipeCache.crafting = crafting
+			blockRecipeCache.cutter = cutter
+			blockRecipeCache.smithing = smithing
 			blockRecipeCache.count = len(all)
 		}
 	}
@@ -321,11 +325,62 @@ func smithingPreviewStack(r recipe.Recipe, in, mat, tmpl item.Stack) item.Stack 
 	return item.Stack{}
 }
 
-func matchLoomPreview(ui *inventory.Inventory, selected int) (block.BannerPatternType, item.Stack, bool) {
+var bannerPatternByName = func() map[string]block.BannerPatternType {
+	all := block.BannerPatternTypes()
+	m := make(map[string]block.BannerPatternType, len(all))
+	for _, p := range all {
+		m[p.String()] = p
+	}
+	return m
+}()
+
+// loomSelectablePatterns returns the banner patterns available for slot 2's
+// current pattern item in the same order Java's LoomMenu presents them.
+func loomSelectablePatterns(table *javadata.Table, ui *inventory.Inventory) []block.BannerPatternType {
+	patStack := slotItemOrEmpty(ui, menu.UILoomPattern)
+	var tag string
+	var reqPat item.BannerPatternType
+	hasReq := false
+	if patStack.Empty() {
+		tag = "no_item_required"
+	} else if bp, ok := patStack.Item().(item.BannerPattern); ok {
+		reqPat = bp.Type
+		hasReq = true
+		tag = "pattern_item/" + bp.Type.String()
+	} else {
+		return nil
+	}
+	if table != nil {
+		if ids, ok := table.VanillaTagIDs("banner_pattern", tag); ok {
+			out := make([]block.BannerPatternType, 0, len(ids))
+			for _, id := range ids {
+				if name, ok := table.RegistryName("banner_pattern", id); ok {
+					if pat, ok := bannerPatternByName[strings.TrimPrefix(name, "minecraft:")]; ok {
+						out = append(out, pat)
+					}
+				}
+			}
+			return out
+		}
+	}
+	all := block.BannerPatternTypes()
+	out := make([]block.BannerPatternType, 0, len(all))
+	for _, pat := range all {
+		req, needsItem := pat.Item()
+		if !hasReq && !needsItem {
+			out = append(out, pat)
+		} else if hasReq && needsItem && req == reqPat {
+			out = append(out, pat)
+		}
+	}
+	return out
+}
+
+func matchLoomPreview(table *javadata.Table, ui *inventory.Inventory, selected int) (block.BannerPatternType, item.Stack, bool) {
 	if ui == nil || selected < 0 {
 		return block.BannerPatternType{}, item.Stack{}, false
 	}
-	patterns := block.BannerPatternTypes()
+	patterns := loomSelectablePatterns(table, ui)
 	if selected >= len(patterns) {
 		return block.BannerPatternType{}, item.Stack{}, false
 	}
@@ -382,7 +437,7 @@ func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 		ex.mu.Lock()
 		sel := ex.selectedLoom
 		ex.mu.Unlock()
-		_, preview, ok := matchLoomPreview(s.ui, sel)
+		_, preview, ok := matchLoomPreview(s.table(), s.ui, sel)
 		return preview, ok
 	}
 	return item.Stack{}, false

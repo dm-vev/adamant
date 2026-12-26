@@ -367,6 +367,7 @@ func (c *shieldTestControllable) Sneaking() bool           { return c.sneaking }
 func (c *shieldTestControllable) StartSneaking()           { c.sneaking = true }
 func (c *shieldTestControllable) StopSneaking()            { c.sneaking = false }
 func (c *shieldTestControllable) UseItem()                 { c.usedMain++ }
+func (c *shieldTestControllable) UsingItem() bool          { return false }
 func (c *shieldTestControllable) ReleaseItem()             { c.released++ }
 func (c *shieldTestControllable) AbortBreaking()           { c.aborted++ }
 func (c *shieldTestControllable) CanReach(mgl64.Vec3) bool { return false }

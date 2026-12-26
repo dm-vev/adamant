@@ -288,14 +288,16 @@ func readAll(r io.Reader, n int) ([]byte, error) {
 }
 
 // SetBuffered enables or disables write buffering for WritePacket. Disabling
-// flushes any pending buffered bytes.
-func (c *Conn) SetBuffered(enabled bool) {
+// flushes any pending buffered bytes and returns any flush error.
+func (c *Conn) SetBuffered(enabled bool) error {
 	c.writeMu.Lock()
 	c.buffered = enabled
+	var err error
 	if !enabled {
-		_ = c.flushLocked()
+		err = c.flushLocked()
 	}
 	c.writeMu.Unlock()
+	return err
 }
 
 // Flush writes any bytes buffered by SetBuffered(true) to the underlying conn.

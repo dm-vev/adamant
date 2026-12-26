@@ -107,8 +107,10 @@ type ConfigCommands264Packet struct {
 	v777.PlayS2CCommandsPacket
 }
 
-func (p *ConfigCommands264Packet) ID() int32             { return ConfigS2CCommands }
-func (p *ConfigCommands264Packet) Encode(w *java.Writer) { encode264Commands(w, &p.PlayS2CCommandsPacket) }
+func (p *ConfigCommands264Packet) ID() int32 { return ConfigS2CCommands }
+func (p *ConfigCommands264Packet) Encode(w *java.Writer) {
+	encode264Commands(w, &p.PlayS2CCommandsPacket)
+}
 
 // PlayS2CAddEntityMotionPacket is Java 26.4+ Play S2C 0x02 (minecraft:add_entity_motion).
 // Wire format: VarInt entityId, Vec3.LP_STREAM_CODEC impulse.

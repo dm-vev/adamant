@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -111,13 +110,13 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &Listener{
-		jl:        jl,
-		conf:      conf,
-		key:       key,
-		x25519Key: x25519Key,
-		sessions:  sc,
-		ctx:      ctx,
-		cancel:   cancel,
+		jl:           jl,
+		conf:         conf,
+		key:          key,
+		x25519Key:    x25519Key,
+		sessions:     sc,
+		ctx:          ctx,
+		cancel:       cancel,
 		ready:        make(chan client.Join, 32),
 		done:         make(chan struct{}),
 		handshakeSem: make(chan struct{}, maxConcurrentHandshakes),
@@ -254,16 +253,16 @@ func (l *Listener) allowHasJoined(addr net.Addr) bool {
 			}
 		}
 	}
-	if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
-		return false
-	}
 	entry := l.hasJoinedIP[ip]
 	if entry == nil {
 		entry = &ipRateBucket{}
 		l.hasJoinedIP[ip] = entry
 	}
 	entry.last = now
-	return entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst)
+	if !entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst) {
+		return false
+	}
+	return l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst)
 }
 
 func (l *Listener) acceptLoop() {
@@ -298,14 +297,13 @@ func (l *Listener) acceptLoop() {
 }
 
 func (l *Listener) handleLogin(login *java.Login) {
+	defer login.Release()
 	conn := login.Conn
 	conn.SetMaxUncompressedPacket(maxLoginConfigPacket)
 	loginCtx, loginCancel := context.WithTimeout(l.ctx, loginConfigTimeout)
-	var handedOff atomic.Bool
+	var handedOff bool
 	stopClose := context.AfterFunc(loginCtx, func() {
-		if !handedOff.Load() {
-			_ = conn.Close()
-		}
+		_ = conn.Close()
 	})
 	defer func() {
 		if r := recover(); r != nil {
@@ -313,7 +311,7 @@ func (l *Listener) handleLogin(login *java.Login) {
 		}
 		stopClose()
 		loginCancel()
-		if !handedOff.Load() {
+		if !handedOff {
 			_ = conn.Close()
 		}
 	}()
@@ -352,9 +350,13 @@ func (l *Listener) handleLogin(login *java.Login) {
 		clientInfo:  info,
 		releaseFn:   releaseSlot,
 	}
+	if !stopClose() {
+		j.Reject(text.Literal("Timed out joining server."))
+		return
+	}
 	select {
 	case l.ready <- j:
-		handedOff.Store(true)
+		handedOff = true
 	case <-loginCtx.Done():
 		j.Reject(text.Literal("Timed out joining server."))
 	case <-l.done:

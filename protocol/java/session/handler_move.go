@@ -151,6 +151,8 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 		if !c.Sneaking() {
 			c.StartSneaking()
 		}
+	} else if s.blockingShield.Load() {
+		s.shieldForcedSneak.Store(true)
 	} else if !s.shieldForcedSneak.Load() && c.Sneaking() {
 		c.StopSneaking()
 	}

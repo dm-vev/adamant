@@ -687,10 +687,13 @@ func countNetworkNBTElements(data []byte, limit int) (int, error) {
 	if len(data) == 0 {
 		return 0, errFrame
 	}
+	if limit < 1 {
+		return 0, nbt.ErrMaxElements
+	}
 	if data[0] == tagEnd {
 		return 1, nil
 	}
-	c := nbtElementCounter{data: data, pos: 1, limit: limit}
+	c := nbtElementCounter{data: data, pos: 1, used: 1, limit: limit}
 	if err := c.walkPayload(data[0]); err != nil {
 		return 0, err
 	}

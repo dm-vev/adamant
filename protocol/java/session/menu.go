@@ -92,9 +92,6 @@ func (s *Session) sendInitialMenuProperties(m *menu.Menu, tx *world.Tx, cid int3
 			total = 100
 		}
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: total})
-	case menu.BrewingStand:
-		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 2, Value: 400})
-		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: 20})
 	}
 }
 
@@ -114,6 +111,7 @@ func (s *Session) CloseMenu(_ *menu.Menu, clientRequested bool) {
 	ex.menuSlotCount = 0
 	ex.dragSlots = nil
 	ex.anvilName = ""
+	ex.anvilNameUsed = false
 	ex.selectedTrade = 0
 	ex.selectedStonecutter = 0
 	ex.selectedLoom = -1
@@ -210,7 +208,7 @@ func (s *Session) ViewFurnaceUpdate(prevCook, cook, prevFuel, fuel, prevMaxFuel,
 }
 
 // ViewBrewingUpdate pushes brew timer and fuel level via ContainerSetData.
-func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel, prevTotalFuel, totalFuel int32) {
+func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel, _, _ int32) {
 	m := s.menu.Load()
 	if m == nil || m.Kind() != menu.BrewingStand {
 		return
@@ -226,9 +224,6 @@ func (s *Session) ViewBrewingUpdate(prevBrew, brew time.Duration, prevFuel, fuel
 	}
 	if prevFuel != fuel {
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 1, Value: int16(fuel)})
-	}
-	if prevTotalFuel != totalFuel {
-		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: int16(totalFuel)})
 	}
 }
 

@@ -838,7 +838,7 @@ func blockHitSoundName(b world.Block) string {
 		return "minecraft:block.grass.hit"
 	case strings.Contains(name, "glass") || strings.Contains(name, "lantern") || strings.Contains(name, "ice"):
 		return "minecraft:block.glass.hit"
-	case strings.Contains(name, "wool") || strings.Contains(name, "carpet") || strings.Contains(name, "bed"):
+	case strings.Contains(name, "wool") || strings.Contains(name, "carpet") || strings.HasSuffix(name, "_bed") || name == "bed":
 		return "minecraft:block.wool.hit"
 	case strings.Contains(name, "snow"):
 		return "minecraft:block.snow.hit"
@@ -853,18 +853,18 @@ func blockHitSoundName(b world.Block) string {
 		return "minecraft:block.gravel.hit"
 	case strings.Contains(name, "grass") || strings.Contains(name, "moss") || strings.Contains(name, "fern") || strings.Contains(name, "flower") || strings.Contains(name, "sapling") || strings.Contains(name, "vine"):
 		return "minecraft:block.grass.hit"
-	case strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") || strings.Contains(name, "stem") || strings.Contains(name, "hyphae") || strings.Contains(name, "chest") || strings.Contains(name, "barrel") || strings.Contains(name, "fence") || strings.Contains(name, "door") || strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") || strings.Contains(name, "crafting_table"):
-		return "minecraft:block.wood.hit"
 	case strings.Contains(name, "copper"):
 		return "minecraft:block.copper.hit"
 	case strings.Contains(name, "iron") || strings.Contains(name, "gold") || strings.Contains(name, "chain") || strings.Contains(name, "anvil"):
 		return "minecraft:block.metal.hit"
+	case strings.Contains(name, "nether_brick"):
+		return "minecraft:block.nether_bricks.hit"
+	case strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") || strings.Contains(name, "stem") || strings.Contains(name, "hyphae") || strings.Contains(name, "chest") || strings.Contains(name, "barrel") || strings.Contains(name, "fence") || strings.Contains(name, "door") || strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") || strings.Contains(name, "crafting_table"):
+		return "minecraft:block.wood.hit"
 	case strings.Contains(name, "deepslate"):
 		return "minecraft:block.deepslate.hit"
 	case strings.Contains(name, "netherrack"):
 		return "minecraft:block.netherrack.hit"
-	case strings.Contains(name, "nether_brick"):
-		return "minecraft:block.nether_bricks.hit"
 	case strings.Contains(name, "basalt"):
 		return "minecraft:block.basalt.hit"
 	case strings.Contains(name, "amethyst"):

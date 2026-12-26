@@ -37,6 +37,7 @@ type sessionExtras struct {
 	prevInputFlags      uint8
 	menuSlotCount       int
 	anvilName           string
+	anvilNameUsed       bool
 	selectedTrade       int
 	selectedStonecutter int
 	selectedLoom        int
@@ -128,6 +129,9 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 				Slot:        mSlot,
 				Item:        encodeItemStack(s.table(), after),
 			})
+			if m.Kind() == menu.Enchantment && slot == menu.UIEnchantingInput && !isEnchantableInput(after) {
+				s.ViewEnchantmentOptions([3]menu.EnchantmentOption{})
+			}
 			s.sendCraftingPreviewForUISlot(m, slot)
 			return
 		}
@@ -136,6 +140,14 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 		s.sendPlayerSlot(pSlot, after)
 		s.sendCraftingPreviewForUISlot(nil, slot)
 	}
+}
+
+func isEnchantableInput(st item.Stack) bool {
+	if st.Empty() || len(st.Enchantments()) > 0 {
+		return false
+	}
+	_, ok := st.Item().(item.Enchantable)
+	return ok
 }
 
 func (s *Session) enderChestView(c Controllable, ex *sessionExtras) inventory.SlotFunc {
