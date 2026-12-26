@@ -85,7 +85,7 @@ func (t *Tx) Repair(name *string) (err error) {
 
 	// Calculate the total cost. (action cost + anvil cost)
 	cost := saturatingAdd(actionCost, anvilCost)
-	if cost <= 0 {
+	if actionCost <= 0 || cost <= 0 {
 		return fmt.Errorf("no action was taken")
 	}
 
@@ -187,7 +187,9 @@ func combineAnvilItems(input, material item.Stack, creative bool) (item.Stack, i
 	// Ensure that the input item is repairable, or the material item is an enchanted book. If not, this is an
 	// invalid scenario, and we should return an error.
 	enchantedBook := book && len(material.Enchantments()) > 0
-	if !enchantedBook && (input.Item() != material.Item() || !durable) {
+	inName, inMeta := input.Item().EncodeItem()
+	matName, matMeta := material.Item().EncodeItem()
+	if !enchantedBook && (inName != matName || inMeta != matMeta || !durable) {
 		return item.Stack{}, 0, 0, fmt.Errorf("input item is not repairable/same type or material item is not an enchanted book")
 	}
 
@@ -207,6 +209,9 @@ func combineAnvilItems(input, material item.Stack, creative bool) (item.Stack, i
 	// scenario, and we should return an error.
 	if !durable && hasIncompatible && !hasCompatible {
 		return item.Stack{}, 0, 0, fmt.Errorf("no compatible enchantments but have incompatible ones")
+	}
+	if actionCost <= 0 {
+		return item.Stack{}, 0, 0, fmt.Errorf("no action was taken")
 	}
 	return result, actionCost, 0, nil
 }

@@ -56,7 +56,7 @@ type Piston struct {
 
 // BreakInfo ...
 func (p Piston) BreakInfo() BreakInfo {
-	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(p))
+	return newBreakInfo(0.5, alwaysHarvestable, nothingEffective, oneOf(Piston{Sticky: p.Sticky}))
 }
 
 // Removed completes carried blocks inside the replacement transaction, as
@@ -221,9 +221,18 @@ func (p Piston) doMove(pos cube.Pos, tx *world.Tx, extending bool) bool {
 
 	attached := make([]cube.Pos, 0)
 	if canMove && (p.Sticky || extending) {
+		destroySet := make(map[cube.Pos]struct{}, len(calc.toDestroy))
+		for _, destroyPos := range calc.toDestroy {
+			destroySet[destroyPos] = struct{}{}
+		}
 		for i := len(calc.toDestroy) - 1; i >= 0; i-- {
 			destroyPos := calc.toDestroy[i]
-			breakBlock(tx.Block(destroyPos), destroyPos, tx)
+			bl := tx.Block(destroyPos)
+			if _, air := bl.(Air); air {
+				continue
+			}
+			breakBlock(bl, destroyPos, tx)
+			removeDependents(destroyPos, tx, destroySet)
 		}
 		attached = append(attached, calc.toMove...)
 		moveDir := p.Facing
@@ -384,6 +393,26 @@ func prepareMovedContainer(pos cube.Pos, b world.Block, tx *world.Tx) world.Bloc
 	return b
 }
 
+func clearMutexViewers(inv *inventory.Inventory, mu *sync.Mutex, viewers map[ContainerViewer]struct{}) {
+	var closers []interface{ CloseMenu(bool) }
+	if mu != nil {
+		mu.Lock()
+		for v := range viewers {
+			if cl, ok := v.(interface{ CloseMenu(bool) }); ok {
+				closers = append(closers, cl)
+			}
+		}
+		clear(viewers)
+		mu.Unlock()
+	}
+	if inv != nil {
+		inv.Clear()
+	}
+	for _, cl := range closers {
+		cl.CloseMenu(false)
+	}
+}
+
 func detachAndClearMovedContainer(pos cube.Pos, b world.Block, oldPairInv *inventory.Inventory, tx *world.Tx) {
 	clearInvAndViewers := func(inv *inventory.Inventory, mu *sync.RWMutex, viewers map[ContainerViewer]struct{}) {
 		if inv != nil {
@@ -408,6 +437,13 @@ func detachAndClearMovedContainer(pos cube.Pos, b world.Block, oldPairInv *inven
 			cl.CloseMenu(false)
 		}
 	}
+	clearSmelter := func(s *smelter) {
+		clearMutexViewers(s.inventory, &s.mu, s.viewers)
+		s.ResetExperience()
+	}
+	clearBrewer := func(br *brewer) {
+		clearMutexViewers(br.inventory, &br.mu, br.viewers)
+	}
 	if cb, ok := b.(chestBlock); ok {
 		data := cb.chestData()
 		if oldPairInv != nil {
@@ -422,6 +458,22 @@ func detachAndClearMovedContainer(pos cube.Pos, b world.Block, oldPairInv *inven
 	switch c := b.(type) {
 	case Barrel:
 		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	case Furnace:
+		if c.smelter != nil {
+			clearSmelter(c.smelter)
+		}
+	case BlastFurnace:
+		if c.smelter != nil {
+			clearSmelter(c.smelter)
+		}
+	case Smoker:
+		if c.smelter != nil {
+			clearSmelter(c.smelter)
+		}
+	case BrewingStand:
+		if c.brewer != nil {
+			clearBrewer(c.brewer)
+		}
 	case ShulkerBox:
 		if c.inventory != nil {
 			c.inventory.Clear()

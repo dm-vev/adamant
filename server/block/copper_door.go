@@ -81,7 +81,7 @@ func (d CopperDoor) NeighbourUpdateTick(pos, changed cube.Pos, tx *world.Tx) {
 	} else if support := pos.Side(cube.FaceDown); below && !tx.Block(support).Model().FaceSolid(support, cube.FaceUp, tx) {
 		// CopperDoor is pickaxeHarvestable, so don't use breakBlock() here.
 		breakBlockNoDrops(d, pos, tx)
-		dropItem(tx, item.NewStack(d, 1), pos.Vec3Centre())
+		dropItem(tx, item.NewStack(CopperDoor{Oxidation: d.Oxidation, Waxed: d.Waxed}, 1), pos.Vec3Centre())
 		return
 	}
 	if b, ok := tx.Block(other).(CopperDoor); !ok {
@@ -138,6 +138,7 @@ func (d CopperDoor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 	if !tx.Block(below).Model().FaceSolid(below, cube.FaceUp, tx) {
 		return false
 	}
+	d.Top, d.Open, d.Right = false, false, false
 	d.Facing = user.Rotation().Direction()
 	left := tx.Block(pos.Side(d.Facing.RotateLeft().Face()))
 	right := tx.Block(pos.Side(d.Facing.RotateRight().Face()))
@@ -186,7 +187,7 @@ func (d CopperDoor) RandomTick(pos cube.Pos, tx *world.Tx, r *rand.Rand) {
 func (d CopperDoor) BreakInfo() BreakInfo {
 	return newBreakInfo(3, func(t item.Tool) bool {
 		return t.ToolType() == item.TypePickaxe && t.HarvestLevel() >= item.ToolTierStone.HarvestLevel
-	}, pickaxeEffective, oneOf(d)).withBlastResistance(6)
+	}, pickaxeEffective, oneOf(CopperDoor{Oxidation: d.Oxidation, Waxed: d.Waxed})).withBlastResistance(6)
 }
 
 // SideClosed ...

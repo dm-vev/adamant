@@ -113,13 +113,14 @@ func (SculkSensor) EncodeItem() (string, int16) { return "minecraft:sculk_sensor
 func (s SculkSensor) Hash() (uint64, uint64)    { return hashSculkSensor, uint64(s.Phase) }
 func (SculkSensor) Model() world.BlockModel     { return model.Slab{} }
 func (s SculkSensor) BreakInfo() BreakInfo {
-	return newBreakInfo(1.5, alwaysHarvestable, hoeEffective, silkTouchOnlyDrop(s))
+	return newBreakInfo(1.5, alwaysHarvestable, hoeEffective, silkTouchOnlyDrop(SculkSensor{}))
 }
 func (s SculkSensor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	pos, _, used := firstReplaceable(tx, pos, face, s)
 	if !used {
 		return false
 	}
+	s.Phase = SculkSensorInactive
 	s.data = newSculkSensorData()
 	place(tx, pos, s, user, ctx)
 	return placed(ctx)
@@ -325,13 +326,14 @@ func (s CalibratedSculkSensor) Hash() (uint64, uint64) {
 }
 func (CalibratedSculkSensor) Model() world.BlockModel { return model.Slab{} }
 func (s CalibratedSculkSensor) BreakInfo() BreakInfo {
-	return newBreakInfo(1.5, alwaysHarvestable, hoeEffective, silkTouchOnlyDrop(s))
+	return newBreakInfo(1.5, alwaysHarvestable, hoeEffective, silkTouchOnlyDrop(CalibratedSculkSensor{}))
 }
 func (s CalibratedSculkSensor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	pos, _, used := firstReplaceable(tx, pos, face, s)
 	if !used {
 		return false
 	}
+	s.Phase = SculkSensorInactive
 	s.SculkSensor.data = newSculkSensorData()
 	s.Facing = user.Rotation().Direction()
 	place(tx, pos, s, user, ctx)

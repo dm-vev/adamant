@@ -387,7 +387,7 @@ func closeChestViewers(c Chest, tx *world.Tx, pos cube.Pos) {
 
 // BreakInfo ...
 func (c Chest) BreakInfo() BreakInfo {
-	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(c)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
+	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(Chest{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
 		c.dropContents(pos, tx, c)
 	})
 }

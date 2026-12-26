@@ -85,7 +85,7 @@ func (c CopperChest) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *
 	return pairPlacedChest(c.Chest, c, pos, tx, user, ctx)
 }
 func (c CopperChest) BreakInfo() BreakInfo {
-	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(c)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(CopperChest{Oxidation: c.Oxidation, Waxed: c.Waxed})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
 		c.Chest.dropContents(pos, tx, c)
 	})
 }

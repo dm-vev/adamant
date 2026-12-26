@@ -91,7 +91,7 @@ func (t WoodTrapdoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, aft
 
 // BreakInfo ...
 func (t WoodTrapdoor) BreakInfo() BreakInfo {
-	return newBreakInfo(3, alwaysHarvestable, axeEffective, oneOf(t))
+	return newBreakInfo(3, alwaysHarvestable, axeEffective, oneOf(WoodTrapdoor{Wood: t.Wood}))
 }
 
 // SideClosed ...

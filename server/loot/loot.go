@@ -1489,15 +1489,25 @@ func registeredEnchantmentType(id string) (item.EnchantmentType, bool) {
 
 func applyBonus(count int, m modifier, c *Context) int {
 	level := lootEnchantmentLevel(c.ToolStack, m.Enchantment)
-	if level <= 0 {
-		return count
-	}
+	params, _ := m.Raw["parameters"].(map[string]any)
 	switch m.Formula {
 	case "minecraft:ore_drops":
+		if level <= 0 {
+			return count
+		}
 		bound := clampInt32Bound(int64(level) + 2)
 		return count * (max(0, int(c.Random.NextInt(bound))-1) + 1)
 	case "minecraft:uniform_bonus_count":
-		bonus, _ := number(m.Multiplier, c)
+		if level <= 0 {
+			return count
+		}
+		bonusSrc := m.Multiplier
+		if params != nil {
+			if v, ok := params["bonusMultiplier"]; ok {
+				bonusSrc = v
+			}
+		}
+		bonus, _ := number(bonusSrc, c)
 		span := float64(level)*bonus + 1
 		if math.IsNaN(span) || math.IsInf(span, 0) || span <= 1 {
 			return count
@@ -1505,8 +1515,19 @@ func applyBonus(count int, m modifier, c *Context) int {
 		bound := clampInt32Bound(int64(span))
 		return count + int(c.Random.NextInt(bound))
 	case "minecraft:binomial_with_bonus_count":
-		probability, _ := number(m.Multiplier, c)
-		for range max(0, level) {
+		probSrc := m.Multiplier
+		extra := 0
+		if params != nil {
+			if v, ok := params["probability"]; ok {
+				probSrc = v
+			}
+			if v, ok := params["extra"]; ok {
+				extra, _ = integerNumber(v, c)
+			}
+		}
+		probability, _ := number(probSrc, c)
+		trials := max(0, extra+level)
+		for range trials {
 			if c.Random.NextFloat() < float32(probability) {
 				count++
 			}

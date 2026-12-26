@@ -39,9 +39,9 @@ func (t *Tx) PayBeacon(primary, secondary effect.LastingType) error {
 	}
 
 	// Check if the effects are valid and allowed for the beacon's level.
-	if !validBeaconEffect(primary, beacon) {
+	if !validBeaconEffect(primary, beacon) || primary == effect.Regeneration {
 		return fmt.Errorf("primary effect selected is not allowed: %v for level %v", primary, beacon.Level())
-	} else if !validBeaconEffect(secondary, beacon) || (beacon.Level() < 4 && secondary != nil) {
+	} else if !validBeaconEffect(secondary, beacon) || (beacon.Level() < 4 && secondary != nil) || (secondary != nil && secondary != effect.Regeneration && secondary != primary) {
 		return fmt.Errorf("secondary effect selected is not allowed: %v for level %v", secondary, beacon.Level())
 	}
 

@@ -59,6 +59,12 @@ func TestPayBeacon(t *testing.T) {
 						primary, second = effect.Speed, e
 					}
 					allowed := level >= from && level >= minLevel[primary] && (!secondary || e == nil || level >= 4)
+					if !secondary && primary == effect.Regeneration {
+						allowed = false
+					}
+					if secondary && e != nil && e != effect.Regeneration && e != primary {
+						allowed = false
+					}
 
 					tx.SetBlock(pos, block.Beacon{}, nil)
 					tx.Block(pos).(block.Beacon).Tick(0, pos, tx)

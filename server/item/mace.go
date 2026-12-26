@@ -40,7 +40,7 @@ func (Mace) HandEquipped() bool {
 
 // RepairableBy reports if the mace may be repaired using the provided stack.
 func (Mace) RepairableBy(i Stack) bool {
-	return matchesItemName(i, "minecraft:breeze_rod") || matchesItemName(i, "minecraft:mace")
+	return matchesItemName(i, "minecraft:breeze_rod")
 }
 
 // Category returns the creative inventory category the mace resides in.

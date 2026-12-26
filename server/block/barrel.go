@@ -56,6 +56,9 @@ func (Barrel) ContainerSize() int { return 27 }
 
 // Inventory returns the inventory of the barrel. The size of the inventory will be 27.
 func (b Barrel) Inventory(tx *world.Tx, pos cube.Pos) *inventory.Inventory {
+	if b.inventory == nil {
+		return nil
+	}
 	if b.lootTable != "" {
 		if err := b.GenerateLoot(tx, pos); err != nil {
 			tx.World().Log().Warn("barrel: failed to generate loot", "pos", pos, "table", b.lootTable, "err", err)
@@ -70,6 +73,9 @@ func (b Barrel) Inventory(tx *world.Tx, pos cube.Pos) *inventory.Inventory {
 func (b Barrel) GenerateLoot(tx *world.Tx, pos cube.Pos) error {
 	if b.lootTable == "" {
 		return nil
+	}
+	if b.inventory == nil {
+		return fmt.Errorf("barrel: uninitialised inventory")
 	}
 	if err := fillContainerLoot(tx, pos, b.inventory, b.lootTable, b.lootSeed, "minecraft:barrel"); err != nil {
 		return err
@@ -101,7 +107,7 @@ func (b Barrel) close(tx *world.Tx, pos cube.Pos) {
 
 // AddViewer adds a viewer to the barrel, so that it is updated whenever the inventory of the barrel is changed.
 func (b Barrel) AddViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
-	if b.viewerMu == nil {
+	if b.viewerMu == nil || b.viewers == nil {
 		return
 	}
 	b.viewerMu.Lock()
@@ -116,7 +122,7 @@ func (b Barrel) AddViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
 // RemoveViewer removes a viewer from the barrel, so that slot updates in the inventory are no longer sent to
 // it.
 func (b Barrel) RemoveViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
-	if b.viewerMu == nil {
+	if b.viewerMu == nil || b.viewers == nil {
 		return
 	}
 	b.viewerMu.Lock()
@@ -157,9 +163,11 @@ func (b Barrel) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 
 // BreakInfo ...
 func (b Barrel) BreakInfo() BreakInfo {
-	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(b)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
-		for _, i := range b.Inventory(tx, pos).Clear() {
-			dropItem(tx, i, pos.Vec3())
+	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(Barrel{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
+		if inv := b.Inventory(tx, pos); inv != nil {
+			for _, i := range inv.Clear() {
+				dropItem(tx, i, pos.Vec3())
+			}
 		}
 	})
 }

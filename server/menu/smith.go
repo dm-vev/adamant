@@ -74,14 +74,10 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 		return fmt.Errorf("template item is not the same as expected template")
 	}
 
-	// Create the output using the input stack as reference and the recipe's output item type.
-	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingInput}, RoleSmithingInput), input.Grow(-1))
-	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingMaterial}, RoleSmithingMaterial), material.Grow(-1))
-	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingTemplate}, RoleSmithingTemplate), template.Grow(-1))
-
 	// Only one input item is consumed above, so only one may be produced: input.WithItem keeps the count of the whole
 	// input stack.
 	result := input.Grow(1 - input.Count())
+	var output item.Stack
 	if _, ok := craft.(recipe.SmithingTrim); ok {
 		var trim item.ArmourTrim
 		// st, not t, which is the batch.
@@ -97,11 +93,18 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 		if !ok {
 			return fmt.Errorf("input item is not trimmable")
 		}
-		return t.createResults(result.WithItem(trimmable.WithTrim(trim)))
+		output = result.WithItem(trimmable.WithTrim(trim))
+	} else {
+		outputs := craft.Output()
+		if len(outputs) == 0 {
+			return fmt.Errorf("smithing recipe has no output")
+		}
+		output = result.WithItem(outputs[0].Item())
 	}
-	outputs := craft.Output()
-	if len(outputs) == 0 {
-		return fmt.Errorf("smithing recipe has no output")
-	}
-	return t.createResults(result.WithItem(outputs[0].Item()))
+
+	// Create the output using the input stack as reference and the recipe's output item type.
+	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingInput}, RoleSmithingInput), input.Grow(-1))
+	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingMaterial}, RoleSmithingMaterial), material.Grow(-1))
+	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingTemplate}, RoleSmithingTemplate), template.Grow(-1))
+	return t.createResults(output)
 }

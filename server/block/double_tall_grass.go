@@ -44,6 +44,7 @@ func (d DoubleTallGrass) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, 
 		return false
 	}
 
+	d.UpperPart = false
 	place(tx, pos, d, user, ctx)
 	place(tx, pos.Side(cube.FaceUp), DoubleTallGrass{Type: d.Type, UpperPart: true}, user, ctx)
 	return placed(ctx)
@@ -56,7 +57,7 @@ func (d DoubleTallGrass) FlammabilityInfo() FlammabilityInfo {
 
 // BreakInfo ...
 func (d DoubleTallGrass) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, grassDrops(d))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, grassDrops(DoubleTallGrass{Type: d.Type}))
 }
 
 // EncodeItem ...

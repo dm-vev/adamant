@@ -252,7 +252,7 @@
 "minecraft:blocks/cracked_stone_bricks" 32 80964140ef0b939e6d3e8273
 "minecraft:blocks/crafter" 32 a13b245e4d170aca991d47fc
 "minecraft:blocks/crafting_table" 32 159865c0440249fd841c0a38
-"minecraft:blocks/creaking_heart" 40 0645692e3d12c6a2f2a28eaa
+"minecraft:blocks/creaking_heart" 40 452ab6709eeebb04b86d3aeb
 "minecraft:blocks/creeper_head" 40 64c4ec45617718bc9aa67947
 "minecraft:blocks/crimson_button" 32 f3c7f9c47aff9c61130caf62
 "minecraft:blocks/crimson_door" 0 9408d4a4be053b90560fb83d
@@ -347,7 +347,7 @@
 "minecraft:blocks/deepslate_gold_ore" 40 0a98d25e2788cf6849581c78
 "minecraft:blocks/deepslate_iron_ore" 40 75ecb37738d018976a8af1c6
 "minecraft:blocks/deepslate_lapis_ore" 40 6e05b63ce5133b6a86bab499
-"minecraft:blocks/deepslate_redstone_ore" 40 3cb2da97b39a2eea9f9f066f
+"minecraft:blocks/deepslate_redstone_ore" 40 7f0f86b9a6564c800507ecdb
 "minecraft:blocks/deepslate_tile_slab" 32 d3ffbeb668f5bf718c05a8b9
 "minecraft:blocks/deepslate_tile_stairs" 32 e4b366ac85d6953615cb6324
 "minecraft:blocks/deepslate_tile_wall" 32 630e62980bdb34672204dd51
@@ -411,7 +411,7 @@
 "minecraft:blocks/glass" 8 95b3cc407ec5905f246b161b
 "minecraft:blocks/glass_pane" 8 1b9c8fa569302e7d146b35a5
 "minecraft:blocks/glow_lichen" 0 9408d4a4be053b90560fb83d
-"minecraft:blocks/glowstone" 40 d30fa71804714207e16d1e3d
+"minecraft:blocks/glowstone" 40 304591889a9355239545de82
 "minecraft:blocks/gold_block" 32 4daef9b6af26aede6a746ca4
 "minecraft:blocks/gold_ore" 40 438f9250a18948d406edfa91
 "minecraft:blocks/golden_dandelion" 32 aee06fe5caa08025f2949f47
@@ -604,7 +604,7 @@
 "minecraft:blocks/mangrove_trapdoor" 32 7d14c15aa68b3854367bee4e
 "minecraft:blocks/mangrove_wood" 32 6fedbf9103540ade325c6eed
 "minecraft:blocks/medium_amethyst_bud" 8 53d99de7e87b2c851820bec9
-"minecraft:blocks/melon" 40 af94e05566b9859209c9b5cf
+"minecraft:blocks/melon" 40 cc273f03ebd813303160ca4b
 "minecraft:blocks/melon_stem" 32 65903d0e3b571afcded74181
 "minecraft:blocks/moss_block" 32 b792a3b09e22f34da0bf2081
 "minecraft:blocks/moss_carpet" 32 46849dcc1ee1587b288b454f
@@ -911,7 +911,7 @@
 "minecraft:blocks/red_wool_stairs" 32 3beb79f0d464db5917ee93b5
 "minecraft:blocks/redstone_block" 32 2939506734a02783f439847e
 "minecraft:blocks/redstone_lamp" 32 96c29c787aa438ab440e4070
-"minecraft:blocks/redstone_ore" 40 73e5cb281b17a10f34bf5ab7
+"minecraft:blocks/redstone_ore" 40 01b666e912666494ca8c8f90
 "minecraft:blocks/redstone_torch" 32 0d09504d0c591f5cb1582525
 "minecraft:blocks/redstone_wire" 32 2b399cec8021dbc32151bb9e
 "minecraft:blocks/reinforced_deepslate" 0 9408d4a4be053b90560fb83d
@@ -936,7 +936,7 @@
 "minecraft:blocks/sculk_sensor" 8 526a6e02fcce6243aa8b928f
 "minecraft:blocks/sculk_shrieker" 8 e531d7c889146ff3252b9766
 "minecraft:blocks/sculk_vein" 0 9408d4a4be053b90560fb83d
-"minecraft:blocks/sea_lantern" 40 feeb3f5f6545ac3a001c7720
+"minecraft:blocks/sea_lantern" 40 2462d5e682e555cec315a70d
 "minecraft:blocks/sea_pickle" 32 ce1c2ed963075c6e787893de
 "minecraft:blocks/seagrass" 8 df82c1e4fb26dde4057a98f3
 "minecraft:blocks/shelf_mushroom" 32 65b81665a616846dfc98b221

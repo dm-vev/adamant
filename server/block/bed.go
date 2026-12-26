@@ -48,7 +48,7 @@ func (Bed) SideClosed(cube.Pos, cube.Pos, *world.Tx) bool {
 
 // BreakInfo ...
 func (b Bed) BreakInfo() BreakInfo {
-	return newBreakInfo(0.2, alwaysHarvestable, nothingEffective, oneOf(b)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+	return newBreakInfo(0.2, alwaysHarvestable, nothingEffective, oneOf(Bed{Colour: b.Colour})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
 		headSide, _, ok := b.head(pos, tx)
 		if !ok {
 			return
@@ -80,6 +80,7 @@ func (b Bed) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx
 		return
 	}
 
+	b.Head, b.Occupied, b.Sleeper = false, false, nil
 	b.Facing = user.Rotation().Direction()
 
 	side, sidePos := b, pos.Side(b.Facing.Face())

@@ -57,6 +57,9 @@ func newBrewer() *brewer {
 // WorldlyContainer accepts it: a hopper above fills the ingredient slot, one
 // at the side the first empty potion slot or the fuel slot.
 func (b *brewer) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if b == nil || b.inventory == nil || h.inventory == nil {
+		return false
+	}
 	for sourceSlot, sourceStack := range h.inventory.Slots() {
 		var slot int
 
@@ -126,6 +129,9 @@ func (b *brewer) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 // ExtractItem lets a hopper below take the potions, then a glass bottle from
 // the ingredient slot, as SLOTS_FOR_DOWN and canTakeItemThroughFace.
 func (b *brewer) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if b == nil || b.inventory == nil || h.inventory == nil {
+		return false
+	}
 	for sourceSlot, sourceStack := range b.inventory.Slots() {
 		if sourceStack.Empty() || sourceSlot == 0 || sourceSlot == 4 {
 			continue
@@ -144,6 +150,9 @@ func (b *brewer) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 
 // Duration returns the remaining duration of the brewing process.
 func (b *brewer) Duration() time.Duration {
+	if b == nil {
+		return 0
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return time.Duration(b.brewTime) * time.Millisecond * 50
@@ -151,6 +160,9 @@ func (b *brewer) Duration() time.Duration {
 
 // Fuel returns the fuel and maximum fuel of the brewer.
 func (b *brewer) Fuel() (fuel, maxFuel int32) {
+	if b == nil {
+		return 0, 0
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.fuelAmount, b.fuelTotal
@@ -158,19 +170,31 @@ func (b *brewer) Fuel() (fuel, maxFuel int32) {
 
 // Inventory returns the inventory of the brewer.
 func (b *brewer) Inventory(*world.Tx, cube.Pos) *inventory.Inventory {
+	if b == nil {
+		return nil
+	}
 	return b.inventory
 }
 
 // AddViewer adds a viewer to the brewer, so that it is updated whenever the inventory of the brewer is changed.
 func (b *brewer) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.viewers == nil {
+		b.viewers = make(map[ContainerViewer]struct{})
+	}
 	b.viewers[v] = struct{}{}
 }
 
 // RemoveViewer removes a viewer from the brewer, so that slot updates in the inventory are no longer sent to
 // it.
 func (b *brewer) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.viewers, v)
@@ -179,6 +203,9 @@ func (b *brewer) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
 // setDuration sets the brew duration of the brewer to the given duration. A
 // brew loaded with its ingredient continues with that ingredient.
 func (b *brewer) setDuration(duration time.Duration) {
+	if b == nil || b.inventory == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.brewTime = int(duration.Milliseconds() / 50)
@@ -189,6 +216,9 @@ func (b *brewer) setDuration(duration time.Duration) {
 
 // setFuel sets the fuel of the brewer to the given fuel and maximum fuel.
 func (b *brewer) setFuel(fuel, maxFuel int32) {
+	if b == nil {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.fuelAmount, b.fuelTotal = fuel, maxFuel
@@ -227,6 +257,9 @@ func sameItem(a, b world.Item) bool {
 // more or the ingredient is changed. It returns whether the inventory
 // changed.
 func (b *brewer) tickBrewing(block string, pos cube.Pos, tx *world.Tx) bool {
+	if b == nil || b.inventory == nil {
+		return false
+	}
 	b.mu.Lock()
 	prevBrew, prevFuel, prevTotal := b.brewTime, b.fuelAmount, b.fuelTotal
 	ingredient, _ := b.inventory.Item(0)

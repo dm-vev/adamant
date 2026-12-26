@@ -119,10 +119,10 @@ func TestBatchTakesResults(t *testing.T) {
 		if err := b.TakeResult(0); err != nil {
 			t.Fatal(err)
 		}
-		// A craft of one result takes index 0 of all the results, which
-		// was taken: the craft fails, as the session's did.
+		// A craft of one result takes index 0 of all the results, which has
+		// been taken, so a second craft fails in the same batch (matching BDS).
 		if err := b.AddResults(item.NewStack(item.Stick{}, 4)); err == nil {
-			t.Error("a single result was taken as an index taken before")
+			t.Error("a second craft succeeded in the same batch")
 		}
 	})
 }

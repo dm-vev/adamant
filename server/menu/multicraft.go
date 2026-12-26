@@ -56,6 +56,9 @@ func (t *Tx) BeginMultiCraft(craft recipe.Multi, timesCrafted int) (*MultiCraft,
 	if t.multiCraft != nil {
 		return nil, fmt.Errorf("another multi recipe is already being crafted")
 	}
+	if t.pendingMapCraft {
+		return nil, fmt.Errorf("cannot craft after a deferred map craft in the same batch")
+	}
 	if t.o.Menu != nil && t.o.Menu.Kind() == Cartography {
 		switch craft.UUID().String() {
 		case mapCloningCartographyMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
@@ -173,7 +176,9 @@ func (mc *MultiCraft) Finish(check func(result item.Stack) bool) error {
 		}
 	}
 	if mapOp != "" {
+		t.pendingMapCraft = true
 		t.deferCommit(func() {
+			t.pendingMapCraft = false
 			committed, err := commitChangedMap(mapSource, mapID, mapOp, t.o.Tx)
 			if err != nil {
 				if t.o.Log != nil {
@@ -201,8 +206,8 @@ func (mc *MultiCraft) result(check func(result item.Stack) bool) (output, mapSou
 	op := mc.recipe.UUID().String()
 	switch op {
 	case mapExtendingMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
-		if len(mc.t.results) > 0 && mc.t.results[0].Empty() {
-			return item.Stack{}, item.Stack{}, 0, "", fmt.Errorf("tried duplicating created result: 0")
+		if len(mc.t.results) > 0 || mc.t.pendingMapCraft {
+			return item.Stack{}, item.Stack{}, 0, "", fmt.Errorf("map craft cannot follow another craft in the same batch")
 		}
 		for _, stack := range mc.input {
 			if _, ok := stack.Item().(item.FilledMap); ok {

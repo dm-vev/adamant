@@ -36,6 +36,9 @@ func NewSmoker(face cube.Direction) Smoker {
 
 // Tick is called to check if the smoker should update and start or stop smelting.
 func (s Smoker) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
+	if s.smelter == nil {
+		return
+	}
 	if s.Lit && rand.Float64() <= 0.016 { // Every three or so seconds.
 		tx.PlaySound(pos.Vec3Centre(), sound.SmokerCrackle{})
 	}

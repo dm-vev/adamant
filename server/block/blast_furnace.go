@@ -36,6 +36,9 @@ func NewBlastFurnace(face cube.Direction) BlastFurnace {
 
 // Tick is called to check if the blast furnace should update and start or stop smelting.
 func (b BlastFurnace) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
+	if b.smelter == nil {
+		return
+	}
 	if b.Lit && rand.Float64() <= 0.016 { // Every three or so seconds.
 		tx.PlaySound(pos.Vec3Centre(), sound.BlastFurnaceCrackle{})
 	}

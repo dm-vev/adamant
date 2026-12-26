@@ -31,7 +31,7 @@ func (DaylightDetector) ObstructsRain() bool { return true }
 
 // BreakInfo ...
 func (d DaylightDetector) BreakInfo() BreakInfo {
-	return newBreakInfo(0.2, alwaysHarvestable, nothingEffective, oneOf(d))
+	return newBreakInfo(0.2, alwaysHarvestable, nothingEffective, oneOf(DaylightDetector{}))
 }
 
 // UseOnBlock places the detector unpowered until its next block actor sample.

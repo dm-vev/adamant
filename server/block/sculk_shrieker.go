@@ -45,7 +45,7 @@ func (s SculkShrieker) EncodeBlock() (string, map[string]any) {
 	return "minecraft:sculk_shrieker", map[string]any{"active": boolByte(s.Shrieking), "can_summon": boolByte(s.CanSummon)}
 }
 func (s SculkShrieker) BreakInfo() BreakInfo {
-	return newBreakInfo(3, alwaysHarvestable, pickaxeEffective, silkTouchOnlyDrop(s))
+	return newBreakInfo(3, alwaysHarvestable, pickaxeEffective, silkTouchOnlyDrop(SculkShrieker{}))
 }
 
 func (s SculkShrieker) EntityStepOn(pos cube.Pos, tx *world.Tx, e world.Entity) {

@@ -44,6 +44,9 @@ func (b BrewingStand) SideClosed(cube.Pos, cube.Pos, *world.Tx) bool {
 
 // Tick is called to check if the brewing stand should update and start or stop brewing.
 func (b BrewingStand) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
+	if b.brewer == nil || b.inventory == nil {
+		return
+	}
 	// Get each item in the brewing stand. We don't need to validate errors here since we know the bounds of the stand.
 	left, _ := b.inventory.Item(1)
 	middle, _ := b.inventory.Item(2)
@@ -122,8 +125,10 @@ func (b BrewingStand) DecodeNBT(data map[string]any) any {
 // BreakInfo ...
 func (b BrewingStand) BreakInfo() BreakInfo {
 	return newBreakInfo(0.5, alwaysHarvestable, pickaxeEffective, oneOf(BrewingStand{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
-		for _, i := range b.Inventory(tx, pos).Clear() {
-			dropItem(tx, i, pos.Vec3Centre())
+		if inv := b.Inventory(tx, pos); inv != nil {
+			for _, i := range inv.Clear() {
+				dropItem(tx, i, pos.Vec3Centre())
+			}
 		}
 	})
 }

@@ -69,7 +69,7 @@ func (t *Tx) Grind() error {
 		resultStack = resultStack.WithDurability(firstDurability + secondDurability + maxDurability*5/100)
 	}
 
-	xp := experienceFromEnchantments(resultStack)
+	xp := experienceFromEnchantments(firstInput, secondInput)
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneFirst}, RoleGrindstoneFirst), item.Stack{})
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneSecond}, RoleGrindstoneSecond), item.Stack{})
 	if err := t.createResults(stripPossibleEnchantments(resultStack)); err != nil {
@@ -90,15 +90,17 @@ type curseEnchantment interface {
 	Curse() bool
 }
 
-// experienceFromEnchantments returns the amount of experience that is gained from the enchantments on the given stack.
-func experienceFromEnchantments(stack item.Stack) int {
+// experienceFromEnchantments returns the amount of experience that is gained from the enchantments on the given stacks.
+func experienceFromEnchantments(stacks ...item.Stack) int {
 	var totalCost int
-	for _, enchant := range stack.Enchantments() {
-		if c, ok := enchant.Type().(curseEnchantment); ok && c.Curse() {
-			continue
+	for _, stack := range stacks {
+		for _, enchant := range stack.Enchantments() {
+			if c, ok := enchant.Type().(curseEnchantment); ok && c.Curse() {
+				continue
+			}
+			cost, _ := enchant.Type().Cost(enchant.Level())
+			totalCost += cost
 		}
-		cost, _ := enchant.Type().Cost(enchant.Level())
-		totalCost += cost
 	}
 	if totalCost == 0 {
 		// No cost, no experience.

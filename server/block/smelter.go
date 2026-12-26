@@ -58,6 +58,9 @@ func newSmelter() *smelter {
 // WorldlyContainer accepts it: a hopper above fills the input slot and one
 // at the side the fuel slot.
 func (s *smelter) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if s == nil || s.inventory == nil || h.inventory == nil {
+		return false
+	}
 	slot := 1
 	if h.Facing == cube.FaceDown {
 		slot = 0
@@ -89,6 +92,9 @@ func (s *smelter) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 // fuel slot if it holds a bucket, as AbstractFurnaceBlockEntity's
 // SLOTS_FOR_DOWN and canTakeItemThroughFace.
 func (s *smelter) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if s == nil || s.inventory == nil || h.inventory == nil {
+		return false
+	}
 	for sourceSlot, sourceStack := range s.inventory.Slots() {
 		if sourceStack.Empty() {
 			continue
@@ -120,6 +126,9 @@ func (s *smelter) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 
 // Durations returns the remaining, maximum, and cook durations of the smelter.
 func (s *smelter) Durations() (remaining time.Duration, max time.Duration, cook time.Duration) {
+	if s == nil {
+		return 0, 0, 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	const tick = time.Millisecond * 50
@@ -129,6 +138,9 @@ func (s *smelter) Durations() (remaining time.Duration, max time.Duration, cook 
 // Experience returns the experience the recipes the smelter cooked are worth
 // at least, without the chance of a further point for each fraction.
 func (s *smelter) Experience() int {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	xp := s.storedXP
@@ -146,6 +158,9 @@ func (s *smelter) Experience() int {
 // gives its experience times the times it was cooked, rounded down, and a
 // further point with the chance of the fraction left.
 func (s *smelter) ResetExperience() int {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	xp := s.storedXP
@@ -173,19 +188,31 @@ func (s *smelter) ResetExperience() int {
 
 // Inventory returns the inventory of the furnace.
 func (s *smelter) Inventory(*world.Tx, cube.Pos) *inventory.Inventory {
+	if s == nil {
+		return nil
+	}
 	return s.inventory
 }
 
 // AddViewer adds a viewer to the furnace, so that it is updated whenever the inventory of the furnace is changed.
 func (s *smelter) AddViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.viewers == nil {
+		s.viewers = make(map[ContainerViewer]struct{})
+	}
 	s.viewers[v] = struct{}{}
 }
 
 // RemoveViewer removes a viewer from the furnace, so that slot updates in the inventory are no longer sent to
 // it.
 func (s *smelter) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.viewers) == 0 {
@@ -197,6 +224,9 @@ func (s *smelter) RemoveViewer(v ContainerViewer, _ *world.Tx, _ cube.Pos) {
 
 // setDurations sets the remaining, maximum, and cook durations of the smelter to the given values.
 func (s *smelter) setDurations(remaining, max, cook time.Duration) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.litTime, s.litDuration, s.cookingTimer = int(remaining.Milliseconds()/50), int(max.Milliseconds()/50), int(cook.Milliseconds()/50)
@@ -216,14 +246,15 @@ func smelterTotalCookTime(r item.CookingRecipe, fast bool) int {
 // cooking recipes of the kind passed. It returns whether the furnace is lit
 // and whether its inventory changed.
 func (s *smelter) tickSmelting(kind item.CookingKind, fast bool) (bool, bool) {
+	if s == nil || s.inventory == nil {
+		return false, false
+	}
 	s.mu.Lock()
 	prevCook, prevLit, prevDuration := s.cookingTimer, s.litTime, s.litDuration
 	input, _ := s.inventory.Item(0)
 	fuel, _ := s.inventory.Item(1)
 	result, _ := s.inventory.Item(2)
-
-	changed := false
-	isLit := false
+	changed, isLit := false, false
 	if s.litTime > 0 {
 		s.litTime--
 		isLit = s.litTime > 0
@@ -324,8 +355,6 @@ func (s *smelter) tickSmelting(kind item.CookingKind, fast bool) (bool, bool) {
 		if duration > 0 {
 			maxBurn = requirement
 		}
-		// Viewers are sent the fuel left scaled to the cooking time, as the
-		// client draws the flame against it.
 		for _, v := range viewers {
 			v.ViewFurnaceUpdate(time.Duration(prevCook)*tick, time.Duration(cook)*tick, time.Duration(prevBurn)*tick, time.Duration(burn)*tick, time.Duration(prevMax)*tick, time.Duration(maxBurn)*tick)
 		}
@@ -365,8 +394,13 @@ func smelterStoredXP(data map[string]any) int {
 // broken drops the contents of a removed smelter and the experience of the
 // recipes it cooked, as AbstractFurnaceBlockEntity.preRemoveSideEffects.
 func (s *smelter) broken(pos cube.Pos, tx *world.Tx) {
-	for _, i := range s.inventory.Clear() {
-		dropItem(tx, i, pos.Vec3())
+	if s == nil {
+		return
+	}
+	if s.inventory != nil {
+		for _, i := range s.inventory.Clear() {
+			dropItem(tx, i, pos.Vec3())
+		}
 	}
 	for _, orb := range tx.World().EntityRegistry().Config().ExperienceOrbs(tx, pos.Vec3Centre(), s.ResetExperience()) {
 		tx.AddEntity(orb)

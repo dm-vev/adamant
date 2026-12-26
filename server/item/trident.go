@@ -55,11 +55,6 @@ func (Trident) HandEquipped() bool {
 	return true
 }
 
-// RepairableBy reports if the trident can be repaired using the provided stack.
-func (Trident) RepairableBy(i Stack) bool {
-	return matchesItemName(i, "minecraft:trident")
-}
-
 // Category returns the creative inventory category the trident resides in.
 func (Trident) Category() category.Category {
 	return category.Equipment().WithGroup("itemGroup.name.sword")

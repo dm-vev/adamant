@@ -3,6 +3,7 @@ package loot
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/dm-vev/adamant/server/item"
@@ -64,21 +65,46 @@ func setCountFunction(it lootItem, m *modifier, c *Context) (lootItem, error) {
 	return it, nil
 }
 
-// limitCountFunction ports LimitCount: the count is kept between min and max, a max of 0 setting no bound.
+// limitCountFunction ports LimitCount: the count is kept between min and max when present.
 func limitCountFunction(it lootItem, m *modifier, c *Context) (lootItem, error) {
-	lo, err := integerNumber(m.Min, c)
-	if err != nil {
-		return it, err
+	if limit, ok := m.Raw["limit"].(map[string]any); ok {
+		if rawMin, hasMin := limit["min"]; hasMin && rawMin != nil {
+			lo, err := integerNumber(rawMin, c)
+			if err != nil {
+				return it, err
+			}
+			if it.count < lo {
+				it.count = lo
+			}
+		}
+		if rawMax, hasMax := limit["max"]; hasMax && rawMax != nil {
+			hi, err := integerNumber(rawMax, c)
+			if err != nil {
+				return it, err
+			}
+			if it.count > hi {
+				it.count = hi
+			}
+		}
+		return it, nil
 	}
-	hi, err := integerNumber(m.Max, c)
-	if err != nil {
-		return it, err
+	if _, hasMin := m.Raw["min"]; hasMin || m.Min != nil {
+		lo, err := integerNumber(m.Min, c)
+		if err != nil {
+			return it, err
+		}
+		if it.count < lo {
+			it.count = lo
+		}
 	}
-	if it.count < lo {
-		it.count = lo
-	}
-	if hi > 0 && it.count > hi {
-		it.count = hi
+	if _, hasMax := m.Raw["max"]; hasMax || m.Max != nil {
+		hi, err := integerNumber(m.Max, c)
+		if err != nil {
+			return it, err
+		}
+		if it.count > hi {
+			it.count = hi
+		}
 	}
 	return it, nil
 }
@@ -105,14 +131,33 @@ func applyBonusFunction(it lootItem, m *modifier, c *Context) (lootItem, error) 
 	return it, nil
 }
 
-// enchantedCountIncreaseFunction ports EnchantedCountIncreaseFunction: Looting or Fortune adds up to its level.
+// enchantedCountIncreaseFunction ports EnchantedCountIncreaseFunction: Looting or Fortune grows the count by its
+// level times a draw of count, rounded, and clamped to limit when present and > 0.
 func enchantedCountIncreaseFunction(it lootItem, m *modifier, c *Context) (lootItem, error) {
 	level := 0
 	if m.Enchantment == "minecraft:looting" || m.Enchantment == "minecraft:fortune" {
 		level = lootEnchantmentLevel(c.ToolStack, m.Enchantment)
 	}
-	if level > 0 {
+	if level <= 0 {
+		return it, nil
+	}
+	if m.Count != nil {
+		val, err := number(m.Count, c)
+		if err != nil {
+			return it, err
+		}
+		it.count += int(math.Floor(float64(level)*val + 0.5))
+	} else {
 		it.count += int(c.Random.NextInt(clampInt32Bound(int64(level) + 1)))
+	}
+	if rawLimit, ok := m.Raw["limit"]; ok && rawLimit != nil {
+		limit, err := integerNumber(rawLimit, c)
+		if err != nil {
+			return it, err
+		}
+		if limit > 0 && it.count > limit {
+			it.count = limit
+		}
 	}
 	return it, nil
 }

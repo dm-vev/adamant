@@ -127,6 +127,8 @@ type Tx struct {
 	multiCraft *MultiCraft
 	// enchanted reports whether an enchanting operation already ran in this batch.
 	enchanted bool
+	// pendingMapCraft reports whether a deferred map craft already ran in this batch.
+	pendingMapCraft bool
 	// undo records block-state reversals to run in reverse order on Rollback.
 	undo []func()
 }
@@ -190,8 +192,11 @@ func (t *Tx) TakeResult(i int) error {
 // The client takes each of several results itself (TakeResult); a single
 // result is taken at once.
 func (t *Tx) createResults(results ...item.Stack) error {
+	if t.pendingMapCraft {
+		return fmt.Errorf("cannot create results after a deferred map craft")
+	}
 	t.results = append(t.results, results...)
-	if len(results) > 1 {
+	if len(results) != 1 {
 		return nil
 	}
 	return t.TakeResult(0)

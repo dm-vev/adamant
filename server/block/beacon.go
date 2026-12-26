@@ -167,6 +167,9 @@ func (b Beacon) broadcastBeaconEffects(pos cube.Pos, tx *world.Tx) {
 
 	// Establishing what effects are active with the current amount of beacon levels.
 	primary, secondary := b.Primary, effect.LastingType(nil)
+	if primary == effect.Regeneration {
+		primary = nil
+	}
 	switch b.level {
 	case 0:
 		primary = nil
@@ -182,7 +185,9 @@ func (b Beacon) broadcastBeaconEffects(pos cube.Pos, tx *world.Tx) {
 	case 3:
 		// Accept all effects for primary, but leave secondary as nil.
 	default:
-		secondary = b.Secondary
+		if b.Secondary == effect.Regeneration || b.Secondary == primary {
+			secondary = b.Secondary
+		}
 	}
 	var primaryEff, secondaryEff effect.Effect
 	// Determining whether the primary power is set.

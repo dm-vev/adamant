@@ -109,9 +109,17 @@ func (b Bamboo) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 		switch x := tx.Block(pos).(type) {
 		case Bamboo:
 			top := x.top(pos, tx)
-			return b.grow(top, 1, math.MaxInt, tx)
+			if b.grow(top, 1, math.MaxInt, tx) {
+				ctx.SubtractFromCount(1)
+				return true
+			}
+			return false
 		case BambooSapling:
-			return x.grow(pos, tx)
+			if x.grow(pos, tx) {
+				ctx.SubtractFromCount(1)
+				return true
+			}
+			return false
 		default:
 		}
 	}
@@ -146,9 +154,21 @@ func (Bamboo) top(pos cube.Pos, tx *world.Tx) (top cube.Pos) {
 }
 
 func (b Bamboo) grow(pos cube.Pos, amount int, maxHeight int, tx *world.Tx) bool {
-	if !replaceableWith(tx, pos.Side(cube.FaceUp), b) {
+	if amount <= 0 {
 		return false
 	}
+	actual := 0
+	for step := 1; step <= amount; step++ {
+		next := pos.Add(cube.Pos{0, step})
+		if next.OutOfBounds(tx.Range()) || !replaceableWith(tx, next, b) {
+			break
+		}
+		actual = step
+	}
+	if actual == 0 {
+		return false
+	}
+	amount = actual
 
 	height := 1
 	for {
