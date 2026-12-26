@@ -75,7 +75,11 @@ func (d IronDoor) RedstoneEdgeUpdate(pos cube.Pos, tx *world.Tx, oldPower, newPo
 
 // RedstonePowerPostUpdate mirrors the new state onto the other half.
 func (d IronDoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	d = after.(IronDoor)
+	afterDoor, ok := after.(IronDoor)
+	if !ok {
+		return
+	}
+	d = afterDoor
 	otherPos := pos.Side(cube.Face(boolByte(!d.Top)))
 	if door, ok := tx.Block(otherPos).(IronDoor); ok && door.Open != d.Open {
 		door.Open = d.Open
@@ -198,7 +202,11 @@ func (t IronTrapdoor) RedstoneEdgeUpdate(_ cube.Pos, _ *world.Tx, oldPower, newP
 
 // RedstonePowerPostUpdate plays the open or close sound.
 func (t IronTrapdoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	if after.(IronTrapdoor).Open {
+	afterTrapdoor, ok := after.(IronTrapdoor)
+	if !ok {
+		return
+	}
+	if afterTrapdoor.Open {
 		tx.PlaySound(pos.Vec3Centre(), sound.TrapdoorOpen{Block: after})
 		return
 	}

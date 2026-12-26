@@ -76,14 +76,15 @@ func TestShulkerBoxInventoryRejectsNestedBoxes(t *testing.T) {
 	box.viewers[viewer] = struct{}{}
 	box.viewerMu.Unlock()
 
-	// Attempt to insert another shulker box; the callback should not notify viewers.
+	// Attempt to insert another shulker box; the inventory validator rejects it
+	// and viewers receive no slot change notifications.
 	shulkerStack := item.NewStack(ShulkerBox{Type: RedShulkerBox()}, 1)
 	if err := box.inventory.SetItem(0, shulkerStack); err != nil {
 		t.Fatalf("unexpected error setting slot: %v", err)
 	}
 
-	if got, _ := box.inventory.Item(0); !got.Equal(shulkerStack) {
-		t.Fatalf("expected shulker box to be stored in inventory, got %v", got)
+	if got, _ := box.inventory.Item(0); !got.Empty() {
+		t.Fatalf("expected nested shulker box to be rejected from inventory, got %v", got)
 	}
 	if len(viewer.slots) != 0 {
 		t.Fatalf("expected no slot change notifications for nested shulker boxes")

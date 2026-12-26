@@ -277,7 +277,7 @@ func (s *smelter) tickSmelting(kind item.CookingKind, fast bool) (bool, bool) {
 			}
 			sets = append(sets, func() { _ = s.inventory.SetItem(2, result) })
 			if sponge, ok := input.Item().(Sponge); ok && sponge.Wet {
-				if b, ok := fuel.Item().(item.Bucket); ok && b.Empty() {
+				if b, ok := fuel.Item().(item.Bucket); ok && b.Empty() && fuel.Count() == 1 {
 					sets = append(sets, func() {
 						_ = s.inventory.SetItem(1, item.NewStack(item.Bucket{Content: item.LiquidBucketContent(Water{Depth: 8, Still: true})}, 1))
 					})

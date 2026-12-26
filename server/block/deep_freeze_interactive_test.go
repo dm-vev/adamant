@@ -15,6 +15,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -95,6 +96,7 @@ func TestDeepFreezeInteractiveRegistrationAndEncoding(t *testing.T) {
 	world.DefaultBlockRegistry.Finalize()
 
 	nbtNames := map[string]bool{
+		"minecraft:brittle_ice": true,
 		"minecraft:icicle":      true,
 		"minecraft:ice_crystal": true,
 	}
@@ -106,8 +108,8 @@ func TestDeepFreezeInteractiveRegistrationAndEncoding(t *testing.T) {
 	inBlockStates := readWorldBlockStatesNBT(t, nbtNames)
 	inV2259 := readV2259PaletteStates(t, paletteNames)
 
-	if len(inBlockStates) != 26 {
-		t.Fatalf("block_states.nbt icicle+ice_crystal states = %d, want 26", len(inBlockStates))
+	if len(inBlockStates) != 30 {
+		t.Fatalf("block_states.nbt brittle_ice+icicle+ice_crystal states = %d, want 30", len(inBlockStates))
 	}
 	if len(inV2259) != 30 {
 		t.Fatalf("v2259 palette deep freeze interactive states = %d, want 30", len(inV2259))
@@ -156,14 +158,56 @@ func TestDeepFreezeInteractiveRegistrationAndEncoding(t *testing.T) {
 	}
 }
 
+type brittleIceTestEntityType struct{ id string }
+type brittleIceTestEntity struct {
+	h        *world.EntityHandle
+	data     *world.EntityData
+	sneaking bool
+}
+
+func (e brittleIceTestEntityType) Open(_ *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {
+	return &brittleIceTestEntity{h: h, data: data}
+}
+func (e brittleIceTestEntityType) EncodeEntity() string { return e.id }
+func (brittleIceTestEntityType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
+func (brittleIceTestEntityType) DecodeNBT(map[string]any, *world.EntityData) {}
+func (brittleIceTestEntityType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
+func (e *brittleIceTestEntity) H() *world.EntityHandle  { return e.h }
+func (e *brittleIceTestEntity) Position() mgl64.Vec3    { return e.data.Pos }
+func (e *brittleIceTestEntity) Rotation() cube.Rotation { return e.data.Rot }
+func (e *brittleIceTestEntity) Sneaking() bool          { return e.sneaking }
+func (e *brittleIceTestEntity) Close() error            { return nil }
+
 func TestBrittleIceCracksAndShatters(t *testing.T) {
 	t.Parallel()
-	w := newMultifaceTestWorld(t)
+	playerType := brittleIceTestEntityType{id: "minecraft:player"}
+	strayType := brittleIceTestEntityType{id: "minecraft:stray"}
+	frostbiteType := brittleIceTestEntityType{id: "minecraft:frostbite"}
+	itemType := brittleIceTestEntityType{id: "minecraft:item"}
+	reg := world.EntityRegistryConfig{}.New([]world.EntityType{playerType, strayType, frostbiteType, itemType})
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: reg}.New()
+	t.Cleanup(func() { _ = w.Close() })
 	r := rand.New(rand.NewPCG(1, 2))
 	pos := cube.Pos{0, 10, 0}
+	adjPos := pos.Side(cube.FaceEast)
 
+	// Without an entity standing on top, ScheduledTick does not crack.
 	<-w.Exec(func(tx *world.Tx) {
 		tx.SetBlock(pos, BrittleIce{}, nil)
+		tx.Block(pos).(BrittleIce).ScheduledTick(pos, tx, r)
+		if got := tx.Block(pos); got != (BrittleIce{Age: 0}) {
+			t.Fatalf("empty ScheduledTick cracked brittle ice to %#v, want Age 0", got)
+		}
+	})
+
+	// With a player standing on top, ScheduledTick cracks through 3 and shatters,
+	// propagating crack damage to horizontally adjacent brittle ice.
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(pos, BrittleIce{}, nil)
+		tx.SetBlock(adjPos, BrittleIce{Age: 0}, nil)
+		_ = tx.AddEntity(world.EntitySpawnOpts{Position: pos.Vec3().Add(mgl64.Vec3{0.5, 1, 0.5})}.New(playerType, dispenserTestEntityConfig{}))
 		for age := 0; age < 3; age++ {
 			cur := tx.Block(pos).(BrittleIce)
 			cur.ScheduledTick(pos, tx, r)
@@ -175,6 +219,9 @@ func TestBrittleIceCracksAndShatters(t *testing.T) {
 		if got := tx.Block(pos); got != (Air{}) {
 			t.Fatalf("after final scheduled tick: got %#v, want Air", got)
 		}
+		if got := tx.Block(adjPos); got != (BrittleIce{Age: 1}) {
+			t.Fatalf("adjacent brittle ice after shatter: got %#v, want Age 1", got)
+		}
 	})
 
 	<-w.Exec(func(tx *world.Tx) {
@@ -184,12 +231,29 @@ func TestBrittleIceCracksAndShatters(t *testing.T) {
 		if tx.HasScheduledBlockUpdate(pos, BrittleIce{}) {
 			t.Fatal("sneaking entity scheduled brittle ice crack")
 		}
+		dist := 1.0
+		BrittleIce{}.EntityLand(pos, tx, sneaker, &dist)
+		if got := tx.Block(pos); got != (BrittleIce{Age: 0}) {
+			t.Fatalf("sneaking entity land cracked brittle ice to %#v, want Age 0", got)
+		}
+		for _, typ := range []brittleIceTestEntityType{strayType, frostbiteType, itemType} {
+			e := world.EntitySpawnOpts{}.New(typ, dispenserTestEntityConfig{})
+			ent, _ := e.Entity(tx)
+			BrittleIce{}.EntityStepOn(pos, tx, ent)
+			if tx.HasScheduledBlockUpdate(pos, BrittleIce{}) {
+				t.Fatalf("immune/non-weight entity %s scheduled crack", typ.id)
+			}
+			BrittleIce{}.EntityLand(pos, tx, ent, &dist)
+			if got := tx.Block(pos); got != (BrittleIce{Age: 0}) {
+				t.Fatalf("immune/non-weight entity %s land cracked to %#v, want Age 0", typ.id, got)
+			}
+		}
+
 		walker := newBouncingTestEntity(cube.Pos{}.Vec3(), false)
 		BrittleIce{}.EntityStepOn(pos, tx, walker)
 		if !tx.HasScheduledBlockUpdate(pos, BrittleIce{}) {
 			t.Fatal("walking entity did not schedule brittle ice crack")
 		}
-		dist := 1.0
 		for age := 0; age < 3; age++ {
 			cur := tx.Block(pos).(BrittleIce)
 			cur.EntityLand(pos, tx, walker, &dist)

@@ -77,10 +77,12 @@ func (c CopperChest) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *
 	if !ok {
 		return false
 	}
+	ox, waxed := c.Oxidation, c.Waxed
 	c = NewCopperChest()
+	c.Oxidation, c.Waxed = ox, waxed
 	c.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, c, user, ctx)
-	return placed(ctx)
+	return pairPlacedChest(c.Chest, c, pos, tx, user, ctx)
 }
 func (c CopperChest) BreakInfo() BreakInfo {
 	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(c)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {

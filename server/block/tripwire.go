@@ -257,7 +257,10 @@ func updateTripwireLineChanged(pos cube.Pos, hook TripwireHook, tx *world.Tx, ch
 	}
 	for _, wirePos := range wirePositions {
 		updateTripwireConnections(wirePos, tx)
-		tw := tx.Block(wirePos).(Tripwire)
+		tw, ok := tx.Block(wirePos).(Tripwire)
+		if !ok {
+			continue
+		}
 		if tw.Attached != attached {
 			tw.Attached = attached
 			tx.SetBlock(wirePos, tw, nil)

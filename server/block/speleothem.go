@@ -113,13 +113,14 @@ func speleothemThickness(s speleothem, tx *world.Tx, pos cube.Pos, hanging, merg
 		}
 		return SpeleothemTipMerge
 	}
-	if !speleothemWithDirection(inFront, hanging) {
+	if !speleothemWithDirection(inFront, hanging) || !s.sameSpeleothem(inFront) {
 		return SpeleothemTip
 	}
 	if _, t := inFront.(speleothem).speleothemState(); t == SpeleothemTip || t == SpeleothemTipMerge {
 		return SpeleothemFrustum
 	}
-	if !speleothemWithDirection(tx.Block(pos.Side(tipFace(hanging).Opposite())), hanging) {
+	behind := tx.Block(pos.Side(tipFace(hanging).Opposite()))
+	if !speleothemWithDirection(behind, hanging) || !s.sameSpeleothem(behind) {
 		return SpeleothemBase
 	}
 	return SpeleothemMiddle
@@ -183,9 +184,12 @@ func speleothemScheduledTick(s speleothem, pos cube.Pos, tx *world.Tx) {
 		return
 	}
 	create := tx.World().EntityRegistry().Config().FallingBlock
+	if create == nil {
+		return
+	}
 	for fall := pos; ; fall = fall.Side(cube.FaceDown) {
 		b := tx.Block(fall)
-		if !speleothemWithDirection(b, true) {
+		if !speleothemWithDirection(b, true) || !s.sameSpeleothem(b) {
 			return
 		}
 		tx.SetBlock(fall, nil, nil)
@@ -307,19 +311,29 @@ func speleothemGrow(s speleothem, tx *world.Tx, from cube.Pos, downward bool) {
 	target := from.Side(tipFace(downward))
 	existing := tx.Block(target)
 	if speleothemUnmergedTip(s, existing, !downward) {
-		stalactite, stalagmite := target, target.Side(cube.FaceDown)
+		stalactite, stalagmite := from, target
 		if !downward {
-			stalactite, stalagmite = target.Side(cube.FaceUp), target
+			stalactite, stalagmite = target, from
 		}
-		tx.SetBlock(stalactite, s.withSpeleothemState(true, SpeleothemTipMerge), nil)
-		tx.SetBlock(stalagmite, s.withSpeleothemState(false, SpeleothemTipMerge), nil)
+		tx.SetBlock(stalactite, withSpeleothemAt(s, tx, stalactite, true, SpeleothemTipMerge), nil)
+		tx.SetBlock(stalagmite, withSpeleothemAt(s, tx, stalagmite, false, SpeleothemTipMerge), nil)
 		return
 	}
 	_, air := existing.(Air)
 	_, water := existing.(Water)
 	if air || water {
-		tx.SetBlock(target, s.withSpeleothemState(downward, SpeleothemTip), nil)
+		tx.SetBlock(target, withSpeleothemAt(s, tx, target, downward, SpeleothemTip), nil)
 	}
+}
+
+func withSpeleothemAt(s speleothem, tx *world.Tx, pos cube.Pos, hanging bool, thickness SpeleothemThickness) world.Block {
+	if ic, ok := s.(Icicle); ok {
+		ic.Hanging = hanging
+		ic.Thickness = thickness
+		ic.Attached = icicleAttached(pos, tx, hanging)
+		return ic
+	}
+	return s.withSpeleothemState(hanging, thickness)
 }
 
 // speleothemGrowStalagmiteBelow ports growStalagmiteBelow: a stalagmite

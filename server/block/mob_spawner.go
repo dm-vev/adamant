@@ -1,6 +1,7 @@
 package block
 
 import (
+	"math"
 	"math/rand/v2"
 	"sync/atomic"
 
@@ -131,7 +132,13 @@ func (m MobSpawner) resetDelay() {
 }
 
 func (m MobSpawner) playerWithinRange(tx *world.Tx, pos cube.Pos, r int) bool {
-	r2 := float64(r * r)
+	if r <= 0 {
+		return false
+	}
+	if r > 128 {
+		r = 128
+	}
+	r2 := float64(r) * float64(r)
 	center := pos.Vec3Centre()
 	for p := range tx.Players() {
 		if p.Position().Sub(center).LenSqr() <= r2 {
@@ -166,8 +173,8 @@ func (m MobSpawner) tooManyNearby(tx *world.Tx, pos cube.Pos) bool {
 func (m MobSpawner) canSpawnAt(tx *world.Tx, pos mgl64.Vec3) bool {
 	box := cube.Box(pos[0]-0.3, pos[1], pos[2]-0.3, pos[0]+0.3, pos[1]+1.95, pos[2]+0.3)
 	min, max := box.Min(), box.Max()
-	minX, minY, minZ := int(min[0]), int(min[1]), int(min[2])
-	maxX, maxY, maxZ := int(max[0]), int(max[1]), int(max[2])
+	minX, minY, minZ := int(math.Floor(min[0])), int(math.Floor(min[1])), int(math.Floor(min[2]))
+	maxX, maxY, maxZ := int(math.Floor(max[0])), int(math.Floor(max[1])), int(math.Floor(max[2]))
 	for y := minY; y <= maxY; y++ {
 		for x := minX; x <= maxX; x++ {
 			for z := minZ; z <= maxZ; z++ {
@@ -229,9 +236,13 @@ func (m MobSpawner) DecodeNBT(data map[string]any) any {
 		"MaxNearbyEntities":   &spawner.maxNearbyEntities,
 	} {
 		if v, ok := nbtconv.Integer(data, key); ok && v > 0 {
-			*field = int32(v)
+			*field = int32(min(v, math.MaxInt32))
 		}
 	}
+	spawner.spawnCount = min(max(spawner.spawnCount, 1), 64)
+	spawner.spawnRange = min(max(spawner.spawnRange, 1), 32)
+	spawner.requiredPlayerRange = min(max(spawner.requiredPlayerRange, 1), 128)
+	spawner.maxNearbyEntities = min(max(spawner.maxNearbyEntities, 1), 256)
 	return spawner
 }
 

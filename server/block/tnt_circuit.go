@@ -21,7 +21,11 @@ func (t TNT) RedstoneCircuitOutput(output world.Block) world.Block {
 }
 func (s tntCircuit) Cache(cube.Pos, *world.Tx) world.RedstoneCircuitState { return s }
 func (s tntCircuit) CacheAfterSources(pos cube.Pos, tx *world.Tx) world.RedstoneCircuitState {
-	s.block = tx.Block(pos).(TNT)
+	t, ok := tx.Block(pos).(TNT)
+	if !ok {
+		return s
+	}
+	s.block = t
 	s.previousInput, s.input = s.input, 0
 	for _, face := range cube.Faces() {
 		s.input = max(s.input, tx.Redstone().PowerFrom(pos, face))

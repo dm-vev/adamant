@@ -4,7 +4,9 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 func TestRepeaterLockedSyncsWithCircuitState(t *testing.T) {
@@ -54,6 +56,43 @@ func TestScaffoldingBottomState(t *testing.T) {
 		Scaffolding{Distance: 1}.ScheduledTick(cantilever, tx, nil)
 		if got := tx.Block(cantilever).(Scaffolding); !got.Bottom || got.Distance != 1 {
 			t.Fatalf("ScheduledTick gave %+v, want Distance=1 Bottom=true", got)
+		}
+	})
+}
+
+func TestScaffoldingModelBottomBBox(t *testing.T) {
+	normal := Scaffolding{Bottom: false}.Model().BBox(cube.Pos{}, nil)
+	if len(normal) != 1 || normal[0] != cube.Box(0, 14.0/16, 0, 1, 1, 1) {
+		t.Fatalf("normal scaffolding bbox = %v, want only top slab", normal)
+	}
+	floating := Scaffolding{Bottom: true}.Model().BBox(cube.Pos{}, nil)
+	if len(floating) != 2 || floating[0] != cube.Box(0, 0, 0, 1, 2.0/16, 1) || floating[1] != cube.Box(0, 14.0/16, 0, 1, 1, 1) {
+		t.Fatalf("bottom scaffolding bbox = %v, want bottom and top slabs", floating)
+	}
+}
+
+func TestRepeaterUseOnBlockInitializesLocked(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 65, 0}
+		tx.SetBlock(pos.Side(cube.FaceDown), Stone{}, nil)
+		tx.SetBlock(pos.Side(cube.FaceWest).Side(cube.FaceDown), Stone{}, nil)
+		// Powered side repeater pointing east into pos locks a north-facing repeater at pos.
+		tx.SetBlock(pos.Side(cube.FaceWest), RedstoneRepeater{Facing: cube.West, Powered: true}, nil)
+		// User facing south places a repeater with Facing = North.
+		user := &pistonTestUser{pos: mgl64.Vec3{0.5, 65, 2.5}, rot: cube.Rotation{0, 0}}
+		ctx := &item.UseContext{}
+		RedstoneRepeater{}.UseOnBlock(pos.Side(cube.FaceDown), cube.FaceUp, mgl64.Vec3{}, tx, user, ctx)
+		placed, ok := tx.Block(pos).(RedstoneRepeater)
+		if !ok {
+			t.Fatalf("expected repeater placed, got %#v", tx.Block(pos))
+		}
+		if !placed.Locked {
+			t.Fatalf("expected placed repeater next to active side diode to have Locked=true, got %+v", placed)
+		}
+		if got := placed.circuitFacing(pos, tx); got != placed.Facing.Face() {
+			t.Fatalf("circuitFacing = %v, want %v", got, placed.Facing.Face())
 		}
 	})
 }

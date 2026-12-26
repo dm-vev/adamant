@@ -4,10 +4,12 @@ import (
 	"maps"
 	"math"
 	"math/rand/v2"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -60,7 +62,7 @@ func (p Piston) BreakInfo() BreakInfo {
 // Removed completes carried blocks inside the replacement transaction, as
 // native PistonBlockActor::onRemoved does on the server. The detached head is
 // left to its neighbour update. A live piston permutation retains its actor.
-func (p Piston) Removed(_ cube.Pos, tx *world.Tx, replacement world.Block) {
+func (p Piston) Removed(pos cube.Pos, tx *world.Tx, replacement world.Block) {
 	if _, same := replacement.(Piston); same {
 		return
 	}
@@ -68,7 +70,7 @@ func (p Piston) Removed(_ cube.Pos, tx *world.Tx, replacement world.Block) {
 	if p.NewState == pistonStateRetracted || p.NewState == pistonStateRetracting {
 		direction = direction.Opposite()
 	}
-	p.restoreMovingBlocks(direction, tx)
+	p.restoreMovingBlocks(pos, direction, tx)
 }
 
 // UseOnBlock ...
@@ -100,6 +102,7 @@ func (p Piston) NeighbourChanged(pos, changedNeighbour cube.Pos, tx *world.Tx) {
 }
 
 func (p Piston) canSurvive(pos cube.Pos, tx *world.Tx) bool {
+	// BDS 1.26.51 checks only head stickiness here (verified by TestPistonHeadSurvivalMatchesBDS).
 	if head, ok := tx.Block(pos.Side(p.Facing)).(PistonHead); ok && head.Sticky == p.Sticky {
 		return true
 	}
@@ -177,7 +180,11 @@ func (p Piston) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 			tx.SetBlockEntity(pos, p)
 			return
 		}
-		p = tx.Block(pos).(Piston)
+		live, ok := tx.Block(pos).(Piston)
+		if !ok {
+			return
+		}
+		p = live
 	}
 	p.LastProgress = p.Progress
 	if p.Extending && p.LastProgress < 1 {
@@ -229,6 +236,9 @@ func (p Piston) doMove(pos cube.Pos, tx *world.Tx, extending bool) bool {
 		}
 	}
 
+	if _, ok := tx.Block(pos).(Piston); !ok {
+		return false
+	}
 	if extending {
 		tx.SetBlock(pos.Side(p.Facing), PistonHead{Facing: p.Facing, Sticky: p.Sticky}, nil)
 	} else {
@@ -240,6 +250,9 @@ func (p Piston) doMove(pos cube.Pos, tx *world.Tx, extending bool) bool {
 
 	p.startMove(extending, attached)
 	p.moveCollidedEntities(pos, tx)
+	if _, ok := tx.Block(pos).(Piston); !ok {
+		return false
+	}
 	p.store(pos, tx)
 	return true
 }
@@ -272,7 +285,7 @@ func (p *Piston) finishMove(pos cube.Pos, tx *world.Tx) {
 		pushDir = p.Facing.Opposite()
 	}
 
-	p.restoreMovingBlocks(pushDir, tx)
+	p.restoreMovingBlocks(pos, pushDir, tx)
 
 	if !p.Extending {
 		headPos := pos.Side(p.Facing)
@@ -286,13 +299,15 @@ func (p *Piston) finishMove(pos cube.Pos, tx *world.Tx) {
 	p.store(pos, tx)
 }
 
-func (p Piston) restoreMovingBlocks(direction cube.Face, tx *world.Tx) {
+func (p Piston) restoreMovingBlocks(pistonPos cube.Pos, direction cube.Face, tx *world.Tx) {
 	attached := append([]cube.Pos(nil), p.Attached...)
 	sortPistonBlocks(attached, direction)
 	for _, basePos := range attached {
 		movingPos := basePos.Side(direction)
-		if mb, ok := tx.Block(movingPos).(MovingBlock); ok {
-			mb.restore(movingPos, tx)
+		if b, loaded := tx.BlockLoaded(movingPos); loaded {
+			if mb, ok := b.(MovingBlock); ok && mb.PistonPos == pistonPos {
+				mb.restore(movingPos, tx)
+			}
 		}
 	}
 }
@@ -302,13 +317,32 @@ func (p Piston) spawnMovingBlocks(pistonPos cube.Pos, blocks []cube.Pos, dir cub
 	// retains a second actor notification for a destination that was occupied.
 	occupied := make([]bool, len(blocks))
 	for i, from := range blocks {
-		_, air := tx.Block(from.Side(dir)).(Air)
+		b, loaded := tx.BlockLoaded(from.Side(dir))
+		if !loaded {
+			return false
+		}
+		_, air := b.(Air)
 		occupied[i] = !air
 	}
 	for i, from := range blocks {
 		to := from.Side(dir)
+		if _, loaded := tx.BlockLoaded(from); !loaded {
+			continue
+		}
+		if _, loaded := tx.BlockLoaded(to); !loaded {
+			continue
+		}
 		b := tx.Block(from)
+		if from == pistonPos || to == pistonPos || isPistonImmovable(b) {
+			continue
+		}
+		var oldPairInv *inventory.Inventory
+		if cb, ok := b.(chestBlock); ok {
+			oldPairInv = cb.chestData().pairInv
+		}
+		b = prepareMovedContainer(from, b, tx)
 		movingEntity := encodeNestedBlockEntity(from, b)
+		detachAndClearMovedContainer(from, b, oldPairInv, tx)
 		mb := MovingBlock{Moving: b, MovingEntity: movingEntity, PistonPos: pistonPos, Expanding: extending, repeatUpdate: occupied[i]}
 		tx.SetBlock(to, mb, nil)
 		// Native _spawnMovingBlock invokes the new moving actor's contact
@@ -319,6 +353,98 @@ func (p Piston) spawnMovingBlocks(pistonPos cube.Pos, blocks []cube.Pos, dir cub
 		tx.SetBlock(from, nil, nil)
 	}
 	return true
+}
+
+func prepareMovedContainer(pos cube.Pos, b world.Block, tx *world.Tx) world.Block {
+	if cb, ok := b.(chestBlock); ok {
+		data := cb.chestData()
+		if data.paired {
+			pairPos := data.pairPos(pos)
+			if _, loaded := tx.BlockLoaded(pairPos); loaded {
+				if ch, pair, ok := data.unpair(tx, pos, cb); ok {
+					cb = ch
+					tx.SetBlock(pairPos, pair, nil)
+				} else {
+					data.paired = false
+					data.pairInv = nil
+					cb = cb.withChestData(data)
+				}
+			} else {
+				data.paired = false
+				data.pairInv = nil
+				cb = cb.withChestData(data)
+			}
+		}
+		return cb
+	}
+	if br, ok := b.(Barrel); ok {
+		br.Open = false
+		return br
+	}
+	return b
+}
+
+func detachAndClearMovedContainer(pos cube.Pos, b world.Block, oldPairInv *inventory.Inventory, tx *world.Tx) {
+	clearInvAndViewers := func(inv *inventory.Inventory, mu *sync.RWMutex, viewers map[ContainerViewer]struct{}) {
+		if inv != nil {
+			inv.Clear()
+		}
+		if mu == nil {
+			return
+		}
+		mu.Lock()
+		var closers []interface{ CloseMenu(bool) }
+		for v := range viewers {
+			if cl, ok := v.(interface{ CloseMenu(bool) }); ok {
+				closers = append(closers, cl)
+			}
+		}
+		clear(viewers)
+		mu.Unlock()
+		for _, cl := range closers {
+			cl.CloseMenu(false)
+		}
+	}
+	if cb, ok := b.(chestBlock); ok {
+		data := cb.chestData()
+		if oldPairInv != nil {
+			oldPairInv.Clear()
+		}
+		if data.inventory != nil {
+			data.inventory.Clear()
+		}
+		closeChestViewers(data, tx, pos)
+		return
+	}
+	switch c := b.(type) {
+	case Barrel:
+		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	case ShulkerBox:
+		if c.inventory != nil {
+			c.inventory.Clear()
+		}
+		if c.viewerMu != nil {
+			c.viewerMu.Lock()
+			hasViewers := len(c.viewers) != 0
+			clear(c.viewers)
+			c.viewerMu.Unlock()
+			if hasViewers && tx != nil {
+				viewers := tx.Viewers(pos.Vec3())
+				for _, v := range viewers {
+					v.ViewBlockAction(pos, CloseAction{})
+				}
+				tx.ReleaseViewers(viewers)
+			}
+		}
+	case Hopper:
+		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	case Dispenser:
+		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	case Dropper:
+		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	case Crafter:
+		clearInvAndViewers(c.inventory, c.viewerMu, c.viewers)
+	}
 }
 
 // Native _spawnMovingBlocks stably sorts AttachedBlocks by their projection on
@@ -617,14 +743,28 @@ func (p Piston) EncodeNBT() map[string]any {
 // stopped being written keep the facing they were saved with.
 func (p Piston) DecodeNBT(data map[string]any) any {
 	if _, ok := data["facing"]; ok {
-		p.Facing = cube.Face(nbtconv.Uint8(data, "facing"))
-		p.legacyFacing = true
+		facing := cube.Face(nbtconv.Uint8(data, "facing"))
+		if facing <= cube.FaceEast {
+			p.Facing = facing
+			p.legacyFacing = true
+		}
+	}
+	if p.Facing > cube.FaceEast {
+		p.Facing = cube.FaceUp
 	}
 	if _, ok := data["Sticky"]; ok {
 		p.Sticky = nbtconv.Bool(data, "Sticky")
 	}
-	p.Progress = nbtconv.Float32(data, "Progress")
-	p.LastProgress = nbtconv.Float32(data, "LastProgress")
+	progress := float64(nbtconv.Float32(data, "Progress"))
+	if math.IsNaN(progress) || math.IsInf(progress, 0) {
+		progress = 0
+	}
+	p.Progress = float32(min(max(progress, 0), 1))
+	lastProgress := float64(nbtconv.Float32(data, "LastProgress"))
+	if math.IsNaN(lastProgress) || math.IsInf(lastProgress, 0) {
+		lastProgress = 0
+	}
+	p.LastProgress = float32(min(max(lastProgress, 0), 1))
 	p.State = nbtconv.Uint8(data, "State")
 	p.NewState = nbtconv.Uint8(data, "NewState")
 	p.previousState = p.NewState
@@ -660,6 +800,10 @@ func decodePistonAttachedBlocks(data map[string]any) []cube.Pos {
 	}
 	if len(coords) < 3 {
 		return nil
+	}
+	const maxCoords = pistonMoveLimit * 3
+	if len(coords) > maxCoords {
+		coords = coords[:maxCoords]
 	}
 	positions := make([]cube.Pos, 0, len(coords)/3)
 	for i := 0; i+2 < len(coords); i += 3 {
@@ -788,7 +932,11 @@ func (p PistonHead) NeighbourChanged(pos, _ cube.Pos, tx *world.Tx) {
 
 func (p PistonHead) canSurvive(pos cube.Pos, tx *world.Tx) bool {
 	back := pos.Side(p.Facing.Opposite())
-	base, ok := tx.Block(back).(Piston)
+	b, loaded := tx.BlockLoaded(back)
+	if !loaded {
+		return true
+	}
+	base, ok := b.(Piston)
 	return ok && base.Facing == p.Facing && (base.State == pistonStateExtending ||
 		base.State == pistonStateExtended && base.NewState == pistonStateExtended)
 }
@@ -820,7 +968,10 @@ func pistonFacingDirection(face cube.Face) int32 {
 }
 
 func isEmptyOrReplaceable(tx *world.Tx, pos cube.Pos) bool {
-	b := tx.Block(pos)
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
 	if _, ok := b.(Air); ok {
 		return true
 	}
@@ -937,7 +1088,10 @@ func (c *pistonMoveCalculator) walk(pos cube.Pos, incoming cube.Face) bool {
 	if isEmptyOrReplaceable(c.tx, pos) {
 		return true
 	}
-	b := c.tx.Block(pos)
+	b, loaded := c.tx.BlockLoaded(pos)
+	if !loaded {
+		return incoming != c.moveDirection
+	}
 	name, _ := b.EncodeBlock()
 	movement := nativePistonMovement(name)
 	if !c.extending && pos == c.blockToMove && (movement == pistonPush || movement == pistonPopped) {
@@ -972,7 +1126,13 @@ func (c *pistonMoveCalculator) walk(pos cube.Pos, incoming cube.Face) bool {
 			continue
 		}
 		next := pos.Side(face)
-		other := c.tx.Block(next)
+		other, loaded := c.tx.BlockLoaded(next)
+		if !loaded {
+			if face != c.moveDirection {
+				continue
+			}
+			return false
+		}
 		if face != c.moveDirection && sticksToPiston(other) {
 			id, _ := b.EncodeBlock()
 			otherID, _ := other.EncodeBlock()

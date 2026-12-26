@@ -164,6 +164,9 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 		c.RandSource = lockRandSource(c.RandSource)
 	}
 	size, explosionPos := src.Size(), src.Position()
+	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) {
+		return
+	}
 	if c.ItemDropChance == 0 {
 		c.ItemDropChance = 1
 		if explosionDropDecay(tx.World(), src) {
@@ -173,12 +176,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 
 	r, d := rand.New(c.RandSource), size*2
 	box := cube.Box(
-		math.Floor(explosionPos[0]-d-1),
-		math.Floor(explosionPos[1]-d-1),
-		math.Floor(explosionPos[2]-d-1),
-		math.Ceil(explosionPos[0]+d+1),
-		math.Ceil(explosionPos[1]+d+1),
-		math.Ceil(explosionPos[2]+d+1),
+		math.Floor(explosionPos[0]-d-1), math.Floor(explosionPos[1]-d-1), math.Floor(explosionPos[2]-d-1),
+		math.Ceil(explosionPos[0]+d+1), math.Ceil(explosionPos[1]+d+1), math.Ceil(explosionPos[2]+d+1),
 	)
 
 	// Level.getEntities(source, box): the exploding entity itself is not
@@ -246,26 +245,13 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 		} else if breakable, ok := bl.(Breakable); ok {
 			// Clear the block first so break handlers see the post-break world. Redstone updates rely on this ordering.
 			tx.SetBlock(pos, nil, nil)
+			drops := explosionBlockDrops(bl, breakable, pos, tx, itemDropChance, r)
 			breakHandler := breakable.BreakInfo().BreakHandler
 			if breakHandler != nil {
 				breakHandler(pos, tx, nil)
 			}
-			if source, ok := bl.(interface {
-				SourceDrops(cube.Pos, *world.Tx, item.Stack, world.Entity, float64) []item.Stack
-			}); ok && itemDropChance >= 0 {
-				if itemDropChance > 0 {
-					radius := 0.0
-					if itemDropChance < 1 {
-						radius = 1 / itemDropChance
-					}
-					for _, drop := range source.SourceDrops(pos, tx, item.Stack{}, nil, radius) {
-						dropItem(tx, drop, pos.Vec3Centre())
-					}
-				}
-			} else if itemDropChance > r.Float64() {
-				for _, drop := range breakable.BreakInfo().Drops(item.ToolNone{}, nil) {
-					dropItem(tx, drop, pos.Vec3Centre())
-				}
+			for _, drop := range drops {
+				dropItem(tx, drop, pos.Vec3Centre())
 			}
 			removeDependents(pos, tx, blast)
 		}
@@ -274,7 +260,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 	if spawnFire {
 		for _, pos := range affectedBlocks {
 			if r.IntN(3) == 0 {
-				if _, ok := tx.Block(pos).(Air); ok && tx.Block(pos.Side(cube.FaceDown)).Model().FaceSolid(pos, cube.FaceUp, tx) {
+				below := pos.Side(cube.FaceDown)
+				if _, ok := tx.Block(pos).(Air); ok && tx.Block(below).Model().FaceSolid(below, cube.FaceUp, tx) {
 					Fire{}.Start(tx, pos)
 				}
 			}
@@ -285,11 +272,49 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 	tx.PlaySound(explosionPos, c.Sound)
 }
 
+func explosionBlockDrops(bl world.Block, breakable Breakable, pos cube.Pos, tx *world.Tx, itemDropChance float64, r *rand.Rand) []item.Stack {
+	if source, ok := bl.(interface {
+		SourceDrops(cube.Pos, *world.Tx, item.Stack, world.Entity, float64) []item.Stack
+	}); ok {
+		if itemDropChance > 0 {
+			radius := 0.0
+			if itemDropChance < 1 {
+				radius = 1 / itemDropChance
+			}
+			return source.SourceDrops(pos, tx, item.Stack{}, nil, radius)
+		}
+		return nil
+	}
+	if _, isShulker := bl.(ShulkerBox); isShulker {
+		if itemDropChance >= 0 {
+			return breakable.BreakInfo().Drops(item.ToolNone{}, nil)
+		}
+		return nil
+	}
+	if lectern, isLectern := bl.(Lectern); isLectern {
+		var drops []item.Stack
+		if itemDropChance > r.Float64() {
+			drops = append(drops, item.NewStack(Lectern{}, 1))
+		}
+		if !lectern.Book.Empty() && itemDropChance >= 0 {
+			drops = append(drops, lectern.Book)
+		}
+		return drops
+	}
+	if itemDropChance > r.Float64() {
+		return breakable.BreakInfo().Drops(item.ToolNone{}, nil)
+	}
+	return nil
+}
+
 // explosionRayBlocks ports ServerExplosion.calculateExplodedPositions: the
 // blocks the rays of an explosion of the size passed reach before the blocks
 // on their way take their force. immune, if set, reports blocks no explosion
 // passes, as the immune blocks of SimpleExplosionDamageCalculator.
 func explosionRayBlocks(tx *world.Tx, explosionPos mgl64.Vec3, size float64, r *rand.Rand, affected []cube.Pos, immune func(world.Block) bool) []cube.Pos {
+	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) {
+		return affected
+	}
 	blockCache := make(map[cube.Pos]explosionBlockInfo, cap(affected))
 	for _, ray := range rays {
 		pos := explosionPos
@@ -297,8 +322,10 @@ func explosionRayBlocks(tx *world.Tx, explosionPos mgl64.Vec3, size float64, r *
 			current := cube.PosFromVec3(pos)
 			info, ok := blockCache[current]
 			if !ok {
-				currentBlock := tx.Block(current)
-				if l, ok := tx.Liquid(current); ok {
+				currentBlock, loaded := tx.BlockLoaded(current)
+				if !loaded {
+					info.flags = explosionBlockStopsRay
+				} else if l, ok := tx.Liquid(current); ok {
 					info.resistance = l.BlastResistance()
 					info.flags = explosionBlockResists
 				} else if i, ok := currentBlock.(Breakable); ok {
@@ -307,7 +334,7 @@ func explosionRayBlocks(tx *world.Tx, explosionPos mgl64.Vec3, size float64, r *
 				} else if _, ok = currentBlock.(Air); !ok {
 					info.flags = explosionBlockStopsRay
 				}
-				if immune != nil && immune(currentBlock) {
+				if loaded && immune != nil && immune(currentBlock) {
 					info.resistance, info.flags = 3600000, explosionBlockResists
 				}
 				blockCache[current] = info
@@ -385,8 +412,17 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 	diff := boxMax.Sub(boxMin).Mul(2.0).Add(mgl64.Vec3{1, 1, 1})
 
 	step := mgl64.Vec3{1.0 / diff[0], 1.0 / diff[1], 1.0 / diff[2]}
-	if step[0] < 0.0 || step[1] < 0.0 || step[2] < 0.0 {
-		return 0.0
+	for axis := range 3 {
+		if !(step[axis] > 0.0) || math.IsNaN(step[axis]) || math.IsInf(step[axis], 0) {
+			return 0.0
+		}
+	}
+	const maxAxisSamples = 64
+	const maxTotalSamples = 4096
+	for axis := range 3 {
+		if 1.0/step[axis] > maxAxisSamples {
+			step[axis] = 1.0 / maxAxisSamples
+		}
 	}
 
 	xOffset := (1.0 - math.Floor(diff[0])/diff[0]) / 2.0
@@ -396,6 +432,9 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 	for x := 0.0; x <= 1.0; x += step[0] {
 		for y := 0.0; y <= 1.0; y += step[1] {
 			for z := 0.0; z <= 1.0; z += step[2] {
+				if checks >= maxTotalSamples {
+					return misses / checks
+				}
 				point := mgl64.Vec3{
 					lerp(x, boxMin[0], boxMax[0]) + xOffset,
 					lerp(y, boxMin[1], boxMax[1]),
@@ -422,6 +461,9 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 				checks++
 			}
 		}
+	}
+	if checks == 0 {
+		return 0.0
 	}
 	return misses / checks
 }

@@ -100,3 +100,26 @@ func TestDragonBreathLeavesABottle(t *testing.T) {
 		t.Fatal("gunpowder and dragon's breath are no brewing reagents")
 	}
 }
+
+// TestBrewingCancelsOnLastTickIngredientSwap checks that swapping the
+// ingredient on the final tick before completion cancels the brew instead of
+// instantly brewing the replacement ingredient.
+func TestBrewingCancelsOnLastTickIngredientSwap(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	b := brewingTestStand(t)
+	_ = b.inventory.SetItem(0, item.NewStack(item.Sugar{}, 1))
+	_ = b.inventory.SetItem(1, item.NewStack(item.Potion{Type: potion.Awkward()}, 1))
+	_ = b.inventory.SetItem(4, item.NewStack(item.BlazePowder{}, 1))
+	brewTicks(w, b, 400)
+	if b.brewTime != 1 {
+		t.Fatalf("expected brewTime=1 after 400 ticks, got %d", b.brewTime)
+	}
+	_ = b.inventory.SetItem(0, item.NewStack(item.RabbitFoot{}, 1))
+	brewTicks(w, b, 1)
+	p, _ := b.inventory.Item(1)
+	ing, _ := b.inventory.Item(0)
+	if p.Item() != (item.Potion{Type: potion.Awkward()}) || ing.Item() != (item.RabbitFoot{}) || b.brewTime != 0 {
+		t.Fatalf("last-tick swap brewed instead of cancelling: potion=%v ingredient=%v brewTime=%d", p.Item(), ing.Item(), b.brewTime)
+	}
+}

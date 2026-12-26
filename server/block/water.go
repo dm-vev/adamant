@@ -107,28 +107,51 @@ func (w Water) ScheduledFluidTick(pos cube.Pos, tx *world.Tx, r *rand.Rand) {
 
 // ScheduledTick ...
 func (w Water) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
-	if w.Depth == 7 {
+	if tx.World().Dimension().WaterEvaporates() {
+		// Particles are spawned client-side.
+		tx.SetLiquid(pos, nil)
+		return
+	}
+	if w.Depth < 8 && !w.Falling && tx.World().GameRuleBool("water_source_conversion") {
 		// Attempt to form new water source blocks.
+		displacer, _ := tx.Block(pos).(world.LiquidDisplacer)
 		count := 0
 		pos.Neighbours(func(neighbour cube.Pos) {
-			if neighbour[1] == pos[1] {
-				if liquid, ok := tx.Liquid(neighbour); ok {
-					if water, ok := liquid.(Water); ok && water.Depth == 8 && !water.Falling {
-						count++
-					}
+			if neighbour[1] != pos[1] {
+				return
+			}
+			if displacer != nil && displacer.SideClosed(pos, neighbour, tx) {
+				return
+			}
+			if nb, loaded := tx.BlockLoaded(neighbour); loaded {
+				if nd, ok := nb.(world.LiquidDisplacer); ok && nd.SideClosed(neighbour, pos, tx) {
+					return
+				}
+			}
+			if liquid, ok := tx.Liquid(neighbour); ok {
+				if water, ok := liquid.(Water); ok && water.Depth == 8 && !water.Falling {
+					count++
 				}
 			}
 		}, tx.Range())
 		if count >= 2 {
-			if !canFlowInto(w, tx, pos.Side(cube.FaceDown), true) {
-				// Only form a new source block if there either is no water below this block, or if the water
-				// below this is not falling (full source block).
+			below := pos.Side(cube.FaceDown)
+			belowLiquid, hasBelowLiquid := tx.Liquid(below)
+			belowWaterSource := false
+			if hasBelowLiquid {
+				if bw, ok := belowLiquid.(Water); ok && bw.Depth == 8 && !bw.Falling {
+					belowWaterSource = true
+				}
+			}
+			belowSolid := !hasBelowLiquid && fullCollisionBlock(tx, below)
+			if belowSolid || belowWaterSource {
 				res := Water{Depth: 8, Still: true}
 				ctx := tx.Event()
 				if tx.World().Handler().HandleLiquidFlow(ctx, pos, pos, res, w); ctx.Cancelled() {
 					return
 				}
 				tx.SetLiquid(pos, res)
+				w = res
 			}
 		}
 	}
@@ -167,8 +190,8 @@ func (w Water) NeighbourChanged(pos, changed cube.Pos, tx *world.Tx) {
 
 func (w Water) activate(pos cube.Pos, tx *world.Tx) {
 	if tx.World().Dimension().WaterEvaporates() {
-		// Particles are spawned client-side.
-		tx.SetLiquid(pos, nil)
+		// Schedule evaporation to avoid synchronous SetLiquid recursion on neighbour updates.
+		tx.ScheduleBlockUpdate(pos, w, time.Second/20)
 		return
 	}
 	tx.ScheduleBlockUpdate(pos, w, time.Second/4)
@@ -184,21 +207,29 @@ func (w Water) Harden(pos cube.Pos, tx *world.Tx, flownIntoBy *cube.Pos) bool {
 	if flownIntoBy == nil {
 		return false
 	}
-	if lava, ok := tx.Block(pos.Side(cube.FaceUp)).(Lava); ok {
+	if *flownIntoBy == pos.Side(cube.FaceUp) {
+		if lava, ok := tx.Block(*flownIntoBy).(Lava); ok {
+			ctx := tx.Event()
+			if tx.World().Handler().HandleLiquidHarden(ctx, pos, w, lava, Stone{}); ctx.Cancelled() {
+				return false
+			}
+			tx.SetBlock(pos, Stone{}, nil)
+			tx.PlaySound(pos.Vec3Centre(), sound.Fizz{})
+			return true
+		}
+		return false
+	}
+	if lava, ok := tx.Block(*flownIntoBy).(Lava); ok {
+		var result world.Block = Cobblestone{}
+		if lava.Depth == 8 && !lava.Falling {
+			result = Obsidian{}
+		}
 		ctx := tx.Event()
-		if tx.World().Handler().HandleLiquidHarden(ctx, pos, w, lava, Stone{}); ctx.Cancelled() {
+		if tx.World().Handler().HandleLiquidHarden(ctx, *flownIntoBy, w, lava, result); ctx.Cancelled() {
 			return false
 		}
-		tx.SetBlock(pos, Stone{}, nil)
-		tx.PlaySound(pos.Vec3Centre(), sound.Fizz{})
-		return true
-	} else if lava, ok := tx.Block(*flownIntoBy).(Lava); ok {
-		ctx := tx.Event()
-		if tx.World().Handler().HandleLiquidHarden(ctx, pos, w, lava, Cobblestone{}); ctx.Cancelled() {
-			return false
-		}
-		tx.SetBlock(*flownIntoBy, Cobblestone{}, nil)
-		tx.PlaySound(pos.Vec3Centre(), sound.Fizz{})
+		tx.SetBlock(*flownIntoBy, result, nil)
+		tx.PlaySound((*flownIntoBy).Vec3Centre(), sound.Fizz{})
 		return true
 	}
 	return false

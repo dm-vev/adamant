@@ -1,6 +1,7 @@
 package block
 
 import (
+	"math"
 	"math/rand/v2"
 	"slices"
 
@@ -152,11 +153,11 @@ func (v Vault) DecodeNBT(m map[string]any) any {
 		}
 		d.displayLootTable, _ = config["override_loot_table_to_display"].(string)
 		d.displayLootTable = loot.TableKey(d.displayLootTable)
-		if r, ok := trialNumber(config["activation_range"]); ok {
-			d.activationRange = r
+		if r, ok := trialNumber(config["activation_range"]); ok && !math.IsNaN(r) && !math.IsInf(r, 0) {
+			d.activationRange = min(max(r, 0), 64)
 		}
-		if r, ok := trialNumber(config["deactivation_range"]); ok {
-			d.deactivationRange = r
+		if r, ok := trialNumber(config["deactivation_range"]); ok && !math.IsNaN(r) && !math.IsInf(r, 0) {
+			d.deactivationRange = min(max(r, 0), 64)
 		}
 		if d.activationRange > d.deactivationRange {
 			d.activationRange, d.deactivationRange = 4, 4.5
@@ -168,16 +169,27 @@ func (v Vault) DecodeNBT(m map[string]any) any {
 		server, _ = m["server_data"].(map[string]any)
 		shared, _ = m["shared_data"].(map[string]any)
 	}
+	const vaultMaxItemsToEject = 64
+	const vaultMaxConnectedPlayers = 128
 	d.toEject = readActorItems(server["items_to_eject"])
+	if len(d.toEject) > vaultMaxItemsToEject {
+		d.toEject = d.toEject[:vaultMaxItemsToEject]
+	}
 	d.rewarded = readUniqueIDs(server["rewarded_players"])
+	if len(d.rewarded) > vaultMaxRewardedPlayers {
+		d.rewarded = d.rewarded[:vaultMaxRewardedPlayers]
+	}
 	d.resumesAt, _ = trialInteger(server["state_updating_resumes_at"])
 	if n, ok := trialInteger(server["total_ejections_needed"]); ok {
-		d.ejectionsNeeded = int(n)
+		d.ejectionsNeeded = int(min(max(n, 0), vaultMaxItemsToEject))
 	}
 	d.display = readActorItem(shared["display_item"])
 	d.connected = readUniqueIDs(shared["connected_players"])
-	if r, ok := trialNumber(shared["connected_particles_range"]); ok {
-		d.particlesRange = r
+	if len(d.connected) > vaultMaxConnectedPlayers {
+		d.connected = d.connected[:vaultMaxConnectedPlayers]
+	}
+	if r, ok := trialNumber(shared["connected_particles_range"]); ok && !math.IsNaN(r) && !math.IsInf(r, 0) {
+		d.particlesRange = min(max(r, 0), 64)
 	}
 	v.data = d
 	return v

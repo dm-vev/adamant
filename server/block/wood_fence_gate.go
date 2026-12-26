@@ -76,7 +76,11 @@ func (f WoodFenceGate) RedstoneEdgeUpdate(_ cube.Pos, _ *world.Tx, oldPower, new
 }
 
 func (f WoodFenceGate) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	f = after.(WoodFenceGate)
+	afterGate, ok := after.(WoodFenceGate)
+	if !ok {
+		return
+	}
+	f = afterGate
 	if f.Open {
 		tx.PlaySound(pos.Vec3Centre(), sound.FenceGateOpen{Block: f})
 		return

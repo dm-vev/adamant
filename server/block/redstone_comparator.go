@@ -115,16 +115,16 @@ func (c RedstoneComparator) DecodeNBT(data map[string]any) any {
 	if v, ok := data["OutputSignal"]; ok {
 		switch n := v.(type) {
 		case int32:
-			c.Output = uint8(n)
+			c.Output = uint8(min(max(n, 0), 15))
 		case int64:
-			c.Output = uint8(n)
+			c.Output = uint8(min(max(n, 0), 15))
 		case int:
-			c.Output = uint8(n)
+			c.Output = uint8(min(max(n, 0), 15))
 		case uint8:
-			c.Output = n
+			c.Output = min(n, 15)
 		}
 	} else {
-		c.Output = nbtconv.Uint8(data, "output")
+		c.Output = min(nbtconv.Uint8(data, "output"), 15)
 	}
 	return c
 }

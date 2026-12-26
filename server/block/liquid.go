@@ -38,8 +38,8 @@ func (s flowingWaterDisplacer) CanDisplace(b world.Liquid) bool {
 func tickLiquid(b world.Liquid, pos cube.Pos, tx *world.Tx) {
 	if !source(b) && !sourceAround(b, pos, tx) {
 		var res world.Liquid
-		if b.LiquidDepth()-4 > 0 {
-			res = b.WithDepth(b.LiquidDepth()-2*b.SpreadDecay(), false)
+		if d := b.LiquidDepth() - b.SpreadDecay(); d > 0 {
+			res = b.WithDepth(d, false)
 		}
 		ctx := tx.Event()
 		if tx.World().Handler().HandleLiquidDecay(ctx, pos, b, res); ctx.Cancelled() {
@@ -48,7 +48,11 @@ func tickLiquid(b world.Liquid, pos cube.Pos, tx *world.Tx) {
 		tx.SetLiquid(pos, res)
 		return
 	}
-	displacer, _ := tx.Block(pos).(world.LiquidDisplacer)
+	currentBlock, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
+	displacer, _ := currentBlock.(world.LiquidDisplacer)
 
 	canFlowBelow := canFlowInto(b, tx, pos.Side(cube.FaceDown), false)
 	if b.LiquidFalling() && !canFlowBelow {
@@ -110,10 +114,12 @@ func sourceAround(b world.Liquid, pos cube.Pos, tx *world.Tx) (sourcePresent boo
 		if !ok || side.LiquidType() != b.LiquidType() {
 			return
 		}
-		if displacer, ok := tx.Block(neighbour).(world.LiquidDisplacer); ok && displacer.SideClosed(neighbour, pos, tx) {
-			// The side towards this liquid was closed, so this cannot function as a source for this
-			// liquid.
-			return
+		if b, loaded := tx.BlockLoaded(neighbour); loaded {
+			if displacer, ok := b.(world.LiquidDisplacer); ok && displacer.SideClosed(neighbour, pos, tx) {
+				// The side towards this liquid was closed, so this cannot function as a source for this
+				// liquid.
+				return
+			}
 		}
 		// A falling liquid counts as a full one, as FlowingFluid.getNewLiquid
 		// takes the amount of a falling fluid, which is 8, for the highest
@@ -139,7 +145,10 @@ func flowInto(b world.Liquid, src, pos cube.Pos, tx *world.Tx, falling bool) boo
 	if newDepth <= 0 && !falling {
 		return false
 	}
-	existing := tx.Block(pos)
+	existing, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
 	if existingLiquid, alsoLiquid := existing.(world.Liquid); alsoLiquid && existingLiquid.LiquidType() == b.LiquidType() {
 		if existingLiquid.LiquidDepth() >= newDepth || existingLiquid.LiquidFalling() {
 			// The existing liquid had a higher depth than the one we're propagating, or it was falling
@@ -198,33 +207,34 @@ func calculateLiquidPaths(b world.Liquid, pos cube.Pos, tx *world.Tx, displacer 
 	}()
 	queue.PushBack(liquidNode{x: pos[0], z: pos[2], depth: int8(b.LiquidDepth())})
 	decay := int8(b.SpreadDecay())
+	visited := make(map[[4]int]int8, 32)
 
 	paths := make([]liquidPath, 0, 3)
 	first := true
 
 	for queue.Len() != 0 {
 		node := queue.Front()
-		neighA, neighB, neighC, neighD := node.neighbours(decay * 2)
+		neighA, neighB, neighC, neighD := node.neighbours(decay)
 		if !first || (displacer == nil || !displacer.SideClosed(pos, cube.Pos{neighA.x, pos[1], neighA.z}, tx)) {
-			if spreadNeighbour(b, pos, tx, neighA, queue) {
+			if spreadNeighbour(b, pos, tx, neighA, queue, visited) {
 				queue.shortestPath = neighA.Len()
 				paths = append(paths, neighA.Path(pos))
 			}
 		}
 		if !first || (displacer == nil || !displacer.SideClosed(pos, cube.Pos{neighB.x, pos[1], neighB.z}, tx)) {
-			if spreadNeighbour(b, pos, tx, neighB, queue) {
+			if spreadNeighbour(b, pos, tx, neighB, queue, visited) {
 				queue.shortestPath = neighB.Len()
 				paths = append(paths, neighB.Path(pos))
 			}
 		}
 		if !first || (displacer == nil || !displacer.SideClosed(pos, cube.Pos{neighC.x, pos[1], neighC.z}, tx)) {
-			if spreadNeighbour(b, pos, tx, neighC, queue) {
+			if spreadNeighbour(b, pos, tx, neighC, queue, visited) {
 				queue.shortestPath = neighC.Len()
 				paths = append(paths, neighC.Path(pos))
 			}
 		}
 		if !first || (displacer == nil || !displacer.SideClosed(pos, cube.Pos{neighD.x, pos[1], neighD.z}, tx)) {
-			if spreadNeighbour(b, pos, tx, neighD, queue) {
+			if spreadNeighbour(b, pos, tx, neighD, queue, visited) {
 				queue.shortestPath = neighD.Len()
 				paths = append(paths, neighD.Path(pos))
 			}
@@ -236,15 +246,24 @@ func calculateLiquidPaths(b world.Liquid, pos cube.Pos, tx *world.Tx, displacer 
 
 // spreadNeighbour attempts to spread a path node into the neighbour passed. Note that this does not spread
 // the liquid, it only spreads the node used to calculate flow paths.
-func spreadNeighbour(b world.Liquid, src cube.Pos, tx *world.Tx, node liquidNode, queue *liquidQueue) bool {
-	if node.depth+3 <= 0 {
-		// Depth has reached zero or below, can't spread any further.
+func spreadNeighbour(b world.Liquid, src cube.Pos, tx *world.Tx, node liquidNode, queue *liquidQueue, visited map[[4]int]int8) bool {
+	if node.depth <= 0 || node.Len() > 4 {
+		// Depth has reached zero or below, or slope search exceeded the 4-block limit.
 		return false
 	}
 	if node.Len() > queue.shortestPath {
 		// This path is longer than any existing path, so don't spread any further.
 		return false
 	}
+	if node.hasAncestor(node.x, node.z) {
+		return false
+	}
+	firstStep := node.firstStep(src)
+	key := [4]int{firstStep[0], firstStep[1], node.x, node.z}
+	if prevDepth, seen := visited[key]; seen && prevDepth >= node.depth {
+		return false
+	}
+	visited[key] = node.depth
 	pos := cube.Pos{node.x, src[1], node.z}
 	if !canFlowInto(b, tx, pos, true) {
 		// Can't flow into this block, can't spread any further.
@@ -260,7 +279,10 @@ func spreadNeighbour(b world.Liquid, src cube.Pos, tx *world.Tx, node liquidNode
 
 // canFlowInto checks if a liquid can flow into the block present in the world at a specific block position.
 func canFlowInto(b world.Liquid, tx *world.Tx, pos cube.Pos, sideways bool) bool {
-	bl := tx.Block(pos)
+	bl, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
 	if _, air := bl.(Air); air {
 		// Fast route for air: A type assert to a concrete type is much faster than a type assert to an interface.
 		return true
@@ -359,7 +381,30 @@ func (q *liquidQueue) Len() int {
 	return len(q.nodes) - q.i
 }
 
+func (node liquidNode) hasAncestor(x, z int) bool {
+	for cur := node.previous; cur != nil; cur = cur.previous {
+		if cur.x == x && cur.z == z {
+			return true
+		}
+	}
+	return false
+}
+
+func (node liquidNode) firstStep(src cube.Pos) [2]int {
+	cur := &node
+	for cur.previous != nil && cur.previous.previous != nil {
+		cur = cur.previous
+	}
+	if cur.previous == nil {
+		return [2]int{src[0], src[2]}
+	}
+	return [2]int{cur.x, cur.z}
+}
+
 func (q *liquidQueue) Reset() {
+	for i := range q.nodes {
+		q.nodes[i].previous = nil
+	}
 	q.nodes = q.nodes[:0]
 	q.i = 0
 	q.shortestPath = math.MaxInt8

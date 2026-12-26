@@ -73,7 +73,11 @@ func (d WoodDoor) RedstoneEdgeUpdate(pos cube.Pos, tx *world.Tx, oldPower, newPo
 }
 
 func (d WoodDoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	d = after.(WoodDoor)
+	afterDoor, ok := after.(WoodDoor)
+	if !ok {
+		return
+	}
+	d = afterDoor
 	otherPos := pos.Side(cube.Face(boolByte(!d.Top)))
 	if door, ok := tx.Block(otherPos).(WoodDoor); ok && door.Open != d.Open {
 		door.Open = d.Open

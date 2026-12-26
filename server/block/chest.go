@@ -76,14 +76,23 @@ func (c Chest) Inventory(tx *world.Tx, pos cube.Pos) *inventory.Inventory {
 	}
 	if c.lootTable != "" {
 		if err := c.GenerateLoot(tx, pos); err != nil {
-			panic(err)
+			tx.World().Log().Warn("chest: failed to generate loot", "pos", pos, "table", c.lootTable, "err", err)
+			c.lootTable, c.lootSeed = "", 0
+			if owner, ok := tx.Block(pos).(chestBlock); ok {
+				tx.SetBlockEntity(pos, owner.withChestData(c))
+			}
 		}
 	}
 	if c.paired {
 		pairPos := c.pairPos(pos)
-		if other, ok := tx.Block(pairPos).(chestBlock); ok && other.chestData().lootTable != "" {
-			if err := other.chestData().GenerateLoot(tx, pairPos); err != nil {
-				panic(err)
+		if validChestPairOffset(pos, pairPos) {
+			if other, ok := tx.Block(pairPos).(chestBlock); ok && other.chestData().lootTable != "" {
+				od := other.chestData()
+				if err := od.GenerateLoot(tx, pairPos); err != nil {
+					tx.World().Log().Warn("chest: failed to generate paired loot", "pos", pairPos, "table", od.lootTable, "err", err)
+					od.lootTable, od.lootSeed = "", 0
+					tx.SetBlockEntity(pairPos, other.withChestData(od))
+				}
 			}
 		}
 	}
@@ -101,7 +110,14 @@ type chestBlock interface {
 
 // Opened reports if a viewer has the chest open, as
 // ChestBlockEntity.getOpenCount is above zero.
-func (c Chest) Opened() bool { return len(c.viewers) > 0 }
+func (c Chest) Opened() bool {
+	if c.viewerMu == nil {
+		return false
+	}
+	c.viewerMu.RLock()
+	defer c.viewerMu.RUnlock()
+	return len(c.viewers) > 0
+}
 
 // OwnInventory returns the inventory of this half of the chest alone, which
 // identifies its block entity.
@@ -188,11 +204,23 @@ func (c Chest) GenerateLoot(tx *world.Tx, pos cube.Pos) error {
 // returned indicating if the chest changed its pairing state.
 func (c Chest) tryPair(tx *world.Tx, pos cube.Pos) (*inventory.Inventory, bool) {
 	if c.paired {
+		pairPos := c.pairPos(pos)
+		if !validChestPairOffset(pos, pairPos) {
+			c.paired = false
+			c.pairInv = nil
+			if owner, ok := tx.Block(pos).(chestBlock); ok {
+				tx.SetBlockEntity(pos, owner.withChestData(c))
+			}
+			return c.inventory, true
+		}
 		if c.pairInv == nil {
-			owner := tx.Block(pos).(chestBlock)
-			if ch, pair, ok := c.pair(tx, pos, c.pairPos(pos), owner); ok {
+			owner, ok := tx.Block(pos).(chestBlock)
+			if !ok {
+				return c.inventory, false
+			}
+			if ch, pair, ok := c.pair(tx, pos, pairPos, owner); ok {
 				tx.SetBlockEntity(pos, ch)
-				tx.SetBlockEntity(c.pairPos(pos), pair)
+				tx.SetBlockEntity(pairPos, pair)
 				return ch.chestData().pairInv, true
 			}
 			c.paired = false
@@ -250,29 +278,42 @@ func (c Chest) StopOpen(tx *world.Tx, pos cube.Pos) { c.close(tx, pos) }
 // AddViewer adds a viewer to the chest, so that it is updated whenever the inventory of the chest is changed.
 func (c Chest) AddViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
 	if _, changed := c.tryPair(tx, pos); changed {
-		c = tx.Block(pos).(chestBlock).chestData()
+		if owner, ok := tx.Block(pos).(chestBlock); ok {
+			c = owner.chestData()
+		}
+	}
+	if c.viewerMu == nil {
+		return
 	}
 	c.viewerMu.Lock()
-	defer c.viewerMu.Unlock()
-	if len(c.viewers) == 0 {
+	shouldOpen := len(c.viewers) == 0
+	c.viewers[v] = struct{}{}
+	c.viewerMu.Unlock()
+	if shouldOpen {
 		c.open(tx, pos)
 	}
-	c.viewers[v] = struct{}{}
 }
 
 // RemoveViewer removes a viewer from the chest, so that slot updates in the inventory are no longer sent to
 // it.
 func (c Chest) RemoveViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
 	if _, changed := c.tryPair(tx, pos); changed {
-		c = tx.Block(pos).(chestBlock).chestData()
+		if owner, ok := tx.Block(pos).(chestBlock); ok {
+			c = owner.chestData()
+		}
+	}
+	if c.viewerMu == nil {
+		return
 	}
 	c.viewerMu.Lock()
-	defer c.viewerMu.Unlock()
 	if len(c.viewers) == 0 {
+		c.viewerMu.Unlock()
 		return
 	}
 	delete(c.viewers, v)
-	if len(c.viewers) == 0 {
+	shouldClose := len(c.viewers) == 0
+	c.viewerMu.Unlock()
+	if shouldClose {
 		c.close(tx, pos)
 	}
 }
@@ -281,7 +322,10 @@ func (c Chest) RemoveViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
 func (c Chest) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User, _ *item.UseContext) bool {
 	if opener, ok := u.(ContainerOpener); ok {
 		if c.paired {
-			if d, ok := tx.Block(c.pairPos(pos).Side(cube.FaceUp)).(LightDiffuser); !ok || d.LightDiffusionLevel() > 2 {
+			pairPos := c.pairPos(pos)
+			if !validChestPairOffset(pos, pairPos) {
+				c.paired = false
+			} else if d, ok := tx.Block(pairPos.Side(cube.FaceUp)).(LightDiffuser); !ok || d.LightDiffusionLevel() > 2 {
 				return false
 			}
 		}
@@ -303,18 +347,42 @@ func (c Chest) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.
 	c = NewChest()
 	c.Facing = user.Rotation().Direction().Opposite()
 
-	// Check both sides of the chest to see if it is possible to pair with another chest.
-	for _, dir := range []cube.Direction{c.Facing.RotateLeft(), c.Facing.RotateRight()} {
-		pairPos := pos.Side(dir.Face())
-		if ch, pair, ok := c.pair(tx, pos, pairPos, c); ok {
-			place(tx, pos, ch, user, ctx)
-			tx.SetBlock(pairPos, pair, nil)
-			return placed(ctx)
+	place(tx, pos, c, user, ctx)
+	return pairPlacedChest(c, c, pos, tx, user, ctx)
+}
+
+func pairPlacedChest(c Chest, owner chestBlock, pos cube.Pos, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+	isPlaced := placed(ctx)
+	if !isPlaced {
+		if _, isPlacer := user.(Placer); isPlacer {
+			return false
+		}
+		if cur, ok := tx.Block(pos).(chestBlock); !ok || !owner.canPairChest(cur) {
+			return false
 		}
 	}
+	for _, dir := range []cube.Direction{c.Facing.RotateLeft(), c.Facing.RotateRight()} {
+		pairPos := pos.Side(dir.Face())
+		if ch, pair, ok := c.pair(tx, pos, pairPos, owner); ok {
+			tx.SetBlock(pos, ch, nil)
+			tx.SetBlock(pairPos, pair, nil)
+			return isPlaced
+		}
+	}
+	return isPlaced
+}
 
-	place(tx, pos, c, user, ctx)
-	return placed(ctx)
+func closeChestViewers(c Chest, tx *world.Tx, pos cube.Pos) {
+	if c.viewerMu == nil {
+		return
+	}
+	c.viewerMu.Lock()
+	hasViewers := len(c.viewers) != 0
+	clear(c.viewers)
+	c.viewerMu.Unlock()
+	if hasViewers && tx != nil {
+		c.close(tx, pos)
+	}
 }
 
 // BreakInfo ...
@@ -348,8 +416,15 @@ func (c Chest) Paired() bool {
 	return c.paired
 }
 
+func validChestPairOffset(pos, pairPos cube.Pos) bool {
+	return abs(pairPos.X()-pos.X())+abs(pairPos.Z()-pos.Z()) == 1
+}
+
 // pair pairs this chest with the given chest position.
 func (c Chest) pair(tx *world.Tx, pos, pairPos cube.Pos, owner chestBlock) (ch, other chestBlock, ok bool) {
+	if !validChestPairOffset(pos, pairPos) {
+		return owner, nil, false
+	}
 	other, ok = tx.Block(pairPos).(chestBlock)
 	if !ok || !owner.canPairChest(other) {
 		return owner, other, false
@@ -358,6 +433,8 @@ func (c Chest) pair(tx *world.Tx, pos, pairPos cube.Pos, owner chestBlock) (ch, 
 	if c.Facing != pair.Facing || pair.paired && (pair.pairX != pos[0] || pair.pairZ != pos[2]) {
 		return owner, other, false
 	}
+	oldC, oldPair := c, pair
+	oldCInv, oldPairHalfInv, oldPairInv := c.inventory, pair.inventory, pair.pairInv
 	m := new(sync.RWMutex)
 	v := make(map[ContainerViewer]struct{})
 	left, right := c.inventory.Clone(nil), pair.inventory.Clone(nil)
@@ -376,6 +453,19 @@ func (c Chest) pair(tx *world.Tx, pos, pairPos cube.Pos, owner chestBlock) (ch, 
 			viewer.ViewSlotChange(slot, item)
 		}
 	})
+	if oldPairInv != nil {
+		oldPairInv.Clear()
+	}
+	if oldCInv != nil {
+		oldCInv.Clear()
+	}
+	if oldPairHalfInv != nil {
+		oldPairHalfInv.Clear()
+	}
+	closeChestViewers(oldC, tx, pos)
+	if oldPair.viewerMu != nil && oldPair.viewerMu != oldC.viewerMu {
+		closeChestViewers(oldPair, tx, pairPos)
+	}
 
 	c.inventory, pair.inventory = left, right
 	if pos.Side(c.Facing.RotateRight().Face()) == pairPos {
@@ -403,9 +493,8 @@ func (c Chest) unpair(tx *world.Tx, pos cube.Pos, owner chestBlock) (ch, other c
 		return owner, other, false
 	}
 
-	if len(c.viewers) != 0 {
-		c.close(tx, pos)
-	}
+	oldC, oldPair := c, pair
+	oldCInv, oldPairHalfInv, oldPairInv := c.inventory, pair.inventory, c.pairInv
 
 	// Use fresh viewer maps so the cloned inventories notify the correct subscribers after unpairing.
 	newViewerMu := new(sync.RWMutex)
@@ -426,6 +515,19 @@ func (c Chest) unpair(tx *world.Tx, pos cube.Pos, owner chestBlock) (ch, other c
 			viewer.ViewSlotChange(slot, after)
 		}
 	})
+	if oldPairInv != nil {
+		oldPairInv.Clear()
+	}
+	if oldCInv != nil {
+		oldCInv.Clear()
+	}
+	if oldPairHalfInv != nil {
+		oldPairHalfInv.Clear()
+	}
+	closeChestViewers(oldC, tx, pos)
+	if oldPair.viewerMu != nil && oldPair.viewerMu != oldC.viewerMu {
+		closeChestViewers(oldPair, tx, oldC.pairPos(pos))
+	}
 	c.paired, pair.paired = false, false
 	c.viewerMu, pair.viewerMu = newViewerMu, newPairViewerMu
 	c.viewers, pair.viewers = newViewers, newPairViewers
@@ -454,8 +556,16 @@ func (c Chest) DecodeNBT(data map[string]any) any {
 		pairX, ok := pairX.(int32)
 		pairZ, ok2 := pairZ.(int32)
 		if ok && ok2 {
-			c.paired = true
-			c.pairX, c.pairZ = int(pairX), int(pairZ)
+			valid := true
+			if x, okX := data["x"].(int32); okX {
+				if z, okZ := data["z"].(int32); okZ {
+					valid = abs(int(pairX)-int(x))+abs(int(pairZ)-int(z)) == 1
+				}
+			}
+			if valid {
+				c.paired = true
+				c.pairX, c.pairZ = int(pairX), int(pairZ)
+			}
 		}
 	}
 

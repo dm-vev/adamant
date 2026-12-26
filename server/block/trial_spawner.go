@@ -1,6 +1,7 @@
 package block
 
 import (
+	"log/slog"
 	"maps"
 	"math"
 	"math/rand/v2"
@@ -972,16 +973,23 @@ func decodeTrialConfigRef(v, stateMap any) trialConfigRef {
 var trialSpawnerConfigs = sync.OnceValue(func() map[string]trialSpawnerConfig {
 	names, err := gamedata.ResourceNames("trial_spawner")
 	if err != nil {
-		panic(err)
+		slog.Warn("trial_spawner: failed to list configurations", "err", err)
+		return nil
 	}
 	configs := make(map[string]trialSpawnerConfig, len(names))
 	for _, name := range names {
 		data, err := gamedata.LoadJSON("trial_spawner", name)
 		if err != nil {
-			panic(err)
+			slog.Warn("trial_spawner: failed to load configuration", "name", name, "err", err)
+			continue
+		}
+		converted, ok := trialJSONToNBT("", data).(map[string]any)
+		if !ok {
+			slog.Warn("trial_spawner: invalid configuration root", "name", name)
+			continue
 		}
 		c := defaultTrialSpawnerConfig()
-		decodeTrialConfig(&c, trialJSONToNBT("", data).(map[string]any))
+		decodeTrialConfig(&c, converted)
 		configs["minecraft:"+name] = c
 	}
 	return configs
@@ -1018,16 +1026,25 @@ func trialJSONToNBT(key string, v any) any {
 // pickTrialSpawnPotential picks a weighted spawn potential as Java's
 // WeightedList.getRandom does.
 func pickTrialSpawnPotential(potentials []trialSpawnPotential, r *vanilla.Random) (trialSpawnPotential, bool) {
-	total := 0
+	var total int64
 	for _, p := range potentials {
-		total += p.weight
+		if p.weight <= 0 {
+			continue
+		}
+		if p.weight > 0 && total > math.MaxInt64-int64(p.weight) {
+			return trialSpawnPotential{}, false
+		}
+		total += int64(p.weight)
 	}
 	if total <= 0 {
 		return trialSpawnPotential{}, false
 	}
-	selection := int(r.NextInt(int32(total)))
+	selection := trialWeightedIndex(total, r)
 	for _, p := range potentials {
-		if selection -= p.weight; selection < 0 {
+		if p.weight <= 0 {
+			continue
+		}
+		if selection -= int64(p.weight); selection < 0 {
 			return p, true
 		}
 	}
@@ -1037,20 +1054,37 @@ func pickTrialSpawnPotential(potentials []trialSpawnPotential, r *vanilla.Random
 // pickTrialLootTable picks a weighted loot table as Java's
 // WeightedList.getRandom does.
 func pickTrialLootTable(choices []trialLootChoice, r *vanilla.Random) (string, bool) {
-	total := 0
+	var total int64
 	for _, c := range choices {
-		total += c.weight
+		if c.weight <= 0 {
+			continue
+		}
+		if total > math.MaxInt64-int64(c.weight) {
+			return "", false
+		}
+		total += int64(c.weight)
 	}
 	if total <= 0 {
 		return "", false
 	}
-	selection := int(r.NextInt(int32(total)))
+	selection := trialWeightedIndex(total, r)
 	for _, c := range choices {
-		if selection -= c.weight; selection < 0 {
+		if c.weight <= 0 {
+			continue
+		}
+		if selection -= int64(c.weight); selection < 0 {
 			return c.table, true
 		}
 	}
 	return "", false
+}
+
+func trialWeightedIndex(total int64, r *vanilla.Random) int64 {
+	if total <= math.MaxInt32 {
+		return int64(r.NextInt(int32(total)))
+	}
+	v := uint64(r.NextLong()) % uint64(total)
+	return int64(v)
 }
 
 // trialNumber reads a number of any NBT or JSON type.

@@ -71,7 +71,7 @@ func (r RespawnAnchor) Activate(pos cube.Pos, clickedFace cube.Face, tx *world.T
 				w.SetPlayerSpawn(sleeper.UUID(), pos)
 			}
 			if previousSpawn == pos {
-				return false
+				return true
 			}
 			sleeper.Messaget(chat.MessageRespawnPointSet)
 			return true
@@ -85,6 +85,7 @@ func (r RespawnAnchor) Activate(pos cube.Pos, clickedFace cube.Face, tx *world.T
 			Pos:           pos,
 			ExplosionSize: 5,
 		})
+		return true
 	}
 
 	return false

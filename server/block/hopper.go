@@ -199,7 +199,7 @@ func (h Hopper) tickTransfer(tick int64, pos cube.Pos, tx *world.Tx, remaining i
 		}
 		if inserted || extracted {
 			h.TransferCooldown = 4
-			tx.SetBlock(pos, h, nil)
+			tx.SetBlockEntity(pos, h)
 			return
 		}
 	}
@@ -257,6 +257,9 @@ type HopperInsertable interface {
 
 // insertItem inserts an item into a block that can receive contents from the hopper.
 func (h Hopper) insertItem(pos cube.Pos, tx *world.Tx) bool {
+	if h.inventory == nil {
+		return false
+	}
 	destPos := pos.Side(h.Facing)
 	dest, loaded := tx.BlockLoaded(destPos)
 	if !loaded {
@@ -269,6 +272,9 @@ func (h Hopper) insertItem(pos cube.Pos, tx *world.Tx) bool {
 
 	if container, ok := dest.(Container); ok {
 		inv := container.Inventory(tx, destPos)
+		if inv == nil {
+			return false
+		}
 		for sourceSlot := range h.inventory.Size() {
 			sourceStack, _ := h.inventory.Item(sourceSlot)
 			if sourceStack.Empty() {
@@ -283,7 +289,13 @@ func (h Hopper) insertItem(pos cube.Pos, tx *world.Tx) bool {
 			}
 
 			_ = h.inventory.SetItem(sourceSlot, sourceStack.Grow(-1))
+			notifyComparatorUpdate(pos, tx)
 			notifyComparatorUpdate(destPos, tx)
+			if chest, ok := dest.(chestBlock); ok {
+				if pairPos, ok := chest.chestData().PairedWith(destPos); ok {
+					notifyComparatorUpdate(pairPos, tx)
+				}
+			}
 
 			if hopper, ok := dest.(Hopper); ok {
 				items := inv.Items()
@@ -313,6 +325,9 @@ type HopperExtractable interface {
 
 // extractItem extracts an item from a container into the hopper.
 func (h Hopper) extractItem(pos cube.Pos, tx *world.Tx) bool {
+	if h.inventory == nil {
+		return false
+	}
 	originPos := pos.Side(cube.FaceUp)
 	origin, loaded := tx.BlockLoaded(originPos)
 	if !loaded {
@@ -325,6 +340,9 @@ func (h Hopper) extractItem(pos cube.Pos, tx *world.Tx) bool {
 
 	if containerOrigin, ok := origin.(Container); ok {
 		inv := containerOrigin.Inventory(tx, originPos)
+		if inv == nil {
+			return false
+		}
 		for slot := range inv.Size() {
 			stack, _ := inv.Item(slot)
 			if stack.Empty() {
@@ -338,7 +356,13 @@ func (h Hopper) extractItem(pos cube.Pos, tx *world.Tx) bool {
 			}
 
 			_ = inv.SetItem(slot, stack.Grow(-1))
+			notifyComparatorUpdate(pos, tx)
 			notifyComparatorUpdate(originPos, tx)
+			if chest, ok := origin.(chestBlock); ok {
+				if pairPos, ok := chest.chestData().PairedWith(originPos); ok {
+					notifyComparatorUpdate(pairPos, tx)
+				}
+			}
 
 			return true
 		}
@@ -354,6 +378,9 @@ func hopperPickupBox(pos cube.Pos) cube.BBox {
 }
 
 func (h Hopper) collectItem(pos cube.Pos, tx *world.Tx) bool {
+	if h.inventory == nil {
+		return false
+	}
 	above, loaded := tx.BlockLoaded(pos.Side(cube.FaceUp))
 	if !loaded {
 		return false

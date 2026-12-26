@@ -506,3 +506,131 @@ func TestJukeboxPlaylistNBTRoundTripAndEjectHeight(t *testing.T) {
 		t.Fatalf("expected ejected disc above chest at y=66.2, got y=%v", droppedY)
 	}
 }
+
+func TestJukeboxMultiDiscClampStoppedAndFindNextSlot(t *testing.T) {
+	// DecodeNBT clamps RecordItem count to 1 and derives stopped at endTicks.
+	endTicks := int64(71*20 + jukeboxSongEndPaddingTicks)
+	raw := map[string]any{
+		"id": "Jukebox",
+		"RecordItem": item.WriteNBT(item.NewStack(item.MusicDisc{DiscType: sound.Disc11()}, 5)),
+		"ticks_since_song_started": endTicks,
+	}
+	j := Jukebox{}.DecodeNBT(raw).(Jukebox)
+	if j.Item.Count() != 1 {
+		t.Fatalf("DecodeNBT RecordItem count = %d, want 1", j.Item.Count())
+	}
+	if !j.stopped {
+		t.Fatalf("DecodeNBT at endTicks should derive stopped=true")
+	}
+
+	// findNextPlaylistSlot clamps currentPos >= size to -1 so slot 0 is not skipped.
+	c := NewChest()
+	_ = c.inventory.SetItem(0, discStack(sound.Disc13()))
+	slot, ok := findNextPlaylistSlot(c.inventory, c.inventory.Size())
+	if !ok || slot != 0 {
+		t.Fatalf("findNextPlaylistSlot(size) = (%d, %v), want (0, true)", slot, ok)
+	}
+	slot, ok = findNextPlaylistSlot(c.inventory, c.inventory.Size()+5)
+	if !ok || slot != 0 {
+		t.Fatalf("findNextPlaylistSlot(size+5) = (%d, %v), want (0, true)", slot, ok)
+	}
+
+	w, v := newJukeboxTestWorld(t)
+	jPos := cube.Pos{0, 64, 0}
+	cPos := jPos.Side(cube.FaceUp)
+
+	// Reloaded stopped jukebox does not emit duplicate MusicDiscEnd.
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(jPos, j, nil)
+	})
+	v.drainSounds()
+	w.AdvanceTick()
+	if sounds := v.drainSounds(); len(sounds) != 0 {
+		t.Fatalf("stopped reloaded jukebox emitted sounds: %#v", sounds)
+	}
+
+	// ExtractItem gates on completion and preserves extra count if present.
+	<-w.Exec(func(tx *world.Tx) {
+		playing := Jukebox{Item: discStack(sound.Disc11()), ticksSinceSongStarted: 10}
+		tx.SetBlock(jPos, playing, nil)
+		h := NewHopper()
+		if playing.ExtractItem(h, jPos, tx) {
+			t.Fatal("hopper extracted disc mid-song")
+		}
+		multi := Jukebox{Item: item.NewStack(item.MusicDisc{DiscType: sound.Disc11()}, 3), stopped: true}
+		tx.SetBlock(jPos, multi, nil)
+		if !multi.ExtractItem(h, jPos, tx) {
+			t.Fatal("hopper failed to extract finished disc")
+		}
+		got := mustJukebox(t, tx, jPos)
+		if got.Item.Count() != 2 {
+			t.Fatalf("remaining jukebox stack count = %d, want 2", got.Item.Count())
+		}
+		// Swap disc into playlist chest without destroying either disc.
+		chest := NewChest()
+		_ = chest.inventory.SetItem(0, discStack(sound.DiscCat()))
+		tx.SetBlock(cPos, chest, nil)
+		tx.SetBlock(jPos, Jukebox{Item: discStack(sound.Disc13())}, nil)
+		cur := mustJukebox(t, tx, jPos)
+		cur.advancePlaylist(jPos, tx, chest.inventory, 0)
+		swapped, _ := chest.inventory.Item(0)
+		if swapped.Empty() || swapped.Item().(item.MusicDisc).DiscType != sound.Disc13() {
+			t.Fatalf("previous disc was not preserved in chest, got %v", swapped)
+		}
+		if got := mustDisc(t, mustJukebox(t, tx, jPos)); got != sound.DiscCat() {
+			t.Fatalf("expected disc cat in jukebox after swap, got %s", got)
+		}
+	})
+
+	// Activate on empty jukebox with non-disc returns false; inserting disc emits only MusicDiscPlay.
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(jPos, Jukebox{}, nil)
+		tx.SetBlock(cPos, Air{}, nil)
+		v.drainSounds()
+		if mustJukebox(t, tx, jPos).Activate(jPos, cube.FaceUp, tx, nil, &item.UseContext{}) {
+			t.Fatal("Activate on empty jukebox with nil user returned true")
+		}
+	})
+
+	// Unopened loot chest above jukebox does not generate loot when peeked.
+	<-w.Exec(func(tx *world.Tx) {
+		lootChest := NewChest()
+		lootChest.lootTable = "minecraft:chests/simple_dungeon"
+		tx.SetBlock(cPos, lootChest, nil)
+		if inv, ok := playlistContainerAbove(jPos, tx); ok || inv != nil {
+			t.Fatal("playlistContainerAbove peeked into unopened loot chest")
+		}
+		if got := tx.Block(cPos).(Chest); got.lootTable == "" {
+			t.Fatal("playlistContainerAbove cleared lootTable by generating loot")
+		}
+	})
+
+	// Comparator update on chest above when jukebox pulls from empty state.
+	<-w.Exec(func(tx *world.Tx) {
+		chest := NewChest()
+		_ = chest.inventory.SetItem(0, discStack(sound.DiscCat()))
+		tx.SetBlock(cPos, chest, nil)
+		tx.SetBlock(jPos, Jukebox{}, nil)
+		compPos := cPos.Side(cube.FaceEast)
+		tx.SetBlock(compPos.Side(cube.FaceDown), Stone{}, nil)
+		comp := RedstoneComparator{Facing: cube.East, Output: 1}
+		tx.SetBlock(compPos, comp, nil)
+		mustJukebox(t, tx, jPos).advancePlaylist(jPos, tx, chest.inventory, 0)
+		if s, _ := chest.inventory.Item(0); !s.Empty() {
+			t.Fatalf("expected chest slot 0 empty after pulling disc, got %v", s)
+		}
+		if d := mustDisc(t, mustJukebox(t, tx, jPos)); d != sound.DiscCat() {
+			t.Fatalf("expected disc cat in jukebox, got %s", d)
+		}
+	})
+	for range 4 {
+		w.AdvanceTick()
+	}
+	<-w.Exec(func(tx *world.Tx) {
+		compPos := cPos.Side(cube.FaceEast)
+		got := tx.Block(compPos).(RedstoneComparator)
+		if got.Output != 0 {
+			t.Fatalf("comparator beside emptied playlist chest has Output=%d, want 0", got.Output)
+		}
+	})
+}

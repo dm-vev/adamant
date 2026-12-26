@@ -250,7 +250,7 @@ func (b *brewer) tickBrewing(block string, pos cube.Pos, tx *world.Tx) bool {
 	switch {
 	case b.brewTime > 0:
 		b.brewTime--
-		if b.brewTime == 0 && brewable {
+		if b.brewTime == 0 && brewable && sameItem(ingredient.Item(), b.ingredient) {
 			brewed, changed = true, true
 			for i, r := range results {
 				sets = append(sets, func() { _ = b.inventory.SetItem(i+1, r) })

@@ -7,7 +7,7 @@ import (
 // impactProjectiles is Java's #impact_projectiles entity tag by Bedrock
 // identifier.
 var impactProjectiles = map[string]bool{
-	"minecraft:arrow": true, "minecraft:fireworks_rocket": true, "minecraft:snowball": true,
+	"minecraft:arrow": true, "minecraft:fireworks_rocket": true, "minecraft:snowball": true, "minecraft:ice_ball": true,
 	"minecraft:fireball": true, "minecraft:small_fireball": true, "minecraft:egg": true,
 	"minecraft:thrown_trident": true, "minecraft:dragon_fireball": true, "minecraft:wither_skull": true,
 	"minecraft:wither_skull_dangerous": true, "minecraft:wind_charge_projectile": true,

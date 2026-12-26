@@ -64,6 +64,10 @@ func NewShulkerBox() ShulkerBox {
 			}
 		}
 	})
+	s.inventory.SlotValidatorFunc(func(st item.Stack, _ int) bool {
+		_, isShulker := st.Item().(ShulkerBox)
+		return !isShulker
+	})
 
 	return s
 }
@@ -72,7 +76,11 @@ func (ShulkerBox) ContainerSize() int { return 27 }
 
 // Model ...
 func (s ShulkerBox) Model() world.BlockModel {
-	return model.Shulker{Facing: s.Facing, Progress: s.progress.Load()}
+	var progress int32
+	if s.progress != nil {
+		progress = s.progress.Load()
+	}
+	return model.Shulker{Facing: s.Facing, Progress: progress}
 }
 
 // WithName returns the shulker box after applying a specific name to the block.
@@ -83,23 +91,32 @@ func (s ShulkerBox) WithName(a ...any) world.Item {
 
 // AddViewer adds a viewer to the shulker box, so that it is updated whenever the inventory of the shulker box is changed.
 func (s ShulkerBox) AddViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
+	if s.viewerMu == nil {
+		return
+	}
 	s.viewerMu.Lock()
-	defer s.viewerMu.Unlock()
-	if len(s.viewers) == 0 {
+	shouldOpen := len(s.viewers) == 0
+	s.viewers[v] = struct{}{}
+	s.viewerMu.Unlock()
+	if shouldOpen {
 		s.open(tx, pos)
 	}
-	s.viewers[v] = struct{}{}
 }
 
 // RemoveViewer removes a viewer from the shulker box, so that slot updates in the inventory are no longer sent to it.
 func (s ShulkerBox) RemoveViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
+	if s.viewerMu == nil {
+		return
+	}
 	s.viewerMu.Lock()
-	defer s.viewerMu.Unlock()
 	if len(s.viewers) == 0 {
+		s.viewerMu.Unlock()
 		return
 	}
 	delete(s.viewers, v)
-	if len(s.viewers) == 0 {
+	shouldClose := len(s.viewers) == 0
+	s.viewerMu.Unlock()
+	if shouldClose {
 		s.close(tx, pos)
 	}
 }
@@ -192,6 +209,23 @@ func (s ShulkerBox) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 func (s ShulkerBox) BreakInfo() BreakInfo {
 	return newBreakInfo(2, alwaysHarvestable, pickaxeEffective, func(item.Tool, []item.Enchantment) []item.Stack {
 		return []item.Stack{s.itemStackForDrop()}
+	}).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+		if s.inventory != nil {
+			s.inventory.Clear()
+		}
+		if s.viewerMu != nil {
+			s.viewerMu.Lock()
+			hasViewers := len(s.viewers) != 0
+			clear(s.viewers)
+			s.viewerMu.Unlock()
+			if hasViewers && tx != nil {
+				viewers := tx.Viewers(pos.Vec3())
+				for _, v := range viewers {
+					v.ViewBlockAction(pos, CloseAction{})
+				}
+				tx.ReleaseViewers(viewers)
+			}
+		}
 	})
 }
 
@@ -351,9 +385,16 @@ func (s ShulkerBox) DecodeNBT(data map[string]any) any {
 	s = NewShulkerBox()
 	s.Type = typ
 	nbtconv.InvFromNBT(s.inventory, nbtconv.Slice(data, "Items"), data)
+	for slot := range s.inventory.Size() {
+		if st, err := s.inventory.Item(slot); err == nil {
+			if _, isShulker := st.Item().(ShulkerBox); isShulker {
+				_ = s.inventory.SetItem(slot, item.Stack{})
+			}
+		}
+	}
 	// A shulker box without a facing, as /setblock places one, opens upwards.
 	s.Facing = cube.FaceUp
-	if facing, ok := nbtconv.Integer(data, "facing"); ok {
+	if facing, ok := nbtconv.Integer(data, "facing"); ok && facing >= 0 && facing <= 5 {
 		s.Facing = cube.Face(facing)
 	}
 	s.CustomName = nbtconv.String(data, "CustomName")

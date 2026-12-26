@@ -1,7 +1,9 @@
 package block
 
 import (
+	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
@@ -118,7 +120,32 @@ const (
 	structureExtraAuthor = 1 << iota
 	structureExtraStrict
 	structureExtraShowAir
+
+	maxStructureNameLen          = 256
+	maxStructureDataFieldLen     = 256
+	maxStructureAnimationSeconds = 600
 )
+
+func clampStringLen(s string, maxLen int) string {
+	if maxLen <= 0 {
+		return ""
+	}
+	if len(s) <= maxLen {
+		return s
+	}
+	i := maxLen
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
+
+func sanitizeStructureFloat(v, fallback, lo, hi float32) float32 {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return fallback
+	}
+	return min(max(v, lo), hi)
+}
 
 // NewStructureBlock returns a structure block in a mode with the settings
 // Bedrock places it with.
@@ -313,13 +340,21 @@ func (b StructureBlock) DecodeNBT(m map[string]any) any {
 			d.Mode = StructureBlockMode(mode)
 		}
 	}
-	d.Name = nbtconv.String(m, "structureName")
-	d.DataField = nbtconv.String(m, "dataField")
+	d.Name = clampStringLen(nbtconv.String(m, "structureName"), maxStructureNameLen)
+	d.DataField = clampStringLen(nbtconv.String(m, "dataField"), maxStructureDataFieldLen)
 	if _, ok := m["xStructureOffset"]; ok {
-		d.Offset = cube.Pos{int(nbtconv.Int32(m, "xStructureOffset")), int(nbtconv.Int32(m, "yStructureOffset")), int(nbtconv.Int32(m, "zStructureOffset"))}
+		d.Offset = cube.Pos{
+			min(max(int(nbtconv.Int32(m, "xStructureOffset")), -StructureLimits[0]), StructureLimits[0]),
+			min(max(int(nbtconv.Int32(m, "yStructureOffset")), -StructureLimits[1]), StructureLimits[1]),
+			min(max(int(nbtconv.Int32(m, "zStructureOffset")), -StructureLimits[2]), StructureLimits[2]),
+		}
 	}
 	if _, ok := m["xStructureSize"]; ok {
-		d.Size = [3]int{int(nbtconv.Int32(m, "xStructureSize")), int(nbtconv.Int32(m, "yStructureSize")), int(nbtconv.Int32(m, "zStructureSize"))}
+		d.Size = [3]int{
+			min(max(int(nbtconv.Int32(m, "xStructureSize")), 0), StructureLimits[0]),
+			min(max(int(nbtconv.Int32(m, "yStructureSize")), 0), StructureLimits[1]),
+			min(max(int(nbtconv.Int32(m, "zStructureSize")), 0), StructureLimits[2]),
+		}
 	}
 	d.IgnoreEntities = nbtconv.Bool(m, "ignoreEntities")
 	d.IncludePlayers = nbtconv.Bool(m, "includePlayers")
@@ -330,12 +365,12 @@ func (b StructureBlock) DecodeNBT(m map[string]any) any {
 	d.Rotation = nbtconv.Uint8(m, "rotation") % 4
 	d.Mirror = nbtconv.Uint8(m, "mirror") % 4
 	if _, ok := m["integrity"]; ok {
-		d.Integrity = nbtconv.Float32(m, "integrity")
+		d.Integrity = sanitizeStructureFloat(nbtconv.Float32(m, "integrity"), 100, 0, 100)
 	}
 	d.Seed = nbtconv.Int64(m, "seed")
 	d.RedstoneSaveMode = nbtconv.Int32(m, "redstoneSaveMode")
 	d.AnimationMode = nbtconv.Uint8(m, "animationMode")
-	d.AnimationSeconds = nbtconv.Float32(m, "animationSeconds")
+	d.AnimationSeconds = sanitizeStructureFloat(nbtconv.Float32(m, "animationSeconds"), 0, 0, maxStructureAnimationSeconds)
 	d.Powered = nbtconv.Bool(m, "isPowered")
 	if _, ok := m["lastTouchedPlayerId"]; ok {
 		d.LastTouchedPlayerID = nbtconv.Int64(m, "lastTouchedPlayerId")

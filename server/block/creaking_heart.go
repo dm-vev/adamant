@@ -231,15 +231,19 @@ func (h CreakingHeart) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 	if h.State == CreakingHeartUprooted {
 		return
 	}
+	allocated := h.data == nil
 	h = h.ensureData()
 	d := h.data
 	d.ticksExisted++
+	hadProtector := d.hasProtector
 	protector, found := h.protector(tx)
+	protectorCleared := hadProtector && !d.hasProtector
 	output := 0
 	if found {
 		output = 15 - int(math.Floor(min(32, protector.Position().Sub(pos.Vec3().Add(mgl64.Vec3{.5, 0, .5})).Len())/32*15))
 	}
-	if d.output != output {
+	outputChanged := d.output != output
+	if outputChanged {
 		d.output = output
 		tx.Redstone().ScheduleUpdate(pos)
 	}
@@ -261,7 +265,9 @@ func (h CreakingHeart) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 	previousTicker := d.ticker
 	d.ticker--
 	if previousTicker >= 0 {
-		tx.SetBlockEntity(pos, h)
+		if allocated || protectorCleared || outputChanged {
+			tx.SetBlockEntity(pos, h)
+		}
 		return
 	}
 	d.ticker = 20 + tx.RegionRandom().NextInt(5)
@@ -274,7 +280,7 @@ func (h CreakingHeart) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 	if h.State != updated {
 		h.State = updated
 		tx.SetBlock(pos, h, nil)
-	} else {
+	} else if allocated || protectorCleared || outputChanged {
 		tx.SetBlockEntity(pos, h)
 	}
 	if h.State == CreakingHeartUprooted {
@@ -317,7 +323,8 @@ func (h CreakingHeart) spawnProtector(pos cube.Pos, tx *world.Tx) creakingProtec
 	registry := tx.World().EntityRegistry()
 	typeOf, ok := registry.Lookup("minecraft:creaking")
 	if !ok || registry.Config().SpawnMobFromNBT == nil {
-		panic("creaking heart requires registered minecraft:creaking factory")
+		tx.World().Log().Warn("creaking_heart: minecraft:creaking factory not registered")
+		return nil
 	}
 	random := tx.RegionRandom()
 	for range 5 {
@@ -336,11 +343,13 @@ func (h CreakingHeart) spawnProtector(pos cube.Pos, tx *world.Tx) creakingProtec
 				}
 				handle := registry.Config().SpawnMobFromNBT(registry, "minecraft:creaking", world.EntitySpawnOpts{Position: position, SpawnReason: "spawner"}, map[string]any{"id": "minecraft:creaking", "home_pos": []int32{int32(pos.X()), int32(pos.Y()), int32(pos.Z())}})
 				if handle == nil {
-					panic("registered creaking factory rejected source spawn data")
+					tx.World().Log().Warn("creaking_heart: factory rejected spawn data", "pos", pos)
+					return nil
 				}
 				protector, ok := tx.AddEntity(handle).(creakingProtector)
 				if !ok {
-					panic("registered creaking does not implement protector lifecycle")
+					tx.World().Log().Warn("creaking_heart: spawned entity does not implement protector lifecycle", "pos", pos)
+					return nil
 				}
 				tx.EmitGameEvent(world.GameEventEntityPlace, protector.Position(), world.GameEventContext{Source: protector})
 				return protector
@@ -524,7 +533,8 @@ func (h CreakingHeart) BreakInfo() BreakInfo {
 func (h CreakingHeart) SourceDrops(pos cube.Pos, tx *world.Tx, tool item.Stack, player world.Entity, explosionRadius float64) []item.Stack {
 	stacks, err := loot.Generate("minecraft:blocks/creaking_heart", 0, loot.Context{ToolStack: tool, Tool: tool.Item(), Player: player, Origin: pos.Vec3Centre(), Block: "minecraft:creaking_heart", BlockState: h, Tx: tx, ExplosionRadius: explosionRadius, RandomSequence: tx.LootRandomSequence})
 	if err != nil {
-		panic(err)
+		tx.World().Log().Warn("creaking_heart: failed to generate drops", "pos", pos, "err", err)
+		return nil
 	}
 	return stacks
 }

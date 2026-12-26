@@ -51,10 +51,14 @@ func (b Beacon) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User, _
 func (b Beacon) DecodeNBT(data map[string]any) any {
 	b.level = int(nbtconv.Int32(data, "Levels"))
 	if primary, ok := effect.ByID(int(beaconEffectID(data, "primary", "Primary"))); ok {
-		b.Primary = primary.(effect.LastingType)
+		if lasting, ok := primary.(effect.LastingType); ok {
+			b.Primary = lasting
+		}
 	}
 	if secondary, ok := effect.ByID(int(beaconEffectID(data, "secondary", "Secondary"))); ok {
-		b.Secondary = secondary.(effect.LastingType)
+		if lasting, ok := secondary.(effect.LastingType); ok {
+			b.Secondary = lasting
+		}
 	}
 	return b
 }

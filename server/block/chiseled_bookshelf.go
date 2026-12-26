@@ -126,6 +126,8 @@ func (b ChiseledBookshelf) ActivateAt(pos cube.Pos, face cube.Face, hit mgl64.Ve
 	if p, ok := user.(interface{ Inventory() *inventory.Inventory }); ok {
 		if _, err := p.Inventory().AddItem(book); err != nil {
 			dropItem(tx, book, pos.Vec3Centre())
+		} else if ctx != nil {
+			ctx.HeldItemSet = true
 		}
 	} else {
 		dropItem(tx, book, pos.Vec3Centre())
@@ -195,8 +197,14 @@ func (b ChiseledBookshelf) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) boo
 	return false
 }
 
-func (ChiseledBookshelf) BreakInfo() BreakInfo {
-	return newBreakInfo(1.5, alwaysHarvestable, axeEffective, silkTouchOnlyDrop(ChiseledBookshelf{}))
+func (b ChiseledBookshelf) BreakInfo() BreakInfo {
+	return newBreakInfo(1.5, alwaysHarvestable, axeEffective, silkTouchOnlyDrop(ChiseledBookshelf{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+		for _, stack := range b.Items {
+			if !stack.Empty() {
+				dropItem(tx, stack, pos.Vec3Centre())
+			}
+		}
+	})
 }
 
 // EncodeNBT stores the six independent stacks and comparator memory in the block actor.

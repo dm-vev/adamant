@@ -34,7 +34,11 @@ func (Bamboo) EncodeItem() (name string, meta int16) {
 // BoneMeal attempts to affect the block using a bone meal item.
 func (b Bamboo) BoneMeal(pos cube.Pos, tx *world.Tx) item.BoneMealResult {
 	top := b.top(pos, tx)
-	if tx.Block(top).(Bamboo).grow(top, rand.IntN(2)+1, b.maxHeight(top), tx) {
+	topBamboo, ok := tx.Block(top).(Bamboo)
+	if !ok {
+		return item.BoneMealResultNone
+	}
+	if topBamboo.grow(top, rand.IntN(2)+1, b.maxHeight(top), tx) {
 		return item.BoneMealResultSmall
 	}
 	return item.BoneMealResultNone

@@ -41,7 +41,8 @@ type StructureBlockEdit struct {
 // modes and rotation taken modulo the number of their values.
 func (b StructureBlock) Edited(e StructureBlockEdit) StructureBlock {
 	b.Mode = e.Mode
-	b.Name, b.DataField = e.Name, e.DataField
+	b.Name = clampStringLen(e.Name, maxStructureNameLen)
+	b.DataField = clampStringLen(e.DataField, maxStructureDataFieldLen)
 	b.IncludePlayers, b.ShowBoundingBox = e.IncludePlayers, e.ShowBoundingBox
 	b.IgnoreEntities, b.RemoveBlocks = e.IgnoreEntities, e.RemoveBlocks
 	for axis, limit := range StructureLimits {
@@ -49,9 +50,10 @@ func (b StructureBlock) Edited(e StructureBlockEdit) StructureBlock {
 		b.Offset[axis] = min(max(e.Offset[axis], -limit), limit)
 	}
 	b.Rotation, b.Mirror = e.Rotation%4, e.Mirror%4
-	b.Integrity = min(max(e.Integrity, 0), 100)
+	b.Integrity = sanitizeStructureFloat(e.Integrity, 0, 0, 100)
 	b.Seed = e.Seed
-	b.AnimationMode, b.AnimationSeconds = e.AnimationMode%3, max(e.AnimationSeconds, 0)
+	b.AnimationMode = e.AnimationMode % 3
+	b.AnimationSeconds = sanitizeStructureFloat(e.AnimationSeconds, 0, 0, maxStructureAnimationSeconds)
 	b.RedstoneSaveMode = int32(e.RedstoneSaveMode % 2)
 	b.LastTouchedPlayerID = e.LastTouchedPlayerID
 	return b

@@ -18,6 +18,8 @@ func (r RedstoneRepeater) RedstoneCircuit() world.RedstoneCircuitState {
 	return repeaterCircuitState{repeaterCircuit: newRepeaterCircuit(r.Powered), block: r, insertAt: r.Delay}
 }
 
+func (s repeaterCircuitState) CircuitDirection() cube.Face { return s.block.Facing.Face() }
+
 // RedstoneCircuitOutput preserves delay changes made between evaluation and
 // publication, and rejects the previous orientation's pending output.
 func (r RedstoneRepeater) RedstoneCircuitOutput(output world.Block) world.Block {

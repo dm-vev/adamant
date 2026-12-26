@@ -155,17 +155,17 @@ func (b Bell) NeighbourChanged(pos, changed cube.Pos, tx *world.Tx) {
 	switch b.Attach {
 	case StandingBellAttachment():
 		if !bellSupportSolid(tx, pos, cube.FaceDown) {
-			breakBlock(b, pos, tx)
+			breakBell(b, pos, tx)
 			return
 		}
 	case HangingBellAttachment():
 		if !bellSupportSolid(tx, pos, cube.FaceUp) {
-			breakBlock(b, pos, tx)
+			breakBell(b, pos, tx)
 			return
 		}
 	case SideBellAttachment():
 		if !bellSupportSolid(tx, pos, b.Facing.Face().Opposite()) {
-			breakBlock(b, pos, tx)
+			breakBell(b, pos, tx)
 			return
 		}
 		if bellSupportSolid(tx, pos, b.Facing.Face()) {
@@ -186,10 +186,16 @@ func (b Bell) NeighbourChanged(pos, changed cube.Pos, tx *world.Tx) {
 			b.Attach = SideBellAttachment()
 			tx.SetBlock(pos, b, &world.SetOpts{DisableBlockUpdates: true, DisableLiquidDisplacement: true})
 		default:
-			breakBlock(b, pos, tx)
+			breakBell(b, pos, tx)
 			return
 		}
 	}
+}
+
+func breakBell(b Bell, pos cube.Pos, tx *world.Tx) {
+	world.WithNeighbourBlockUpdate(tx.World(), pos, func() {
+		breakBlock(b, pos, tx)
+	})
 }
 
 // Tick advances the Ticks count of the Bell as BDS does: two a tick while

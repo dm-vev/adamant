@@ -428,14 +428,15 @@ func cropSeedDrops(seed, crop world.Item, growth int) func(item.Tool, []item.Enc
 // breakBlock removes a block, shows breaking particles and drops the drops of
 // the block as items.
 func breakBlock(b world.Block, pos cube.Pos, tx *world.Tx) {
-	breakBlockNoDrops(b, pos, tx)
-	if !tx.World().GameRuleBool("block_drops") {
-		return
-	}
-	if breakable, ok := b.(Breakable); ok {
-		for _, drop := range breakable.BreakInfo().Drops(item.ToolNone{}, nil) {
-			dropItem(tx, drop, pos.Vec3Centre())
+	var drops []item.Stack
+	if tx.World().GameRuleBool("block_drops") {
+		if breakable, ok := b.(Breakable); ok {
+			drops = breakable.BreakInfo().Drops(item.ToolNone{}, nil)
 		}
+	}
+	breakBlockNoDrops(b, pos, tx)
+	for _, drop := range drops {
+		dropItem(tx, drop, pos.Vec3Centre())
 	}
 }
 

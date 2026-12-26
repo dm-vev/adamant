@@ -107,7 +107,11 @@ func (d CopperDoor) RedstoneEdgeUpdate(pos cube.Pos, tx *world.Tx, oldPower, new
 }
 
 func (d CopperDoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	d = after.(CopperDoor)
+	afterDoor, ok := after.(CopperDoor)
+	if !ok {
+		return
+	}
+	d = afterDoor
 	otherPos := pos.Side(cube.Face(boolByte(!d.Top)))
 	if door, ok := tx.Block(otherPos).(CopperDoor); ok && door.Open != d.Open {
 		door.Open = d.Open

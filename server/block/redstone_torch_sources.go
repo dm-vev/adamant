@@ -153,7 +153,7 @@ func torchCircuitSourceAt(pos cube.Pos, b world.Block, tx *world.Tx, face cube.F
 			source.power = 15
 		}
 	case RedstoneRepeater:
-		if face != b.Facing.Opposite().Face() {
+		if face != b.circuitFacing(pos, tx).Opposite() {
 			return source, false
 		}
 		source.group, source.componentType = torchSourceCapacitor, 0x200004

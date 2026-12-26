@@ -111,9 +111,10 @@ func (j Jigsaw) EncodeNBT() map[string]any {
 // DecodeNBT decodes the jigsaw from Bedrock block entity data.
 func (j Jigsaw) DecodeNBT(m map[string]any) any {
 	d := NewJigsaw(j.Facing, j.Rotation)
+	const maxJigsawStringLen = 256
 	for key, field := range map[string]*string{"name": &d.Name, "target": &d.Target, "target_pool": &d.Pool, "final_state": &d.FinalState} {
 		if v, ok := m[key].(string); ok {
-			*field = v
+			*field = clampStringLen(v, maxJigsawStringLen)
 		}
 	}
 	if joint := nbtconv.String(m, "joint"); joint == "rollable" || joint == "aligned" {

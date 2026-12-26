@@ -131,23 +131,31 @@ func (e EndGateway) DecodeNBT(data map[string]any) any {
 	eg.exactTeleport = nbtconv.Bool(data, "ExactTeleport")
 
 	if raw, ok := data["ExitPortal"]; ok {
+		var exit cube.Pos
+		var hasExit bool
 		switch v := raw.(type) {
 		case map[string]any:
-			eg.exitPortal = cube.Pos{int(nbtconv.Int32(v, "X")), int(nbtconv.Int32(v, "Y")), int(nbtconv.Int32(v, "Z"))}
-			eg.hasExitPortal = true
+			exit = cube.Pos{int(nbtconv.Int32(v, "X")), int(nbtconv.Int32(v, "Y")), int(nbtconv.Int32(v, "Z"))}
+			hasExit = true
 		case []any:
 			if len(v) == 3 {
-				x, _ := v[0].(int32)
-				y, _ := v[1].(int32)
-				z, _ := v[2].(int32)
-				eg.exitPortal = cube.Pos{int(x), int(y), int(z)}
-				eg.hasExitPortal = true
+				x, okX := v[0].(int32)
+				y, okY := v[1].(int32)
+				z, okZ := v[2].(int32)
+				if okX && okY && okZ {
+					exit = cube.Pos{int(x), int(y), int(z)}
+					hasExit = true
+				}
 			}
 		case []int32:
 			if len(v) == 3 {
-				eg.exitPortal = cube.Pos{int(v[0]), int(v[1]), int(v[2])}
-				eg.hasExitPortal = true
+				exit = cube.Pos{int(v[0]), int(v[1]), int(v[2])}
+				hasExit = true
 			}
+		}
+		if hasExit && abs(exit.X()) <= 30000000 && abs(exit.Z()) <= 30000000 && abs(exit.Y()) <= 2048 {
+			eg.exitPortal = exit
+			eg.hasExitPortal = true
 		}
 	}
 	return eg

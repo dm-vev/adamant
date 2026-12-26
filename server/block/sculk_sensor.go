@@ -196,7 +196,8 @@ func (s SculkSensor) tryResonate(pos cube.Pos, tx *world.Tx, info world.Vibratio
 		name, _ := block.EncodeBlock()
 		resonator, err := gamedata.BlockTagContains("minecraft:vibration_resonators", name)
 		if err != nil {
-			panic(err)
+			tx.World().Log().Warn("sculk_sensor: failed to check vibration_resonators tag", "block", name, "err", err)
+			continue
 		}
 		if !resonator {
 			continue

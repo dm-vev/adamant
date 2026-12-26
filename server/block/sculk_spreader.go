@@ -535,7 +535,8 @@ func hasBlockTag(tx *world.Tx, pos cube.Pos, tag string) bool {
 	}
 	contains, err := gamedata.BlockTagContains(tag, name)
 	if err != nil {
-		panic(err)
+		tx.World().Log().Warn("sculk_spreader: failed to check block tag", "tag", tag, "block", name, "err", err)
+		return false
 	}
 	return contains
 }

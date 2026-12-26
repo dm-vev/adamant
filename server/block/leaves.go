@@ -1,6 +1,7 @@
 package block
 
 import (
+	"log/slog"
 	"math/rand/v2"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -135,7 +136,12 @@ func leavesDrops(l Leaves, tool item.Tool, enchantments []item.Enchantment, tx *
 	}
 	drops, err := loot.Generate(table, rand.Int64(), context)
 	if err != nil {
-		panic(err)
+		if tx != nil {
+			tx.World().Log().Warn("leaves: failed to generate drops", "table", table, "err", err)
+		} else {
+			slog.Warn("leaves: failed to generate drops", "table", table, "err", err)
+		}
+		return nil
 	}
 	return drops
 }

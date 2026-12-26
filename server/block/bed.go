@@ -282,7 +282,13 @@ func (b Bed) EncodeNBT() map[string]interface{} {
 
 // DecodeNBT ...
 func (b Bed) DecodeNBT(data map[string]interface{}) interface{} {
-	b.Colour = item.Colours()[nbtconv.Uint8(data, "color")]
+	colours := item.Colours()
+	color := int(nbtconv.Uint8(data, "color"))
+	if color < len(colours) {
+		b.Colour = colours[color]
+	} else {
+		b.Colour = item.ColourWhite()
+	}
 	return b
 }
 
@@ -356,20 +362,37 @@ func (b Bed) SafeSpawn(pos cube.Pos, tx *world.Tx) (cube.Pos, bool) {
 
 	for _, offset := range bedOffsets[b.Facing.Face()] {
 		offsetPos := heelPos.Add(offset)
-
-		if _, solidBlock := tx.Block(offsetPos).Model().(model.Solid); solidBlock {
-			if diffuser, ok := tx.Block(offsetPos).(LightDiffuser); !ok || diffuser.LightDiffusionLevel() != 0 {
-				continue
-			}
-		}
-
-		if _, emptyBlock := tx.Block(offsetPos.Side(cube.FaceDown)).Model().(model.Empty); emptyBlock {
+		if !safeBedSpawnPos(offsetPos, tx) {
 			continue
 		}
-
-		return heelPos.Add(offset), true
+		return offsetPos, true
 	}
 	return cube.Pos{}, false
+}
+
+func safeBedSpawnPos(pos cube.Pos, tx *world.Tx) bool {
+	if pos.OutOfBounds(tx.Range()) {
+		return false
+	}
+	below := pos.Side(cube.FaceDown)
+	belowBlock := tx.Block(below)
+	if _, isBed := belowBlock.(Bed); !isBed && !belowBlock.Model().FaceSolid(below, cube.FaceUp, tx) {
+		return false
+	}
+	above := pos.Side(cube.FaceUp)
+	if above.OutOfBounds(tx.Range()) {
+		return false
+	}
+	if len(tx.Block(pos).Model().BBox(pos, tx)) != 0 || len(tx.Block(above).Model().BBox(above, tx)) != 0 {
+		return false
+	}
+	if _, ok := tx.Liquid(pos); ok {
+		return false
+	}
+	if _, ok := tx.Liquid(above); ok {
+		return false
+	}
+	return true
 }
 
 // supportedFromBelow ...

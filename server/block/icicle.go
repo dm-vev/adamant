@@ -2,6 +2,7 @@ package block
 
 import (
 	"math/rand/v2"
+	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
@@ -35,7 +36,7 @@ func (i Icicle) speleothemState() (bool, SpeleothemThickness) {
 }
 
 func (i Icicle) withSpeleothemState(h bool, t SpeleothemThickness) speleothem {
-	i.Hanging, i.Thickness = h, t
+	i.Hanging, i.Thickness, i.Attached = h, t, false
 	return i
 }
 
@@ -77,24 +78,49 @@ func (Icicle) BreakInfo() BreakInfo {
 // UseOnBlock places the icicle column segment and sets attached_bit based on its support.
 func (i Icicle) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	placedPos, _, used := firstReplaceable(tx, pos, face, i)
-	if !used || !placeSpeleothem(i, pos, face, tx, user, ctx) {
+	if !used {
 		return false
 	}
-	if cur, ok := tx.Block(placedPos).(Icicle); ok {
-		cur.Attached = icicleAttached(placedPos, tx, cur.Hanging)
-		tx.SetBlock(placedPos, cur, &world.SetOpts{DisableBlockUpdates: true})
+	hanging := user.Rotation().Pitch() < 0
+	if !speleothemPlacementValid(i, tx, placedPos, hanging) {
+		if hanging = !hanging; !speleothemPlacementValid(i, tx, placedPos, hanging) {
+			return false
+		}
 	}
-	return true
+	merge := true
+	if sn, ok := user.(interface{ Sneaking() bool }); ok && sn.Sneaking() {
+		merge = false
+	}
+	i.Hanging = hanging
+	i.Thickness = speleothemThickness(i, tx, placedPos, hanging, merge)
+	i.Attached = icicleAttached(placedPos, tx, hanging)
+	place(tx, placedPos, i, user, ctx)
+	return placed(ctx)
 }
 
 // NeighbourUpdateTick updates thickness, support checks, and attached_bit.
 func (i Icicle) NeighbourUpdateTick(pos, changed cube.Pos, tx *world.Tx) {
-	speleothemNeighbourUpdate(i, pos, changed, tx)
-	if cur, ok := tx.Block(pos).(Icicle); ok {
-		if attached := icicleAttached(pos, tx, cur.Hanging); attached != cur.Attached {
-			cur.Attached = attached
-			tx.SetBlock(pos, cur, &world.SetOpts{DisableBlockUpdates: true})
+	if changed.X() != pos.X() || changed.Z() != pos.Z() {
+		return
+	}
+	hanging, thickness := i.speleothemState()
+	if hanging && tx.HasScheduledBlockUpdate(pos, i) {
+		return
+	}
+	if changed == pos.Side(tipFace(hanging).Opposite()) && !speleothemPlacementValid(i, tx, pos, hanging) {
+		delay := time.Second / 20
+		if hanging {
+			delay *= 2
 		}
+		tx.ScheduleBlockUpdate(pos, i, delay)
+		return
+	}
+	nextThickness := speleothemThickness(i, tx, pos, hanging, thickness == SpeleothemTipMerge)
+	nextAttached := icicleAttached(pos, tx, hanging)
+	if nextThickness != thickness || nextAttached != i.Attached {
+		i.Thickness = nextThickness
+		i.Attached = nextAttached
+		tx.SetBlock(pos, i, nil)
 	}
 }
 

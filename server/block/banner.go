@@ -142,14 +142,21 @@ func (b Banner) DecodeNBT(m map[string]any) any {
 	}
 	b.Illager = nbtconv.Int32(m, "Type") == 1
 	if patterns := nbtconv.Slice(m, "Patterns"); patterns != nil {
-		b.Patterns = make([]BannerPatternLayer, 0, len(patterns))
+		const maxBannerPatterns = 16
+		limit := min(len(patterns), maxBannerPatterns)
+		b.Patterns = make([]BannerPatternLayer, 0, limit)
 		for _, raw := range patterns {
+			if len(b.Patterns) >= maxBannerPatterns {
+				break
+			}
 			patternData, ok := raw.(map[string]any)
 			if !ok {
 				// Skip malformed pattern entries to avoid panics on corrupted NBT.
 				continue
 			}
-			b.Patterns = append(b.Patterns, BannerPatternLayer{}.DecodeNBT(patternData).(BannerPatternLayer))
+			if layer, ok := (BannerPatternLayer{}).DecodeNBT(patternData).(BannerPatternLayer); ok {
+				b.Patterns = append(b.Patterns, layer)
+			}
 		}
 	}
 	return b

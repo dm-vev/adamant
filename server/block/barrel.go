@@ -58,7 +58,9 @@ func (Barrel) ContainerSize() int { return 27 }
 func (b Barrel) Inventory(tx *world.Tx, pos cube.Pos) *inventory.Inventory {
 	if b.lootTable != "" {
 		if err := b.GenerateLoot(tx, pos); err != nil {
-			panic(err)
+			tx.World().Log().Warn("barrel: failed to generate loot", "pos", pos, "table", b.lootTable, "err", err)
+			b.lootTable, b.lootSeed = "", 0
+			tx.SetBlockEntity(pos, b)
 		}
 	}
 	return b.inventory
@@ -99,24 +101,33 @@ func (b Barrel) close(tx *world.Tx, pos cube.Pos) {
 
 // AddViewer adds a viewer to the barrel, so that it is updated whenever the inventory of the barrel is changed.
 func (b Barrel) AddViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
+	if b.viewerMu == nil {
+		return
+	}
 	b.viewerMu.Lock()
-	defer b.viewerMu.Unlock()
-	if len(b.viewers) == 0 {
+	shouldOpen := len(b.viewers) == 0
+	b.viewers[v] = struct{}{}
+	b.viewerMu.Unlock()
+	if shouldOpen {
 		b.open(tx, pos)
 	}
-	b.viewers[v] = struct{}{}
 }
 
 // RemoveViewer removes a viewer from the barrel, so that slot updates in the inventory are no longer sent to
 // it.
 func (b Barrel) RemoveViewer(v ContainerViewer, tx *world.Tx, pos cube.Pos) {
+	if b.viewerMu == nil {
+		return
+	}
 	b.viewerMu.Lock()
-	defer b.viewerMu.Unlock()
 	if len(b.viewers) == 0 {
+		b.viewerMu.Unlock()
 		return
 	}
 	delete(b.viewers, v)
-	if len(b.viewers) == 0 {
+	shouldClose := len(b.viewers) == 0
+	b.viewerMu.Unlock()
+	if shouldClose {
 		b.close(tx, pos)
 	}
 }

@@ -85,16 +85,26 @@ func decodeBeehiveNBT(h Beehive, n map[string]any) Beehive {
 	if h.HoneyLevel > 5 {
 		h.HoneyLevel = 5
 	}
-	h.Occupants = nbtconv.Slice(n, "Occupants")
-	for _, raw := range h.Occupants {
-		if o, ok := raw.(map[string]any); ok {
-			if _, hasState := o["adamant:state"]; !hasState {
-				if legacy, hasLegacy := o["adamant:java"]; hasLegacy {
-					o["adamant:state"] = legacy
-					delete(o, "adamant:java")
-				}
+	rawOccupants := nbtconv.Slice(n, "Occupants")
+	h.Occupants = nil
+	for _, raw := range rawOccupants {
+		if len(h.Occupants) >= maxBeehiveOccupants {
+			break
+		}
+		o, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id, ok := o["ActorIdentifier"].(string); ok && id != "" && id != "minecraft:bee" {
+			continue
+		}
+		if _, hasState := o["adamant:state"]; !hasState {
+			if legacy, hasLegacy := o["adamant:java"]; hasLegacy {
+				o["adamant:state"] = legacy
+				delete(o, "adamant:java")
 			}
 		}
+		h.Occupants = append(h.Occupants, o)
 	}
 	if p, ok := n["FlowerPos"].(map[string]any); ok {
 		h.FlowerPos = p
@@ -440,7 +450,7 @@ func currentWithBeehive(current world.Block, h Beehive) world.Block {
 // JavaEmergencyRelease releases occupants using the emergency release rules used
 // when fire changes a Java beehive's neighbouring shape.
 func (h Beehive) EmergencyRelease(pos cube.Pos, tx *world.Tx) {
-	remaining := h.Occupants[:0]
+	var remaining []any
 	for _, raw := range h.Occupants {
 		occupant, ok := raw.(map[string]any)
 		if !ok || releaseHiveOccupant(pos, occupant, tx, true, true) == nil {
@@ -535,6 +545,8 @@ func releaseHiveOccupant(pos cube.Pos, occupant map[string]any, tx *world.Tx, em
 	id, _ := occupant["ActorIdentifier"].(string)
 	if id == "" {
 		id = "minecraft:bee"
+	} else if id != "minecraft:bee" {
+		return nil
 	}
 	face := cube.FaceNorth
 	switch hive := tx.Block(pos).(type) {
@@ -545,12 +557,13 @@ func releaseHiveOccupant(pos cube.Pos, occupant map[string]any, tx *world.Tx, em
 	}
 	front := pos.Side(face)
 	frontBlocked := len(tx.Block(front).Model().BBox(front, tx)) != 0
-	if id, err := tx.BlockStateID(front); err == nil {
-		shape, err := gamedata.BlockGenerationShapeID(id)
+	if stateID, err := tx.BlockStateID(front); err == nil {
+		shape, err := gamedata.BlockGenerationShapeID(stateID)
 		if err != nil {
-			panic(err)
+			tx.World().Log().Warn("bee_hive: failed to look up generation shape", "stateID", stateID, "err", err)
+		} else {
+			frontBlocked = !shape.CollisionEmpty
 		}
-		frontBlocked = !shape.CollisionEmpty
 	}
 	if !emergency && (frontBlocked || BeesStayInHive(tx)) {
 		return nil

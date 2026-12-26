@@ -28,8 +28,9 @@ type Scaffolding struct {
 }
 
 // Model ports ScaffoldingBlock.getCollisionShape for entities above it: the
-// top surface they stand on.
-func (Scaffolding) Model() world.BlockModel { return scaffoldingModel{} }
+// top surface they stand on, plus the bottom slab when unsupported directly
+// beneath.
+func (s Scaffolding) Model() world.BlockModel { return scaffoldingModel{bottom: s.Bottom} }
 
 // SideClosed lets water flow through the frame.
 func (Scaffolding) SideClosed(cube.Pos, cube.Pos, *world.Tx) bool { return false }
@@ -155,7 +156,9 @@ func (s Scaffolding) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 	case distance == scaffoldingMaxDistance && s.Distance == scaffoldingMaxDistance:
 		tx.SetBlock(pos, nil, nil)
 		create := tx.World().EntityRegistry().Config().FallingBlock
-		tx.AddEntity(create(world.EntitySpawnOpts{Position: pos.Vec3Middle()}, s))
+		if create != nil {
+			tx.AddEntity(create(world.EntitySpawnOpts{Position: pos.Vec3Middle()}, s))
+		}
 	case distance == scaffoldingMaxDistance:
 		breakBlock(s, pos, tx)
 	case distance != s.Distance || bottom != s.Bottom:
@@ -188,11 +191,15 @@ func allScaffolding() (b []world.Block) {
 	return
 }
 
-// scaffoldingModel is the top surface of scaffolding.
-type scaffoldingModel struct{}
+// scaffoldingModel is the top surface of scaffolding, plus the bottom slab
+// when unsupported directly beneath.
+type scaffoldingModel struct{ bottom bool }
 
 // BBox ...
-func (scaffoldingModel) BBox(cube.Pos, world.BlockSource) []cube.BBox {
+func (m scaffoldingModel) BBox(cube.Pos, world.BlockSource) []cube.BBox {
+	if m.bottom {
+		return []cube.BBox{cube.Box(0, 0, 0, 1, 2.0/16, 1), cube.Box(0, 14.0/16, 0, 1, 1, 1)}
+	}
 	return []cube.BBox{cube.Box(0, 14.0/16, 0, 1, 1, 1)}
 }
 

@@ -226,7 +226,7 @@ func TestObserverAfterPistonMoveMatchesNativeCapture(t *testing.T) {
 						tx.SetBlock(cube.Pos{-3, 65, 0}, RedstoneBlock{}, nil)
 					}
 					tx.SetBlock(cube.Pos{-2, 65, 0}, p, nil)
-					tx.SetBlock(pos, MovingBlock{Moving: Observer{Facing: faces[trace.Scenario.Facing]}}, nil)
+					tx.SetBlock(pos, MovingBlock{Moving: Observer{Facing: faces[trace.Scenario.Facing]}, PistonPos: cube.Pos{-2, 65, 0}}, nil)
 					p.finishMove(cube.Pos{-2, 65, 0}, tx)
 				})
 				for i := arrival; i < len(trace.Samples) && i < arrival+4; i++ {

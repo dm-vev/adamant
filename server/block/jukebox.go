@@ -21,6 +21,8 @@ type Jukebox struct {
 	Item item.Stack
 
 	ticksSinceSongStarted int64
+	startTick             int64
+	hasStartTick          bool
 	playlistPos           int
 	hasPlaylistPos        bool
 	stopped               bool
@@ -42,6 +44,8 @@ func (j Jukebox) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 		if m, ok := sourceStack.Item().(item.MusicDisc); ok {
 			j.Item = sourceStack.Grow(1 - sourceStack.Count())
 			j.ticksSinceSongStarted = 0
+			j.startTick = 0
+			j.hasStartTick = false
 			j.stopped = false
 			tx.SetBlock(pos, j, nil)
 			notifyComparatorUpdate(pos, tx)
@@ -55,38 +59,59 @@ func (j Jukebox) InsertItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
 	return false
 }
 func updateJukeboxDancers(tx *world.Tx, pos cube.Pos, playing bool) {
-	for e := range tx.Entities() {
+	centre := pos.Vec3Centre()
+	box := cube.Box(-32, -32, -32, 32, 32, 32).Translate(centre)
+	for e := range tx.EntitiesWithin(box) {
 		dancer, ok := e.(interface {
 			SetJukeboxPlaying(cube.Pos, bool)
 		})
-		if ok && e.Position().Sub(pos.Vec3Centre()).Len() <= 32 {
+		if ok && e.Position().Sub(centre).Len() <= 32 {
 			dancer.SetJukeboxPlaying(pos, playing)
 		}
 	}
 }
 
-// ExtractItem ...
-func (j Jukebox) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
-	if j.Item.Empty() {
+// isPlaying reports whether the jukebox currently has an unfinished disc playing.
+func (j Jukebox) isPlaying() bool {
+	d, hasDisc := j.Disc()
+	if !hasDisc || j.stopped {
 		return false
 	}
-	_, err := h.inventory.AddItem(j.Item.Grow(-j.Item.Count() + 1))
+	lengthTicks, ok := jukeboxSongLengthTicks(d)
+	if !ok {
+		return false
+	}
+	return j.ticksSinceSongStarted < lengthTicks+jukeboxSongEndPaddingTicks
+}
+
+// ExtractItem ...
+func (j Jukebox) ExtractItem(h Hopper, pos cube.Pos, tx *world.Tx) bool {
+	if j.Item.Empty() || j.isPlaying() {
+		return false
+	}
+	_, err := h.inventory.AddItemInSlotOrder(j.Item.Grow(1 - j.Item.Count()))
 	if err != nil {
 		return false
 	}
-	j.Item = item.Stack{}
-	j.ticksSinceSongStarted = 0
-	j.stopped = false
-	tx.SetBlock(pos, j, nil)
-	notifyComparatorUpdate(pos, tx)
-	tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
-	updateJukeboxDancers(tx, pos, false)
+	j.Item = j.Item.Grow(-1)
+	if j.Item.Empty() {
+		j.ticksSinceSongStarted = 0
+		j.startTick = 0
+		j.hasStartTick = false
+		j.stopped = false
+		tx.SetBlock(pos, j, nil)
+		notifyComparatorUpdate(pos, tx)
+		tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
+		updateJukeboxDancers(tx, pos, false)
+	} else {
+		tx.SetBlockEntity(pos, j)
+	}
 	return true
 }
 
 // Tick advances playback of the current disc and drives Deep Freeze playlist
 // mode when a single chest, trapped chest, or copper chest is directly above.
-func (j Jukebox) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
+func (j Jukebox) Tick(currentTick int64, pos cube.Pos, tx *world.Tx) {
 	d, hasDisc := j.Disc()
 	if !hasDisc {
 		j.tryToAdvancePlaylist(pos, tx, false)
@@ -102,7 +127,8 @@ func (j Jukebox) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 	if !ok {
 		return
 	}
-	if j.ticksSinceSongStarted >= lengthTicks+jukeboxSongEndPaddingTicks {
+	endTicks := lengthTicks + jukeboxSongEndPaddingTicks
+	if j.ticksSinceSongStarted >= endTicks {
 		tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
 		updateJukeboxDancers(tx, pos, false)
 		if j.playlistModeActive(pos, tx) {
@@ -110,11 +136,24 @@ func (j Jukebox) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 			return
 		}
 		j.stopped = true
+		j.startTick = 0
+		j.hasStartTick = false
 		tx.SetBlockEntity(pos, j)
 		return
 	}
-	j.ticksSinceSongStarted++
-	tx.SetBlockEntity(pos, j)
+	if !j.hasStartTick {
+		j.startTick = currentTick - j.ticksSinceSongStarted - 1
+		j.hasStartTick = true
+		elapsed := currentTick - j.startTick
+		j.ticksSinceSongStarted = elapsed
+		tx.SetBlockEntity(pos, j)
+		return
+	}
+	elapsed := currentTick - j.startTick
+	if elapsed >= endTicks || elapsed-j.ticksSinceSongStarted >= 20 {
+		j.ticksSinceSongStarted = elapsed
+		tx.SetBlockEntity(pos, j)
+	}
 }
 
 func (j Jukebox) playlistModeActive(pos cube.Pos, tx *world.Tx) bool {
@@ -133,18 +172,13 @@ func playlistContainerAbove(pos cube.Pos, tx *world.Tx) (*inventory.Inventory, b
 		return nil, false
 	}
 	data := cb.chestData()
-	if data.paired || data.inventory == nil {
+	if data.paired || data.inventory == nil || data.lootTable != "" {
 		return nil, false
 	}
-	c, ok := above.(Container)
-	if !ok {
+	if data.inventory.Size() == 0 {
 		return nil, false
 	}
-	inv := c.Inventory(tx, abovePos)
-	if inv == nil || inv.Size() == 0 {
-		return nil, false
-	}
-	return inv, true
+	return data.inventory, true
 }
 
 // findNextPlaylistSlot searches inv starting after currentPos and wrapping
@@ -154,10 +188,8 @@ func findNextPlaylistSlot(inv *inventory.Inventory, currentPos int) (int, bool) 
 	if size <= 0 {
 		return -1, false
 	}
-	if currentPos < -1 {
+	if currentPos < -1 || currentPos >= size {
 		currentPos = -1
-	} else if currentPos > size {
-		currentPos = size
 	}
 	for offset := 1; offset <= size; offset++ {
 		slot := (currentPos + offset) % size
@@ -193,6 +225,8 @@ func (j Jukebox) tryToAdvancePlaylist(pos cube.Pos, tx *world.Tx, loop bool) {
 		if loop {
 			if d, hasDisc := j.Disc(); hasDisc {
 				j.ticksSinceSongStarted = 0
+				j.startTick = 0
+				j.hasStartTick = false
 				j.stopped = false
 				tx.SetBlockEntity(pos, j)
 				tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscPlay{DiscType: d})
@@ -214,13 +248,45 @@ func (j Jukebox) advancePlaylist(pos cube.Pos, tx *world.Tx, inv *inventory.Inve
 		return
 	}
 	previous := j.Item
-	if err := inv.SetItem(slot, previous); err != nil {
-		return
+	if nextStack.Count() > 1 {
+		rem := nextStack.Grow(-1)
+		maxCount := max(1, rem.MaxCount())
+		excess := 0
+		if rem.Count() > maxCount {
+			excess = rem.Count() - maxCount
+			rem = rem.Grow(maxCount - rem.Count())
+		}
+		if err := inv.SetItem(slot, rem); err != nil {
+			return
+		}
+		if excess > 0 {
+			one := rem.Grow(1 - rem.Count())
+			for range excess {
+				if _, err := inv.AddItemInSlotOrder(one); err != nil {
+					dropItem(tx, one, pos.Vec3Centre().Add(mgl64.Vec3{0, 1.7, 0}))
+				}
+			}
+		}
+		if !previous.Empty() {
+			if _, err := inv.AddItemInSlotOrder(previous); err != nil {
+				dropItem(tx, previous, pos.Vec3Centre().Add(mgl64.Vec3{0, 1.7, 0}))
+			}
+		}
+		notifyComparatorUpdate(pos.Side(cube.FaceUp), tx)
+	} else {
+		if err := inv.SetItem(slot, previous); err != nil {
+			return
+		}
+		if previous.Empty() {
+			notifyComparatorUpdate(pos.Side(cube.FaceUp), tx)
+		}
 	}
 	j.Item = nextStack.Grow(1 - nextStack.Count())
 	j.playlistPos = slot
 	j.hasPlaylistPos = true
 	j.ticksSinceSongStarted = 0
+	j.startTick = 0
+	j.hasStartTick = false
 	j.stopped = false
 	tx.SetBlock(pos, j, nil)
 	notifyComparatorUpdate(pos, tx)
@@ -284,7 +350,7 @@ func (j Jukebox) BreakInfo() BreakInfo {
 	return newBreakInfo(2, alwaysHarvestable, axeEffective, oneOf(Jukebox{})).withBlastResistance(6).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
 		if _, hasDisc := j.Disc(); hasDisc {
 			updateJukeboxDancers(tx, pos, false)
-			dropItem(tx, j.Item, pos.Vec3())
+			dropItem(tx, j.Item, pos.Vec3Centre())
 			tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
 		}
 	})
@@ -308,30 +374,37 @@ func (j Jukebox) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User, 
 
 		j.Item = item.Stack{}
 		j.ticksSinceSongStarted = 0
+		j.startTick = 0
+		j.hasStartTick = false
 		j.stopped = false
 		tx.SetBlock(pos, j, nil)
 		notifyComparatorUpdate(pos, tx)
 		tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
 		updateJukeboxDancers(tx, pos, false)
-	} else if held, _ := u.HeldItems(); !held.Empty() {
-		if m, ok := held.Item().(item.MusicDisc); ok {
-			j.Item = held.Grow(1 - held.Count())
-			j.ticksSinceSongStarted = 0
-			j.stopped = false
+		return true
+	} else if u != nil {
+		if held, _ := u.HeldItems(); !held.Empty() {
+			if m, ok := held.Item().(item.MusicDisc); ok {
+				j.Item = held.Grow(1 - held.Count())
+				j.ticksSinceSongStarted = 0
+				j.startTick = 0
+				j.hasStartTick = false
+				j.stopped = false
 
-			tx.SetBlock(pos, j, nil)
-			notifyComparatorUpdate(pos, tx)
-			tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscEnd{})
-			ctx.SubtractFromCount(1)
+				tx.SetBlock(pos, j, nil)
+				notifyComparatorUpdate(pos, tx)
+				ctx.SubtractFromCount(1)
 
-			tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscPlay{DiscType: m.DiscType})
-			updateJukeboxDancers(tx, pos, true)
-			if u, ok := u.(jukeboxUser); ok {
-				u.SendJukeboxPopup(fmt.Sprintf("Now playing: %v - %v", m.DiscType.Author(), m.DiscType.DisplayName()))
+				tx.PlaySound(pos.Vec3Centre(), sound.MusicDiscPlay{DiscType: m.DiscType})
+				updateJukeboxDancers(tx, pos, true)
+				if u, ok := u.(jukeboxUser); ok {
+					u.SendJukeboxPopup(fmt.Sprintf("Now playing: %v - %v", m.DiscType.Author(), m.DiscType.DisplayName()))
+				}
+				return true
 			}
 		}
 	}
-	return true
+	return false
 }
 
 // Disc returns the currently playing music disc
@@ -403,11 +476,23 @@ func (j Jukebox) EncodeNBT() map[string]any {
 // DecodeNBT ...
 func (j Jukebox) DecodeNBT(data map[string]any) any {
 	s := item.MapNBT(data, "RecordItem")
-	if _, ok := s.Item().(item.MusicDisc); ok {
-		j.Item = s
+	if !s.Empty() {
+		if _, ok := s.Item().(item.MusicDisc); ok {
+			j.Item = s.Grow(1 - s.Count())
+		}
 	}
 	if v, ok := data["ticks_since_song_started"].(int64); ok && v >= 0 {
+		const maxJukeboxTicks int64 = 1 << 30
+		if v > maxJukeboxTicks {
+			v = maxJukeboxTicks
+		}
 		j.ticksSinceSongStarted = v
+	}
+	if d, ok := j.Disc(); ok {
+		if lengthTicks, hasLen := jukeboxSongLengthTicks(d); hasLen && j.ticksSinceSongStarted >= lengthTicks+jukeboxSongEndPaddingTicks {
+			j.ticksSinceSongStarted = lengthTicks + jukeboxSongEndPaddingTicks
+			j.stopped = true
+		}
 	}
 	if v, ok := data["playlist_position"].(int32); ok && v >= 0 {
 		j.playlistPos = int(v)

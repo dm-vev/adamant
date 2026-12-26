@@ -38,6 +38,7 @@ var dispenseBehaviours = map[reflect.Type]dispenseBehaviour{
 	// ProjectileDispenseBehavior, registered by registerProjectileBehavior.
 	reflect.TypeFor[item.Egg]():                dispenseShot(defaultDispenseConfig, spawnDispensedEgg),
 	reflect.TypeFor[item.Snowball]():           dispenseShot(defaultDispenseConfig, spawnDispensedSnowball),
+	reflect.TypeFor[item.IceBall]():            dispenseIceBall,
 	reflect.TypeFor[item.FireCharge]():         dispenseShot(fireChargeDispenseConfig, spawnDispensedFireCharge),
 	reflect.TypeFor[item.WindCharge]():         dispenseShot(windChargeDispenseConfig, spawnDispensedWindCharge),
 	reflect.TypeFor[item.Arrow]():              dispenseShot(arrowDispenseConfig, spawnDispensedArrow),
@@ -208,6 +209,17 @@ func spawnDispensedEgg(conf *world.EntityRegistryConfig, opts world.EntitySpawnO
 
 func spawnDispensedSnowball(conf *world.EntityRegistryConfig, opts world.EntitySpawnOpts, _ world.Item) *world.EntityHandle {
 	return conf.Snowball(opts, nil)
+}
+
+func dispenseIceBall(src dispenseSource) dispensed {
+	if item.IceBallProjectile == nil {
+		return dispenseDefault(src)
+	}
+	return dispenseShot(defaultDispenseConfig, spawnDispensedIceBall)(src)
+}
+
+func spawnDispensedIceBall(_ *world.EntityRegistryConfig, opts world.EntitySpawnOpts, _ world.Item) *world.EntityHandle {
+	return item.IceBallProjectile(opts, nil)
 }
 
 func spawnDispensedFireCharge(conf *world.EntityRegistryConfig, opts world.EntitySpawnOpts, _ world.Item) *world.EntityHandle {

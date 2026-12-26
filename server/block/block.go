@@ -266,9 +266,13 @@ func (g gravityAffected) Solidifies(cube.Pos, *world.Tx) bool {
 // fall spawns a falling block entity at the given position.
 func (g gravityAffected) fall(b world.Block, pos cube.Pos, tx *world.Tx) {
 	if replaceableWith(tx, pos.Side(cube.FaceDown), b) {
+		create := tx.World().EntityRegistry().Config().FallingBlock
+		if create == nil {
+			return
+		}
 		tx.SetBlock(pos, nil, nil)
 		opts := world.EntitySpawnOpts{Position: pos.Vec3Centre()}
-		tx.AddEntity(tx.World().EntityRegistry().Config().FallingBlock(opts, b))
+		tx.AddEntity(create(opts, b))
 	}
 }
 

@@ -204,8 +204,10 @@ func (c Crafter) craft(pos cube.Pos, tx *world.Tx) {
 			switch registered.(type) {
 			case recipe.Shaped:
 				candidate, found = matchCrafterShaped(registered, input)
-			case recipe.Shapeless, recipe.UserDataShapeless:
+			case recipe.Shapeless:
 				candidate, found = matchCrafterShapeless(registered, input)
+			case recipe.UserDataShapeless:
+				candidate, found = matchCrafterUserDataShapeless(registered, input, tx.World().BlockRegistry())
 			}
 			if found {
 				output, match, bestPriority = candidate, true, registered.Priority()
@@ -304,41 +306,87 @@ func matchCrafterShaped(r recipe.Recipe, input []item.Stack) (item.Stack, bool) 
 	return item.Stack{}, false
 }
 
-func matchCrafterShapeless(r recipe.Recipe, input []item.Stack) (item.Stack, bool) {
+func matchCrafterShapelessSlots(r recipe.Recipe, input []item.Stack) ([]int, bool) {
 	expected := r.Input()
 	if len(expected) > len(input) {
-		return item.Stack{}, false
+		return nil, false
 	}
-	occupied := [9]bool{}
+	matched := make([]int, len(expected))
+	for i := range matched {
+		matched[i] = -1
+	}
 	for slot := range 9 {
 		if input[slot].Empty() {
 			continue
 		}
 		found := false
 		for i, ingredient := range expected {
-			if occupied[i] || !crafterIngredientMatches(input[slot], ingredient) {
+			if matched[i] >= 0 || !crafterIngredientMatches(input[slot], ingredient) {
 				continue
 			}
 			if input[slot].Count() < ingredient.Count() {
 				continue
 			}
-			occupied[i], found = true, true
+			matched[i], found = slot, true
 			break
 		}
 		if !found {
-			return item.Stack{}, false
+			return nil, false
 		}
 	}
-	for _, used := range occupied[:len(expected)] {
-		if !used {
-			return item.Stack{}, false
+	for _, slot := range matched {
+		if slot < 0 {
+			return nil, false
 		}
+	}
+	return matched, true
+}
+
+func matchCrafterShapeless(r recipe.Recipe, input []item.Stack) (item.Stack, bool) {
+	if _, ok := matchCrafterShapelessSlots(r, input); !ok {
+		return item.Stack{}, false
 	}
 	out := r.Output()
 	if len(out) == 0 {
 		return item.Stack{}, false
 	}
 	return out[0], true
+}
+
+func matchCrafterUserDataShapeless(r recipe.Recipe, input []item.Stack, br world.BlockRegistry) (item.Stack, bool) {
+	matched, ok := matchCrafterShapelessSlots(r, input)
+	if !ok {
+		return item.Stack{}, false
+	}
+	out := r.Output()
+	if len(out) != 1 {
+		return item.Stack{}, false
+	}
+	output := out[0]
+	outputNBT, ok := output.Item().(world.NBTer)
+	if !ok {
+		return item.Stack{}, false
+	}
+	for i, ingredient := range r.Input() {
+		expectedStack, ok := ingredient.(item.Stack)
+		if !ok || expectedStack.Count() < 1 {
+			continue
+		}
+		if _, ok := expectedStack.Item().(world.NBTer); !ok {
+			continue
+		}
+		source := input[matched[i]]
+		sourceNBT, ok := source.Item().(world.NBTer)
+		if !ok {
+			continue
+		}
+		decoded, ok := world.DecodeNBT(outputNBT, sourceNBT.EncodeNBT(), br).(world.Item)
+		if !ok {
+			return item.Stack{}, false
+		}
+		return source.WithItem(decoded).Grow(output.Count() - source.Count()), true
+	}
+	return item.Stack{}, false
 }
 
 func crafterIngredientMatches(stack item.Stack, expected recipe.Item) bool {

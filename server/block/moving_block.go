@@ -43,8 +43,10 @@ func (m MovingBlock) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 	}
 	// Native checks the parent's block and actor every tick, including after
 	// initial publication. Removing a piston must not leave moving blocks behind.
-	if _, ok := tx.Block(m.PistonPos).(Piston); !ok {
-		m.restore(pos, tx)
+	if b, loaded := tx.BlockLoaded(m.PistonPos); loaded {
+		if _, ok := b.(Piston); !ok {
+			m.restore(pos, tx)
+		}
 	}
 }
 
@@ -82,6 +84,9 @@ func (m MovingBlock) Model() world.BlockModel {
 type movingBlockModel struct{ moving MovingBlock }
 
 func (m movingBlockModel) BBox(pos cube.Pos, source world.BlockSource) []cube.BBox {
+	if source == nil {
+		return nil
+	}
 	var piston *Piston
 	if p, ok := source.Block(m.moving.PistonPos).(Piston); ok {
 		piston = &p

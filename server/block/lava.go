@@ -80,29 +80,31 @@ func clearFreeze(e world.Entity) {
 func (l Lava) RandomTick(pos cube.Pos, tx *world.Tx, r *rand.Rand) {
 	i := r.IntN(3)
 	if i > 0 {
+		origin := pos
 		for j := 0; j < i; j++ {
-			pos = pos.Add(cube.Pos{r.IntN(3) - 1, 1, r.IntN(3) - 1})
-			b, loaded := tx.BlockLoaded(pos)
+			sample := origin.Add(cube.Pos{r.IntN(3) - 1, 1, r.IntN(3) - 1})
+			b, loaded := tx.BlockLoaded(sample)
 			if !loaded {
 				return
 			}
-			if _, ok := b.(Air); ok && neighboursLavaFlammable(pos, tx) {
-				Fire{}.Start(tx, pos)
+			if _, ok := b.(Air); ok && neighboursLavaFlammable(sample, tx) {
+				Fire{}.Start(tx, sample)
 			}
 		}
 		for j := 0; j < 3; j++ {
-			pos = pos.Add(cube.Pos{r.IntN(3) - 1, 0, r.IntN(3) - 1})
-			b, loaded := tx.BlockLoaded(pos)
+			sample := origin.Add(cube.Pos{r.IntN(3) - 1, 0, r.IntN(3) - 1})
+			b, loaded := tx.BlockLoaded(sample)
 			if !loaded {
 				return
 			}
-			above, loaded := tx.BlockLoaded(pos.Side(cube.FaceUp))
+			abovePos := sample.Side(cube.FaceUp)
+			above, loaded := tx.BlockLoaded(abovePos)
 			if !loaded {
 				return
 			}
 			if _, ok := above.(Air); ok {
 				if flammable, ok := b.(Flammable); ok && flammable.FlammabilityInfo().LavaFlammable && flammable.FlammabilityInfo().Encouragement > 0 {
-					Fire{}.Start(tx, pos)
+					Fire{}.Start(tx, abovePos)
 				}
 			}
 		}

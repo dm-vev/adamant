@@ -217,7 +217,9 @@ func (b CommandBlock) run(pos cube.Pos, tx *world.Tx) CommandBlock {
 	case b.Conditional:
 		b.SuccessCount = 0
 	}
-	tx.SetBlock(pos, b, nil)
+	if _, ok := tx.Block(pos).(CommandBlock); ok {
+		tx.SetBlock(pos, b, nil)
+	}
 	return b
 }
 

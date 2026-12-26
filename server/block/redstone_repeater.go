@@ -33,6 +33,7 @@ func (r RedstoneRepeater) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3,
 		return false
 	}
 	r.Facing = user.Rotation().Direction().Opposite()
+	r.Locked = r.isLocked(pos, tx)
 	place(tx, pos, r, user, ctx)
 	return placed(ctx)
 }
@@ -83,14 +84,23 @@ func (r RedstoneRepeater) isLocked(pos cube.Pos, tx *world.Tx) bool {
 }
 
 // RedstonePower returns the repeater output through its front face.
-func (r RedstoneRepeater) RedstonePower(_ cube.Pos, _ *world.Tx, face cube.Face) int {
+func (r RedstoneRepeater) RedstonePower(pos cube.Pos, tx *world.Tx, face cube.Face) int {
 	if !r.Powered {
 		return 0
 	}
-	if face == r.Facing.Opposite().Face() {
+	if face == r.circuitFacing(pos, tx).Opposite() {
 		return 15
 	}
 	return 0
+}
+
+func (r RedstoneRepeater) circuitFacing(pos cube.Pos, tx *world.Tx) cube.Face {
+	if tx != nil {
+		if facing, ok := tx.Redstone().CircuitDirection(pos); ok {
+			return facing
+		}
+	}
+	return r.Facing.Face()
 }
 
 // RedstoneStrongPower returns the repeater's directional strong output.

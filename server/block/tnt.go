@@ -89,11 +89,15 @@ func (t TNT) EncodeBlock() (name string, properties map[string]interface{}) {
 
 // spawnTnt creates a new TNT entity at the given position with the given fuse duration.
 func spawnTnt(pos cube.Pos, tx *world.Tx, fuse time.Duration, owner world.Entity) {
+	create := tx.World().EntityRegistry().Config().TNT
+	if create == nil {
+		return
+	}
 	tx.PlaySound(pos.Vec3Centre(), sound.TNT{})
 	tx.SetBlock(pos, nil, nil)
 	// PrimedTnt's constructor throws the TNT in a direction drawn from the
 	// Level.random of its world.
 	angle := tx.RegionRandom().NextDouble() * math.Pi * 2
 	opts := world.EntitySpawnOpts{Position: pos.Vec3Centre(), Velocity: mgl64.Vec3{-math.Sin(angle) * 0.02, 0.1, -math.Cos(angle) * 0.02}}
-	tx.AddEntity(tx.World().EntityRegistry().Config().TNT(opts, fuse, owner))
+	tx.AddEntity(create(opts, fuse, owner))
 }

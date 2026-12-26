@@ -54,16 +54,8 @@ func (c TrappedChest) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx 
 	}
 	c = NewTrappedChest()
 	c.Facing = user.Rotation().Direction().Opposite()
-	for _, dir := range []cube.Direction{c.Facing.RotateLeft(), c.Facing.RotateRight()} {
-		pairPos := pos.Side(dir.Face())
-		if ch, pair, ok := c.pair(tx, pos, pairPos, c); ok {
-			place(tx, pos, ch, user, ctx)
-			tx.SetBlock(pairPos, pair, nil)
-			return placed(ctx)
-		}
-	}
 	place(tx, pos, c, user, ctx)
-	return placed(ctx)
+	return pairPlacedChest(c.Chest, c, pos, tx, user, ctx)
 }
 
 // AddViewer opens the chest and updates the redstone signal.
@@ -117,6 +109,9 @@ func (c TrappedChest) RedstoneStrongPower(_ cube.Pos, _ *world.Tx, face cube.Fac
 // BreakInfo ...
 func (c TrappedChest) BreakInfo() BreakInfo {
 	return newBreakInfo(2.5, alwaysHarvestable, axeEffective, oneOf(TrappedChest{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+		if c.paired {
+			c.updateSignal(tx, pos)
+		}
 		c.Chest.dropContents(pos, tx, c)
 	})
 }

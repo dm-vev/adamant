@@ -184,3 +184,21 @@ func TestSmelterDriesWetSpongeIntoBucket(t *testing.T) {
 		t.Fatalf("fuel slot %v, output %v; want a water bucket and a sponge", canonicalItemName(fuel), canonicalItemName(out))
 	}
 }
+
+func TestSmelterOneCoalSmeltsEightItems(t *testing.T) {
+	t.Parallel()
+	s := newSmelter()
+	_ = s.inventory.SetItem(0, canonicalStack(t, "minecraft:raw_iron", 10))
+	_ = s.inventory.SetItem(1, canonicalStack(t, "minecraft:coal", 1))
+	for range 1600 {
+		s.tickSmelting(item.Smelting, false)
+	}
+	out, _ := s.inventory.Item(2)
+	if out.Count() != 8 {
+		t.Fatalf("one coal smelted %d iron ingots in 1600 ticks, want 8", out.Count())
+	}
+	lit, _ := s.tickSmelting(item.Smelting, false)
+	if lit {
+		t.Fatalf("furnace stayed lit after tick 1601 with litTime=%d", s.litTime)
+	}
+}

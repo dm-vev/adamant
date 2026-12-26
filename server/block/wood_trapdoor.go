@@ -77,7 +77,11 @@ func (t WoodTrapdoor) RedstoneEdgeUpdate(_ cube.Pos, _ *world.Tx, oldPower, newP
 }
 
 func (t WoodTrapdoor) RedstonePowerPostUpdate(pos cube.Pos, tx *world.Tx, _, after world.Block, _, _ int) {
-	t = after.(WoodTrapdoor)
+	afterTrapdoor, ok := after.(WoodTrapdoor)
+	if !ok {
+		return
+	}
+	t = afterTrapdoor
 	if t.Open {
 		tx.PlaySound(pos.Vec3Centre(), sound.TrapdoorOpen{Block: t})
 		return

@@ -216,7 +216,11 @@ func containerFacePower(pos cube.Pos, tx *world.Tx, reg world.BlockRegistry, air
 
 func (s *containerCircuit) Cache(cube.Pos, *world.Tx) world.RedstoneCircuitState { return s }
 func (s *containerCircuit) CacheAfterSources(pos cube.Pos, tx *world.Tx) world.RedstoneCircuitState {
-	s.block = tx.Block(pos).(poweredContainer)
+	pc, ok := tx.Block(pos).(poweredContainer)
+	if !ok {
+		return s
+	}
+	s.block = pc
 	s.previousInput, s.input = s.input, 0
 	reg := tx.World().BlockRegistry()
 	airRID := reg.AirRuntimeID()
