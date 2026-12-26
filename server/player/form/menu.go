@@ -1,6 +1,7 @@
 package form
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -135,7 +136,7 @@ func (m Menu) Elements() []MenuElement {
 
 // SubmitJSON submits a JSON value to the menu, containing the index of the button clicked.
 func (m Menu) SubmitJSON(b []byte, submitter Submitter, tx *world.Tx) error {
-	if b == nil {
+	if len(b) == 0 || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		if closer, ok := m.submittable.(Closer); ok {
 			closer.Close(submitter, tx)
 		}

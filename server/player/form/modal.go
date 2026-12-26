@@ -1,6 +1,7 @@
 package form
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"github.com/dm-vev/adamant/server/world"
@@ -66,7 +67,7 @@ func (m Modal) Body() string {
 // SubmitJSON submits a JSON byte slice to the modal form. This byte slice contains a JSON encoded bool in it,
 // which is used to determine which button was clicked.
 func (m Modal) SubmitJSON(b []byte, submitter Submitter, tx *world.Tx) error {
-	if b == nil {
+	if len(b) == 0 || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		if closer, ok := m.submittable.(Closer); ok {
 			closer.Close(submitter, tx)
 		}

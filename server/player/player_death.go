@@ -80,6 +80,7 @@ func (p *Player) kill(src world.DamageSource) {
 	keepInv = p.dispatchDeathEvent(src, keepInv)
 	p.StopSneaking()
 	p.StopSprinting()
+	p.StopGliding()
 
 	pos := p.Position()
 	// Player.getBaseExperienceReward: nothing with keepInventory or in
@@ -127,7 +128,7 @@ func finishDying(p *Player) {
 		// position server side so that in the future, the client won't respawn
 		// on the death location when disconnecting. The client should not see
 		// the movement itself yet, though.
-		pos, _, _, _, _ := p.spawnLocation()
+		pos, _, _, _, _, _ := p.spawnLocation()
 
 		p.setPosition(pos.Vec3())
 	}
@@ -168,7 +169,7 @@ func (p *Player) Respawn() *world.EntityHandle {
 // out of its world, respawn tries again a tick later. A player quitting
 // respawns at once anyway: it is saved as it quits, not by the checkpoint.
 func (p *Player) respawn(f func(p *Player)) {
-	position, w, spawnObstructed, previousDimension, worldSpawn := p.spawnLocation()
+	position, w, spawnObstructed, previousDimension, worldSpawn, validateInDest := p.spawnLocation()
 	transfer, ok := world.BeginTransfer(p.tx)
 	if !ok && f == nil {
 		p.retryRespawn()
@@ -212,7 +213,7 @@ func (p *Player) respawn(f func(p *Player)) {
 		}
 		np.quit(text.Literal("respawn failed"))
 	}
-	task := w.Do(func(tx *world.Tx) { p.arriveAtRespawn(tx, handle, position, pos, worldSpawn, f) })
+	task := w.Do(func(tx *world.Tx) { p.arriveAtRespawn(tx, handle, position, pos, worldSpawn, validateInDest, f) })
 	if errors.Is(task.Err(), world.ErrWorldClosed) {
 		// The destination refused synchronously: re-add through the still-open
 		// source context. This also keeps synchronous worlds fully inline.
@@ -255,8 +256,47 @@ func (p *Player) restoreAfterDeath() {
 // arriveAtRespawn adds the player, as the handle passed, to the world tx that it respawns in, uses the respawn
 // block at position, and puts the player at pos, or at the spawn the world finds for it when it has no spawn of
 // its own, and tells the client (PlayerList.respawn). f is called with the player that arrived.
-func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, position cube.Pos, pos mgl64.Vec3, worldSpawn bool, f func(p *Player)) {
+func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, position cube.Pos, pos mgl64.Vec3, worldSpawn, validateInDest bool, f func(p *Player)) {
 	np := tx.AddEntity(handle).(*Player)
+	if validateInDest {
+		if safePos, ok := validRespawnBlock(tx, position); ok {
+			position = safePos
+			pos = safePos.Vec3Middle()
+		} else {
+			switch tx.World().Dimension() {
+			case world.Nether:
+				np.Messaget(chat.MessageRespawnAnchorNotValid)
+			case world.Overworld:
+				np.Messaget(chat.MessageBedNotValid)
+			}
+			def := tx.World().DefaultWorld()
+			if def != tx.World() {
+				if transfer, ok := world.BeginTransfer(tx); ok {
+					h := transfer.Remove(tx, np)
+					defPos := def.Spawn()
+					task := def.Do(func(defTx *world.Tx) {
+						np.arriveAtRespawn(defTx, h, defPos, defPos.Vec3Middle(), true, false, f)
+					})
+					if errors.Is(task.Err(), world.ErrWorldClosed) {
+						tx.AddEntity(h)
+						worldSpawn = true
+						position = tx.World().Spawn()
+						pos = position.Vec3Middle()
+					} else {
+						return
+					}
+				} else {
+					worldSpawn = true
+					position = tx.World().Spawn()
+					pos = position.Vec3Middle()
+				}
+			} else {
+				worldSpawn = true
+				position = tx.World().Spawn()
+				pos = position.Vec3Middle()
+			}
+		}
+	}
 	if bl, ok := tx.Block(position).(block.RespawnBlock); ok {
 		bl.RespawnOn(position, np, tx)
 	}
@@ -292,24 +332,41 @@ func (p *Player) respawnInSource(src *world.World, handle *world.EntityHandle, c
 	})
 }
 
+// validRespawnBlock returns the safe respawn position for a bed or respawn
+// block at pos in tx, if it is still valid for respawning.
+func validRespawnBlock(tx *world.Tx, pos cube.Pos) (cube.Pos, bool) {
+	if b, ok := tx.Block(pos).(block.Bed); ok && b.CanRespawnOn() {
+		return b.SafeSpawn(pos, tx)
+	}
+	if b, ok := tx.Block(pos).(block.RespawnBlock); ok && b.CanRespawnOn() {
+		return pos, true
+	}
+	return cube.Pos{}, false
+}
+
 // spawnLocation returns the block the player respawns at. worldSpawn is true
 // when no bed or respawn block applies and the world spawn is used instead.
-func (p *Player) spawnLocation() (playerSpawn cube.Pos, w *world.World, spawnBlockBroken bool, previousDimension world.Dimension, worldSpawn bool) {
+// validateInDest is true when the respawn point lives in another dimension and
+// must be validated inside the destination world's transaction.
+func (p *Player) spawnLocation() (playerSpawn cube.Pos, w *world.World, spawnBlockBroken bool, previousDimension world.Dimension, worldSpawn, validateInDest bool) {
 	tx := p.tx
 	w = tx.World()
 	previousDimension = w.Dimension()
-	playerSpawn = w.PlayerSpawn(p.dataUUID)
-	if b, ok := tx.Block(playerSpawn).(block.Bed); ok && b.CanRespawnOn() {
-		pos, ok := b.SafeSpawn(playerSpawn, tx)
-		if ok {
-			return pos, w, false, previousDimension, false
+	if p.hasRespawnPoint && p.respawnDimension != nil {
+		if p.respawnDimension == previousDimension {
+			if pos, ok := validRespawnBlock(tx, p.respawnPosition); ok {
+				return pos, w, false, previousDimension, false, false
+			}
+		} else if dest := w.PortalDestination(p.respawnDimension); dest != nil {
+			return p.respawnPosition, dest, false, p.respawnDimension, false, true
 		}
 	}
-	if b, ok := tx.Block(playerSpawn).(block.RespawnBlock); ok && b.CanRespawnOn() {
-		return playerSpawn, w, false, previousDimension, false
+	playerSpawn = w.PlayerSpawn(p.dataUUID)
+	if pos, ok := validRespawnBlock(tx, playerSpawn); ok {
+		return pos, w, false, previousDimension, false, false
 	}
 
-	w = w.DefaultWorld()
-	spawn := w.Spawn()
-	return spawn, w, playerSpawn != spawn, previousDimension, true
+	def := w.DefaultWorld()
+	spawn := def.Spawn()
+	return spawn, def, p.hasRespawnPoint || playerSpawn != spawn, previousDimension, true, false
 }

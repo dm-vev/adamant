@@ -208,7 +208,7 @@ func (p *Player) Jump() {
 	if p.OnGround() {
 		jumpVel := 0.42
 		if e, ok := p.Effect(effect.JumpBoost); ok {
-			jumpVel = float64(e.Level()) / 10
+			jumpVel += float64(e.Level()) / 10
 		}
 		p.data.Vel = mgl64.Vec3{0, jumpVel}
 	}
@@ -363,8 +363,9 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		return
 	}
 	if p.Dead() || (deltaPos.ApproxEqual(mgl64.Vec3{}) && mgl64.FloatEqual(deltaYaw, 0) && mgl64.FloatEqual(deltaPitch, 0)) {
-		p.onGround = true
-		p.updateFallState(deltaPos.Y())
+		if !p.Dead() {
+			p.updateFallState(deltaPos.Y())
+		}
 		return
 	}
 	if p.immobile {

@@ -46,7 +46,10 @@ type ProjectileBehaviourConfig struct {
 	// targetDamage, if set, is the fixed damage the projectile deals to the
 	// target hit, as thrown items such as snowballs deal.
 	targetDamage func(target world.Entity) float64
-	powerLevel   int
+	// bonusDamage, if set, adds situational bonus damage (such as Impaling)
+	// into the single Hurt call so immunity frames do not swallow it.
+	bonusDamage func(target world.Entity, tx *world.Tx) float64
+	powerLevel  int
 	// Potion is the potion effect that is applied to an entity when the
 	// projectile hits it.
 	Potion potion.Potion
@@ -211,7 +214,7 @@ func (lt *ProjectileBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	vel := e.Velocity()
 	startPos := e.Position()
 	lt.oldPos = startPos
-	m, result := lt.tickMovement(e, tx)
+	m, result, hitPart := lt.tickMovement(e, tx)
 	e.data.Pos, e.data.Vel, e.data.Rot = m.pos, m.vel, m.rot
 	lt.collisionPos, lt.collided, lt.ageCollided = cube.Pos{}, false, 0
 
@@ -241,15 +244,14 @@ func (lt *ProjectileBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	case trace.EntityResult:
 		target := r.Entity()
 		if l, ok := target.(Living); ok {
-			part := ""
-			if dragon, ok := target.(interface {
-				PartHitFrom(mgl64.Vec3, mgl64.Vec3, float64) (string, mgl64.Vec3, bool)
-				HurtPart(string, float64, world.DamageSource) (float64, bool)
-			}); ok {
+			part := hitPart
+			if dragon, ok := target.(dragonPartHitter); ok && part == "" {
 				delta := m.pos.Sub(startPos)
 				var hit bool
 				part, _, hit = dragon.PartHitFrom(startPos, delta, delta.Len())
 				if !hit {
+					e.data.Vel = vel
+					m.vel = vel
 					return m
 				}
 			}
@@ -270,6 +272,9 @@ func (lt *ProjectileBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		}
 		if lt.conf.SurviveBlockCollision {
 			lt.hitBlockSurviving(e, r, m, tx)
+			if lt.conf.Hit != nil {
+				lt.conf.Hit(e, tx, result)
+			}
 			return m
 		}
 		lt.close = true
@@ -433,6 +438,9 @@ func (lt *ProjectileBehaviour) hitEntity(l Living, e *Ent, vel mgl64.Vec3, part 
 	} else {
 		dmg = lt.conf.damageCalculator(lt.conf.Damage, vel.Len(), lt.conf.Critical, lt.conf.powerLevel)
 	}
+	if lt.conf.bonusDamage != nil {
+		dmg += lt.conf.bonusDamage(l, tx)
+	}
 	var vulnerable bool
 	if part != "" {
 		_, vulnerable = l.(interface {
@@ -459,10 +467,15 @@ func (lt *ProjectileBehaviour) hitEntity(l Living, e *Ent, vel mgl64.Vec3, part 
 	}
 }
 
+type dragonPartHitter interface {
+	PartHitFrom(mgl64.Vec3, mgl64.Vec3, float64) (string, mgl64.Vec3, bool)
+	HurtPart(string, float64, world.DamageSource) (float64, bool)
+}
+
 // tickMovement ticks the movement of a projectile. It updates the position and
 // rotation of the projectile based on its velocity and updates the velocity
 // based on gravity and drag.
-func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, trace.Result) {
+func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, trace.Result, string) {
 	pos, vel := e.Position(), e.Velocity()
 	viewers := tx.Viewers(pos)
 
@@ -496,9 +509,10 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 	}
 
 	var (
-		end = pos.Add(vel)
-		hit trace.Result
-		ok  bool
+		end     = pos.Add(vel)
+		hit     trace.Result
+		hitPart string
+		ok      bool
 	)
 	if nativeArrow {
 		for axis := range end {
@@ -506,7 +520,26 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 		}
 	}
 	if !mgl64.FloatEqual(end.Sub(pos).LenSqr(), 0) {
-		if hit, ok = trace.PerformProjectile(pos, end, tx, e.H().Type().BBox(e).Grow(1.0), lt.ignores(e), e); ok {
+		var skipped []*world.EntityHandle
+		for {
+			if hit, ok = trace.PerformProjectile(pos, end, tx, e.H().Type().BBox(e).Grow(1.0), lt.ignores(e, skipped...), e); !ok {
+				break
+			}
+			if er, isEntity := hit.(trace.EntityResult); isEntity {
+				if dragon, isDragon := er.Entity().(dragonPartHitter); isDragon {
+					delta := end.Sub(pos)
+					part, _, partHit := dragon.PartHitFrom(pos, delta, delta.Len())
+					if !partHit {
+						skipped = append(skipped, er.Entity().H())
+						hit = nil
+						continue
+					}
+					hitPart = part
+				}
+			}
+			break
+		}
+		if hit != nil {
 			if _, ok := hit.(trace.BlockResult); ok {
 				// Undo the gravity because the velocity as a result of gravity
 				// at the point of collision should be 0.
@@ -538,7 +571,7 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 			vel[axis] = float64(float32(vel[axis]))
 		}
 	}
-	return &Movement{v: viewers, releaseTx: tx, e: e, pos: end, vel: vel, dpos: end.Sub(pos), dvel: vel.Sub(velBefore), rot: rot}, hit
+	return &Movement{v: viewers, releaseTx: tx, e: e, pos: end, vel: vel, dpos: end.Sub(pos), dvel: vel.Sub(velBefore), rot: rot}, hit, hitPart
 }
 
 // applyInertia ports AbstractHurtingProjectile.applyInertia: the projectile
@@ -614,7 +647,7 @@ func projectileOwnerOverlaps(tx *world.Tx, owner world.Entity, box cube.BBox, de
 // ignores returns a function to ignore entities in trace.Perform that are
 // either a spectator, not damageable, the entity itself, its owner's vehicle
 // group before it has left that group, or an entity it already collided with.
-func (lt *ProjectileBehaviour) ignores(e *Ent) trace.EntityFilter {
+func (lt *ProjectileBehaviour) ignores(e *Ent, extra ...*world.EntityHandle) trace.EntityFilter {
 	var ownerVehicle *world.EntityHandle
 	if !lt.leftOwner {
 		if owner := lt.owner(e.tx); owner != nil {
@@ -630,7 +663,7 @@ func (lt *ProjectileBehaviour) ignores(e *Ent) trace.EntityFilter {
 				_, living := other.(Living)
 				_, destructible := other.(Destructible)
 				owner := ownerVehicle != nil && rootVehicle(e.tx, other) == ownerVehicle
-				collidedEntity := slices.Contains(lt.collidedEntities, other.H())
+				collidedEntity := slices.Contains(lt.collidedEntities, other.H()) || slices.Contains(extra, other.H())
 				if spectator || itself || (!living && !destructible) || owner || collidedEntity {
 					continue
 				}

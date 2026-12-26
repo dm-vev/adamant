@@ -76,7 +76,7 @@ func (f Custom) Elements() []Element {
 // If the values are valid and can be parsed properly, the Submittable.Submit() method of the form's Submittable is
 // called and the fields of the Submittable will be filled out.
 func (f Custom) SubmitJSON(b []byte, submitter Submitter, tx *world.Tx) error {
-	if b == nil {
+	if len(b) == 0 || bytes.Equal(bytes.TrimSpace(b), []byte("null")) {
 		if closer, ok := f.submittable.(Closer); ok {
 			closer.Close(submitter, tx)
 		}

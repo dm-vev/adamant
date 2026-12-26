@@ -4,6 +4,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // EvokerFangsType is the delayed, damaging spell entity created by Evokers.
@@ -34,24 +35,37 @@ type evokerFangsBehaviour struct {
 
 func (b *evokerFangsBehaviour) Apply(d *world.EntityData) { d.Data = b }
 func (b *evokerFangsBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	b.age++
 	if b.warmup > 0 {
 		b.warmup--
+		return nil
 	}
-	if b.age >= 14 && b.warmup <= 0 && !b.hit {
+	b.age++
+	if b.age >= 14 && !b.hit {
 		b.hit = true
 		var attacker world.Entity
 		if b.owner != nil {
 			attacker, _ = b.owner.Entity(tx)
 		}
-		for p := range tx.Players() {
-			d := p.Position().Sub(e.Position())
-			d[1] = 0
-			if d.Len() < .85 {
-				if living, ok := p.(Living); ok {
-					living.Hurt(6, AttackDamageSource{Attacker: attacker})
-				}
+		box := e.H().Type().BBox(e).Translate(e.Position()).GrowVec3(mgl64.Vec3{0.2, 0, 0.2})
+		searchBox := box.GrowVec3(mgl64.Vec3{1, 2, 1})
+		for target := range tx.EntitiesWithin(searchBox) {
+			living, ok := target.(Living)
+			if !ok || living.Dead() {
+				continue
 			}
+			if !target.H().Type().BBox(target).Translate(target.Position()).IntersectsWith(box) {
+				continue
+			}
+			if attacker != nil && target.H() == attacker.H() {
+				continue
+			}
+			if isRaiderEntity(target) || entityTypeInTag(target, "minecraft:illager_friends") {
+				continue
+			}
+			if vx, ok := target.(*vex); ok && attacker != nil && vx.state().vexOwner == attacker.H() {
+				continue
+			}
+			living.Hurt(6, AttackDamageSource{Attacker: attacker})
 		}
 	}
 	if b.age >= 24 {

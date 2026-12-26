@@ -77,48 +77,64 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 		if start.Sub(hit.Position()).Len() < 1.875 {
 			continue
 		}
-		p.kineticRecent[target.H()] = currentTick
 		targetLiving := target.(entity.Living)
-		targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
-		relativeSpeed := math.Max(0, attackerSpeed-targetSpeed)
-		dealsDismount := info.Dismount.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
-		dealsKnockback := info.Knockback.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
-		dealsDamage := info.Damage.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
-		if !dealsDismount && !dealsKnockback && !dealsDamage {
-			continue
+		if !p.applyKineticHit(weapon, info, targetLiving, ticksUsed, attackerSpeed, look, currentTick) {
+			return
 		}
-
-		force, height, critical := 0.4, 0.0, false
-		if !p.dispatchAttackEntityEvent(target, &force, &height, &critical) {
-			continue
-		}
-		damage := 1 + math.Floor(relativeSpeed*info.DamageMultiplier)
-		affected := false
-		if dealsDamage {
-			_, affected = targetLiving.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
-		}
-		if !targetLiving.H().Closed() {
-			if dealsKnockback {
-				targetLiving.KnockBack(p.Position(), force, height)
-				velocity := p.Velocity()
-				p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
-				affected = true
-			}
-			if dealsDismount {
-				affected = entity.DismountRider(target, p.tx) || affected
-			}
-		}
-		if affected {
-			p.SwingArm()
-			if spear, ok := weapon.(item.Spear); ok {
-				p.PlaySound(sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
-			}
-		}
-		useCtx := p.useContext()
-		useCtx.DamageItem(1)
-		p.handleUseContext(useCtx)
-		p.usingStack, _ = p.HeldItems()
 	}
+}
+
+func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWeaponInfo, targetLiving entity.Living, ticksUsed int, attackerSpeed float64, look mgl64.Vec3, currentTick int64) bool {
+	p.kineticRecent[targetLiving.H()] = currentTick
+	targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
+	relativeSpeed := math.Max(0, attackerSpeed-targetSpeed)
+	dealsDismount := info.Dismount.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
+	dealsKnockback := info.Knockback.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
+	dealsDamage := info.Damage.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
+	if !dealsDismount && !dealsKnockback && !dealsDamage {
+		return true
+	}
+
+	force, height, critical := 0.4, 0.0, false
+	if !p.dispatchAttackEntityEvent(targetLiving, &force, &height, &critical) {
+		return true
+	}
+	damage := 1 + math.Floor(relativeSpeed*info.DamageMultiplier)
+	affected := false
+	if dealsDamage {
+		_, affected = targetLiving.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
+	}
+	if !targetLiving.H().Closed() {
+		if dealsKnockback {
+			targetLiving.KnockBack(p.Position(), force, height)
+			velocity := p.Velocity()
+			p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
+			affected = true
+		}
+		if dealsDismount {
+			affected = entity.DismountRider(targetLiving, p.tx) || affected
+		}
+	}
+	if affected {
+		p.SwingArm()
+		if spear, ok := weapon.(item.Spear); ok {
+			p.PlaySound(sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
+		}
+	}
+	useCtx := p.useContext()
+	useCtx.DamageItem(1)
+	p.handleUseContext(useCtx)
+	held, _ := p.HeldItems()
+	if held.Empty() || !p.usingItem {
+		p.cancelItemUse()
+		return false
+	}
+	if _, stillKinetic := held.Item().(item.KineticWeapon); !stillKinetic {
+		p.cancelItemUse()
+		return false
+	}
+	p.usingStack = held
+	return true
 }
 
 // attackPiercingWeapon applies the Java piercing attack to every valid entity intersected by the stab ray.
@@ -203,6 +219,9 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 		if durable, ok := current.Item().(item.Durable); ok {
 			p.SetHeldItems(p.damageItem(current, durable.DurabilityInfo().AttackDurability), left)
 			held, _ = p.HeldItems()
+			if held.Empty() {
+				break
+			}
 		}
 	}
 	if spear, ok := held.Item().(item.Spear); ok {

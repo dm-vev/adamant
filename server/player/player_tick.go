@@ -153,13 +153,16 @@ func (p *Player) tickFallFlying() {
 	if !p.Gliding() {
 		return
 	}
-	if _, ok := p.Armour().Chestplate().Item().(item.Elytra); ok {
-		if p.glideTicks += 1; p.glideTicks%20 == 0 {
-			d := p.damageItem(p.Armour().Chestplate(), 1)
-			p.armour.SetChestplate(d)
-			if d.Durability() < 2 {
-				p.StopGliding()
-			}
+	chest := p.Armour().Chestplate()
+	if _, ok := chest.Item().(item.Elytra); !ok || chest.Durability() < 2 {
+		p.StopGliding()
+		return
+	}
+	if p.glideTicks += 1; p.glideTicks%20 == 0 {
+		d := p.damageItem(chest, 1)
+		p.armour.SetChestplate(d)
+		if d.Empty() || d.Durability() < 2 {
+			p.StopGliding()
 		}
 	}
 }
@@ -196,6 +199,7 @@ func (p *Player) tickFire() {
 		p.fireTicks -= 1
 		if !p.GameMode().AllowsTakingDamage() || p.OnFireDuration() <= 0 || p.tx.RainingAt(cube.PosFromVec3(p.Position())) {
 			p.Extinguish()
+			return
 		}
 		if p.OnFireDuration()%time.Second == 0 {
 			p.Hurt(1, block.FireDamageSource{})

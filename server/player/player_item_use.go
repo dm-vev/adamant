@@ -226,11 +226,10 @@ func (p *Player) UseItem() {
 
 	mainHandActed := false
 	if _, ok := it.(item.Releasable); ok {
-		if !p.canRelease() {
-			return
+		if p.canRelease() {
+			p.startItemUse(i)
+			mainHandActed = true
 		}
-		p.startItemUse(i)
-		mainHandActed = true
 	}
 	switch usable := it.(type) {
 	case item.Chargeable:

@@ -449,7 +449,27 @@ func (b *hopperMinecartBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 func (b *hopperMinecartBehaviour) Activate(_ *Ent, _ *world.Tx, powered bool) { b.enabled = !powered }
 
 func (b *hopperMinecartBehaviour) pull(pos cube.Pos, tx *world.Tx) bool {
-	source, ok := tx.Block(pos).(block.Container)
+	origin := tx.Block(pos)
+	if extractable, ok := origin.(block.HopperExtractable); ok {
+		tmp := block.NewHopper()
+		tmpInv := tmp.Inventory(tx, pos)
+		orig := b.inv.Slots()
+		for slot, stack := range orig {
+			if slot < tmpInv.Size() && !stack.Empty() {
+				_ = tmpInv.SetItem(slot, stack)
+			}
+		}
+		if !extractable.ExtractItem(tmp, pos, tx) {
+			return false
+		}
+		for slot, updated := range tmpInv.Slots() {
+			if slot < len(orig) && (updated.Count() != orig[slot].Count() || !updated.Equal(orig[slot])) {
+				_ = b.inv.SetItem(slot, updated)
+			}
+		}
+		return true
+	}
+	source, ok := origin.(block.Container)
 	if !ok {
 		return false
 	}

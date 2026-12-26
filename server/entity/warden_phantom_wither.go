@@ -269,10 +269,13 @@ type witherConfig struct {
 
 func (c witherConfig) Apply(d *world.EntityData) {
 	h := c.health
-	if h <= 0 {
+	dead := c.death > 0
+	if dead {
+		h = 0
+	} else if h <= 0 {
 		h = 300
 	}
-	d.Data = &witherState{health: NewHealthManager(h, 300), effects: NewEffectManager(), speed: witherBaseMovementSpeed, invulnerable: max(0, c.invulnerable), charge: max(0, c.charge), death: max(0, c.death), bar: bossbar.New("Wither"), random: vanilla.NewLegacyRandom(0), viewers: make(map[*world.EntityHandle]bool)}
+	d.Data = &witherState{health: NewHealthManager(h, 300), effects: NewEffectManager(), speed: witherBaseMovementSpeed, invulnerable: max(0, c.invulnerable), charge: max(0, c.charge), death: max(0, c.death), dead: dead, bar: bossbar.New("Wither"), random: vanilla.NewLegacyRandom(0), viewers: make(map[*world.EntityHandle]bool)}
 }
 
 type witherState struct {
@@ -310,9 +313,7 @@ func (w *wither) updateBossBar() {
 	bar := s.bar.WithHealthPercentage(max(0, min(1, progress)))
 	changed := !s.barShown || bar.HealthPercentage() != s.bar.HealthPercentage()
 	s.bar, s.barShown = bar, true
-	for handle := range s.viewers {
-		s.viewers[handle] = false
-	}
+	next := make(map[*world.EntityHandle]bool, len(s.viewers))
 	for viewer := range w.tx.PlayersNear(w.Position(), 64*math.Sqrt(3)) {
 		d := viewer.Position().Sub(w.Position())
 		if math.Abs(d[0]) > 64 || math.Abs(d[1]) > 64 || math.Abs(d[2]) > 64 {
@@ -326,29 +327,38 @@ func (w *wither) updateBossBar() {
 		if changed || !s.viewers[handle] {
 			player.SendBossBar(bar)
 		}
-		s.viewers[handle] = true
+		next[handle] = true
 	}
-	for handle, visible := range s.viewers {
-		if visible {
+	for handle := range s.viewers {
+		if next[handle] {
 			continue
 		}
-		if entity, ok := handle.Entity(w.tx); ok {
-			if player, ok := entity.(interface{ RemoveBossBarID(string) }); ok {
-				player.RemoveBossBarID(bar.ID())
-			}
+		w.removeBossBarFromHandle(handle, bar.ID())
+	}
+	s.viewers = next
+}
+func (w *wither) removeBossBarFromHandle(handle *world.EntityHandle, id string) {
+	if entity, ok := handle.Entity(w.tx); ok {
+		if player, ok := entity.(interface{ RemoveBossBarID(string) }); ok {
+			player.RemoveBossBarID(id)
 		}
-		delete(s.viewers, handle)
+		return
+	}
+	if other := handle.World(); other != nil && other != w.tx.World() {
+		other.Do(func(tx *world.Tx) {
+			if entity, ok := handle.Entity(tx); ok {
+				if player, ok := entity.(interface{ RemoveBossBarID(string) }); ok {
+					player.RemoveBossBarID(id)
+				}
+			}
+		})
 	}
 }
 func (w *wither) removeBossBar() {
 	s := w.state()
 	id := s.bar.ID()
 	for handle := range s.viewers {
-		if entity, ok := handle.Entity(w.tx); ok {
-			if player, ok := entity.(interface{ RemoveBossBarID(string) }); ok {
-				player.RemoveBossBarID(id)
-			}
-		}
+		w.removeBossBarFromHandle(handle, id)
 		delete(s.viewers, handle)
 	}
 }
@@ -379,7 +389,7 @@ func (w *wither) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if w.Powered() {
 		if p, ok := src.(ProjectileDamageSource); ok && p.Projectile != nil {
 			switch p.Projectile.H().Type().EncodeEntity() {
-			case "minecraft:arrow", "minecraft:wind_charge_projectile", "minecraft:trident", "minecraft:spectral_arrow":
+			case "minecraft:arrow", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge", "minecraft:thrown_trident", "minecraft:spectral_arrow":
 				return 0, false
 			}
 		}

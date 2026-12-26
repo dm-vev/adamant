@@ -9,6 +9,7 @@ import (
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/player/anticheat"
+	"github.com/dm-vev/adamant/server/world"
 )
 
 // Java's interaction ranges, which Menu adds its buffer to: blocks, and
@@ -61,6 +62,15 @@ func (p *Player) checkMenuReach() {
 			return
 		}
 	}
+	var entityTarget world.Entity
+	if h := m.Entity(); h != nil {
+		e, ok := h.Entity(p.tx)
+		if !ok {
+			p.closeMenu(p.tx, false)
+			return
+		}
+		entityTarget = e
+	}
 	ac := p.anticheat()
 	if !p.checks(ac, anticheat.Menu) {
 		return
@@ -68,13 +78,8 @@ func (p *Player) checkMenuReach() {
 	eyes := entity.EyePosition(p)
 	creative := p.GameMode().CreativeInventory()
 	var dist, reach float64
-	if h := m.Entity(); h != nil {
-		e, ok := h.Entity(p.tx)
-		if !ok {
-			p.closeMenu(p.tx, false)
-			return
-		}
-		dist = distanceToBox(eyes, e.H().Type().BBox(e).Translate(e.Position()))
+	if entityTarget != nil {
+		dist = distanceToBox(eyes, entityTarget.H().Type().BBox(entityTarget).Translate(entityTarget.Position()))
 		reach = menuEntityRange
 		if creative {
 			reach = menuCreativeEntityRange

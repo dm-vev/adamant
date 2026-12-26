@@ -377,11 +377,21 @@ func (p *Player) blocksTrusted(m client.Move) bool {
 	return true
 }
 
+// elytraGliding reports whether the player is gliding with a usable elytra equipped.
+func (p *Player) elytraGliding() bool {
+	if !p.Gliding() {
+		return false
+	}
+	chest := p.Armour().Chestplate()
+	_, ok := chest.Item().(item.Elytra)
+	return ok && chest.Durability() >= 2
+}
+
 // ascendJudged reports whether Ascend judges a move m of the player: the
 // movement checks do, the player is not exempt, and it may not fly and
 // neither flies nor glides.
 func (p *Player) ascendJudged(ac *acState, m client.Move) bool {
-	return p.movementChecked(ac, m) && p.checks(ac, anticheat.Ascend) && !p.GameMode().AllowsFlying() && !p.Flying() && !p.Gliding()
+	return p.movementChecked(ac, m) && p.checks(ac, anticheat.Ascend) && !p.GameMode().AllowsFlying() && !p.Flying() && !p.elytraGliding()
 }
 
 // checkAscend holds the vertical part of a move to the envelope of a jump,
@@ -424,7 +434,7 @@ func (p *Player) checkAscend(ac *acState, m client.Move, delta mgl64.Vec3, st an
 // movement checks do, the player is not exempt, and it neither flies with
 // a flight the server granted nor glides.
 func (p *Player) speedJudged(ac *acState, m client.Move) bool {
-	return p.movementChecked(ac, m) && p.checks(ac, anticheat.Speed) && !p.Flying() && !p.Gliding()
+	return p.movementChecked(ac, m) && p.checks(ac, anticheat.Speed) && !p.Flying() && !p.elytraGliding()
 }
 
 // checkSpeed holds the horizontal part of a move to the envelope of Java's
@@ -494,7 +504,7 @@ const supportResendTicks = 200
 // blocks below it are resent if ResendSupport, which heals a ghost block.
 // A player that may fly, levitates, glides or flies is not judged.
 func (p *Player) checkFly(ac *acState, m client.Move, delta mgl64.Vec3, levitation int) (refused bool) {
-	if !p.checks(ac, anticheat.Fly) || p.GameMode().AllowsFlying() || p.Flying() || p.Gliding() || levitation > 0 {
+	if !p.checks(ac, anticheat.Fly) || p.GameMode().AllowsFlying() || p.Flying() || p.elytraGliding() || levitation > 0 {
 		ac.hover = 0
 		return false
 	}

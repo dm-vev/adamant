@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/google/uuid"
 	"time"
 )
 
@@ -69,6 +70,12 @@ func (conf tridentConfig) New() *tridentBehaviour {
 	}
 	projectile := conf.Projectile
 	projectile.Hit = behaviour.hit
+	if behaviour.impaling > 0 {
+		impaling := behaviour.impaling
+		projectile.bonusDamage = func(target world.Entity, tx *world.Tx) float64 {
+			return enchantment.Impaling.Damage(impaling, target, tx)
+		}
+	}
 	behaviour.ProjectileBehaviour = projectile.New()
 	behaviour.item = behaviour.ProjectileBehaviour.conf.PickupItem
 	return behaviour
@@ -98,7 +105,7 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		b.ProjectileBehaviour.collisionPos = cube.Pos{}
 		b.ProjectileBehaviour.conf.DisablePickup = true
 
-		if owner, ok := b.ProjectileBehaviour.conf.Owner.Entity(tx); ok {
+		if owner := b.ProjectileBehaviour.owner(tx); owner != nil {
 			target := EyePosition(owner)
 			delta := target.Sub(e.Position())
 			dist := delta.Len()
@@ -153,14 +160,6 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 func (b *tridentBehaviour) hit(e *Ent, tx *world.Tx, result trace.Result) {
 	switch r := result.(type) {
 	case trace.EntityResult:
-		if living, ok := r.Entity().(Living); ok {
-			if b.impaling > 0 {
-				if bonus := enchantment.Impaling.Damage(b.impaling, r.Entity(), tx); bonus > 0 {
-					owner, _ := b.ProjectileBehaviour.conf.Owner.Entity(tx)
-					living.Hurt(bonus, ProjectileDamageSource{Projectile: e, Owner: owner})
-				}
-			}
-		}
 		b.startReturn()
 	case trace.BlockResult:
 		if b.channeling && tx.ThunderingAt(r.BlockPosition()) {
@@ -212,13 +211,25 @@ func (t tridentType) DecodeNBT(m map[string]any, data *world.EntityData) {
 		Returning:  nbtconv.Bool(m, "returning"),
 	}
 	data.Data = trident.New()
+	b := data.Data.(*tridentBehaviour).ProjectileBehaviour
+	if ownerID, ok := nativeMobOwnerID(m); ok && ownerID != -1 {
+		b.ownerID, b.ownerIDSet = ownerID, true
+	}
+	if extra := readNativeMobExtraState(m); extra != nil {
+		if raw, ok := extra["OwnerUUID"].(string); ok {
+			if id, err := uuid.Parse(raw); err == nil {
+				b.ownerUUID = id
+			}
+		}
+	}
 }
 
 func (t tridentType) EncodeNBT(data *world.EntityData) map[string]any {
 	behaviour := data.Data.(*tridentBehaviour)
+	b := behaviour.ProjectileBehaviour
 	m := map[string]any{
-		"Damage":     float32(behaviour.ProjectileBehaviour.conf.Damage),
-		"player":     boolByte(!behaviour.ProjectileBehaviour.conf.DisablePickup),
+		"Damage":     float32(b.conf.Damage),
+		"player":     boolByte(!b.conf.DisablePickup),
 		"loyalty":    int32(behaviour.loyalty),
 		"impaling":   int32(behaviour.impaling),
 		"channeling": boolByte(behaviour.channeling),
@@ -230,5 +241,19 @@ func (t tridentType) EncodeNBT(data *world.EntityData) map[string]any {
 	if behaviour.collided {
 		m["StuckToBlockPos"] = nbtconv.PosToInt32Slice(behaviour.collisionPos)
 	}
-	return m
+	ownerID := int64(-1)
+	if b.conf.Owner != nil {
+		ownerID = b.conf.Owner.UniqueID()
+		if id := b.conf.Owner.UUID(); id != uuid.Nil {
+			m = mergeNativeMobExtraState(m, map[string]any{"OwnerUUID": id.String()})
+		}
+	} else {
+		if b.ownerIDSet {
+			ownerID = b.ownerID
+		}
+		if b.ownerUUID != uuid.Nil {
+			m = mergeNativeMobExtraState(m, map[string]any{"OwnerUUID": b.ownerUUID.String()})
+		}
+	}
+	return setNativeMobOwnerID(m, ownerID)
 }

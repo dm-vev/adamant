@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -167,4 +168,37 @@ func (p *Player) TurnLecternPage(pos cube.Pos, page int) error {
 	}
 
 	return lectern.TurnPage(pos, p.tx, page)
+}
+
+// TakeLecternBook removes the book from the lectern at pos and places it into
+// the player's inventory (dropping any remainder), closing the lectern menu if
+// open. It fails if the lectern is out of reach, interaction is disallowed, or
+// there is no book on the lectern.
+func (p *Player) TakeLecternBook(pos cube.Pos) error {
+	if !p.CanReach(pos.Vec3Middle()) {
+		return fmt.Errorf("block at %v is not within reach", pos)
+	}
+	if !p.GameMode().AllowsInteraction() {
+		return fmt.Errorf("take lectern book: interaction disallowed")
+	}
+	lectern, ok := p.tx.Block(pos).(block.Lectern)
+	if !ok || lectern.Book.Empty() {
+		return fmt.Errorf("take lectern book: no book at position %v", pos)
+	}
+	book := lectern.Book
+	lectern.Book = item.Stack{}
+	lectern.Page = 0
+	lectern.Powered = false
+	p.tx.SetBlock(pos, lectern, nil)
+	block.NotifyComparatorUpdate(pos, p.tx)
+	if inv := p.Inventory(); inv != nil {
+		if n, err := inv.AddItem(book); err != nil || n < book.Count() {
+			if rem := book.Grow(-n); !rem.Empty() {
+				p.Drop(rem)
+			}
+		}
+	} else {
+		p.Drop(book)
+	}
+	return nil
 }

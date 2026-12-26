@@ -631,7 +631,7 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 	damage := float32(amount)
 	if projectile, ok := src.(ProjectileDamageSource); ok && projectile.Projectile != nil && b.phase != dragonHovering && dragonSitting(b.phase) {
 		switch projectile.Projectile.H().Type().EncodeEntity() {
-		case "minecraft:arrow", "minecraft:spectral_arrow", "minecraft:thrown_trident", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge_projectile":
+		case "minecraft:arrow", "minecraft:spectral_arrow", "minecraft:thrown_trident", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge":
 			if f, ok := projectile.Projectile.(interface{ SetOnFire(time.Duration) }); ok {
 				f.SetOnFire(time.Second)
 			}

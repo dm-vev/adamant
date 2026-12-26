@@ -765,7 +765,7 @@ func (p *Player) SwingArm() {
 	} else if e, ok = p.Effect(effect.MiningFatigue); ok {
 		duration += time.Duration(e.Level()*2) * time.Millisecond * 50
 	}
-	if duration > 0 {
+	if duration > p.BlockingDelay() {
 		p.SetBlockingDelay(duration)
 	}
 	p.broadcastAction(entity.SwingArmAction{})
