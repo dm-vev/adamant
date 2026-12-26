@@ -68,3 +68,64 @@ func TestOldConnectionStatesAreMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscPressUpgradesToStonecutter(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
+	r := world.Overworld.Range()
+	v := chunk.CurrentBlockVersion
+	for _, tc := range []struct {
+		name    string
+		states  map[string]any
+		wantDir string
+	}{
+		{"default", map[string]any{}, "north"},
+		{"cardinal", map[string]any{"minecraft:cardinal_direction": "east"}, "east"},
+		{"extra_props", map[string]any{"minecraft:cardinal_direction": "south", "unknown_prop": uint8(1)}, "south"},
+		{"invalid_dir", map[string]any{"minecraft:cardinal_direction": "up"}, "north"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bytes.Buffer
+			b.Write([]byte{chunk.SubChunkVersion, 1, 0, 0})
+			if err := nbt.NewEncoderWithEncoding(&b, nbt.LittleEndian).Encode(map[string]any{
+				"name": "minecraft:disc_press", "states": tc.states, "version": v,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			data := chunk.SerialisedData{SubChunks: make([][]byte, (r.Height()>>4)+1)}
+			data.SubChunks[(0-r.Min())>>4] = b.Bytes()
+			c, err := chunk.DiskDecode(world.DefaultBlockRegistry, data, r)
+			if err != nil {
+				t.Fatalf("DiskDecode failed for disc_press %v: %v", tc.states, err)
+			}
+			name, props, ok := world.DefaultBlockRegistry.RuntimeIDToState(c.Block(0, 0, 0, 0))
+			if !ok || name != "minecraft:stonecutter_block" {
+				t.Fatalf("got (%s, %v, ok=%v), want minecraft:stonecutter_block", name, props, ok)
+			}
+			if got := props["minecraft:cardinal_direction"]; got != tc.wantDir {
+				t.Fatalf("minecraft:cardinal_direction = %v, want %v", got, tc.wantDir)
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsInvalidPaletteBitWidths(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
+	r := world.Overworld.Range()
+	for _, bits := range []byte{7, 9, 15, 17, 32} {
+		var b bytes.Buffer
+		b.Write([]byte{chunk.SubChunkVersion, 1, 0, bits << 1})
+		data := chunk.SerialisedData{SubChunks: make([][]byte, (r.Height()>>4)+1)}
+		data.SubChunks[(0-r.Min())>>4] = b.Bytes()
+		if _, err := chunk.DiskDecode(world.DefaultBlockRegistry, data, r); err == nil {
+			t.Errorf("block storage with bits=%d decoded without error", bits)
+		}
+
+		data = chunk.SerialisedData{
+			Biomes:    []byte{bits << 1},
+			SubChunks: make([][]byte, (r.Height()>>4)+1),
+		}
+		if _, err := chunk.DiskDecode(world.DefaultBlockRegistry, data, r); err == nil {
+			t.Errorf("biome storage with bits=%d decoded without error", bits)
+		}
+	}
+}

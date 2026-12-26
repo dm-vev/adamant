@@ -232,7 +232,7 @@ func (a *lightArea) insertLightSpreadingNodes(queue *levelQueue, lt light) {
 		u := cu << 4
 		for cv := 0; cv < a.w; cv++ {
 			v := cv << 4
-			for cy := minY; cy < maxY; cy++ {
+			for cy := minY; cy <= maxY; cy++ {
 				baseY := cy << 4
 				// xa is at local x 0 of its sub chunk and xb, west of it, at local x 15 of its own; za and zb
 				// are at local z 0 and 15 the same way.

@@ -246,9 +246,18 @@ func (c *snapshotCopy) levelDat() (string, error) {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
-		// level.dat is missing between the two renames that replace it
-		// (leveldat.WriteFile), or the world has never written one.
+		// level.dat is missing while being replaced, or the world has never written one.
 		if _, err := os.Lstat(src + "_new"); errors.Is(err, fs.ErrNotExist) {
+			// Re-check src in case level.dat_new was renamed into place between
+			// copyFile and os.Lstat(src+"_new").
+			if _, serr := os.Lstat(src); serr == nil {
+				if i == 100 {
+					return "", raced("level.dat stayed missing while being written")
+				}
+				continue
+			} else if !errors.Is(serr, fs.ErrNotExist) {
+				return "", serr
+			}
 			break
 		} else if err != nil {
 			return "", err
@@ -326,6 +335,7 @@ func (c *snapshotCopy) database() error {
 	}
 	seq := sequence{next: m.seq + 1}
 	for _, num := range journals {
+		seq.allowPrev = m.prevJournal != 0 && num == m.prevJournal
 		name := fmt.Sprintf("%06d.log", num)
 		err := c.copyLog(filepath.Join(srcDB, name), filepath.Join(dstDB, name), batchHeaderLen, seq.follow)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -426,7 +436,7 @@ func (c *snapshotCopy) worldFiles(name string) error {
 	dst, _ := filepath.Abs(c.dst)
 	for _, e := range entries {
 		switch e.Name() {
-		case "db", "level.dat", "level.dat_old", "level.dat_new":
+		case "db", "level.dat", "level.dat_old", "level.dat_old_new", "level.dat_new":
 			continue
 		case "levelname.txt":
 			if name != "" {
@@ -831,7 +841,10 @@ func listJournals(dir string, m *manifestState) ([]int64, error) {
 // sequence checks that the batches of writes of the journals follow each
 // other: LevelDB numbers each write of a batch, one after the other, from
 // the number after the last write of its tables.
-type sequence struct{ next uint64 }
+type sequence struct {
+	next      uint64
+	allowPrev bool
+}
 
 // follow checks the batch whose header is rec.
 func (s *sequence) follow(rec []byte) error {
@@ -839,7 +852,19 @@ func (s *sequence) follow(rec []byte) error {
 		return errors.New("batch header too short")
 	}
 	seq, n := binary.LittleEndian.Uint64(rec), binary.LittleEndian.Uint32(rec[8:])
+	if seq < s.next {
+		if s.allowPrev {
+			if end := seq + uint64(n); end > s.next {
+				s.next = end
+			}
+			return nil
+		}
+		return raced("journal batch sequence %d precedes expected %d", seq, s.next)
+	}
 	if seq != s.next {
+		if seq == 0 {
+			return raced("journal batch sequence 0, expected %d", s.next)
+		}
 		return raced("the writes from %d to %d are missing", s.next, seq-1)
 	}
 	s.next = seq + uint64(n)
@@ -949,6 +974,7 @@ func verifyFiles(dir string) error {
 	}
 	seq := sequence{next: m.seq + 1}
 	for _, num := range journals {
+		seq.allowPrev = m.prevJournal != 0 && num == m.prevJournal
 		name := fmt.Sprintf("%06d.log", num)
 		if err := scanWhole(filepath.Join(dir, name), batchHeaderLen, seq.follow); err != nil {
 			return fmt.Errorf("read %v: %w", name, err)

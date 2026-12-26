@@ -149,3 +149,33 @@ func TestSubChunkCopyLightYZX(t *testing.T) {
 		}
 	}
 }
+
+func TestTopSubChunkLightSpread(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
+	glowstone := world.BlockRuntimeID(block.Glowstone{})
+	stone := world.BlockRuntimeID(block.Stone{})
+	for _, r := range []cube.Range{world.Overworld.Range(), {0, 15}} {
+		area := make([]*chunk.Chunk, 4)
+		for i := range area {
+			area[i] = chunk.New(world.DefaultBlockRegistry, r)
+		}
+		topY := int16(r.Max() - 2)
+		// Cap the top subchunk with stone so block light is not masked by skylight 15.
+		for _, c := range area {
+			for x := range uint8(16) {
+				for z := range uint8(16) {
+					c.SetBlock(x, int16(r.Max()), z, 0, stone)
+				}
+			}
+		}
+		area[0].SetBlock(15, topY, 8, 0, glowstone)
+		for _, c := range area {
+			chunk.LightArea([]*chunk.Chunk{c}, 0, 0).Fill()
+		}
+		chunk.LightArea(area, 0, 0).Spread()
+		sub := area[1].SubChunk(topY)
+		if got := sub.BlockLight(0, byte(topY&15), 8); got != 14 {
+			t.Fatalf("range %v: neighbour top subchunk block light at (0,%d,8) = %d, want 14", r, topY, got)
+		}
+	}
+}

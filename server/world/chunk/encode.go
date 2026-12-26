@@ -3,6 +3,7 @@ package chunk
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"sync"
 	"unsafe"
@@ -147,6 +148,9 @@ func EncodeSubChunk(c *Chunk, e Encoding, ind int) []byte {
 }
 
 func encodeSubChunkTo(buf *bytes.Buffer, c *Chunk, s *SubChunk, y uint8, e Encoding, cache *diskCodecCache) {
+	if len(s.storages) > 255 {
+		panic(fmt.Sprintf("encode sub-chunk: storage count %d exceeds maximum 255", len(s.storages)))
+	}
 	_ = buf.WriteByte(SubChunkVersion)
 	_ = buf.WriteByte(byte(len(s.storages)))
 	_ = buf.WriteByte(y)

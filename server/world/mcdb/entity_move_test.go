@@ -87,3 +87,44 @@ func TestDanglingEntityReferenceKeepsChunkEntities(t *testing.T) {
 		t.Fatalf("entities = %v, want [2]", got)
 	}
 }
+
+func TestMalformedEntityIDListAndCorruptEntityNBT(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	pos := world.ChunkPos{0, 0}
+	col := &chunk.Column{Chunk: chunk.New(world.DefaultBlockRegistry, world.Overworld.Range()), Entities: []chunk.Entity{entityAt(1, 8, 8), entityAt(2, 9, 9)}}
+	if err := db.StoreColumn(pos, world.Overworld, col); err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt entity 1's NBT and append trailing bytes to the digp ID list.
+	if err := db.ldb.Put(entityIndex(1), []byte{0x0a, 0xff}, nil); err != nil {
+		t.Fatal(err)
+	}
+	idsKey := append([]byte(keyEntityIdentifiers), index(pos, world.Overworld)...)
+	rawIDs, err := db.ldb.Get(idsKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawIDs = append(rawIDs, 0xde, 0xad, 0xbe)
+	if err := db.ldb.Put(idsKey, rawIDs, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	got := loadEntityIDs(t, db, pos)
+	if len(got) != 1 || got[0] != 2 {
+		t.Fatalf("entities = %v, want [2] (corrupt entity skipped, trailing bytes ignored)", got)
+	}
+
+	// Store with empty entities while digp still has trailing bytes; storeEntities must not panic.
+	emptyCol := &chunk.Column{Chunk: chunk.New(world.DefaultBlockRegistry, world.Overworld.Range())}
+	if err := db.StoreColumn(pos, world.Overworld, emptyCol); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ldb.Get(entityIndex(2), nil); err == nil {
+		t.Fatal("entity 2 record was not deleted")
+	}
+}

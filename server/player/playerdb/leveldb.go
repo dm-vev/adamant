@@ -13,7 +13,8 @@ import (
 // will first be converted to make sure it can be marshaled into JSON. This JSON (in bytes) will then
 // be stored in the database under a key that is the byte representation of the player's UUID.
 type Provider struct {
-	db *leveldb.DB
+	db       *leveldb.DB
+	readOnly bool
 }
 
 // NewProvider creates a new player data provider that saves and loads data using
@@ -26,7 +27,7 @@ func NewProvider(path string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{db: db}, nil
+	return &Provider{db: db, readOnly: true}, nil
 }
 
 // OpenReadOnly opens the data a Provider saved under the path passed, to
@@ -38,7 +39,7 @@ func OpenReadOnly(path string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{db: db}, nil
+	return &Provider{db: db, readOnly: true}, nil
 }
 
 // Save ...
@@ -83,7 +84,14 @@ func (p *Provider) Players(yield func(id uuid.UUID, name, xuid string) bool) err
 
 var _ player.Lister = (*Provider)(nil)
 
-// Close ...
+// Close syncs the WAL (when writable) and closes the underlying database.
 func (p *Provider) Close() error {
-	return p.db.Close()
+	var err error
+	if !p.readOnly {
+		err = p.db.Delete([]byte("__adamant_sync__"), &opt.WriteOptions{Sync: true})
+	}
+	if cerr := p.db.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

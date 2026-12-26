@@ -16,7 +16,7 @@ func (a *lightArea) SpreadReference() uint16 {
 			u := cu << 4
 			for cv := 0; cv < a.w; cv++ {
 				v := cv << 4
-				for cy := minY; cy < maxY; cy++ {
+				for cy := minY; cy <= maxY; cy++ {
 					baseY := cy << 4
 					xa, za := cube.Pos{a.baseX + u, baseY, a.baseZ + v}, cube.Pos{a.baseX + v, baseY, a.baseZ + u}
 					xb, zb := xa.Side(cube.FaceWest), za.Side(cube.FaceNorth)

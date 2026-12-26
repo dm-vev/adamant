@@ -3,48 +3,50 @@ package playerdb
 import "github.com/dm-vev/adamant/server/entity/effect"
 
 func effectsToData(effects []effect.Effect) []jsonEffect {
-	data := make([]jsonEffect, len(effects))
-	for key, eff := range effects {
+	data := make([]jsonEffect, 0, len(effects))
+	for _, eff := range effects {
 		id, ok := effect.ID(eff.Type())
 		if !ok {
 			continue
 		}
-		data[key] = jsonEffect{
+		data = append(data, jsonEffect{
 			ID:              id,
 			Duration:        eff.Duration(),
 			Level:           eff.Level(),
 			Ambient:         eff.Ambient(),
 			ParticlesHidden: eff.ParticlesHidden(),
 			Infinite:        eff.Infinite(),
-		}
+		})
 	}
 	return data
 }
 
 func dataToEffects(data []jsonEffect) []effect.Effect {
-	effects := make([]effect.Effect, len(data))
-	for i, d := range data {
+	effects := make([]effect.Effect, 0, len(data))
+	for _, d := range data {
 		e, ok := effect.ByID(d.ID)
 		if !ok {
 			continue
 		}
+		var effInst effect.Effect
 		switch eff := e.(type) {
 		case effect.LastingType:
 			switch {
 			case d.Ambient:
-				effects[i] = effect.NewAmbient(eff, d.Level, d.Duration)
+				effInst = effect.NewAmbient(eff, d.Level, d.Duration)
 			case d.Infinite:
-				effects[i] = effect.NewInfinite(eff, d.Level)
+				effInst = effect.NewInfinite(eff, d.Level)
 			default:
-				effects[i] = effect.New(eff, d.Level, d.Duration)
+				effInst = effect.New(eff, d.Level, d.Duration)
 			}
 
 			if d.ParticlesHidden {
-				effects[i] = effects[i].WithoutParticles()
+				effInst = effInst.WithoutParticles()
 			}
 		default:
-			effects[i] = effect.NewInstant(eff, d.Level)
+			effInst = effect.NewInstant(eff, d.Level)
 		}
+		effects = append(effects, effInst)
 	}
 	return effects
 }

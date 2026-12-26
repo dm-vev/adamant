@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -86,6 +87,10 @@ func (db *DB) putDirect(key, value []byte) error {
 // (checkpointRecord).
 const keyCheckpoint = "adamant:checkpoint"
 
+// levelDatCheckpointIDKey is the ExtraState (adamant:state) field in level.dat
+// storing the ID of the last checkpoint committed.
+const levelDatCheckpointIDKey = "checkpoint_id"
+
 // commitBatchLimit is the size of the largest commit written as one
 // leveldb.Batch. A larger one is written through a transaction, which
 // goleveldb warns is costly for small writes.
@@ -137,8 +142,11 @@ type Commit struct {
 	keySlabs [][]byte
 	keySlab  []byte
 	size     int
-	// players holds the keys of the records of players saved into the
-	// commit by Players.Save, which a failed commit writes again at once.
+	// players holds the keys of must-survive (disconnect) player records
+	// saved into the commit, which a failed or discarded commit writes again
+	// at once. Checkpoint-captured online player writes saved via
+	// SaveCheckpointPlayer are intentionally excluded so a failed commit does
+	// not advance online players ahead of failed chunks.
 	players  map[string]bool
 	settings *world.Settings
 	ticks    map[world.Dimension]int64
@@ -227,6 +235,9 @@ func (c *Commit) allocKey(key []byte) ([]byte, string) {
 // add records op, overwriting an earlier write of the same key in place so
 // ops contains each key at most once. The caller holds mu.
 func (c *Commit) add(op commitOp) {
+	if c.ended.Load() || c.index == nil {
+		return
+	}
 	if i, ok := c.index[string(op.key)]; ok {
 		old := c.ops[i]
 		c.size -= len(old.key) + len(old.value)
@@ -325,7 +336,9 @@ func (c *Commit) StoreColumnActors(pos world.ChunkPos, dim world.Dimension, col 
 	if c.ended.Load() {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, errCommitEnded)
 	}
-	c.db.storeActors(c, dbKey{pos: pos, dim: dim}, col)
+	if err := c.db.storeActors(c, dbKey{pos: pos, dim: dim}, col); err != nil {
+		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
+	}
 	return nil
 }
 
@@ -352,6 +365,18 @@ func (c *Commit) SaveWorldData(namespace string, data []byte) error {
 		return errCommitEnded
 	}
 	c.put(worldDataKey(namespace), slices.Clone(data))
+	return nil
+}
+
+// SaveCheckpointPlayer records a checkpoint-captured online player snapshot in
+// the commit without marking it for direct LevelDB restoration on failure. If
+// the commit fails, the player stays online to be captured again with the
+// failed chunks in the next checkpoint.
+func (c *Commit) SaveCheckpointPlayer(id uuid.UUID, record []byte) error {
+	if c.ended.Load() {
+		return errCommitEnded
+	}
+	c.put(playerKey(id), slices.Clone(record))
 	return nil
 }
 
@@ -383,6 +408,9 @@ func (c *Commit) LoadDragonFightData() (world.DragonFightData, bool, error) {
 
 // SaveDragonFightData stores the dragon fight in the commit.
 func (c *Commit) SaveDragonFightData(d world.DragonFightData) error {
+	if c.ended.Load() {
+		return errCommitEnded
+	}
 	root, err := c.db.encodeDragonFight(c, d)
 	if err != nil {
 		return err
@@ -401,6 +429,9 @@ func (c *Commit) LoadPositionTrackingData() (world.PositionTrackingData, error) 
 
 // SavePositionTrackingData stores the position tracking data in the commit.
 func (c *Commit) SavePositionTrackingData(data world.PositionTrackingData) error {
+	if c.ended.Load() {
+		return errCommitEnded
+	}
 	return c.db.savePositionTracking(c, data)
 }
 
@@ -453,17 +484,31 @@ func (c *Commit) Commit(id uint64) error {
 		ldat.PutSettings(settings)
 	}
 	ldat.LastPlayed = time.Now().Unix()
+	extra := maps.Clone(ldat.ExtraState)
+	if extra == nil {
+		extra = make(map[string]any, 1)
+	}
+	extra[levelDatCheckpointIDKey] = int64(id)
+	ldat.ExtraState = extra
 	db.lmu.Unlock()
 	record, err := c.record(id, &ldat)
 	if err != nil {
+		db.restorePlayers(c)
 		return fmt.Errorf("commit: %w", err)
 	}
 	c.put([]byte(keyCheckpoint), record)
 
 	c.mu.Lock()
+	c.ended.Store(true)
+	fight := c.fight
 	playerOps := c.collectPlayerOpsLocked()
 	ops := c.ops
 	size := c.size
+	c.ops = nil
+	c.index = nil
+	c.keySlabs = nil
+	c.keySlab = nil
+	c.mu.Unlock()
 	if size <= commitBatchLimit {
 		if len(ops) > 1024 {
 			sortCommitOps(ops)
@@ -472,11 +517,6 @@ func (c *Commit) Commit(id uint64) error {
 	} else {
 		err = db.commitTransaction(ops)
 	}
-	c.ops = nil
-	c.index = nil
-	c.keySlabs = nil
-	c.keySlab = nil
-	c.mu.Unlock()
 	if err != nil {
 		db.restorePlayersOps(playerOps)
 		return fmt.Errorf("commit: %w", err)
@@ -484,9 +524,9 @@ func (c *Commit) Commit(id uint64) error {
 	db.lmu.Lock()
 	*db.ldat = ldat
 	db.lmu.Unlock()
-	if c.fight != nil {
+	if fight != nil {
 		db.lmu.Lock()
-		db.endFight = c.fight
+		db.endFight = fight
 		db.lmu.Unlock()
 	}
 	return nil
@@ -565,7 +605,11 @@ func (db *DB) commitTransaction(ops []commitOp) error {
 		}
 		written, start = end, end
 	}
-	return tr.Commit()
+	if err := tr.Commit(); err != nil {
+		tr.Discard()
+		return err
+	}
+	return nil
 }
 
 // collectPlayerOpsLocked returns non-deleted player ops stored in c. The caller holds c.mu.
@@ -621,6 +665,19 @@ func (db *DB) lastCheckpoint() (r checkpointRecord, ok bool, err error) {
 	return r, true, nil
 }
 
+// levelDatCheckpointID returns the checkpoint ID stored in d's ExtraState, if present.
+func levelDatCheckpointID(d *leveldat.Data) (int64, bool) {
+	extra := d.ExtraState
+	if len(extra) == 0 {
+		extra = d.LegacyExtraState
+	}
+	if extra == nil {
+		return 0, false
+	}
+	id, ok := extra[levelDatCheckpointIDKey].(int64)
+	return id, ok
+}
+
 // reconcile takes the settings of the last checkpoint the DB committed if
 // level.dat is older than it, as a crash between the commit and the write
 // of level.dat leaves it: level.dat is written after each commit. found
@@ -631,8 +688,15 @@ func (db *DB) reconcile(found bool) (bool, error) {
 	if err != nil || !ok {
 		return found, err
 	}
-	if found && r.CurrentTick <= db.ldat.CurrentTick {
-		return found, nil
+	ldatID, hasID := levelDatCheckpointID(db.ldat)
+	if found {
+		if hasID {
+			if r.ID <= ldatID {
+				return found, nil
+			}
+		} else if r.CurrentTick <= db.ldat.CurrentTick {
+			return found, nil
+		}
 	}
 	l, err := leveldat.Read(bytes.NewReader(r.LevelDat))
 	if err != nil {
@@ -643,7 +707,11 @@ func (db *DB) reconcile(found bool) (bool, error) {
 		return found, fmt.Errorf("decode the level.dat of %s: %w", keyCheckpoint, err)
 	}
 	if found {
-		db.conf.Log.Warn("level.dat is older than the last checkpoint: its settings are taken from the checkpoint.", "checkpoint", r.ID, "level.dat tick", db.ldat.CurrentTick, "checkpoint tick", r.CurrentTick)
+		if hasID {
+			db.conf.Log.Warn("level.dat is older than the last checkpoint: its settings are taken from the checkpoint.", "checkpoint", r.ID, "level.dat checkpoint", ldatID, "level.dat tick", db.ldat.CurrentTick, "checkpoint tick", r.CurrentTick)
+		} else {
+			db.conf.Log.Warn("level.dat is older than the last checkpoint: its settings are taken from the checkpoint.", "checkpoint", r.ID, "level.dat tick", db.ldat.CurrentTick, "checkpoint tick", r.CurrentTick)
+		}
 	} else {
 		db.conf.Log.Warn("level.dat is missing: the settings are taken from the last checkpoint.", "checkpoint", r.ID)
 	}

@@ -2,6 +2,7 @@ package chunk
 
 import (
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -79,7 +80,7 @@ func (chunk *Chunk) CanonicalizeMissingBlockState(pos cube.Pos, layer uint8) boo
 		return false
 	}
 	storage := sub.storages[layer]
-	x, y, z := byte(int(pos[0])&15), byte(pos[1]), byte(int(pos[2])&15)
+	x, y, z := byte(int(pos[0])&15), byte(int(pos[1])&15), byte(int(pos[2])&15)
 	paletteIndex := storage.paletteIndex(x, y, z)
 	canonicalStateID := storage.StateID(x, y, z)
 	if _, partial := storage.missingStateEntries[paletteIndex]; !partial {
@@ -97,10 +98,13 @@ func (chunk *Chunk) CanonicalizeMissingBlockState(pos cube.Pos, layer uint8) boo
 			}
 		}
 	}
-	if len(storage.palette.values) >= (1<<16)-1 {
+	if len(storage.palette.values) > math.MaxInt16 {
 		return false
 	}
 	index, resize := storage.palette.Add(rid)
+	if index < 0 {
+		return false
+	}
 	if resize {
 		storage.resize(storage.palette.size)
 	}
@@ -450,12 +454,27 @@ func (chunk *Chunk) LayerStorageWithTwoRuntimeIDs(y int16, layer uint8, runtimeI
 
 	storage := sub.storages[layer]
 	index1 := storage.palette.Index(runtimeID1)
+	index2 := storage.palette.Index(runtimeID2)
+	need := 0
+	if index1 == -1 {
+		need++
+	}
+	if index2 == -1 && runtimeID2 != runtimeID1 {
+		need++
+	}
+	if need > 0 && storage.palette.Len()+need > math.MaxInt16+1 {
+		storage.compact()
+		index1 = storage.palette.Index(runtimeID1)
+		index2 = storage.palette.Index(runtimeID2)
+	}
 	if index1 == -1 {
 		index1 = storage.addNew(runtimeID1)
 	}
-	index2 := storage.palette.Index(runtimeID2)
 	if index2 == -1 {
 		index2 = storage.addNew(runtimeID2)
+	}
+	if index1 < 0 || index2 < 0 {
+		return storage, 0, 0
 	}
 	return storage, uint16(index1), uint16(index2)
 }

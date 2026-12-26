@@ -138,6 +138,9 @@ func (sub *SubChunk) Fill(x0, y0, z0, x1, y1, z1 byte, rid uint32) int {
 		if idx == -1 {
 			idx = layer0.addNew(rid)
 		}
+		if idx < 0 {
+			return 0
+		}
 		target := uint16(idx)
 		for x := x0; x <= x1; x++ {
 			for z := z0; z <= z1; z++ {
@@ -354,21 +357,25 @@ func (sub *SubChunk) CopyLightYZX(dst *[2048]byte, sky bool) (allZero, allFull b
 // cleanly written to a database.
 func (sub *SubChunk) compact() {
 	if len(sub.storages) != 0 {
-		write := 0
 		for _, storage := range sub.storages {
 			storage.compact()
-			if len(storage.palette.values) == 1 && storage.palette.values[0] == sub.air {
-				// If the palette has only air in it, it means the storage is empty, so we can ignore it.
+		}
+		end := len(sub.storages)
+		for end > 0 {
+			storage := sub.storages[end-1]
+			if len(storage.palette.values) == 1 && storage.palette.values[0] == sub.air && len(storage.stateIDs) == 0 && len(storage.missingStateEntries) == 0 {
+				// Only drop trailing empty layers so layer 1 never shifts down into layer 0,
+				// and preserve air-only layers that carry stateID/missingState metadata (e.g. cave_air/void_air).
+				end--
 				continue
 			}
-			sub.storages[write] = storage
-			write++
+			break
 		}
-		if write == 0 {
+		if end == 0 {
 			sub.storages = nil
-		} else if write < len(sub.storages) {
-			clear(sub.storages[write:])
-			sub.storages = sub.storages[:write]
+		} else if end < len(sub.storages) {
+			clear(sub.storages[end:])
+			sub.storages = sub.storages[:end]
 		}
 	}
 	sub.skyLight = sharedLight(sub.skyLight, true)

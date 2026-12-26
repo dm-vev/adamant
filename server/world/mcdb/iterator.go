@@ -45,45 +45,58 @@ func newColumnIterator(db *DB, r *IteratorRange) *ColumnIterator {
 // Next moves the iterator to the next key/value pair.
 // It returns false if the iterator is exhausted.
 func (iter *ColumnIterator) Next() bool {
-	if iter.err != nil || !iter.dbIter.Next() {
+	if iter.err != nil {
 		iter.current = nil
 		iter.dim = nil
 		return false
 	}
-	k := iter.dbIter.Key()
-	kLen := len(k)
-	if (kLen != 9 && kLen != 13) || (k[kLen-1] != keyVersion && k[kLen-1] != keyVersionOld) {
-		return iter.Next()
-	}
-	iter.dim = world.Dimension(world.Overworld)
-	if kLen > 9 {
-		var ok bool
-		id := int(binary.LittleEndian.Uint32(k[8:12]))
-		if iter.dim, ok = world.DimensionByID(id); !ok {
-			iter.err = fmt.Errorf("unknown dimension id %v", id)
+	for iter.dbIter.Next() {
+		k := iter.dbIter.Key()
+		kLen := len(k)
+		if (kLen != 9 && kLen != 13) || (k[kLen-1] != keyVersion && k[kLen-1] != keyVersionOld) {
+			continue
+		}
+		dim := world.Dimension(world.Overworld)
+		if kLen > 9 {
+			var ok bool
+			id := int(binary.LittleEndian.Uint32(k[8:12]))
+			if dim, ok = world.DimensionByID(id); !ok {
+				iter.current = nil
+				iter.dim = nil
+				iter.err = fmt.Errorf("unknown dimension id %v", id)
+				return false
+			}
+		}
+		pos := world.ChunkPos{
+			int32(binary.LittleEndian.Uint32(k[:4])),
+			int32(binary.LittleEndian.Uint32(k[4:8])),
+		}
+		if !iter.r.within(pos, dim) {
+			continue
+		}
+		key := dbKey{dim: dim, pos: pos}
+		if _, ok := iter.seen[key]; ok {
+			// Already encountered this chunk. This might happen if there are
+			// multiple version keys.
+			continue
+		}
+		col, err := iter.db.LoadColumn(pos, dim)
+		if err != nil {
+			iter.current = nil
+			iter.dim = nil
+			iter.err = fmt.Errorf("load chunk %v: %w", pos, err)
 			return false
 		}
+		iter.pos = pos
+		iter.dim = dim
+		iter.current = col
+		iter.seen[key] = struct{}{}
+		return true
 	}
-	iter.pos = world.ChunkPos{
-		int32(binary.LittleEndian.Uint32(k[:4])),
-		int32(binary.LittleEndian.Uint32(k[4:8])),
-	}
-	if !iter.r.within(iter.pos, iter.dim) {
-		return iter.Next()
-	}
-	key := dbKey{dim: iter.dim, pos: iter.pos}
-	if _, ok := iter.seen[key]; ok {
-		// Already encountered this chunk. This might happen if there are
-		// multiple version keys.
-		return iter.Next()
-	}
-	iter.current, iter.err = iter.db.LoadColumn(iter.pos, iter.dim)
-	if iter.err != nil {
-		iter.err = fmt.Errorf("load chunk %v: %w", iter.pos, iter.err)
-		return false
-	}
-	iter.seen[key] = struct{}{}
-	return true
+	iter.err = iter.dbIter.Error()
+	iter.current = nil
+	iter.dim = nil
+	return false
 }
 
 // Column returns the value of the current position/column pair, or nil if none.

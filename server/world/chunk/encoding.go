@@ -461,6 +461,7 @@ func (bpe BlockPaletteEncoding) decodeBlockState(m map[string]any) (uint32, []st
 		Properties: state,
 		Version:    version,
 	})
+	upgraded = upgradeRemovedBlock(upgraded)
 
 	v, ok := bpe.Blocks.StateToRuntimeID(upgraded.Name, upgraded.Properties)
 	if !ok {
@@ -521,6 +522,27 @@ func decodeDiskPaletteInto(buf *bytes.Buffer, blockSize paletteSize, e paletteEn
 	if paletteCount == 0 {
 		initPalette(p, blockSize, nil)
 		return fmt.Errorf("invalid palette entry count: found 0, but palette with %v bits per block must have at least 1 value", blockSize)
+	}
+	if maxEntries := uint32(1) << blockSize; paletteCount > maxEntries {
+		initPalette(p, blockSize, nil)
+		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d for %v bits per block", paletteCount, maxEntries, blockSize)
+	}
+	isBlock := false
+	minEntrySize := 1
+	switch e.(type) {
+	case BlockPaletteEncoding, blockPaletteMigrationEncoding:
+		isBlock = true
+		minEntrySize = 4
+	case biomePaletteEncoding:
+		minEntrySize = 4
+	}
+	if isBlock && paletteCount > math.MaxInt16+1 {
+		initPalette(p, blockSize, nil)
+		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d", paletteCount, math.MaxInt16+1)
+	}
+	if uint64(paletteCount) > uint64(buf.Len()/minEntrySize) {
+		initPalette(p, blockSize, nil)
+		return fmt.Errorf("invalid palette entry count %d: exceeds remaining buffer size %d", paletteCount, buf.Len())
 	}
 
 	values := p.values

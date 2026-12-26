@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"unsafe"
 
@@ -56,6 +57,9 @@ func DiskDecode(br BlockRegistry, data SerialisedData, r cube.Range) (*Chunk, er
 			}
 			c.sub[index].storages = nil
 			continue
+		}
+		if i >= len(c.sub) || i > 255 {
+			return nil, fmt.Errorf("invalid sub-chunk index %d: chunk range has %d sub-chunks", i, len(c.sub))
 		}
 		index := uint8(i)
 		*buf = *bytes.NewBuffer(sub)
@@ -114,6 +118,9 @@ func decodeSubChunkIntoWithCache(buf *bytes.Buffer, c *Chunk, index *byte, e Enc
 		if err != nil {
 			return err
 		}
+		if storage == nil {
+			return fmt.Errorf("decoded nil block storage")
+		}
 		c.sub[*index].storages = []*PalettedStorage{storage}
 	case 8, 9:
 		// Version 8 allows up to 256 layers for one sub chunk.
@@ -143,6 +150,9 @@ func decodeSubChunkIntoWithCache(buf *bytes.Buffer, c *Chunk, index *byte, e Enc
 			if err != nil {
 				return err
 			}
+			if storages[i] == nil {
+				return fmt.Errorf("decoded nil block storage")
+			}
 		}
 		c.sub[*index].storages = storages
 	}
@@ -165,9 +175,37 @@ func decodeBlockStorageWithCache(buf *bytes.Buffer, e Encoding, br BlockRegistry
 	if err != nil {
 		return nil, err
 	}
+	if storage == nil {
+		return nil, fmt.Errorf("cannot read block storage: unexpected nil storage")
+	}
 	storage.missingStateEntries = migration.entries
 	storage.stateIDs = migration.stateIDs
 	return storage, nil
+}
+
+func validPaletteSize(size paletteSize) bool {
+	switch size {
+	case 0, 1, 2, 3, 4, 5, 6, 8, 16:
+		return true
+	default:
+		return false
+	}
+}
+
+func validateDiskPaletteCount(size paletteSize, paletteCount uint32, remaining int) error {
+	if paletteCount == 0 {
+		return fmt.Errorf("invalid palette entry count: found 0, but palette with %v bits per block must have at least 1 value", size)
+	}
+	if maxEntries := uint32(1) << size; paletteCount > maxEntries {
+		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d for %v bits per block", paletteCount, maxEntries, size)
+	}
+	if paletteCount > math.MaxInt16+1 {
+		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d", paletteCount, math.MaxInt16+1)
+	}
+	if uint64(paletteCount) > uint64(remaining/4) {
+		return fmt.Errorf("invalid palette entry count %d: exceeds remaining buffer size %d", paletteCount, remaining)
+	}
+	return nil
 }
 
 func decodeDiskBlockStorage(buf *bytes.Buffer, br BlockRegistry, cache *diskCodecCache) (*PalettedStorage, error) {
@@ -177,11 +215,11 @@ func decodeDiskBlockStorage(buf *bytes.Buffer, br BlockRegistry, cache *diskCode
 	}
 	blockSize >>= 1
 	if blockSize == 0x7f {
-		return nil, nil
+		return nil, fmt.Errorf("cannot read block storage: unexpected repeat-previous flag 0x7f")
 	}
 	size := paletteSize(blockSize)
-	if size > 32 {
-		return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: size too large", blockSize, blockPaletteMigrationEncoding{})
+	if !validPaletteSize(size) {
+		return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: invalid bits per block", blockSize, blockPaletteMigrationEncoding{})
 	}
 	uint32Count := size.uint32s()
 	var uint32s []uint32
@@ -202,8 +240,11 @@ func decodeDiskBlockStorage(buf *bytes.Buffer, br BlockRegistry, cache *diskCode
 		}
 		paletteCount = binary.LittleEndian.Uint32(b)
 	}
-	if paletteCount == 0 {
-		return nil, fmt.Errorf("invalid palette entry count: found 0, but palette with %v bits per block must have at least 1 value", size)
+	if err := validateDiskPaletteCount(size, paletteCount, buf.Len()); err != nil {
+		return nil, err
+	}
+	if err := validatePaletteIndices(uint32s, uint16(size), int(paletteCount)); err != nil {
+		return nil, err
 	}
 
 	var storage *PalettedStorage
@@ -308,8 +349,8 @@ func decodePalettedStorage(buf *bytes.Buffer, e Encoding, pe paletteEncoding) (*
 	}
 
 	size := paletteSize(blockSize)
-	if size > 32 {
-		return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: size too large", blockSize, pe)
+	if !validPaletteSize(size) {
+		return nil, fmt.Errorf("cannot read paletted storage (size=%v) %T: invalid bits per block", blockSize, pe)
 	}
 	uint32Count := size.uint32s()
 
@@ -332,6 +373,9 @@ func decodePalettedStorage(buf *bytes.Buffer, e Encoding, pe paletteEncoding) (*
 			if err := decodeDiskPaletteInto(buf, size, pe, &u.palette); err != nil {
 				return &u.storage, err
 			}
+			if err := validatePaletteIndices(uint32s, uint16(size), u.palette.Len()); err != nil {
+				return nil, err
+			}
 			return &u.storage, nil
 		}
 		pair := &palettedStorageWithPalette{}
@@ -340,8 +384,50 @@ func decodePalettedStorage(buf *bytes.Buffer, e Encoding, pe paletteEncoding) (*
 		if err := decodeDiskPaletteInto(buf, size, pe, &pair.palette); err != nil {
 			return &pair.storage, err
 		}
+		if err := validatePaletteIndices(uint32s, uint16(size), pair.palette.Len()); err != nil {
+			return nil, err
+		}
 		return &pair.storage, nil
 	}
 	p, err := e.decodePalette(buf, size, pe)
-	return newPalettedStorage(uint32s, p), err
+	if err != nil {
+		return newPalettedStorage(uint32s, p), err
+	}
+	if p == nil {
+		return nil, fmt.Errorf("decoded nil palette")
+	}
+	if err := validatePaletteIndices(uint32s, uint16(size), p.Len()); err != nil {
+		return nil, err
+	}
+	return newPalettedStorage(uint32s, p), nil
+}
+
+func validatePaletteIndices(indices []uint32, bits uint16, paletteLen int) error {
+	if bits == 0 {
+		if paletteLen < 1 {
+			return fmt.Errorf("invalid palette length %d for 0 bits per block", paletteLen)
+		}
+		return nil
+	}
+	if paletteLen >= (1 << bits) {
+		return nil
+	}
+	perWord := uint32BitSize / int(bits)
+	mask := (uint32(1) << bits) - 1
+	limit := uint32(paletteLen)
+	remaining := 4096
+	for _, w := range indices {
+		n := min(perWord, remaining)
+		for range n {
+			if idx := w & mask; idx >= limit {
+				return fmt.Errorf("palette index %d out of range for palette of length %d", idx, paletteLen)
+			}
+			w >>= bits
+		}
+		remaining -= n
+		if remaining == 0 {
+			return nil
+		}
+	}
+	return nil
 }

@@ -52,6 +52,9 @@ func (palette *Palette) Len() int {
 // The index at which the value was added is returned. Another bool is returned indicating if the Palette
 // was resized as a result of adding the value.
 func (palette *Palette) Add(v uint32) (index int16, resize bool) {
+	if len(palette.values) > math.MaxInt16 {
+		return -1, false
+	}
 	i := int16(len(palette.values))
 	palette.values = append(palette.values, v)
 	palette.cachePut(v, i)

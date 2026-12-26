@@ -5,11 +5,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/df-mc/goleveldb/leveldb"
+	"github.com/df-mc/goleveldb/leveldb/opt"
 	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
@@ -52,6 +53,8 @@ type DB struct {
 	// copiesTables is set once a snapshot could not hard-link a table and
 	// copied it, which is logged once.
 	copiesTables atomic.Bool
+	// closed guards DB.Close against double-closing.
+	closed bool
 }
 
 // getter reads the database, or a commit of it.
@@ -263,11 +266,13 @@ func (db *DB) LoadPlayerSpawnPosition(id uuid.UUID) (pos cube.Pos, exists bool, 
 	if !exists || err != nil {
 		return cube.Pos{}, exists, err
 	}
-	x, y, z := serverData["SpawnX"], serverData["SpawnY"], serverData["SpawnZ"]
-	if x == nil || y == nil || z == nil {
+	x, xOK := serverData["SpawnX"].(int32)
+	y, yOK := serverData["SpawnY"].(int32)
+	z, zOK := serverData["SpawnZ"].(int32)
+	if !xOK || !yOK || !zOK {
 		return cube.Pos{}, true, fmt.Errorf("error reading spawn fields from server data for player %v", id)
 	}
-	return cube.Pos{int(x.(int32)), int(y.(int32)), int(z.(int32))}, true, nil
+	return cube.Pos{int(x), int(y), int(z)}, true, nil
 }
 
 // loadPlayerData loads the data stored in a LevelDB database for a specific UUID.
@@ -299,20 +304,35 @@ func (db *DB) loadPlayerData(id uuid.UUID) (serverData map[string]interface{}, k
 
 // SavePlayerSpawnPosition saves the player spawn position passed to the levelDB database.
 func (db *DB) SavePlayerSpawnPosition(id uuid.UUID, pos cube.Pos) error {
-	_, err := db.ldb.Get([]byte("player_"+id.String()), nil)
+	db.lmu.Lock()
+	defer db.lmu.Unlock()
+
+	playerKey := []byte("player_" + id.String())
+	_, err := db.ldb.Get(playerKey, nil)
 	d := make(map[string]interface{})
 	k := "player_server_" + id.String()
+	b := new(leveldb.Batch)
 
 	if errors.Is(err, leveldb.ErrNotFound) {
 		data, err := nbt.MarshalEncoding(playerData{UUID: id.String(), ServerID: k}, nbt.LittleEndian)
 		if err != nil {
 			return fmt.Errorf("marshal player data (uuid=%v): %w", id, err)
 		}
-		if err := db.putDirect([]byte("player_"+id.String()), data); err != nil {
-			return fmt.Errorf("write player data (uuid=%v): %w", id, err)
-		}
+		b.Put(playerKey, data)
+	} else if err != nil {
+		return fmt.Errorf("error reading player data for uuid %v: %w", id, err)
 	} else if d, k, _, err = db.loadPlayerData(id); err != nil {
-		return err
+		if !errors.Is(err, leveldb.ErrNotFound) {
+			return err
+		}
+		// Dangling player_<uuid> pointing at a missing server compound: recreate it.
+		if k == "" {
+			k = "player_server_" + id.String()
+		}
+		d = make(map[string]interface{})
+	}
+	if d == nil {
+		d = make(map[string]interface{})
 	}
 	d["SpawnX"], d["SpawnY"], d["SpawnZ"] = int32(pos.X()), int32(pos.Y()), int32(pos.Z())
 
@@ -320,7 +340,8 @@ func (db *DB) SavePlayerSpawnPosition(id uuid.UUID, pos cube.Pos) error {
 	if err != nil {
 		return fmt.Errorf("marshal server data for player %v: %w", id, err)
 	}
-	if err = db.putDirect([]byte(k), data); err != nil {
+	b.Put([]byte(k), data)
+	if err = db.writeDirect(b); err != nil {
 		return fmt.Errorf("write server data for player %v: %w", id, err)
 	}
 	return nil
@@ -574,12 +595,18 @@ func (db *DB) subChunks(g getter, k dbKey) ([][]byte, error) {
 func (db *DB) entities(g getter, k dbKey) ([]chunk.Entity, error) {
 	// https://learn.microsoft.com/en-us/minecraft/creator/documents/actorstorage
 	ids, err := g.get(append([]byte(keyEntityIdentifiers), index(k.pos, k.dim)...))
-	if err != nil {
+	if errors.Is(err, leveldb.ErrNotFound) {
 		// Key not found, try old method of loading entities.
 		return db.entitiesOld(g, k)
 	}
-	entities := make([]chunk.Entity, 0, len(ids)/8)
-	for i := 0; i < len(ids); i += 8 {
+	if err != nil {
+		return nil, err
+	}
+	if len(ids)%8 != 0 {
+		db.conf.Log.Error("entities: entity ID list has trailing bytes", "len", len(ids))
+	}
+	entities := make([]chunk.Entity, 0, min(len(ids)/8, 256))
+	for i := 0; i+8 <= len(ids); i += 8 {
 		id := int64(binary.LittleEndian.Uint64(ids[i : i+8]))
 		data, err := g.get(entityIndex(id))
 		if errors.Is(err, leveldb.ErrNotFound) {
@@ -596,6 +623,7 @@ func (db *DB) entities(g getter, k dbKey) ([]chunk.Entity, error) {
 		ent := chunk.Entity{ID: id, Data: make(map[string]any)}
 		if err = nbt.UnmarshalEncoding(data, &ent.Data, nbt.LittleEndian); err != nil {
 			db.conf.Log.Error("decode entity nbt: "+err.Error(), "ID", id)
+			continue
 		}
 		entities = append(entities, ent)
 	}
@@ -728,7 +756,9 @@ func (db *DB) StoreColumn(pos world.ChunkPos, dim world.Dimension, col *chunk.Co
 func (db *DB) StoreColumnActors(pos world.ChunkPos, dim world.Dimension, col *chunk.Column) error {
 	k := dbKey{pos: pos, dim: dim}
 	s := db.direct()
-	db.storeActors(s, k, col)
+	if err := db.storeActors(s, k, col); err != nil {
+		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
+	}
 	if err := s.flush(); err != nil {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
 	}
@@ -747,6 +777,19 @@ func init() {
 	}
 }
 
+type encodedEntity struct {
+	id   int64
+	data []byte
+}
+
+type preparedActors struct {
+	entities      []encodedEntity
+	blockEntities []byte
+	scheduled     []byte
+	inhabitedTime []byte
+	components    []byte
+}
+
 // storeColumn stores col in s. The entities it no longer holds are deleted
 // unless another column stored them since, as s reads back: within a
 // commit, a column stored before in the same commit.
@@ -754,6 +797,10 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 	postProcessing, err := encodePostProcessing(col.PostProcessing, k.dim)
 	if err != nil {
 		return fmt.Errorf("encode Adamant post-processing markers: %w", err)
+	}
+	actors, err := db.prepareActors(k, col)
+	if err != nil {
+		return err
 	}
 	data := chunk.Encode(col.Chunk, chunk.DiskEncoding)
 
@@ -768,19 +815,43 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 	} else {
 		s.put(ppKey, postProcessing)
 	}
-	db.storeActors(s, k, col)
+	db.applyActors(s, k, actors)
 	return nil
 }
 
 // storeActors stores the entities, block entities, scheduled ticks and
 // inhabited time of col in s.
-func (db *DB) storeActors(s store, k dbKey, col *chunk.Column) {
-	var keyBuf [64]byte
-	db.emu.Lock()
-	db.storeEntities(s, k, col.Entities)
-	db.emu.Unlock()
-	db.storeBlockEntities(s, k, col.BlockEntities, keyBuf[:0])
-	db.storeScheduledUpdates(s, k, col.ScheduledTicks, keyBuf[:0])
+func (db *DB) storeActors(s store, k dbKey, col *chunk.Column) error {
+	actors, err := db.prepareActors(k, col)
+	if err != nil {
+		return err
+	}
+	db.applyActors(s, k, actors)
+	return nil
+}
+
+// prepareActors encodes every fallible payload before mutating the store so a
+// failed StoreColumn or StoreColumnActors never leaves partial keys in a Commit.
+func (db *DB) prepareActors(k dbKey, col *chunk.Column) (preparedActors, error) {
+	entities, err := encodeEntities(k, col.Entities)
+	if err != nil {
+		return preparedActors{}, err
+	}
+	blockEntities, err := encodeBlockEntities(col.BlockEntities)
+	if err != nil {
+		return preparedActors{}, err
+	}
+	scheduled, err := db.encodeScheduledUpdates(col.ScheduledTicks)
+	if err != nil {
+		return preparedActors{}, err
+	}
+	var components []byte
+	if len(col.Components) != 0 {
+		components, err = nbt.MarshalEncoding(col.Components, nbt.LittleEndian)
+		if err != nil {
+			return preparedActors{}, fmt.Errorf("store chunk components: %w", err)
+		}
+	}
 	var inhabitedTime []byte
 	if col.InhabitedTime == 0 {
 		inhabitedTime = zeroInhabitedTimeBytes[:]
@@ -788,22 +859,40 @@ func (db *DB) storeActors(s store, k dbKey, col *chunk.Column) {
 		inhabitedTime = make([]byte, 8)
 		binary.LittleEndian.PutUint64(inhabitedTime, col.InhabitedTime)
 	}
-	s.put(k.appendStr(keyBuf[:0], keyAdamantInhabitedTime), inhabitedTime)
-	db.storeChunkComponents(s, k, col.Components, keyBuf[:0])
+	return preparedActors{
+		entities:      entities,
+		blockEntities: blockEntities,
+		scheduled:     scheduled,
+		inhabitedTime: inhabitedTime,
+		components:    components,
+	}, nil
 }
 
-func (db *DB) storeChunkComponents(s store, k dbKey, components map[string]any, keyBuf []byte) {
-	key := k.appendStr(keyBuf[:0], keyAdamantChunkComponents)
-	if len(components) == 0 {
-		s.delete(key)
-		return
+func (db *DB) applyActors(s store, k dbKey, actors preparedActors) {
+	var keyBuf [64]byte
+	db.emu.Lock()
+	db.applyEntities(s, k, actors.entities)
+	db.emu.Unlock()
+
+	beKey := k.appendTo(keyBuf[:0], keyBlockEntities)
+	if len(actors.blockEntities) == 0 {
+		s.delete(beKey)
+	} else {
+		s.put(beKey, actors.blockEntities)
 	}
-	b, err := nbt.MarshalEncoding(components, nbt.LittleEndian)
-	if err != nil {
-		db.conf.Log.Error("store chunk components: " + err.Error())
-		return
+	schedKey := k.appendTo(keyBuf[:0], keyPendingScheduledTicks)
+	if len(actors.scheduled) == 0 {
+		s.delete(schedKey)
+	} else {
+		s.put(schedKey, actors.scheduled)
 	}
-	s.put(key, b)
+	s.put(k.appendStr(keyBuf[:0], keyAdamantInhabitedTime), actors.inhabitedTime)
+	compKey := k.appendStr(keyBuf[:0], keyAdamantChunkComponents)
+	if len(actors.components) == 0 {
+		s.delete(compKey)
+	} else {
+		s.put(compKey, actors.components)
+	}
 }
 
 func (db *DB) storeVersion(s store, k dbKey, ver uint8, keyBuf []byte) {
@@ -837,7 +926,31 @@ func (db *DB) storeFinalisation(s store, k dbKey, finalisation uint32, keyBuf []
 	s.put(k.appendTo(keyBuf[:0], keyFinalisation), p)
 }
 
-func (db *DB) storeEntities(s store, k dbKey, entities []chunk.Entity) {
+func encodeEntities(k dbKey, entities []chunk.Entity) ([]encodedEntity, error) {
+	if len(entities) == 0 {
+		return nil, nil
+	}
+	owner := entityOwner(k)
+	encoded := make([]encodedEntity, len(entities))
+	for i, e := range entities {
+		var data map[string]any
+		if e.Data == nil {
+			data = make(map[string]any, 2)
+		} else {
+			data = maps.Clone(e.Data)
+		}
+		data["UniqueID"] = e.ID
+		data[entityOwnerKey] = owner
+		b, err := nbt.MarshalEncoding(data, nbt.LittleEndian)
+		if err != nil {
+			return nil, fmt.Errorf("store entities: encode NBT for entity %d: %w", e.ID, err)
+		}
+		encoded[i] = encodedEntity{id: e.ID, data: b}
+	}
+	return encoded, nil
+}
+
+func (db *DB) applyEntities(s store, k dbKey, encoded []encodedEntity) {
 	var keyBuf [64]byte
 	idsKey := append(keyBuf[:0], keyEntityIdentifiers...)
 	idsKey = appendIndex(idsKey, k.pos, k.dim)
@@ -850,43 +963,40 @@ func (db *DB) storeEntities(s store, k dbKey, entities []chunk.Entity) {
 		db.conf.Log.Error("store entities: read chunk entity IDs: " + err.Error())
 	}
 	if err == nil {
-		for i := 0; i < len(digpPrev); i += 8 {
-			previousIDs = append(previousIDs, int64(binary.LittleEndian.Uint64(digpPrev[i:])))
+		if len(digpPrev)%8 != 0 {
+			db.conf.Log.Error("store entities: previous entity ID list has trailing bytes", "len", len(digpPrev))
+		}
+		for i := 0; i+8 <= len(digpPrev); i += 8 {
+			previousIDs = append(previousIDs, int64(binary.LittleEndian.Uint64(digpPrev[i:i+8])))
 		}
 	}
 
-	var newBuf [8]int64
-	newIDs := newBuf[:0]
 	var entKeyBuf [32]byte
-	if len(entities) > 0 {
-		owner := entityOwner(k)
-		for _, e := range entities {
-			e.Data["UniqueID"] = e.ID
-			e.Data[entityOwnerKey] = owner
-			b, err := nbt.MarshalEncoding(e.Data, nbt.LittleEndian)
-			if err != nil {
-				db.conf.Log.Error("store entities: encode NBT: " + err.Error())
-				continue
-			}
-			s.put(appendEntityIndex(entKeyBuf[:0], e.ID), b)
-			newIDs = append(newIDs, e.ID)
+	var newIDSet map[int64]struct{}
+	if len(previousIDs) > 0 && len(encoded) > 0 {
+		newIDSet = make(map[int64]struct{}, len(encoded))
+	}
+	for _, e := range encoded {
+		s.put(appendEntityIndex(entKeyBuf[:0], e.id), e.data)
+		if newIDSet != nil {
+			newIDSet[e.id] = struct{}{}
 		}
 	}
 
 	// Remove entities that left the chunk, unless another chunk already
 	// stored them after they moved there.
 	for _, uniqueID := range previousIDs {
-		if !slices.Contains(newIDs, uniqueID) && db.ownsEntity(s, k, uniqueID) {
+		if _, keep := newIDSet[uniqueID]; !keep && db.ownsEntity(s, k, uniqueID) {
 			s.delete(appendEntityIndex(entKeyBuf[:0], uniqueID))
 		}
 	}
-	if len(entities) == 0 {
+	if len(encoded) == 0 {
 		s.delete(idsKey)
 	} else {
 		// Save the index of entities in the chunk.
-		ids := make([]byte, 0, 8*len(newIDs))
-		for _, uniqueID := range newIDs {
-			ids = binary.LittleEndian.AppendUint64(ids, uint64(uniqueID))
+		ids := make([]byte, 0, 8*len(encoded))
+		for _, e := range encoded {
+			ids = binary.LittleEndian.AppendUint64(ids, uint64(e.id))
 		}
 		s.put(idsKey, ids)
 	}
@@ -943,39 +1053,37 @@ func appendEntityIndex(dst []byte, id int64) []byte {
 	return binary.LittleEndian.AppendUint64(dst, uint64(id))
 }
 
-func (db *DB) storeBlockEntities(s store, k dbKey, blockEntities []chunk.BlockEntity, keyBuf []byte) {
-	key := k.appendTo(keyBuf[:0], keyBlockEntities)
+func encodeBlockEntities(blockEntities []chunk.BlockEntity) ([]byte, error) {
 	if len(blockEntities) == 0 {
-		s.delete(key)
-		return
+		return nil, nil
 	}
 
 	buf := bytes.NewBuffer(nil)
 	enc := nbt.NewEncoderWithEncoding(buf, nbt.LittleEndian)
 	for _, b := range blockEntities {
-		data := b.Data
-		if data == nil {
-			data = map[string]any{}
+		var data map[string]any
+		if b.Data == nil {
+			data = make(map[string]any, 3)
+		} else {
+			data = maps.Clone(b.Data)
 		}
 		data["x"], data["y"], data["z"] = int32(b.Pos[0]), int32(b.Pos[1]), int32(b.Pos[2])
 		if err := enc.Encode(data); err != nil {
-			db.conf.Log.Error("store block entities: encode nbt: " + err.Error())
+			return nil, fmt.Errorf("store block entities: encode nbt at %v: %w", b.Pos, err)
 		}
 	}
-	s.put(key, buf.Bytes())
+	return buf.Bytes(), nil
 }
 
-func (db *DB) storeScheduledUpdates(s store, k dbKey, updates []chunk.SavedScheduledTick, keyBuf []byte) {
-	key := k.appendTo(keyBuf[:0], keyPendingScheduledTicks)
+func (db *DB) encodeScheduledUpdates(updates []chunk.SavedScheduledTick) ([]byte, error) {
 	if len(updates) == 0 {
-		s.delete(key)
-		return
+		return nil, nil
 	}
 	entries := make([]scheduledTickNBT, len(updates))
 	palette := chunk.BlockPaletteEncoding{Blocks: db.conf.Blocks}
 	for i, tick := range updates {
 		if tick.Kind != chunk.BlockTick && tick.Kind != chunk.FluidTick {
-			panic(fmt.Sprintf("store scheduled updates: invalid tick kind %d", tick.Kind))
+			return nil, fmt.Errorf("store scheduled updates: invalid tick kind %d", tick.Kind)
 		}
 		var extra map[string]any
 		if tick.Type != "" {
@@ -994,10 +1102,9 @@ func (db *DB) storeScheduledUpdates(s store, k dbKey, updates []chunk.SavedSched
 	// zero retains paused delays; extra queue identity stays outside states.
 	data, err := nbt.MarshalEncoding(scheduledUpdatesNBT{TickList: entries}, nbt.LittleEndian)
 	if err != nil {
-		db.conf.Log.Error("store scheduled updates: encode nbt: " + err.Error())
-		return
+		return nil, fmt.Errorf("store scheduled updates: encode nbt: %w", err)
 	}
-	s.put(key, data)
+	return data, nil
 }
 
 type scheduledTickNBT struct {
@@ -1077,27 +1184,80 @@ func (db *DB) writeLevelDat(ldat *leveldat.LevelDat, name string) error {
 	if err := ldat.WriteFile(filepath.Join(db.dir, "level.dat")); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(db.dir, "levelname.txt"), []byte(name), 0644); err != nil {
+	if err := writeFileAtomicSimple(filepath.Join(db.dir, "levelname.txt"), []byte(name)); err != nil {
 		return fmt.Errorf("write levelname.txt: %w", err)
 	}
 	return nil
 }
 
+func writeFileAtomicSimple(path string, data []byte) error {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func (db *DB) readOnly() bool {
+	return db.conf.LDBOptions != nil && db.conf.LDBOptions.ReadOnly
+}
+
+func (db *DB) syncWAL() error {
+	if db.readOnly() {
+		return nil
+	}
+	return db.ldb.Delete([]byte("adamant:wal_sync"), &opt.WriteOptions{Sync: true})
+}
+
 // Close closes the provider, saving any file that might need to be saved, such as the level.dat.
 func (db *DB) Close() error {
+	// Follow lock order wmu -> cmu -> lmu (Commit.Commit holds cmu -> lmu).
 	db.wmu.Lock()
 	defer db.wmu.Unlock()
+	db.cmu.Lock()
+	defer db.cmu.Unlock()
 	db.lmu.Lock()
 	defer db.lmu.Unlock()
+	if db.closed {
+		return nil
+	}
+	db.closed = true
 
-	ldat, name, err := db.marshalLevelDat()
-	if err != nil {
-		return fmt.Errorf("close: %w", err)
+	if old := db.open; old != nil {
+		if !db.readOnly() {
+			db.restorePlayers(old)
+		}
+		old.end()
 	}
-	if err := db.writeLevelDat(ldat, name); err != nil {
-		return fmt.Errorf("close: %w", err)
+
+	var err error
+	if !db.readOnly() {
+		ldat, name, marshalErr := db.marshalLevelDat()
+		if marshalErr != nil {
+			err = fmt.Errorf("close: %w", marshalErr)
+		} else if writeErr := db.writeLevelDat(ldat, name); writeErr != nil {
+			err = fmt.Errorf("close: %w", writeErr)
+		}
+		if syncErr := db.syncWAL(); syncErr != nil {
+			err = errors.Join(err, fmt.Errorf("close: sync wal: %w", syncErr))
+		}
 	}
-	return db.ldb.Close()
+	return errors.Join(err, db.ldb.Close())
 }
 
 // dbKey holds a position and dimension.

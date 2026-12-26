@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -32,7 +33,14 @@ func TestSnapshotSavesAsData(t *testing.T) {
 		p.AddEffect(effect.New(effect.Speed, 2, time.Minute))
 		p.SetExperienceLevel(7)
 
-		data, snapshot := toJson(p.Data(), w), toJson(p.Snapshot(), w)
+		data, err := toJson(p.Data(), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := toJson(p.Snapshot(), w)
+		if err != nil {
+			t.Fatal(err)
+		}
 		gotItems, gotRest := splitItems(t, snapshot)
 		wantItems, wantRest := splitItems(t, data)
 		if !bytes.Equal(gotRest, wantRest) {
@@ -81,4 +89,46 @@ func splitItems(t *testing.T, d jsonData) (map[string]map[string]any, []byte) {
 		t.Fatal(err)
 	}
 	return items, rest
+}
+
+func TestToJsonSanitizesNonFiniteFloats(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	var conf player.Config
+	<-w.Exec(func(tx *world.Tx) {
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{1, 64, 2}}.New(player.Type, player.Config{Position: mgl64.Vec3{1, 64, 2}, Name: "NaN"})).(*player.Player)
+		conf = p.Snapshot()
+	})
+	nan := math.NaN()
+	pinf := math.Inf(1)
+	ninf := math.Inf(-1)
+	conf.Position = mgl64.Vec3{nan, pinf, ninf}
+	conf.Velocity = mgl64.Vec3{pinf, nan, ninf}
+	conf.Health = nan
+	conf.MaxHealth = pinf
+	conf.Exhaustion = ninf
+	conf.Saturation = nan
+	conf.FallDistance = pinf
+	conf.Components = map[string]any{"bad": make(chan int)}
+
+	// Invalid component NBT must return an error instead of silently dropping it.
+	if _, err := toJson(conf, w); err == nil {
+		t.Fatal("expected toJson to return error for unmarshalable Components NBT")
+	}
+
+	conf.Components = nil
+	data, err := Encode(conf, w)
+	if err != nil {
+		t.Fatalf("Encode failed with non-finite floats: %v", err)
+	}
+	var decoded jsonData
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("Unmarshal sanitized json failed: %v", err)
+	}
+	if decoded.Position != (mgl64.Vec3{}) || decoded.Velocity != (mgl64.Vec3{}) ||
+		decoded.Health != 0 || decoded.MaxHealth != 0 ||
+		decoded.ExhaustionLevel != 0 || decoded.SaturationLevel != 0 ||
+		decoded.FallDistance != 0 {
+		t.Fatalf("non-finite floats were not sanitized to 0: %+v", decoded)
+	}
 }

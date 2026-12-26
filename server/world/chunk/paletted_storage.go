@@ -3,6 +3,7 @@ package chunk
 import (
 	"bytes"
 	"maps"
+	"math"
 	"slices"
 	"unsafe"
 )
@@ -191,6 +192,9 @@ func (storage *PalettedStorage) Set(x, y, z byte, v uint32) {
 	if index == -1 {
 		index = storage.addNew(v)
 	}
+	if index < 0 {
+		return
+	}
 	storage.setPaletteIndex(x, y, z, uint16(index))
 }
 
@@ -243,7 +247,23 @@ func (storage *PalettedStorage) paletteIndexForMetadata(rid, canonicalID uint32,
 			return candidateIndex
 		}
 	}
+	if storage.palette.Len() > math.MaxInt16 {
+		storage.compact()
+		for index, value := range storage.palette.values {
+			candidateIndex := uint16(index)
+			if value != rid || storage.stateIDs[candidateIndex] != canonicalID {
+				continue
+			}
+			candidate, hasMissing := storage.missingStateEntries[candidateIndex]
+			if hasMissing == wantMissing && (!hasMissing || (slices.Equal(candidate.properties, missing.properties) && candidate.state.Name == missing.state.Name && candidate.state.Version == missing.state.Version && maps.Equal(candidate.state.State, missing.state.State))) {
+				return candidateIndex
+			}
+		}
+	}
 	index, resize := storage.palette.Add(rid)
+	if index < 0 {
+		return sourceIndex
+	}
 	if resize {
 		storage.resize(storage.palette.size)
 	}
@@ -311,6 +331,12 @@ func (storage *PalettedStorage) Equal(other *PalettedStorage) bool {
 
 // addNew adds a new value to the PalettedStorage's Palette and returns its index. If needed, the storage is resized.
 func (storage *PalettedStorage) addNew(v uint32) int16 {
+	if storage.palette.Len() > math.MaxInt16 {
+		storage.compact()
+		if idx := storage.palette.Index(v); idx != -1 {
+			return idx
+		}
+	}
 	index, resize := storage.palette.Add(v)
 	if resize {
 		storage.resize(storage.palette.size)
@@ -324,6 +350,7 @@ func (storage *PalettedStorage) paletteIndex(x, y, z byte) uint16 {
 	if storage.bitsPerIndex == 0 {
 		return 0
 	}
+	x, y, z = x&15, y&15, z&15
 	index := (uint16(x) << 8) | (uint16(z) << 4) | uint16(y)
 	var (
 		uint32Offset uint16
@@ -370,6 +397,7 @@ func (storage *PalettedStorage) setPaletteIndex(x, y, z byte, i uint16) {
 	if storage.bitsPerIndex == 0 {
 		return
 	}
+	x, y, z = x&15, y&15, z&15
 	index := (uint16(x) << 8) | (uint16(z) << 4) | uint16(y)
 	var (
 		uint32Offset uint16
@@ -458,17 +486,27 @@ func markUsedIndices(indices []uint32, bits uint16, used []bool) {
 	remaining := 4096
 	if bits == 8 {
 		for _, w := range indices {
-			used[uint8(w)] = true
-			used[uint8(w>>8)] = true
-			used[uint8(w>>16)] = true
-			used[uint8(w>>24)] = true
+			if idx := uint8(w); int(idx) < len(used) {
+				used[idx] = true
+			}
+			if idx := uint8(w >> 8); int(idx) < len(used) {
+				used[idx] = true
+			}
+			if idx := uint8(w >> 16); int(idx) < len(used) {
+				used[idx] = true
+			}
+			if idx := uint8(w >> 24); int(idx) < len(used) {
+				used[idx] = true
+			}
 		}
 		return
 	}
 	for _, w := range indices {
 		n := min(perWord, remaining)
 		for range n {
-			used[w&mask] = true
+			if idx := w & mask; int(idx) < len(used) {
+				used[idx] = true
+			}
 			w >>= bits
 		}
 		remaining -= n

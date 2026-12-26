@@ -2,6 +2,7 @@ package playerdb
 
 import (
 	"bytes"
+	"fmt"
 
 	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/item"
@@ -25,17 +26,30 @@ type InventoryData struct {
 	MainHandSlot uint32
 }
 
-func invToData(data InventoryData) jsonInventoryData {
+func invToData(data InventoryData) (jsonInventoryData, error) {
 	d := jsonInventoryData{
 		MainHandSlot: data.MainHandSlot,
-		OffHand:      encodeItem(data.OffHand),
 	}
-	d.Items = encodeItems(data.Items)
-	d.Boots = encodeItem(data.Boots)
-	d.Leggings = encodeItem(data.Leggings)
-	d.Chestplate = encodeItem(data.Chestplate)
-	d.Helmet = encodeItem(data.Helmet)
-	return d
+	var err error
+	if d.OffHand, err = encodeItem(data.OffHand); err != nil {
+		return jsonInventoryData{}, fmt.Errorf("offhand: %w", err)
+	}
+	if d.Items, err = encodeItems(data.Items); err != nil {
+		return jsonInventoryData{}, err
+	}
+	if d.Boots, err = encodeItem(data.Boots); err != nil {
+		return jsonInventoryData{}, fmt.Errorf("boots: %w", err)
+	}
+	if d.Leggings, err = encodeItem(data.Leggings); err != nil {
+		return jsonInventoryData{}, fmt.Errorf("leggings: %w", err)
+	}
+	if d.Chestplate, err = encodeItem(data.Chestplate); err != nil {
+		return jsonInventoryData{}, fmt.Errorf("chestplate: %w", err)
+	}
+	if d.Helmet, err = encodeItem(data.Helmet); err != nil {
+		return jsonInventoryData{}, fmt.Errorf("helmet: %w", err)
+	}
+	return d, nil
 }
 
 func dataToInv(data jsonInventoryData, br world.BlockRegistry) InventoryData {
@@ -52,16 +66,19 @@ func dataToInv(data jsonInventoryData, br world.BlockRegistry) InventoryData {
 	return d
 }
 
-func encodeItems(items []item.Stack) (encoded []jsonSlot) {
-	encoded = make([]jsonSlot, 0, len(items))
+func encodeItems(items []item.Stack) ([]jsonSlot, error) {
+	encoded := make([]jsonSlot, 0, len(items))
 	for slot, i := range items {
-		data := encodeItem(i)
+		data, err := encodeItem(i)
+		if err != nil {
+			return nil, fmt.Errorf("slot %d: %w", slot, err)
+		}
 		if data == nil {
 			continue
 		}
 		encoded = append(encoded, jsonSlot{Slot: slot, Item: data})
 	}
-	return
+	return encoded, nil
 }
 
 func decodeItems(encoded []jsonSlot, items []item.Stack, br world.BlockRegistry) {
@@ -74,19 +91,18 @@ func decodeItems(encoded []jsonSlot, items []item.Stack, br world.BlockRegistry)
 	}
 }
 
-func encodeItem(stack item.Stack) []byte {
+func encodeItem(stack item.Stack) ([]byte, error) {
 	if stack.Empty() {
-		return nil
+		return nil, nil
 	}
 
 	var b bytes.Buffer
 	itemNBT := item.WriteNBT(stack)
 	encoder := nbt.NewEncoderWithEncoding(&b, nbt.LittleEndian)
-	err := encoder.Encode(itemNBT)
-	if err != nil {
-		return nil
+	if err := encoder.Encode(itemNBT); err != nil {
+		return nil, fmt.Errorf("encode item nbt: %w", err)
 	}
-	return b.Bytes()
+	return b.Bytes(), nil
 }
 
 func decodeItem(data []byte, br world.BlockRegistry) item.Stack {

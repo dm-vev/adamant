@@ -152,8 +152,9 @@ func faultyFS(op string) (fileSystem, *[]string) {
 	var ops []string
 	fsys := osFS
 	fsys.create = func(name string) (file, error) {
-		ops = append(ops, "create "+filepath.Base(name))
-		if op == "create" {
+		step := "create " + filepath.Base(name)
+		ops = append(ops, step)
+		if op == "create" || op == step {
 			return nil, errors.New("injected create failure")
 		}
 		f, err := osFS.create(name)
@@ -192,11 +193,12 @@ func TestWriteFileFailureKeepsLevelDat(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, op := range []string{
-		"create",
+		"create level.dat_new",
 		"write",
 		"sync",
 		"close",
-		"rename level.dat level.dat_old",
+		"create level.dat_old_new",
+		"rename level.dat_old_new level.dat_old",
 		"rename level.dat_new level.dat",
 	} {
 		t.Run(op, func(t *testing.T) {
@@ -217,32 +219,16 @@ func TestWriteFileFailureKeepsLevelDat(t *testing.T) {
 				t.Fatalf("level.dat changed after a failed write (ops %q)", *ops)
 			}
 			assertMissing(t, name+"_new")
+			assertMissing(t, name+"_old_new")
 			if op != "rename level.dat_new level.dat" {
 				if got := readFile(t, name+"_old"); !bytes.Equal(got, oldBytes) {
 					t.Fatalf("level.dat_old changed after a failed write (ops %q)", *ops)
 				}
+			} else if got := readFile(t, name+"_old"); !bytes.Equal(got, firstBytes) {
+				t.Fatalf("level.dat_old does not hold the copied previous level.dat (ops %q)", *ops)
 			}
 		})
 	}
-
-	t.Run("restore", func(t *testing.T) {
-		// The new file cannot be renamed into place, nor the previous one
-		// back: the previous one is still there as level.dat_old, which Open
-		// reads.
-		dir := t.TempDir()
-		name := filepath.Join(dir, "level.dat")
-		if err := os.WriteFile(name, firstBytes, 0644); err != nil {
-			t.Fatal(err)
-		}
-		fsys, ops := faultyFS("rename all")
-		err := fsys.writeFileAtomic(name, secondBuf.Bytes())
-		if err == nil || !strings.Contains(err.Error(), "restore previous file") {
-			t.Fatalf("writeFileAtomic error = %v, want a failed restore (ops %q)", err, *ops)
-		}
-		if got := readFile(t, name+"_old"); !bytes.Equal(got, firstBytes) {
-			t.Fatalf("level.dat_old does not hold the previous level.dat (ops %q)", *ops)
-		}
-	})
 
 	t.Run("sync dir", func(t *testing.T) {
 		// The renames are done when the directory fails to sync: the error
@@ -256,7 +242,7 @@ func TestWriteFileFailureKeepsLevelDat(t *testing.T) {
 		if err := fsys.writeFileAtomic(name, secondBuf.Bytes()); err == nil || !strings.Contains(err.Error(), "injected") {
 			t.Fatalf("writeFileAtomic error = %v, want the injected failure", err)
 		}
-		want := []string{"create level.dat_new", "rename level.dat level.dat_old", "rename level.dat_new level.dat", "sync dir"}
+		want := []string{"create level.dat_new", "create level.dat_old_new", "rename level.dat_old_new level.dat_old", "rename level.dat_new level.dat", "sync dir"}
 		if strings.Join(*ops, ",") != strings.Join(want, ",") {
 			t.Fatalf("ops = %q, want %q", *ops, want)
 		}

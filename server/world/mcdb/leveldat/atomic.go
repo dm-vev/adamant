@@ -13,6 +13,7 @@ import (
 // fileSystem holds the file operations WriteFile does, so that tests can make
 // any one of them fail.
 type fileSystem struct {
+	open    func(name string) (io.ReadCloser, error)
 	create  func(name string) (file, error)
 	rename  func(oldpath, newpath string) error
 	remove  func(name string) error
@@ -28,6 +29,9 @@ type file interface {
 
 // osFS is the fileSystem of the operating system.
 var osFS = fileSystem{
+	open: func(name string) (io.ReadCloser, error) {
+		return os.Open(name)
+	},
 	create: func(name string) (file, error) {
 		return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	},
@@ -56,15 +60,13 @@ func syncDir(dir string) error {
 }
 
 // writeFileAtomic replaces the file at name with data, keeping the file it
-// replaces as name+"_old". This is the order Bedrock Dedicated Server saves
-// its level.dat in: data is written to name+"_new", the file at name is
-// renamed to name+"_old" and name+"_new" to name. Unlike BDS, the new file is
-// synced before it is renamed, and the directory after. If writeFileAtomic
-// fails before the last rename, the file at name is left as it was; if it
-// fails syncing the directory, the file at name holds data, but the renames
-// may not have reached the disk.
+// replaces as name+"_old". The new file is written to name+"_new" and synced,
+// the previous file at name (if any) is copied to name+"_old_new", synced, and
+// atomically renamed to name+"_old", and finally name+"_new" is atomically
+// renamed to name and the directory is synced. Thus name never disappears
+// during the replacement.
 func (fsys fileSystem) writeFileAtomic(name string, data []byte) error {
-	tmp, old := name+"_new", name+"_old"
+	tmp, old, oldTmp := name+"_new", name+"_old", name+"_old_new"
 	f, err := fsys.create(tmp)
 	if err != nil {
 		return fmt.Errorf("level.dat: create %v: %w", filepath.Base(tmp), err)
@@ -80,26 +82,38 @@ func (fsys fileSystem) writeFileAtomic(name string, data []byte) error {
 		return fmt.Errorf("level.dat: write %v: %w", filepath.Base(tmp), err)
 	}
 
-	kept := true
-	if err := fsys.rename(name, old); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
+	if prev, err := fsys.open(name); err == nil {
+		backup, berr := fsys.create(oldTmp)
+		if berr != nil {
+			_ = prev.Close()
+			_ = fsys.remove(tmp)
+			return fmt.Errorf("level.dat: create %v: %w", filepath.Base(oldTmp), berr)
+		}
+		if _, berr = io.Copy(backup, prev); berr == nil {
+			berr = backup.Sync()
+		}
+		if cerr := backup.Close(); berr == nil {
+			berr = cerr
+		}
+		_ = prev.Close()
+		if berr != nil {
+			_ = fsys.remove(oldTmp)
+			_ = fsys.remove(tmp)
+			return fmt.Errorf("level.dat: write %v: %w", filepath.Base(oldTmp), berr)
+		}
+		if err := fsys.rename(oldTmp, old); err != nil {
+			_ = fsys.remove(oldTmp)
 			_ = fsys.remove(tmp)
 			return fmt.Errorf("level.dat: keep previous file as %v: %w", filepath.Base(old), err)
 		}
-		// No file to keep: the world is new, or its level.dat was lost and
-		// it was read from name+"_old", which stays as it is.
-		kept = false
-	}
-	if err := fsys.rename(tmp, name); err != nil {
-		err = fmt.Errorf("level.dat: rename %v to %v: %w", filepath.Base(tmp), filepath.Base(name), err)
-		if kept {
-			if rerr := fsys.rename(old, name); rerr != nil {
-				// name is missing now, but name+"_old" holds what it held.
-				return fmt.Errorf("%w; restore previous file: %w", err, rerr)
-			}
-		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		_ = fsys.remove(tmp)
-		return err
+		return fmt.Errorf("level.dat: open previous file %v: %w", filepath.Base(name), err)
+	}
+
+	if err := fsys.rename(tmp, name); err != nil {
+		_ = fsys.remove(tmp)
+		return fmt.Errorf("level.dat: rename %v to %v: %w", filepath.Base(tmp), filepath.Base(name), err)
 	}
 	if err := fsys.syncDir(filepath.Dir(name)); err != nil {
 		return fmt.Errorf("level.dat: sync directory: %w", err)

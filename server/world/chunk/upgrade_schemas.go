@@ -65,3 +65,23 @@ func lackedDerivedProperties(name string, state map[string]any) []string {
 	}
 	return lacked
 }
+
+// upgradeRemovedBlock maps blocks removed after 1.26.60-1.26.66 to their
+// replacement states so older chunks still decode.
+func upgradeRemovedBlock(state blockupgrader.BlockState) blockupgrader.BlockState {
+	if state.Name != "minecraft:disc_press" {
+		return state
+	}
+	dir := "north"
+	if v, ok := state.Properties["minecraft:cardinal_direction"].(string); ok {
+		switch v {
+		case "north", "south", "east", "west":
+			dir = v
+		}
+	}
+	return blockupgrader.BlockState{
+		Name:       "minecraft:stonecutter_block",
+		Properties: map[string]any{"minecraft:cardinal_direction": dir},
+		Version:    CurrentBlockVersion,
+	}
+}

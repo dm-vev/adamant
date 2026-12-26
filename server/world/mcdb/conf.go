@@ -51,12 +51,12 @@ func (conf Config) Open(dir string) (*DB, error) {
 
 	db := &DB{conf: conf, dir: dir, ldat: &leveldat.Data{}}
 	db.SetBlockRegistry(conf.Blocks)
-	found, err := readLevelDat(dir, db.ldat, conf.Log)
-	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
-	}
+	found, readErr := readLevelDat(dir, db.ldat, conf.Log)
 	ldb, err := leveldb.OpenFile(filepath.Join(dir, "db"), opts)
 	if err != nil {
+		if readErr != nil {
+			return nil, fmt.Errorf("open db: %w (leveldb: %w)", readErr, err)
+		}
 		return nil, fmt.Errorf("open db: leveldb: %w", err)
 	}
 	db.ldb = ldb
@@ -64,7 +64,17 @@ func (conf Config) Open(dir string) (*DB, error) {
 	// between leaves it older than the checkpoint's copy of it.
 	if found, err = db.reconcile(found); err != nil {
 		_ = ldb.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("open db: %w (reconcile: %w)", readErr, err)
+		}
 		return nil, fmt.Errorf("open db: %w", err)
+	}
+	if readErr != nil {
+		if !found {
+			_ = ldb.Close()
+			return nil, fmt.Errorf("open db: %w", readErr)
+		}
+		conf.Log.Warn("Could not read level.dat, recovered settings from the last checkpoint.", "error", readErr)
 	}
 	if r, err := db.LastCheckpoint(); err == nil && r.ID != 0 {
 		conf.Log.Info("Opened the world at its last checkpoint.", "checkpoint", r.ID, "time", r.Time.Format(time.RFC3339))

@@ -206,7 +206,7 @@ func (q *levelQueue) empty() bool {
 // slice must be a square of a number, so 1, 4, 9 etc.
 func LightArea(c []*Chunk, baseX, baseZ int) *lightArea {
 	w := int(math.Sqrt(float64(len(c))))
-	if len(c) != w*w {
+	if len(c) == 0 || len(c) != w*w {
 		panic("area must have a square chunk area")
 	}
 	a := &lightArea{

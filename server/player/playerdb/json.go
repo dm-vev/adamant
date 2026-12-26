@@ -1,6 +1,10 @@
 package playerdb
 
 import (
+	"fmt"
+	"math"
+	"time"
+
 	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
@@ -9,7 +13,6 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
-	"time"
 )
 
 func fromJson(d jsonData, lookupWorld func(world.Dimension) *world.World, fallbackID uuid.UUID) (player.Config, *world.World) {
@@ -32,6 +35,26 @@ func fromJson(d jsonData, lookupWorld func(world.Dimension) *world.World, fallba
 	if len(extraState) == 0 {
 		extraState = d.LegacyExtraState
 	}
+	maxHealth := d.MaxHealth
+	if math.IsNaN(maxHealth) || math.IsInf(maxHealth, 0) || maxHealth <= 0 {
+		maxHealth = 0
+	}
+	health := d.Health
+	if math.IsNaN(health) || math.IsInf(health, 0) || health < 0 {
+		health = 0
+	}
+	exhaustion := d.ExhaustionLevel
+	if math.IsNaN(exhaustion) || math.IsInf(exhaustion, 0) || exhaustion < 0 {
+		exhaustion = 0
+	}
+	saturation := d.SaturationLevel
+	if math.IsNaN(saturation) || math.IsInf(saturation, 0) || saturation < 0 {
+		saturation = 0
+	}
+	fallDistance := d.FallDistance
+	if math.IsNaN(fallDistance) || math.IsInf(fallDistance, 0) || fallDistance < 0 {
+		fallDistance = 0
+	}
 	conf := player.Config{
 		// Fall back to the key UUID if the stored data is corrupted.
 		UUID:                playerID,
@@ -40,20 +63,20 @@ func fromJson(d jsonData, lookupWorld func(world.Dimension) *world.World, fallba
 		Position:            d.Position,
 		Rotation:            cube.Rotation{d.Yaw, d.Pitch},
 		Velocity:            d.Velocity,
-		Health:              d.Health,
-		MaxHealth:           d.MaxHealth,
+		Health:              health,
+		MaxHealth:           maxHealth,
 		Food:                d.Hunger,
 		FoodTick:            d.FoodTick,
-		Exhaustion:          d.ExhaustionLevel,
-		Saturation:          d.SaturationLevel,
-		Experience:          d.Experience,
+		Exhaustion:          exhaustion,
+		Saturation:          saturation,
+		Experience:          max(0, d.Experience),
 		AirSupply:           d.AirSupply,
 		MaxAirSupply:        d.MaxAirSupply,
 		EnchantmentSeed:     d.EnchantmentSeed,
 		GameMode:            mode,
 		Effects:             dataToEffects(d.Effects),
 		FireTicks:           d.FireTicks,
-		FallDistance:        d.FallDistance,
+		FallDistance:        fallDistance,
 		Inventory:           inventory.New(36, nil),
 		EnderChestInventory: inventory.New(27, nil),
 		OffHand:             inventory.New(1, nil),
@@ -92,7 +115,18 @@ func fromJson(d jsonData, lookupWorld func(world.Dimension) *world.World, fallba
 	return conf, w
 }
 
-func toJson(d player.Config, w *world.World) jsonData {
+func finiteFloat(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return v
+}
+
+func finiteVec3(v mgl64.Vec3) mgl64.Vec3 {
+	return mgl64.Vec3{finiteFloat(v[0]), finiteFloat(v[1]), finiteFloat(v[2])}
+}
+
+func toJson(d player.Config, w *world.World) (jsonData, error) {
 	dim, _ := world.DimensionID(w.Dimension())
 	respawnDimension := d.RespawnDimension
 	if respawnDimension == nil {
@@ -106,38 +140,50 @@ func toJson(d player.Config, w *world.World) jsonData {
 		// Keep persisted data within hotbar bounds even if the config was invalid.
 		heldSlot = 0
 	}
+	inv, err := invToData(InventoryData{
+		Items:        d.Inventory.Slots(),
+		Boots:        d.Armour.Boots(),
+		Leggings:     d.Armour.Leggings(),
+		Chestplate:   d.Armour.Chestplate(),
+		Helmet:       d.Armour.Helmet(),
+		OffHand:      offHand,
+		MainHandSlot: uint32(heldSlot),
+	})
+	if err != nil {
+		return jsonData{}, fmt.Errorf("encode inventory: %w", err)
+	}
+	echest, err := encodeItems(d.EnderChestInventory.Slots())
+	if err != nil {
+		return jsonData{}, fmt.Errorf("encode ender chest: %w", err)
+	}
+	componentsNBT, err := encodeComponentsNBT(d.Components)
+	if err != nil {
+		return jsonData{}, err
+	}
 	return jsonData{
-		UUID:            d.UUID.String(),
-		XUID:            d.XUID,
-		Username:        d.Name,
-		Position:        d.Position,
-		Velocity:        d.Velocity,
-		Yaw:             d.Rotation.Yaw(),
-		Pitch:           d.Rotation.Pitch(),
-		Health:          d.Health,
-		MaxHealth:       d.MaxHealth,
-		Hunger:          d.Food,
-		FoodTick:        d.FoodTick,
-		ExhaustionLevel: d.Exhaustion,
-		SaturationLevel: d.Saturation,
-		Experience:      d.Experience,
-		AirSupply:       d.AirSupply,
-		MaxAirSupply:    d.MaxAirSupply,
-		EnchantmentSeed: d.EnchantmentSeed,
-		GameMode:        uint8(mode),
-		Effects:         effectsToData(d.Effects),
-		FireTicks:       d.FireTicks,
-		FallDistance:    d.FallDistance,
-		Inventory: invToData(InventoryData{
-			Items:        d.Inventory.Slots(),
-			Boots:        d.Armour.Boots(),
-			Leggings:     d.Armour.Leggings(),
-			Chestplate:   d.Armour.Chestplate(),
-			Helmet:       d.Armour.Helmet(),
-			OffHand:      offHand,
-			MainHandSlot: uint32(heldSlot),
-		}),
-		EnderChestInventory: encodeItems(d.EnderChestInventory.Slots()),
+		UUID:                d.UUID.String(),
+		XUID:                d.XUID,
+		Username:            d.Name,
+		Position:            finiteVec3(d.Position),
+		Velocity:            finiteVec3(d.Velocity),
+		Yaw:                 finiteFloat(d.Rotation.Yaw()),
+		Pitch:               finiteFloat(d.Rotation.Pitch()),
+		Health:              finiteFloat(d.Health),
+		MaxHealth:           finiteFloat(d.MaxHealth),
+		Hunger:              d.Food,
+		FoodTick:            d.FoodTick,
+		ExhaustionLevel:     finiteFloat(d.Exhaustion),
+		SaturationLevel:     finiteFloat(d.Saturation),
+		Experience:          d.Experience,
+		AirSupply:           d.AirSupply,
+		MaxAirSupply:        d.MaxAirSupply,
+		EnchantmentSeed:     d.EnchantmentSeed,
+		GameMode:            uint8(mode),
+		Effects:             effectsToData(d.Effects),
+		FireTicks:           d.FireTicks,
+		FallDistance:        finiteFloat(d.FallDistance),
+		Inventory:           inv,
+		EnderChestInventory: echest,
 		Dimension:           int32(dim),
 		UnlockedRecipes:     d.UnlockedRecipes,
 		RaidOmenPosition:    d.RaidOmenPosition,
@@ -145,13 +191,13 @@ func toJson(d player.Config, w *world.World) jsonData {
 		ShoulderLeft:        d.ShoulderLeft,
 		ShoulderRight:       d.ShoulderRight,
 		ExtraState:          world.CloneNativeEntityNBT(d.ExtraState),
-		ComponentsNBT:       encodeComponentsNBT(d.Components),
+		ComponentsNBT:       componentsNBT,
 		RespawnDimension:    int32(respawnDim),
 		RespawnPosition:     d.RespawnPosition,
-		RespawnYaw:          d.RespawnRotation.Yaw(),
-		RespawnPitch:        d.RespawnRotation.Pitch(),
+		RespawnYaw:          finiteFloat(d.RespawnRotation.Yaw()),
+		RespawnPitch:        finiteFloat(d.RespawnRotation.Pitch()),
 		HasRespawnPoint:     d.HasRespawnPoint,
-	}
+	}, nil
 }
 
 type jsonData struct {
@@ -212,15 +258,15 @@ type jsonEffect struct {
 	Infinite        bool
 }
 
-func encodeComponentsNBT(m map[string]any) []byte {
+func encodeComponentsNBT(m map[string]any) ([]byte, error) {
 	if len(m) == 0 {
-		return nil
+		return nil, nil
 	}
 	b, err := nbt.MarshalEncoding(m, nbt.LittleEndian)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("encode components nbt: %w", err)
 	}
-	return b
+	return b, nil
 }
 
 func decodeComponentsNBT(b []byte) map[string]any {

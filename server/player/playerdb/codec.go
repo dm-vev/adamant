@@ -12,7 +12,11 @@ import (
 // Provider stores: the JSON of its fields. Other stores, as the world
 // database of mcdb, keep the same records.
 func Encode(d player.Config, w *world.World) ([]byte, error) {
-	return json.Marshal(toJson(d, w))
+	data, err := toJson(d, w)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(data)
 }
 
 // Decode decodes a record Encode returned, of the player keyed id: the
