@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
@@ -170,6 +171,16 @@ func TestSkinChangedByHand(t *testing.T) {
 		t.Fatalf("skin %dx%d of %d bytes", pk.SkinImageWidth, pk.SkinImageHeight, len(pk.SkinData))
 	}
 	encodable(t, "changed by hand", pk)
+}
+
+func TestProtocolToSkinBoundsResourcePatch(t *testing.T) {
+	t.Parallel()
+	patch := append([]byte(`{"geometry":{"default":"geometry.humanoid.custom"},"pad":"`), bytes.Repeat([]byte("a"), maxSkinResourcePatchLen)...)
+	patch = append(patch, []byte(`"}}`)...)
+	s := protocolToSkin(mc.Skin{SkinResourcePatch: patch})
+	if s.ModelConfig.Default != "" {
+		t.Fatalf("oversized SkinResourcePatch was decoded: %+v", s.ModelConfig)
+	}
 }
 
 // testEngine is the engine version of the skins of the tests: that of the

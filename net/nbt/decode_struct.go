@@ -390,13 +390,19 @@ func (d *Decoder) decodeFastSlicePayload(ptr unsafe.Pointer, f *structField, lis
 	if err != nil {
 		return err
 	}
-	n, err := d.r.capacity(int64(length))
-	if err != nil {
+	if length < 0 {
 		return BufferOverrunError{Op: "Slice"}
 	}
 	if length == 0 {
 		setEmptyFastSlice(ptr, f)
 		return nil
+	}
+	if err := d.checkGenericListBudget(listType, length); err != nil {
+		return err
+	}
+	n, err := d.r.capacity(int64(length))
+	if err != nil {
+		return BufferOverrunError{Op: "Slice"}
 	}
 	if err := d.consumeElements(int(length)); err != nil {
 		return err
@@ -405,6 +411,9 @@ func (d *Decoder) decodeFastSlicePayload(ptr unsafe.Pointer, f *structField, lis
 	case fastSliceAny:
 		s := make([]any, 0, n)
 		for range length {
+			if listType == tagString && d.isNetworkEncoding() && d.r.offset() >= maximumNetworkOffset {
+				return MaximumBytesReadError{}
+			}
 			v, err := d.unmarshalAny(listType)
 			if err != nil {
 				return err
@@ -488,6 +497,9 @@ func (d *Decoder) decodeFastScalarSlicePayload(ptr unsafe.Pointer, f *structFiel
 		if listType == tagString {
 			s := make([]string, 0, n)
 			for range length {
+				if d.isNetworkEncoding() && d.r.offset() >= maximumNetworkOffset {
+					return true, MaximumBytesReadError{}
+				}
 				v, err := d.readString()
 				if err != nil {
 					return true, err
@@ -844,6 +856,12 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		if err != nil {
 			return err
 		}
+		if length < 0 {
+			return BufferOverrunError{Op: "Slice"}
+		}
+		if err := d.checkGenericListBudget(listType, length); err != nil {
+			return err
+		}
 		n, err := d.r.capacity(int64(length))
 		if err != nil {
 			return BufferOverrunError{Op: "Slice"}
@@ -853,6 +871,9 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		}
 		v := reflect.MakeSlice(sliceType, n, n)
 		for i := 0; i < int(length); i++ {
+			if listType == tagString && d.isNetworkEncoding() && d.r.offset() >= maximumNetworkOffset {
+				return MaximumBytesReadError{}
+			}
 			if i == v.Len() {
 				v = reflect.Append(v, reflect.Zero(sliceType.Elem()))
 			}

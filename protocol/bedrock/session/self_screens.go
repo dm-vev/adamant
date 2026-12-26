@@ -40,14 +40,21 @@ func (s *Session) Disconnect(message text.Text) {
 		s.connWriteMu.Unlock()
 		return
 	}
-	timer := time.AfterFunc(disconnectWriteTimeout, s.CloseConnection)
+	done := make(chan struct{})
 	go func() {
-		defer timer.Stop()
+		defer close(done)
 		s.connWriteMu.Lock()
 		_ = s.conn.WritePacket(pk)
 		_ = s.conn.Flush()
 		s.connWriteMu.Unlock()
 	}()
+	timer := time.NewTimer(disconnectWriteTimeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		s.CloseConnection()
+	}
 }
 
 // SendDialogue sends an NPC dialogue to the client of the connection. The Submit method of the dialogue is

@@ -2,6 +2,7 @@ package nbt
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"runtime"
@@ -316,5 +317,51 @@ func TestBoolSliceAndEncodeGuards(t *testing.T) {
 	dec2.MaxElements = 32
 	if err := dec2.Decode(new(map[string]any)); !errors.Is(err, ErrMaxElements) {
 		t.Fatalf("[]int32 MaxElements: got %v, want ErrMaxElements", err)
+	}
+}
+
+func TestNetworkGenericListAndVarintLimits(t *testing.T) {
+	// Generic TAG_List(TAG_Float64) rejects oversized length before allocating/looping.
+	var listF64 bytes.Buffer
+	listF64.WriteByte(byte(tagStruct))
+	listF64.Write([]byte{byte(tagSlice), 0, 1, 'f', byte(tagFloat64)})
+	size := (maximumNetworkOffset / 8) + 16
+	listF64.Write([]byte{byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)})
+	listF64.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(listF64.Bytes(), new(map[string]any), NetworkBigEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkBigEndian float64 list: got %v, want MaximumBytesReadError", err)
+	}
+
+	// NetworkLittleEndian TAG_Int32Array varint loop stops at maximumNetworkOffset.
+	var varInt32 bytes.Buffer
+	varInt32.Write([]byte{byte(tagStruct), 0})
+	varInt32.Write([]byte{byte(tagInt32Array), 1, 'i'})
+	const count = 900_000
+	var tmp [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(tmp[:], uint64(count<<1)) // zigzag positive
+	varInt32.Write(tmp[:n])
+	// Each 5-byte varint pushes offset past maximumNetworkOffset (4 MiB).
+	elem := []byte{0x80, 0x80, 0x80, 0x80, 0x01}
+	for range count {
+		varInt32.Write(elem)
+	}
+	varInt32.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(varInt32.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkLittleEndian int32 varint array: got %v, want MaximumBytesReadError", err)
+	}
+
+	// NetworkLittleEndian TAG_List(TAG_String) loop stops at maximumNetworkOffset.
+	var strList bytes.Buffer
+	strList.Write([]byte{byte(tagStruct), 0})
+	strList.Write([]byte{byte(tagSlice), 1, 's', byte(tagString)})
+	n = binary.PutUvarint(tmp[:], uint64(count<<1))
+	strList.Write(tmp[:n])
+	sElem := []byte{4, 'a', 'b', 'c', 'd'}
+	for range count {
+		strList.Write(sElem)
+	}
+	strList.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(strList.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkLittleEndian string list: got %v, want MaximumBytesReadError", err)
 	}
 }

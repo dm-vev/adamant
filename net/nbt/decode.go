@@ -67,6 +67,27 @@ func (d *Decoder) checkNetworkBytes(n int64) error {
 	return nil
 }
 
+func (d *Decoder) checkGenericListBudget(listType tagType, length int32) error {
+	var minElem int64
+	switch listType {
+	case tagInt16:
+		minElem = 2
+	case tagFloat32:
+		minElem = 4
+	case tagFloat64:
+		minElem = 8
+	case tagString:
+		if d.encKind == encNetworkLittleEndian {
+			minElem = 1
+		} else {
+			minElem = 2
+		}
+	default:
+		return nil
+	}
+	return d.checkNetworkBytes(int64(length) * minElem)
+}
+
 func (d *Decoder) checkArrayBudget(length int32, elemSize int64) error {
 	if length < 0 {
 		return BufferOverrunError{Op: "Array"}
@@ -100,6 +121,9 @@ func (d *Decoder) readInt32SlicePayload(n int32) ([]int32, error) {
 		}
 		m := make([]int32, 0, c)
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return nil, MaximumBytesReadError{}
+			}
 			x, err := d.readInt32()
 			if err != nil {
 				return nil, BufferOverrunError{Op: "Int32Slice"}
@@ -148,6 +172,9 @@ func (d *Decoder) readInt64SlicePayload(n int32) ([]int64, error) {
 		}
 		m := make([]int64, 0, c)
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return nil, MaximumBytesReadError{}
+			}
 			x, err := d.readInt64()
 			if err != nil {
 				return nil, BufferOverrunError{Op: "Int64Slice"}
@@ -743,6 +770,9 @@ func (d *Decoder) unmarshalInt32ArrayAny() (any, error) {
 		}
 		s := make([]int32, 0, c)
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return nil, MaximumBytesReadError{}
+			}
 			x, err := d.readInt32()
 			if err != nil {
 				return nil, BufferOverrunError{Op: "Int32Slice"}
@@ -836,6 +866,9 @@ func (d *Decoder) unmarshalInt64ArrayAny() (any, error) {
 		}
 		s := make([]int64, 0, c)
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return nil, MaximumBytesReadError{}
+			}
 			x, err := d.readInt64()
 			if err != nil {
 				return nil, BufferOverrunError{Op: "Int64Slice"}
@@ -964,6 +997,12 @@ func (d *Decoder) unmarshalSliceAny() (any, error) {
 }
 
 func (d *Decoder) unmarshalGenericSliceAny(listType tagType, length int32) ([]any, error) {
+	if length < 0 {
+		return nil, BufferOverrunError{Op: "Slice"}
+	}
+	if err := d.checkGenericListBudget(listType, length); err != nil {
+		return nil, err
+	}
 	n, err := d.r.capacity(int64(length))
 	if err != nil {
 		return nil, BufferOverrunError{Op: "Slice"}
@@ -993,6 +1032,9 @@ func (d *Decoder) unmarshalGenericSliceAny(listType tagType, length int32) ([]an
 		}
 	case tagString:
 		for range length {
+			if d.isNetworkEncoding() && d.r.offset() >= maximumNetworkOffset {
+				return nil, MaximumBytesReadError{}
+			}
 			v, err := d.readInternedVal()
 			if err != nil {
 				return nil, err

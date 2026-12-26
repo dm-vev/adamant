@@ -803,3 +803,37 @@ func TestErrorCountResetByChunkGivenUpAcked(t *testing.T) {
 		t.Fatalf("the timeout after the SACK failed the association: %v", err)
 	}
 }
+
+func TestOrderedFragStoreRejectsCrossSSNMergeAndDuplicateReady(t *testing.T) {
+	var fs fragStore
+	_, _, complete := fs.add(inFragment{tsn: 10, stream: 1, ssn: 1, flags: flagBegin, data: []byte("a")})
+	if complete {
+		t.Fatal("single begin fragment marked complete")
+	}
+	_, _, complete = fs.add(inFragment{tsn: 11, stream: 1, ssn: 2, flags: flagEnd, data: []byte("b")})
+	if complete {
+		t.Fatal("cross-SSN fragments merged into a complete run")
+	}
+	fs.rebuildRuns()
+	if end, ok := fs.startToEnd[10]; !ok || end != 10 {
+		t.Fatalf("rebuildRuns merged cross-SSN fragments: startToEnd=%v", fs.startToEnd)
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	a := connectTo(t, now)
+	s := a.getInStream(1)
+	s.nextSSN = 0
+	s.ready = nil
+	a.held = 0
+	f1 := inFragment{tsn: 20, stream: 1, ssn: 1, flags: flagBegin | flagEnd, data: []byte("first")}
+	f2 := inFragment{tsn: 21, stream: 1, ssn: 1, flags: flagBegin | flagEnd, data: []byte("dup")}
+	a.receive(f1)
+	heldAfterFirst := a.held
+	a.receive(f2)
+	if a.held != heldAfterFirst {
+		t.Fatalf("duplicate ready SSN leaked held bytes: got %d, want %d", a.held, heldAfterFirst)
+	}
+	if s.ready[1] != 20 {
+		t.Fatalf("duplicate ready SSN overwrote entry: got %d, want 20", s.ready[1])
+	}
+}

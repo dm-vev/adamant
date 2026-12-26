@@ -224,11 +224,12 @@ func (p *Player) end(err error, drop bool) bool {
 
 // Listener accepts links of proxies on a TCP address and their players.
 type Listener struct {
-	ln      net.Listener
-	secret  []byte
-	players chan *Player
-	done    chan struct{}
-	once    sync.Once
+	ln         net.Listener
+	secret     []byte
+	players    chan *Player
+	seenTokens *tokenCache
+	done       chan struct{}
+	once       sync.Once
 
 	mu     sync.Mutex
 	closed bool
@@ -246,11 +247,12 @@ func Listen(addr string, secret []byte) (*Listener, error) {
 		return nil, err
 	}
 	l := &Listener{
-		ln:      ln,
-		secret:  secret,
-		players: make(chan *Player, 64),
-		done:    make(chan struct{}),
-		links:   make(map[*Link]struct{}),
+		ln:         ln,
+		secret:     secret,
+		players:    make(chan *Player, 64),
+		seenTokens: newTokenCache(),
+		done:       make(chan struct{}),
+		links:      make(map[*Link]struct{}),
 	}
 	go l.serve()
 	return l, nil
@@ -291,7 +293,7 @@ func (l *Listener) serve() {
 			_ = conn.Close()
 			return
 		}
-		link := newLink(conn, l.secret, true)
+		link := newLinkWithTokens(conn, l.secret, true, l.seenTokens)
 		l.links[link] = struct{}{}
 		l.mu.Unlock()
 		go func() {

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net"
@@ -296,4 +297,53 @@ func TestListenerCloseClosesActiveLinks(t *testing.T) {
 		t.Fatal("active link stayed open after Listener.Close()")
 	}
 	_ = p.Close()
+}
+
+func TestListenerSharesSeenTokensAcrossLinks(t *testing.T) {
+	l, err := Listen("127.0.0.1:0", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c1, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+	c2, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+
+	tok, err := signToken(Token{Addr: "198.51.100.7:1234", IssuedAt: time.Now().Unix(), Nonce: "shared-nonce"}, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeOpen := func(c net.Conn, id uint64) error {
+		var hdr [1 + 2*binary.MaxVarintLen64]byte
+		n := binary.PutUvarint(hdr[:], uint64(1+uvarintLen(id)+len(tok)))
+		hdr[n] = frameOpen
+		n++
+		n += binary.PutUvarint(hdr[n:], id)
+		if _, err := c.Write(hdr[:n]); err != nil {
+			return err
+		}
+		_, err := c.Write(tok)
+		return err
+	}
+	if err := writeOpen(c1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Accept(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeOpen(c2, 1); err != nil {
+		t.Fatal(err)
+	}
+	_ = c2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var buf [1]byte
+	if _, err := c2.Read(buf[:]); err == nil {
+		t.Fatal("replayed token across second link was not closed")
+	}
 }

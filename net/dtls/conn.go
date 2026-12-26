@@ -441,7 +441,7 @@ func (c *Conn) handleHandshakeRecord(epoch uint16, b []byte, now time.Time) erro
 	for len(b) > 0 {
 		h, ok := parseHandshakeHeader(b)
 		if !ok {
-			if epoch == 0 && (c.readCipher != nil || c.state == stateEstablished) {
+			if epoch == 0 && c.dropEpoch0Handshake() {
 				// Ignore truncated/malformed unauthenticated epoch-0 handshake records.
 				return nil
 			}
@@ -456,8 +456,12 @@ func (c *Conn) handleHandshakeRecord(epoch uint16, b []byte, now time.Time) erro
 	return nil
 }
 
+func (c *Conn) dropEpoch0Handshake() bool {
+	return c.state == stateEstablished || (c.readCipher != nil && (c.client || c.verifyLen == -1))
+}
+
 func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, now time.Time) error {
-	if epoch == 0 && (c.readCipher != nil || c.state == stateEstablished) {
+	if epoch == 0 && c.dropEpoch0Handshake() {
 		// On established/keyed sessions, never let unauthenticated epoch-0
 		// records tear down the connection or mutate reassembly state.
 		if h.messageSeq < c.msgSeqRecv {

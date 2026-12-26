@@ -358,3 +358,18 @@ func TestEstablishedIgnoresEpoch0BadRecordsAndDoubleCertVerify(t *testing.T) {
 		t.Fatalf("double CertificateVerify err = %v, want alertUnexpectedMessage", err)
 	}
 }
+
+func TestReorderedCCSAheadOfCertificateVerify(t *testing.T) {
+	_, server := pairConfigs(t)
+	srv := Server(server, func([]byte) {})
+	srv.state = stateWaitClientFinished
+	srv.readCipher = &cipherState{}
+	srv.verifyLen = 12
+	if srv.dropEpoch0Handshake() {
+		t.Fatal("server dropped epoch-0 handshake before CertificateVerify with readCipher set")
+	}
+	srv.verifyLen = -1
+	if !srv.dropEpoch0Handshake() {
+		t.Fatal("server kept accepting epoch-0 handshake after CertificateVerify with readCipher set")
+	}
+}

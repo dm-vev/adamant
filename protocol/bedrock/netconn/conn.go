@@ -832,30 +832,37 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 	}
 }
 
-// shieldIDSet records which protocol numbers have had their own shield ID set.
-// shieldIDFallback records protocol numbers that only hold a fallback shield ID
-// from an older protocol whose SameLayout packets share a newer codec.
+const (
+	shieldIDUnset uint8 = iota
+	shieldIDFallback
+	shieldIDExact
+)
+
+// shieldIDMu guards shieldIDState (0=unset, 1=fallback, 2=exact) and
+// versions.SetShieldID calls so concurrent older+newer logins cannot lock a
+// newer protocol to a fallback shield ID.
 var (
-	shieldIDSet      sync.Map
-	shieldIDFallback sync.Map
+	shieldIDMu    sync.Mutex
+	shieldIDState = make(map[int32]uint8)
 )
 
 func setProtocolShieldIDOnce(p *versions.Protocol, id int32) {
 	if p == nil {
 		return
 	}
-	if _, loaded := shieldIDSet.LoadOrStore(p.Number, true); loaded {
-		if _, wasFallback := shieldIDFallback.LoadAndDelete(p.Number); !wasFallback {
-			return
-		}
+	shieldIDMu.Lock()
+	defer shieldIDMu.Unlock()
+	if shieldIDState[p.Number] == shieldIDExact {
+		return
 	}
+	shieldIDState[p.Number] = shieldIDExact
 	versions.SetShieldID(p, id)
 	for _, other := range versions.All() {
 		if other.Number <= p.Number {
 			continue
 		}
-		if _, loaded := shieldIDSet.LoadOrStore(other.Number, true); !loaded {
-			shieldIDFallback.Store(other.Number, true)
+		if shieldIDState[other.Number] == shieldIDUnset {
+			shieldIDState[other.Number] = shieldIDFallback
 			versions.SetShieldID(other, id)
 		}
 	}

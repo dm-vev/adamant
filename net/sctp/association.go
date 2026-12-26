@@ -200,7 +200,7 @@ func (s *fragStore) add(f inFragment) (start, end uint32, complete bool) {
 	s.byTSN[f.tsn] = f
 	start, end = f.tsn, f.tsn
 	if f.flags&flagBegin == 0 {
-		if prev, ok := s.byTSN[f.tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream {
+		if prev, ok := s.byTSN[f.tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream && (f.flags&flagUnordered != 0 || prev.ssn == f.ssn) {
 			if st, ok := s.endToStart[f.tsn-1]; ok {
 				start = st
 				delete(s.endToStart, f.tsn-1)
@@ -208,7 +208,7 @@ func (s *fragStore) add(f inFragment) (start, end uint32, complete bool) {
 		}
 	}
 	if f.flags&flagEnd == 0 {
-		if next, ok := s.byTSN[f.tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream {
+		if next, ok := s.byTSN[f.tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream && (f.flags&flagUnordered != 0 || next.ssn == f.ssn) {
 			if en, ok := s.startToEnd[f.tsn+1]; ok {
 				end = en
 				delete(s.startToEnd, f.tsn+1)
@@ -237,7 +237,7 @@ func (s *fragStore) rebuildRuns() {
 	for tsn, f := range s.byTSN {
 		start, end := tsn, tsn
 		if f.flags&flagBegin == 0 {
-			if prev, ok := s.byTSN[tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream {
+			if prev, ok := s.byTSN[tsn-1]; ok && prev.flags&flagEnd == 0 && prev.stream == f.stream && (f.flags&flagUnordered != 0 || prev.ssn == f.ssn) {
 				if st, ok := s.endToStart[tsn-1]; ok {
 					start = st
 					delete(s.endToStart, tsn-1)
@@ -245,7 +245,7 @@ func (s *fragStore) rebuildRuns() {
 			}
 		}
 		if f.flags&flagEnd == 0 {
-			if next, ok := s.byTSN[tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream {
+			if next, ok := s.byTSN[tsn+1]; ok && next.flags&flagBegin == 0 && next.stream == f.stream && (f.flags&flagUnordered != 0 || next.ssn == f.ssn) {
 				if en, ok := s.startToEnd[tsn+1]; ok {
 					end = en
 					delete(s.startToEnd, tsn+1)
@@ -450,11 +450,11 @@ type Association struct {
 	streams      map[uint16]*inStream
 	unordered    fragStore
 	fragPool     [][]byte
-	reasmBuf    []byte
-	held        int
-	sackNow     bool
-	sackAt      time.Time
-	dataPackets int
+	reasmBuf     []byte
+	held         int
+	sackNow      bool
+	sackAt       time.Time
+	dataPackets  int
 
 	reset resetState
 }
@@ -1283,9 +1283,29 @@ func (a *Association) receive(f inFragment) {
 	if s.ready == nil {
 		s.ready = make(map[uint16]uint32)
 	}
+	if _, exists := s.ready[f.ssn]; exists {
+		a.dropFragRun(&s.held, start)
+		return
+	}
 	s.ready[f.ssn] = start
 	if f.ssn == s.nextSSN {
 		a.assembleOrdered(f.stream, s)
+	}
+}
+
+func (a *Association) dropFragRun(store *fragStore, start uint32) {
+	end, ok := store.take(start)
+	if !ok {
+		return
+	}
+	for t := start; ; t++ {
+		f := store.byTSN[t]
+		delete(store.byTSN, t)
+		a.held -= f.size()
+		a.freeFrag(f.data)
+		if t == end {
+			break
+		}
 	}
 }
 

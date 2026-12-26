@@ -115,6 +115,33 @@ func verifyToken(b, secret []byte, now time.Time) (Token, error) {
 	return t, nil
 }
 
+type tokenCache struct {
+	mu   sync.Mutex
+	seen map[[sha256.Size]byte]time.Time
+}
+
+func newTokenCache() *tokenCache {
+	return &tokenCache{seen: make(map[[sha256.Size]byte]time.Time)}
+}
+
+func (c *tokenCache) checkAndRecord(sig [sha256.Size]byte, now time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, at := range c.seen {
+		if now.Sub(at) > 2*tokenLifetime {
+			delete(c.seen, k)
+		}
+	}
+	if _, replayed := c.seen[sig]; replayed {
+		return errTokenReplay
+	}
+	if len(c.seen) >= maxSeenTokens {
+		return errFrame
+	}
+	c.seen[sig] = now
+	return nil
+}
+
 // Link is the connection between a proxy and a server, either end of it.
 // Its methods are safe for concurrent use.
 type Link struct {
@@ -128,7 +155,7 @@ type Link struct {
 
 	mu         sync.RWMutex
 	players    map[uint64]*Player
-	seenTokens map[[sha256.Size]byte]time.Time
+	seenTokens *tokenCache
 	authed     bool
 	nextID     uint64
 	err        error
@@ -148,13 +175,20 @@ func Dial(addr string, secret []byte) (*Link, error) {
 }
 
 func newLink(conn net.Conn, secret []byte, server bool) *Link {
+	return newLinkWithTokens(conn, secret, server, newTokenCache())
+}
+
+func newLinkWithTokens(conn net.Conn, secret []byte, server bool, seen *tokenCache) *Link {
+	if seen == nil {
+		seen = newTokenCache()
+	}
 	l := &Link{
 		conn:       conn,
 		secret:     secret,
 		server:     server,
 		w:          bufio.NewWriterSize(conn, 64<<10),
 		players:    make(map[uint64]*Player),
-		seenTokens: make(map[[sha256.Size]byte]time.Time),
+		seenTokens: seen,
 		accept:     make(chan *Player, 64),
 		done:       make(chan struct{}),
 	}
@@ -327,24 +361,14 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		var sig [sha256.Size]byte
 		copy(sig[:], payload[len(payload)-sha256.Size:])
 		l.mu.Lock()
-		for k, at := range l.seenTokens {
-			if now.Sub(at) > 2*tokenLifetime {
-				delete(l.seenTokens, k)
-			}
-		}
-		if _, replayed := l.seenTokens[sig]; replayed {
-			l.mu.Unlock()
-			return errTokenReplay
-		}
-		if len(l.seenTokens) >= maxSeenTokens {
-			l.mu.Unlock()
-			return errFrame
-		}
 		if _, ok := l.players[id]; ok || len(l.players) >= maxPlayers || l.err != nil {
 			l.mu.Unlock()
 			return errFrame
 		}
-		l.seenTokens[sig] = now
+		if err := l.seenTokens.checkAndRecord(sig, now); err != nil {
+			l.mu.Unlock()
+			return err
+		}
 		l.authed = true
 		p := newPlayer(l, id, t)
 		l.players[id] = p

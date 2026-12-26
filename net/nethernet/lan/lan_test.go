@@ -179,3 +179,56 @@ func TestIPRateLimitAndSenderCap(t *testing.T) {
 		t.Fatal("lan.Listener must report LocalSignaling() == true")
 	}
 }
+
+func TestRememberEvictsStalePerIPSenders(t *testing.T) {
+	l := listen(t, func() ServerData { return ServerData{ServerName: "Adamant"} })
+	ip := netip.MustParseAddr("192.0.2.25")
+	src := netip.AddrPortFrom(ip, 5000)
+	for i := range uint64(maxSendersPerIP) {
+		if !l.remember(i+1, src) {
+			t.Fatalf("remember(%d) failed before cap", i+1)
+		}
+	}
+	if l.remember(999, src) {
+		t.Fatal("remember exceeded maxSendersPerIP with fresh peers")
+	}
+	// Age out one peer and verify a new sender ID replaces it cleanly.
+	l.mu.Lock()
+	p := l.peers[1]
+	p.seen = time.Now().Add(-peerTTL - time.Second)
+	l.peers[1] = p
+	l.mu.Unlock()
+	if !l.remember(999, src) {
+		t.Fatal("remember did not evict stale peer before enforcing maxSendersPerIP")
+	}
+	l.mu.Lock()
+	count := l.peersByIP[ip]
+	l.mu.Unlock()
+	if count != maxSendersPerIP {
+		t.Fatalf("peersByIP = %d, want %d", count, maxSendersPerIP)
+	}
+	// Moving a stale existing ID to a full IP must not double-decrement oldIP.
+	oldIP := netip.MustParseAddr("192.0.2.26")
+	oldSrc := netip.AddrPortFrom(oldIP, 5001)
+	if !l.remember(777, oldSrc) {
+		t.Fatal("remember(777) failed")
+	}
+	l.mu.Lock()
+	p777 := l.peers[777]
+	p777.seen = time.Now().Add(-peerTTL - time.Second)
+	l.peers[777] = p777
+	p2 := l.peers[2]
+	p2.seen = time.Now().Add(-peerTTL - time.Second)
+	l.peers[2] = p2
+	l.mu.Unlock()
+	if !l.remember(777, src) {
+		t.Fatal("remember(777) moving to IP with stale peer failed")
+	}
+	l.mu.Lock()
+	_, oldPresent := l.peersByIP[oldIP]
+	newCount := l.peersByIP[ip]
+	l.mu.Unlock()
+	if oldPresent || newCount != maxSendersPerIP {
+		t.Fatalf("oldPresent=%v newCount=%d, want false and %d", oldPresent, newCount, maxSendersPerIP)
+	}
+}

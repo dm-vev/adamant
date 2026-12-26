@@ -2,6 +2,7 @@ package session
 
 import (
 	"testing"
+	"time"
 
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/player/chat"
@@ -34,5 +35,22 @@ func TestDisconnectReasons(t *testing.T) {
 		if got, ok := pks[0].(*mc.DisconnectPacket); !ok || *got != c.want {
 			t.Errorf("%s: %#v, want %#v", c.name, pks[0], c.want)
 		}
+	}
+}
+
+func TestDisconnectWaitsForContendedWriteLock(t *testing.T) {
+	s := newCaptureSession()
+	s.connWriteMu.Lock()
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		s.connWriteMu.Unlock()
+	}()
+	s.Disconnect(text.Literal("bye"))
+	pks := s.taken()
+	if len(pks) != 1 {
+		t.Fatalf("got %d packets, want 1 DisconnectPacket", len(pks))
+	}
+	if got, ok := pks[0].(*mc.DisconnectPacket); !ok || got.Message != "bye" {
+		t.Fatalf("got %#v, want DisconnectPacket{Message: \"bye\"}", pks[0])
 	}
 }

@@ -21,9 +21,10 @@ import (
 // other clients as one they can read, whatever a client sent.
 
 const (
-	maxSkinGeometryLen = 256 << 10
-	maxSkinPlayFabLen  = 64
-	maxSkinFullIDLen   = 256
+	maxSkinGeometryLen      = 256 << 10
+	maxSkinResourcePatchLen = 64 << 10
+	maxSkinPlayFabLen       = 64
+	maxSkinFullIDLen        = 256
 )
 
 func clampString(s string, maxLen int) string {
@@ -68,7 +69,9 @@ func protocolToSkin(sk mc.Skin) skin.Skin {
 	if len(sk.SkinGeometry) <= maxSkinGeometryLen && json.Valid(sk.SkinGeometry) {
 		s.Model = append([]byte(nil), sk.SkinGeometry...)
 	}
-	s.ModelConfig, _ = skin.DecodeModelConfig(sk.SkinResourcePatch)
+	if len(sk.SkinResourcePatch) <= maxSkinResourcePatchLen {
+		s.ModelConfig, _ = skin.DecodeModelConfig(sk.SkinResourcePatch)
+	}
 	s.PlayFabID = clampString(sk.PlayFabID, maxSkinPlayFabLen)
 	s.FullID = clampString(sk.FullID, maxSkinFullIDLen)
 

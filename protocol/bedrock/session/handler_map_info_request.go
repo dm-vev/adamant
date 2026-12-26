@@ -33,7 +33,7 @@ func (h *MapInfoRequestHandler) Handle(p proto.Packet, s *Session, tx *world.Tx,
 		return nil
 	}
 	h.mu.Unlock()
-	if !holdsMap(c, request.MapID) && !nearbyMapFrame(s, tx, c, request.MapID) {
+	if !holdsMap(tx, c, request.MapID) && !nearbyMapFrame(s, tx, c, request.MapID) {
 		return nil
 	}
 	h.mu.Lock()
@@ -65,6 +65,20 @@ func (h *MapInfoRequestHandler) Handle(p proto.Packet, s *Session, tx *world.Tx,
 	return s.ViewMapData(data)
 }
 
+func resolveMapID(tx *world.Tx, nativeID int64, hasNativeID bool, canonicalID int32, hasCanonicalID bool) (int64, bool) {
+	if hasNativeID {
+		return nativeID, true
+	}
+	if !hasCanonicalID || tx == nil {
+		return 0, false
+	}
+	id, err := tx.World().MapIDByCanonicalID(canonicalID)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
 func nearbyMapFrame(s *Session, tx *world.Tx, c Controllable, mapID int64) bool {
 	if tx == nil {
 		return false
@@ -74,7 +88,11 @@ func nearbyMapFrame(s *Session, tx *world.Tx, c Controllable, mapID int64) bool 
 	maxDistSq := maxDist * maxDist
 	var found bool
 	tx.Maps().ForEachFrame(func(pos cube.Pos, frame world.MapFrameInfo) {
-		if found || !frame.HasNativeID || frame.NativeID != mapID {
+		if found {
+			return
+		}
+		id, ok := resolveMapID(tx, frame.NativeID, frame.HasNativeID, frame.CanonicalID, frame.HasCanonicalID)
+		if !ok || id != mapID {
 			return
 		}
 		if pos.Vec3Centre().Sub(playerPos).LenSqr() <= maxDistSq {
@@ -84,10 +102,14 @@ func nearbyMapFrame(s *Session, tx *world.Tx, c Controllable, mapID int64) bool 
 	return found
 }
 
-func holdsMap(c Controllable, mapID int64) bool {
+func holdsMap(tx *world.Tx, c Controllable, mapID int64) bool {
 	hasMap := func(stack item.Stack) bool {
 		m, ok := stack.Item().(item.FilledMap)
-		return ok && m.HasNativeID && m.NativeID == mapID
+		if !ok {
+			return false
+		}
+		id, ok := resolveMapID(tx, m.NativeID, m.HasNativeID, m.CanonicalID, m.HasCanonicalID)
+		return ok && id == mapID
 	}
 	mainHand, offHand := c.HeldItems()
 	if hasMap(mainHand) || hasMap(offHand) {

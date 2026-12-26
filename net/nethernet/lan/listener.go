@@ -205,6 +205,20 @@ func (l *Listener) allowIP(ip netip.Addr) bool {
 	return true
 }
 
+func (l *Listener) evictStalePeersLocked(now time.Time) {
+	for k, p := range l.peers {
+		if now.Sub(p.seen) > peerTTL {
+			pip := p.addr.Addr().Unmap()
+			if n := l.peersByIP[pip]; n <= 1 {
+				delete(l.peersByIP, pip)
+			} else {
+				l.peersByIP[pip] = n - 1
+			}
+			delete(l.peers, k)
+		}
+	}
+}
+
 // remember keeps the address a network ID sent from, capping distinct sender
 // IDs per source IP so one host cannot exhaust maxPeers.
 func (l *Listener) remember(id uint64, from netip.AddrPort) bool {
@@ -214,24 +228,18 @@ func (l *Listener) remember(id uint64, from netip.AddrPort) bool {
 	defer l.mu.Unlock()
 	prev, ok := l.peers[id]
 	if !ok && len(l.peers) >= maxPeers {
-		for k, p := range l.peers {
-			if now.Sub(p.seen) > peerTTL {
-				pip := p.addr.Addr().Unmap()
-				if n := l.peersByIP[pip]; n <= 1 {
-					delete(l.peersByIP, pip)
-				} else {
-					l.peersByIP[pip] = n - 1
-				}
-				delete(l.peers, k)
-			}
-		}
+		l.evictStalePeersLocked(now)
 		if len(l.peers) >= maxPeers {
 			return false
 		}
 	}
 	if !ok || prev.addr.Addr().Unmap() != ip {
 		if l.peersByIP[ip] >= maxSendersPerIP {
-			return false
+			l.evictStalePeersLocked(now)
+			if l.peersByIP[ip] >= maxSendersPerIP {
+				return false
+			}
+			_, ok = l.peers[id]
 		}
 		if ok {
 			oldIP := prev.addr.Addr().Unmap()
