@@ -37,7 +37,9 @@ type sessionExtras struct {
 	prevInputFlags      uint8
 	menuSlotCount       int
 	anvilName           string
+	anvilNameSet        bool
 	anvilNameUsed       bool
+	lecternBook         item.Stack
 	selectedTrade       int
 	selectedStonecutter int
 	selectedLoom        int
@@ -143,7 +145,7 @@ func (s *Session) onUISlotChange(ex *sessionExtras, slot int, after item.Stack) 
 }
 
 func isEnchantableInput(st item.Stack) bool {
-	if st.Empty() || len(st.Enchantments()) > 0 {
+	if st.Empty() || st.Count() != 1 || len(st.Enchantments()) > 0 {
 		return false
 	}
 	_, ok := st.Item().(item.Enchantable)

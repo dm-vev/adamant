@@ -53,8 +53,8 @@ func TestBrewingStandContainerSetDataBounds(t *testing.T) {
 		}
 	}
 	cap.mu.Unlock()
-	if len(seenIDs) != 2 || seenIDs[0] != 0 || seenIDs[1] != 1 {
-		t.Fatalf("brewing stand ContainerSetData IDs = %v, want [0 1]", seenIDs)
+	if len(seenIDs) != 4 || seenIDs[0] != 0 || seenIDs[1] != 1 || seenIDs[2] != 0 || seenIDs[3] != 1 {
+		t.Fatalf("brewing stand ContainerSetData IDs = %v, want [0 1 0 1]", seenIDs)
 	}
 }
 

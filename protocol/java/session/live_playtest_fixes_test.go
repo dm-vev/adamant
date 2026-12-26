@@ -191,7 +191,7 @@ func TestSkeletonAggressiveWitchDrinkingAndOffhandHandStates(t *testing.T) {
 	// Skeleton aggressive sets mobFlags 0x04.
 	skH := newStubHandle("minecraft:skeleton")
 	sk := &stubLivingEntity{h: skH, aggressive: true}
-	skEntries := appendMobMetadata(nil, sk)
+	skEntries := appendMobMetadata(s.table(), nil, sk)
 	mobFlags, ok := findMetaEntry(skEntries, 15)
 	if !ok || mobFlags.Value.(byte)&0x04 == 0 {
 		t.Fatalf("skeleton mobFlags = %+v, want 0x04 set", mobFlags)
@@ -200,7 +200,7 @@ func TestSkeletonAggressiveWitchDrinkingAndOffhandHandStates(t *testing.T) {
 	// Witch metadata: index 16 celebrating=false, index 17 drinking=UsingItem().
 	wiH := newStubHandle("minecraft:witch")
 	wi := &stubLivingEntity{h: wiH, usingItem: true}
-	wiEntries := appendMobMetadata(nil, wi)
+	wiEntries := appendMobMetadata(s.table(), nil, wi)
 	cel, ok := findMetaEntry(wiEntries, 16)
 	if !ok || cel.Serializer != v777.SerBoolean || cel.Value.(bool) {
 		t.Fatalf("witch celebrating = %+v, want false", cel)

@@ -329,7 +329,7 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 	if _, isPlayer := e.(Controllable); isPlayer || e.H().Type().EncodeEntity() == "minecraft:player" {
 		return s.appendPlayerMetadata(entries, e)
 	}
-	return appendMobMetadata(entries, e)
+	return appendMobMetadata(s.table(), entries, e)
 }
 
 func (s *Session) appendPlayerMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
@@ -377,7 +377,10 @@ var zombieLikeBabyIDs = map[string]struct{}{
 	"minecraft:frostbite": {},
 }
 
-func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	if data == nil {
+		data = javadata.Latest()
+	}
 	var mobFlags byte
 	if entityNoGravity(e) {
 		mobFlags |= 0x01
@@ -387,7 +390,13 @@ func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.En
 	}
 	entries = append(entries, v777.EntityDataEntry{Index: 15, Serializer: v777.SerByte, Value: mobFlags})
 	cid := world.CanonicalEntityID(e)
-	if cid == "minecraft:witch" {
+	wireID := cid
+	if _, resolved, _, ok := data.ResolveEntityType(cid); ok && resolved != "" {
+		wireID = resolved
+	} else if _, resolved, _, ok := data.ResolveEntityType(world.CanonicalEntityTypeID(e.H().Type().EncodeEntity())); ok && resolved != "" {
+		wireID = resolved
+	}
+	if wireID == "minecraft:witch" {
 		drinking := false
 		if us, ok := e.(interface{ UsingItem() bool }); ok {
 			drinking = us.UsingItem()
@@ -399,21 +408,21 @@ func appendMobMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.En
 	}
 	if baby, ok := e.(interface{ Baby() bool }); ok {
 		switch {
-		case cid == "minecraft:piglin":
+		case wireID == "minecraft:piglin":
 			entries = append(entries,
 				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: false},
 				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: baby.Baby()},
 			)
-		case func() bool { _, ok := zombieLikeBabyIDs[cid]; return ok }():
+		case func() bool { _, ok := zombieLikeBabyIDs[wireID]; return ok }():
 			entries = append(entries, v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()})
-		case func() bool { _, ok := ageableMobIDs[cid]; return ok }():
+		case func() bool { _, ok := ageableMobIDs[wireID]; return ok }():
 			entries = append(entries,
 				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
 				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
 			)
 		}
 	}
-	if sh, ok := e.(*entity.Sheep); ok {
+	if sh, ok := e.(*entity.Sheep); ok && wireID == "minecraft:sheep" {
 		wool := byte(sh.WoolColor() & 0x0F)
 		if sh.Sheared() {
 			wool |= 0x10

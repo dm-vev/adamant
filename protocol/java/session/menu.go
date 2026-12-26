@@ -6,10 +6,12 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/text"
@@ -37,8 +39,15 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 	s.menuMu.Unlock()
 
 	ex := s.extras()
+	var lecternBook item.Stack
+	if m.Kind() == menu.Lectern && tx != nil {
+		if l, ok := tx.Block(m.Pos()).(block.Lectern); ok {
+			lecternBook = l.Book
+		}
+	}
 	ex.mu.Lock()
 	ex.menuSlotCount = slotCount
+	ex.lecternBook = lecternBook
 	ex.mu.Unlock()
 
 	s.menu.Store(m)
@@ -77,6 +86,29 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 
 func (s *Session) sendInitialMenuProperties(m *menu.Menu, tx *world.Tx, cid int32) {
 	switch m.Kind() {
+	case menu.Beacon:
+		if tx != nil {
+			if b, ok := tx.Block(m.Pos()).(block.Beacon); ok {
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 0, Value: int16(b.Level())})
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 1, Value: beaconEffectWireID(s.table(), b.Primary)})
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 2, Value: beaconEffectWireID(s.table(), b.Secondary)})
+			}
+		}
+	case menu.Lectern:
+		if tx != nil {
+			if l, ok := tx.Block(m.Pos()).(block.Lectern); ok {
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 0, Value: int16(l.Page)})
+			}
+		}
+	case menu.BrewingStand:
+		if tx != nil {
+			if b, ok := tx.Block(m.Pos()).(block.BrewingStand); ok {
+				brew := b.Duration()
+				fuel, _ := b.Fuel()
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 0, Value: int16(brew.Milliseconds() / 50)})
+				s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 1, Value: int16(fuel)})
+			}
+		}
 	case menu.Crafter:
 		if tx != nil {
 			if crafter, ok := tx.Block(m.Pos()).(block.Crafter); ok {
@@ -91,8 +123,43 @@ func (s *Session) sendInitialMenuProperties(m *menu.Menu, tx *world.Tx, cid int3
 		if m.Kind() != menu.Furnace {
 			total = 100
 		}
+		var litTicks, litMaxTicks, cookTicks int16
+		if tx != nil {
+			if sm, ok := tx.Block(m.Pos()).(interface {
+				Durations() (remaining, max, cook time.Duration)
+			}); ok {
+				rem, maxDur, cook := sm.Durations()
+				remT := int(rem.Milliseconds() / 50)
+				maxT := int(maxDur.Milliseconds() / 50)
+				if remT > 0 && maxT > 0 {
+					litTicks = int16((remT*int(total) + maxT - 1) / maxT)
+					litMaxTicks = total
+				}
+				cookTicks = int16(cook.Milliseconds() / 50)
+			}
+		}
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 0, Value: litTicks})
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 1, Value: litMaxTicks})
+		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 2, Value: cookTicks})
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 3, Value: total})
 	}
+}
+
+func beaconEffectWireID(data *javadata.Table, eff effect.LastingType) int16 {
+	if eff == nil {
+		return 0
+	}
+	if data == nil {
+		data = javadata.Latest()
+	}
+	name, ok := effect.Name(eff)
+	if !ok {
+		return 0
+	}
+	if id, _, _, ok := data.ResolveMobEffect("minecraft:" + name); ok {
+		return int16(id + 1)
+	}
+	return 0
 }
 
 // CloseMenu closes the open menu window on the client unless clientRequested is true.
@@ -111,7 +178,9 @@ func (s *Session) CloseMenu(_ *menu.Menu, clientRequested bool) {
 	ex.menuSlotCount = 0
 	ex.dragSlots = nil
 	ex.anvilName = ""
+	ex.anvilNameSet = false
 	ex.anvilNameUsed = false
+	ex.lecternBook = item.Stack{}
 	ex.selectedTrade = 0
 	ex.selectedStonecutter = 0
 	ex.selectedLoom = -1
@@ -134,10 +203,11 @@ func (s *Session) sendMenuContent(m *menu.Menu) {
 	}
 	data := s.table()
 	if m.Kind() == menu.Lectern {
-		items := make([]v777.ItemStack, 1)
-		if sl, ok := s.openMenuSlotToGameSlot(m, 0); ok && sl.Inv != nil {
-			items[0] = encodeItemStack(data, slotItemOrEmpty(sl.Inv, sl.Index))
-		}
+		ex := s.extras()
+		ex.mu.Lock()
+		book := ex.lecternBook
+		ex.mu.Unlock()
+		items := []v777.ItemStack{encodeItemStack(data, book)}
 		s.writePacket(&v777.PlayS2CContainerSetContentPacket{
 			ContainerID: cid,
 			StateID:     s.menuStateID.Add(1),

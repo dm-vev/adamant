@@ -482,7 +482,7 @@ func (s *Session) ViewEntityArmour(e world.Entity) {
 	if !ok {
 		return
 	}
-	helm, chest, legs, boots, body, ok := readEntityArmourItems(e)
+	helm, chest, legs, boots, body, hasBody, ok := readEntityArmourItems(e)
 	if !ok {
 		return
 	}
@@ -496,7 +496,7 @@ func (s *Session) ViewEntityArmour(e world.Entity) {
 		{Slot: v777.EquipmentLegs, Item: encodeItemStack(data, legs)},
 		{Slot: v777.EquipmentFeet, Item: encodeItemStack(data, boots)},
 	}
-	if !body.Empty() {
+	if hasBody {
 		slots = append(slots, v777.EquipmentEntry{Slot: v777.EquipmentBody, Item: encodeItemStack(data, body)})
 	}
 	s.writePacket(&v777.PlayS2CSetEquipmentPacket{
@@ -785,7 +785,7 @@ func readEntityHeldItems(e world.Entity) (mainHand, offHand item.Stack, ok bool)
 	return item.Stack{}, item.Stack{}, false
 }
 
-func readEntityArmourItems(e world.Entity) (helm, chest, legs, boots, body item.Stack, ok bool) {
+func readEntityArmourItems(e world.Entity) (helm, chest, legs, boots, body item.Stack, hasBody, ok bool) {
 	var target any = e
 	bodyReader, hasBody := e.(interface{ BodyItem() item.Stack })
 	if ent, isEnt := e.(*entity.Ent); isEnt {
@@ -803,12 +803,12 @@ func readEntityArmourItems(e world.Entity) (helm, chest, legs, boots, body item.
 			helm, chest, legs, boots = inv.Helmet(), inv.Chestplate(), inv.Leggings(), inv.Boots()
 		}
 	} else if !hasBody {
-		return item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}, false
+		return item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}, item.Stack{}, false, false
 	}
 	if hasBody {
 		body = bodyReader.BodyItem()
 	}
-	return helm, chest, legs, boots, body, true
+	return helm, chest, legs, boots, body, hasBody, true
 }
 
 func entityHurtSound(data *javadata.Table, e world.Entity) (v777.SoundEventHolder, int32, bool) {

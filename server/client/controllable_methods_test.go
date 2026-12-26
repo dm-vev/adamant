@@ -29,7 +29,7 @@ var controllableMethods = []string{
 	"Sneaking", "Speed", "Sprinting", "StartBreaking", "StartCrawling",
 	"StartFlying", "StartGliding", "StartSneaking", "StartSprinting", "StartSwimming",
 	"SteerVehicle", "StopCrawling", "StopFlying", "StopGliding", "StopSneaking",
-	"StopSprinting", "StopSwimming", "Swimming", "SwingArm", "TurnLecternPage",
+	"StopSprinting", "StopSwimming", "Swimming", "SwingArm", "TakeLecternBook", "TurnLecternPage",
 	"UUID", "UnlockInput", "UpdateDiagnostics", "UseItem", "UseItemOnBlock",
 	"UseItemOnEntity", "UsingItem", "VerticalFlightSpeed", "VisibleDebugShapes", "Wake",
 	"XUID",

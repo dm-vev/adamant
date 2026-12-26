@@ -7,6 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/menu"
@@ -50,6 +51,7 @@ func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *
 	ex.mu.Lock()
 	ex.dragSlots = nil
 	ex.anvilName = ""
+	ex.anvilNameSet = false
 	ex.anvilNameUsed = false
 	ex.selectedTrade = 0
 	ex.selectedStonecutter = 0
@@ -85,6 +87,7 @@ func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.anvilName = name
+	ex.anvilNameSet = true
 	ex.mu.Unlock()
 	return nil
 }
@@ -149,7 +152,7 @@ func beaconEffectFromOptional(data *javadata.Table, optID interface{ Value() (in
 	return lt, ok
 }
 
-func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, _ *world.Tx, c Controllable) error {
+func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, tx *world.Tx, c Controllable) error {
 	if c == nil {
 		return nil
 	}
@@ -185,7 +188,7 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 		s.ViewEnchantmentOptions([3]menu.EnchantmentOption{})
 		s.ResyncInventory()
 	case menu.Lectern:
-		_ = c.TurnLecternPage(m.Pos(), int(pk.ButtonID))
+		return s.handleLecternButtonClick(pk, m, tx, c)
 	case menu.Stonecutter:
 		if pk.ButtonID < 0 {
 			return nil
@@ -208,6 +211,46 @@ func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClic
 				Value:       int16(pk.ButtonID),
 			})
 			s.ResyncInventory()
+		}
+	}
+	return nil
+}
+
+func (s *Session) handleLecternButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, m *menu.Menu, tx *world.Tx, c Controllable) error {
+	if tx == nil {
+		return nil
+	}
+	l, ok := tx.Block(m.Pos()).(block.Lectern)
+	if !ok || l.Book.Empty() {
+		return nil
+	}
+	var page int
+	switch {
+	case pk.ButtonID == 1:
+		page = l.Page - 1
+	case pk.ButtonID == 2:
+		page = l.Page + 1
+	case pk.ButtonID == 3:
+		if err := c.TakeLecternBook(m.Pos()); err != nil {
+			return nil
+		}
+		s.CloseMenu(m, false)
+		return nil
+	case pk.ButtonID >= 100:
+		page = int(pk.ButtonID) - 100
+	default:
+		return nil
+	}
+	if page < 0 {
+		return nil
+	}
+	if err := c.TurnLecternPage(m.Pos(), page); err == nil {
+		if updated, ok := tx.Block(m.Pos()).(block.Lectern); ok {
+			s.writePacket(&v777.PlayS2CContainerSetDataPacket{
+				ContainerID: pk.ContainerID,
+				IDField:     0,
+				Value:       int16(updated.Page),
+			})
 		}
 	}
 	return nil
@@ -311,11 +354,18 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	ex.anvilNameUsed = false
 	ex.mu.Unlock()
 
+	var prevLoomPat item.Stack
+	if m != nil && m.Kind() == menu.Loom {
+		prevLoomPat = slotItemOrEmpty(s.ui, menu.UILoomPattern)
+	}
+
 	b := c.BeginMenu(s.nameMenuSlot)
 	err := s.applyContainerClick(b, pk, m, c)
 	if err != nil {
 		b.Rollback()
 		ex.mu.Lock()
+		ex.anvilName = ""
+		ex.anvilNameSet = false
 		ex.anvilNameUsed = false
 		ex.mu.Unlock()
 		s.ResyncInventory()
@@ -325,9 +375,33 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	ex.mu.Lock()
 	if ex.anvilNameUsed {
 		ex.anvilName = ""
+		ex.anvilNameSet = false
 		ex.anvilNameUsed = false
 	}
 	ex.mu.Unlock()
+	if m != nil && m.Kind() == menu.Enchantment && !isEnchantableInput(slotItemOrEmpty(s.ui, menu.UIEnchantingInput)) {
+		s.ViewEnchantmentOptions([3]menu.EnchantmentOption{})
+	}
+	if m != nil && m.Kind() == menu.Loom {
+		curLoomPat := slotItemOrEmpty(s.ui, menu.UILoomPattern)
+		same := prevLoomPat.Empty() == curLoomPat.Empty() && (prevLoomPat.Empty() || prevLoomPat.Comparable(curLoomPat))
+		if !same {
+			sel := -1
+			if !curLoomPat.Empty() {
+				if patterns := loomSelectablePatterns(s.table(), s.ui); len(patterns) == 1 {
+					sel = 0
+				}
+			}
+			ex.mu.Lock()
+			ex.selectedLoom = sel
+			ex.mu.Unlock()
+			s.writePacket(&v777.PlayS2CContainerSetDataPacket{
+				ContainerID: s.currentMenuContainerID(),
+				IDField:     0,
+				Value:       int16(sel),
+			})
+		}
+	}
 	s.ResyncInventory()
 	return nil
 }
@@ -440,7 +514,54 @@ func (s *Session) applyResultPickup(b *menu.Tx, m *menu.Menu, c Controllable, ta
 	if !cursorStack.Empty() && (!cursorStack.Comparable(targetStack) || cursorStack.Count()+targetStack.Count() > cursorStack.MaxCount()) {
 		return fmt.Errorf("crafted result does not fit into cursor")
 	}
-	return b.Move(targetRef, cursorRef, targetStack.Count())
+	if err := b.Move(targetRef, cursorRef, targetStack.Count()); err != nil {
+		return err
+	}
+	_, err = s.drainRemainingCraftResults(b, targetRef)
+	return err
+}
+
+func (s *Session) materializePrimaryResult(b *menu.Tx) error {
+	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
+	if res, err := b.Item(resSlot); err == nil && !res.Empty() {
+		return nil
+	}
+	if err := b.TakeResult(0); err != nil {
+		return err
+	}
+	if res, err := b.Item(resSlot); err != nil || res.Empty() {
+		return fmt.Errorf("missing crafted result")
+	}
+	return nil
+}
+
+func (s *Session) drainRemainingCraftResults(b *menu.Tx, resRef menu.Ref) (int, error) {
+	var invTargets []menu.Slot
+	if s.inv != nil {
+		invTargets = make([]menu.Slot, 36)
+		for i := range 36 {
+			invTargets[i] = menu.Slot{Inv: s.inv, Index: i}
+		}
+	}
+	drained := 0
+	for i := 1; b.TakeResult(i) == nil; i++ {
+		drained++
+		extra, err := b.Item(resRef.Slot)
+		if err != nil || extra.Empty() {
+			continue
+		}
+		if len(invTargets) > 0 {
+			if err := s.moveStackToTargets(b, resRef, extra, invTargets); err != nil {
+				return drained, err
+			}
+		}
+		if rem, err := b.Item(resRef.Slot); err == nil && !rem.Empty() {
+			if err := b.Drop(resRef, rem.Count()); err != nil {
+				return drained, err
+			}
+		}
+	}
+	return drained, nil
 }
 
 func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) error {
@@ -454,17 +575,28 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 			return fmt.Errorf("no matching crafting recipe")
 		}
 		if isDyn {
-			return b.CraftDynamic(1)
+			if err := b.CraftDynamic(1); err != nil {
+				return err
+			}
+		} else {
+			if err := b.Craft(r, 1); err != nil {
+				return err
+			}
 		}
-		return b.Craft(r, 1)
+		return s.materializePrimaryResult(b)
 	}
 	switch m.Kind() {
 	case menu.Anvil:
 		ex := s.extras()
 		ex.mu.Lock()
 		name := ex.anvilName
+		nameSet := ex.anvilNameSet
 		ex.mu.Unlock()
-		if err := b.Repair(&name); err != nil {
+		var rename *string
+		if nameSet && name != slotItemOrEmpty(s.ui, menu.UIAnvilInput).CustomName() {
+			rename = &name
+		}
+		if err := b.Repair(rename); err != nil {
 			return err
 		}
 		ex.mu.Lock()
@@ -570,6 +702,12 @@ func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable)
 			if err := craft(b); err != nil {
 				break
 			}
+			if err := s.materializePrimaryResult(b); err != nil {
+				if crafted == 0 {
+					return err
+				}
+				break
+			}
 		}
 		res, err := b.Item(resSlot)
 		if err != nil || res.Empty() {
@@ -587,7 +725,11 @@ func (s *Session) applyResultQuickMove(b *menu.Tx, m *menu.Menu, c Controllable)
 		if rem, _ := b.Item(resSlot); !rem.Empty() {
 			break
 		}
-		if !hasPreview {
+		drained, err := s.drainRemainingCraftResults(b, resRef)
+		if err != nil {
+			return err
+		}
+		if drained > 0 || !hasPreview {
 			break
 		}
 	}
@@ -716,7 +858,14 @@ func (s *Session) applyThrowClick(b *menu.Tx, m *menu.Menu, c Controllable, btn 
 	if isResult || btn != 0 {
 		count = st.Count()
 	}
-	return b.Drop(srcRef, count)
+	if err := b.Drop(srcRef, count); err != nil {
+		return err
+	}
+	if isResult {
+		_, err := s.drainRemainingCraftResults(b, srcRef)
+		return err
+	}
+	return nil
 }
 
 func (s *Session) applyPickupAllClick(b *menu.Tx, m *menu.Menu, cursorRef menu.Ref) error {

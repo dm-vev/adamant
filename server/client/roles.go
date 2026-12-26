@@ -103,6 +103,7 @@ type Editor interface {
 	EditStructureBlock(pos cube.Pos, edit block.StructureBlockEdit, trigger bool) error
 	EditJigsaw(pos cube.Pos, edited block.Jigsaw) error
 	TurnLecternPage(pos cube.Pos, page int) error
+	TakeLecternBook(pos cube.Pos) error
 	SetCrafterSlotDisabled(pos cube.Pos, slot int, disabled bool) error
 	CanUseGameMasterBlocks() bool
 	ExploreMap(id int64) (world.MapData, error)
