@@ -244,6 +244,14 @@ func (w *World) retryReadAfterCommitError(pos ChunkPos, from Provider, origCol *
 		return col, staged, retryErr
 	}
 	if retryFrom == from {
+		if commit, ok := from.(Commit); ok {
+			if col, found, err := w.saver.committingColumn(commit, pos); found {
+				if err != nil {
+					return nil, true, err
+				}
+				return col, true, nil
+			}
+		}
 		return origCol, true, origErr
 	}
 	if retryFrom != nil {

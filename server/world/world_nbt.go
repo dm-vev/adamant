@@ -221,7 +221,7 @@ func (w *World) columnFrom(c *chunk.Column, pos ChunkPos, ready bool) *Column {
 		}
 		col.addEntity(h)
 	}
-	w.decodeBlockEntities(col, w.dropStaleBlockEntities(col, c.BlockEntities))
+	w.decodeBlockEntitiesAt(col, pos, w.dropStaleBlockEntities(col, pos, c.BlockEntities))
 	blockTicks := make([]scheduledTick, 0, len(c.ScheduledTicks))
 	fluidTicks := make([]scheduledTick, 0, len(c.ScheduledTicks))
 	for _, saved := range c.ScheduledTicks {
@@ -274,19 +274,23 @@ func (w *World) columnFrom(c *chunk.Column, pos ChunkPos, ready bool) *Column {
 	return col
 }
 
-// dropStaleBlockEntities removes saved block entities of blocks that have
-// none, as BDS discards block actors without a matching block. Worlds saved
-// while such a block was still unimplemented hold these records. The column
-// is marked modified so it is saved again without them.
-func (w *World) dropStaleBlockEntities(col *Column, entities []chunk.BlockEntity) []chunk.BlockEntity {
+// dropStaleBlockEntities removes saved block entities whose position is out
+// of bounds for the column or whose block has no block entity, as BDS discards
+// block actors without a matching block. Worlds saved while such a block was
+// still unimplemented hold these records. The column is marked modified so it
+// is saved again without them.
+func (w *World) dropStaleBlockEntities(col *Column, pos ChunkPos, entities []chunk.BlockEntity) []chunk.BlockEntity {
 	var kept []chunk.BlockEntity
+	r := w.Range()
 	for i, be := range entities {
-		rid := col.Chunk.Block(uint8(be.Pos[0]), int16(be.Pos[1]), uint8(be.Pos[2]), 0) //nolint:staticcheck // QF1008: the chunk of the column is read, not the column.
-		if w.conf.Blocks.NBTBlock(rid) {
-			if kept != nil {
-				kept = append(kept, be)
+		if !be.Pos.OutOfBounds(r) && chunkPosFromBlockPos(be.Pos) == pos {
+			rid := col.Chunk.Block(uint8(be.Pos[0]), int16(be.Pos[1]), uint8(be.Pos[2]), 0) //nolint:staticcheck // QF1008: the chunk of the column is read, not the column.
+			if w.conf.Blocks.NBTBlock(rid) {
+				if kept != nil {
+					kept = append(kept, be)
+				}
+				continue
 			}
-			continue
 		}
 		if kept == nil {
 			kept = append(make([]chunk.BlockEntity, 0, len(entities)), entities[:i]...)
@@ -303,7 +307,24 @@ func (w *World) dropStaleBlockEntities(col *Column, entities []chunk.BlockEntity
 // decodeBlockEntities uses the same registry and position tracking for saved
 // and generated block entities.
 func (w *World) decodeBlockEntities(c *Column, entities []chunk.BlockEntity) {
+	if c.dirty != nil {
+		w.decodeBlockEntitiesAt(c, c.pos, entities)
+		return
+	}
+	w.decodeBlockEntitiesFiltered(c, ChunkPos{}, false, entities)
+}
+
+func (w *World) decodeBlockEntitiesAt(c *Column, pos ChunkPos, entities []chunk.BlockEntity) {
+	w.decodeBlockEntitiesFiltered(c, pos, true, entities)
+}
+
+func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bool, entities []chunk.BlockEntity) {
+	r := w.Range()
 	for _, be := range entities {
+		if be.Pos.OutOfBounds(r) || (checkPos && chunkPosFromBlockPos(be.Pos) != pos) {
+			w.log.Debug("read column: skipping out-of-bounds block entity", "position", be.Pos, "chunk", pos)
+			continue
+		}
 		rid := c.Chunk.Block(uint8(be.Pos[0]), int16(be.Pos[1]), uint8(be.Pos[2]), 0) //nolint:staticcheck // QF1008: the chunk of the column is read, not the column.
 		b, ok := w.conf.Blocks.BlockByRuntimeID(rid)
 		if !ok {

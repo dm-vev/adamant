@@ -452,12 +452,10 @@ func (s *chunkSaver) writeNowCommit(pos ChunkPos, now, before pendingColumn) (*c
 	}
 	if target.hasBlocks() {
 		col, err := s.materializePending(target)
-		if err == nil && target.enc == nil && col != nil && col.Chunk != nil {
+		if err == nil && target.enc == nil && col != nil {
 			// Return an independent copy so the world cannot mutate the
 			// column retained in s.committing while the commit is in flight.
-			cloned := *col
-			cloned.Chunk = col.Chunk.Clone()
-			col = &cloned
+			col = cloneCommittedColumn(col)
 		}
 		if err != nil {
 			target.commit = nil
@@ -675,6 +673,57 @@ func (s *chunkSaver) write(p pendingColumn) (panicked bool, err error) {
 	return false, err
 }
 
+func cloneCommittedColumn(col *chunk.Column) *chunk.Column {
+	if col == nil {
+		return nil
+	}
+	cloned := *col
+	if col.Chunk != nil {
+		cloned.Chunk = col.Chunk.Clone()
+	}
+	cloned.PostProcessing = clonePostProcessing(col.PostProcessing)
+	return &cloned
+}
+
+// committingColumn returns a cloned copy of the latest full column recorded
+// in s.committing[commit] for pos (with any later actor-only save overlaid).
+// It closes the window between a commit ending and committed() running.
+func (s *chunkSaver) committingColumn(commit Commit, pos ChunkPos) (*chunk.Column, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := s.committing[commit]
+	var (
+		full   pendingColumn
+		found  bool
+		actors *chunk.Column
+	)
+	for i := len(entries) - 1; i >= 0; i-- {
+		p := entries[i]
+		if p.pos != pos {
+			continue
+		}
+		if p.hasBlocks() {
+			full = p
+			found = true
+			break
+		}
+		if actors == nil && p.col != nil {
+			actors = p.col
+		}
+	}
+	if !found {
+		return nil, false, nil
+	}
+	if actors != nil && full.actors == nil {
+		full.actors = actors
+	}
+	col, err := s.materializePending(full)
+	if err != nil {
+		return nil, true, err
+	}
+	return cloneCommittedColumn(col), true, nil
+}
+
 // committed tells the saver that commit was committed, or failed to, with
 // err: the columns written into it are then read back from the provider,
 // and, if it failed, are failed saves, written again by the next capture.
@@ -690,6 +739,7 @@ func (s *chunkSaver) committed(commit Commit, err error) {
 		}
 	}
 	delete(s.committing, commit)
+	s.cond.Broadcast()
 }
 
 // takeFailed returns the saves that failed to write and were not saved

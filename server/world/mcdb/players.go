@@ -1,6 +1,7 @@
 package mcdb
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -16,17 +17,31 @@ const keyPlayerPrefix = "adamant:player:"
 
 func playerKey(id uuid.UUID) []byte { return []byte(keyPlayerPrefix + id.String()) }
 
+// maxEndedCommitRetries bounds retries when an open commit aborts or is
+// discarded concurrently with a player read.
+const maxEndedCommitRetries = 16
+
 // LoadPlayer returns the record of the player keyed id, as the commit open
 // leaves it, if any. If the DB holds none, errors.Is(err,
 // leveldb.ErrNotFound) is true.
 func (db *DB) LoadPlayer(id uuid.UUID) ([]byte, error) {
-	var g getter = ldbGetter{db}
-	db.cmu.Lock()
-	if c := db.open; c != nil {
-		g = c
+	key := playerKey(id)
+	var lastErr error
+	for range maxEndedCommitRetries {
+		var g getter = ldbGetter{db}
+		db.cmu.Lock()
+		if c := db.open; c != nil {
+			g = c
+		}
+		db.cmu.Unlock()
+		record, err := g.get(key)
+		if errors.Is(err, errCommitEnded) {
+			lastErr = err
+			continue
+		}
+		return record, err
 	}
-	db.cmu.Unlock()
-	return g.get(playerKey(id))
+	return nil, lastErr
 }
 
 // SavePlayer saves record as the record of the player keyed id: into the
@@ -53,28 +68,53 @@ func (db *DB) SavePlayer(id uuid.UUID, record []byte) error {
 // PlayerRecords calls yield with the key and the record of each player the
 // DB holds a record of, until yield returns false.
 func (db *DB) PlayerRecords(yield func(id uuid.UUID, record []byte) bool) error {
-	var s store = db.direct()
-	db.cmu.Lock()
-	if c := db.open; c != nil {
-		s = &commitWrite{c: c}
+	type playerEntry struct {
+		id     uuid.UUID
+		record []byte
 	}
-	db.cmu.Unlock()
-	var keys [][]byte
-	if err := s.keys([]byte(keyPlayerPrefix), func(key []byte) { keys = append(keys, key) }); err != nil {
-		return err
-	}
-	for _, key := range keys {
-		id, err := uuid.Parse(strings.TrimPrefix(string(key), keyPlayerPrefix))
-		if err != nil {
+	var lastErr error
+	for range maxEndedCommitRetries {
+		var s store = db.direct()
+		db.cmu.Lock()
+		if c := db.open; c != nil {
+			s = &commitWrite{c: c}
+		}
+		db.cmu.Unlock()
+		var keys [][]byte
+		if err := s.keys([]byte(keyPlayerPrefix), func(key []byte) { keys = append(keys, key) }); err != nil {
+			if errors.Is(err, errCommitEnded) {
+				lastErr = err
+				continue
+			}
+			return err
+		}
+		entries := make([]playerEntry, 0, len(keys))
+		ended := false
+		for _, key := range keys {
+			id, err := uuid.Parse(strings.TrimPrefix(string(key), keyPlayerPrefix))
+			if err != nil {
+				continue
+			}
+			record, err := s.get(key)
+			if err != nil {
+				if errors.Is(err, errCommitEnded) {
+					lastErr = err
+					ended = true
+					break
+				}
+				continue
+			}
+			entries = append(entries, playerEntry{id: id, record: record})
+		}
+		if ended {
 			continue
 		}
-		record, err := s.get(key)
-		if err != nil {
-			continue
+		for _, entry := range entries {
+			if !yield(entry.id, entry.record) {
+				break
+			}
 		}
-		if !yield(id, record) {
-			break
-		}
+		return nil
 	}
-	return nil
+	return lastErr
 }

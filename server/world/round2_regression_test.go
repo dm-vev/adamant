@@ -167,8 +167,8 @@ func TestReadColumnRetriesAfterCommitError(t *testing.T) {
 	w.saver.mu.Unlock()
 
 	origCol, staged, err := w.readColumn(pos)
-	if err == nil || origCol != nil || !staged {
-		t.Fatalf("expected error while still inCommit, got col=%v staged=%v err=%v", origCol, staged, err)
+	if err != nil || origCol == nil || !staged || origCol.InhabitedTime != 77 {
+		t.Fatalf("expected recovery from s.committing while still inCommit, got col=%v staged=%v err=%v", origCol, staged, err)
 	}
 	w.saver.committed(fc, errors.New("aborted"))
 	col, staged, err := w.readColumn(pos)

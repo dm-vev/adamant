@@ -147,12 +147,13 @@ type Commit struct {
 	// at once. Checkpoint-captured online player writes saved via
 	// SaveCheckpointPlayer are intentionally excluded so a failed commit does
 	// not advance online players ahead of failed chunks.
-	players  map[string]bool
-	settings *world.Settings
-	ticks    map[world.Dimension]int64
-	fight    map[string]any
-	done     bool
-	aborted  bool
+	players   map[string]bool
+	settings  *world.Settings
+	ticks     map[world.Dimension]int64
+	fight     map[string]any
+	done      bool
+	aborted   bool
+	committed bool
 	// ended is set with done, for writes to refuse a commit ended.
 	ended atomic.Bool
 }
@@ -287,6 +288,10 @@ func (c *Commit) keys(prefix []byte, f func(key []byte)) error {
 		c.mu.Unlock()
 		return errCommitEnded
 	}
+	if c.committed || c.index == nil {
+		c.mu.Unlock()
+		return c.db.prefixKeys(prefix, f)
+	}
 	c.mu.Unlock()
 	held := map[string]bool{}
 	err := c.db.prefixKeys(prefix, func(key []byte) {
@@ -300,6 +305,12 @@ func (c *Commit) keys(prefix []byte, f func(key []byte)) error {
 	if c.aborted {
 		c.mu.Unlock()
 		return errCommitEnded
+	}
+	if c.committed || c.index == nil {
+		// Commit.Commit succeeded while we scanned pre-commit keys; re-scan
+		// so the caller sees committed additions and deletions.
+		c.mu.Unlock()
+		return c.db.prefixKeys(prefix, f)
 	}
 	for key, i := range c.index {
 		if strings.HasPrefix(key, pfx) {
@@ -532,6 +543,8 @@ func (c *Commit) endState(aborted bool) {
 	c.ended.Store(true)
 	if aborted {
 		c.aborted = true
+	} else {
+		c.committed = true
 	}
 	c.ops = nil
 	c.index = nil

@@ -380,14 +380,12 @@ func (tx *Tx) tickRaids() {
 			continue
 		}
 		alive := len(r.members)
-		if r.cooldown == -1 && r.groupsSpawned > 0 {
-			r.cooldown = raidWaveCooldown
-		}
 		if alive == 0 && r.groupsSpawned < r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) {
+			if r.cooldown == -1 && r.groupsSpawned > 0 {
+				r.cooldown = raidWaveCooldown
+			}
 			if r.cooldown <= 0 {
-				if r.cooldown == 0 && r.groupsSpawned > 0 {
-					r.cooldown = raidWaveCooldown
-				} else if !tx.spawnRaidWave(r) {
+				if !tx.spawnRaidWave(r) {
 					r.spawnFailures++
 					if r.spawnFailures > 5 {
 						r.status, r.active = RaidStopped, false

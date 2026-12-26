@@ -187,7 +187,7 @@ func (sub *SubChunk) fillFull(rid uint32) int {
 		sub.storages = []*PalettedStorage{emptyStorage(rid)}
 		return 4096
 	}
-	if len(sub.storages) == 1 && sub.storages[0].bitsPerIndex == 0 {
+	if len(sub.storages) == 1 && sub.storages[0].bitsPerIndex == 0 && len(sub.storages[0].stateIDs) == 0 && len(sub.storages[0].missingStateEntries) == 0 {
 		if sub.storages[0].palette.values[0] == rid {
 			return 0
 		}

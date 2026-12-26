@@ -527,16 +527,12 @@ func decodeDiskPaletteInto(buf *bytes.Buffer, blockSize paletteSize, e paletteEn
 		initPalette(p, blockSize, nil)
 		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d for %v bits per block", paletteCount, maxEntries, blockSize)
 	}
-	isBlock := false
 	minEntrySize := 1
 	switch e.(type) {
-	case BlockPaletteEncoding, blockPaletteMigrationEncoding:
-		isBlock = true
-		minEntrySize = 4
-	case biomePaletteEncoding:
+	case BlockPaletteEncoding, blockPaletteMigrationEncoding, biomePaletteEncoding:
 		minEntrySize = 4
 	}
-	if isBlock && paletteCount > math.MaxInt16+1 {
+	if paletteCount > math.MaxInt16+1 {
 		initPalette(p, blockSize, nil)
 		return fmt.Errorf("invalid palette entry count %d: exceeds maximum %d", paletteCount, math.MaxInt16+1)
 	}
