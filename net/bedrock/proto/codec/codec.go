@@ -153,7 +153,9 @@ var (
 	step2259 = step{
 		fromNew: v2225.New, toNew: v2259.New,
 		up: c2259.Up, down: c2259.Down,
-		same: c2259.Same, alwaysSame: c2259.Same, downKeeps: c2259.DownKeeps,
+		same:       c2259.Same,
+		alwaysSame: func(id uint32) bool { return c2259.Same(id) && id != v2259.IDLevelSoundEvent },
+		downKeeps:  c2259.DownKeeps,
 	}
 )
 
@@ -185,7 +187,7 @@ type chainedPacket struct {
 func chainSame(steps ...step) func(uint32) bool {
 	return func(id uint32) bool {
 		for _, s := range steps {
-			if !s.same(id) {
+			if !s.alwaysSame(id) {
 				return false
 			}
 		}

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -37,12 +38,13 @@ func (h *ModalFormResponseHandler) Handle(p proto.Packet, _ *Session, tx *world.
 	h.mu.Unlock()
 
 	resp, exists := pk.ResponseData.Value()
-	if !ok && !exists {
+	cancelled := !exists || len(resp) == 0 || pk.CancelReason.Set || bytes.Equal(bytes.TrimSpace(resp), []byte("null"))
+	if !ok && cancelled {
 		// Sometimes the client seems to send a second response with no data, which would cause the player to be kicked
 		// by the server. This should patch that.
 		return nil
 	}
-	if !exists || len(resp) == 0 {
+	if cancelled {
 		// The form was cancelled: The cross in the top right corner was clicked.
 		resp = nil
 	}

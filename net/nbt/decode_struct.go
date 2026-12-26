@@ -226,6 +226,9 @@ func (d *Decoder) decodeInt32ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 			return BufferOverrunError{Op: "Int32Slice"}
 		}
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return MaximumBytesReadError{}
+			}
 			if _, err := d.readInt32(); err != nil {
 				return BufferOverrunError{Op: "Int32Slice"}
 			}
@@ -266,6 +269,9 @@ func (d *Decoder) decodeInt64ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 			return BufferOverrunError{Op: "Int64Slice"}
 		}
 		for range n {
+			if d.r.offset() >= maximumNetworkOffset {
+				return MaximumBytesReadError{}
+			}
 			if _, err := d.readInt64(); err != nil {
 				return BufferOverrunError{Op: "Int64Slice"}
 			}
@@ -281,6 +287,9 @@ func (d *Decoder) decodeInt64ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 func (d *Decoder) decodeFastSlice(ptr unsafe.Pointer, f *structField) error {
 	if d.depth >= maximumNestingDepth {
 		return MaximumDepthReachedError{}
+	}
+	if err := d.checkNetworkBytes(0); err != nil {
+		return err
 	}
 	d.depth++
 	listTypeByte, err := d.r.readByte()
@@ -779,6 +788,9 @@ func (d *Decoder) unmarshalArrayTag(val reflect.Value, t tagType, tagName string
 func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 	if d.depth >= maximumNestingDepth {
 		return MaximumDepthReachedError{}
+	}
+	if err := d.checkNetworkBytes(0); err != nil {
+		return err
 	}
 	d.depth++
 	listTypeByte, err := d.r.readByte()

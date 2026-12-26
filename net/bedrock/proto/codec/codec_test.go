@@ -186,6 +186,14 @@ func TestEncode(t *testing.T) {
 	if V2193.Keeps(iceBall) {
 		t.Fatal("V2193.Keeps keeps LevelEvent 16489 across multi-step chain")
 	}
+	if V2193.SameLayout(v2259.IDLevelEvent) {
+		t.Fatal("V2193.SameLayout(IDLevelEvent) = true, want false")
+	}
+	for _, c := range []*Codec{V2168, V2169, V2193} {
+		if c.SameLayout(v2259.IDLevelSoundEvent) {
+			t.Fatalf("%d: SameLayout(IDLevelSoundEvent) = true, want false", c.Number)
+		}
+	}
 	if !c2259.DownKeeps(model) {
 		t.Fatal("c2259 does not keep SetTime")
 	}

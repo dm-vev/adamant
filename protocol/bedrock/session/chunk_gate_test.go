@@ -328,3 +328,30 @@ func TestChunkRoomCountsChunksOwed(t *testing.T) {
 		t.Fatalf("sent %+v, want the blob missed", resp)
 	}
 }
+
+// TestViewSubChunksTopSubChunk verifies the highest sub-chunk index in a
+// dimension is accepted rather than rejected as out of bounds.
+func TestViewSubChunksTopSubChunk(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	s, _ := gatedSession(t, w, []world.ChunkPos{{0, 0}})
+	r := w.Range()
+	topSubY := int8(r.Height() >> 4)
+	do(t, w, func(tx *world.Tx) {
+		s.ViewSubChunks(world.SubChunkPos{0, int32(r[0] >> 4), 0}, []mc.SubChunkOffset{
+			{0, topSubY, 0},
+			{0, topSubY + 1, 0},
+		}, tx)
+	})
+	sub := s.testPacket().(*mc.SubChunkPacket)
+	if len(sub.SubChunkEntries) != 2 {
+		t.Fatalf("got %d entries, want 2", len(sub.SubChunkEntries))
+	}
+	if sub.SubChunkEntries[0].Result == mc.SubChunkResultIndexOutOfBounds {
+		t.Fatalf("top sub-chunk index %d was rejected as out of bounds", topSubY)
+	}
+	if sub.SubChunkEntries[1].Result != mc.SubChunkResultIndexOutOfBounds {
+		t.Fatalf("sub-chunk index %d got result %d, want IndexOutOfBounds", topSubY+1, sub.SubChunkEntries[1].Result)
+	}
+}

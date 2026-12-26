@@ -131,7 +131,7 @@ func (s *Session) EndBatch() {
 // flush writes the packets queued to the connection and flushes them as a
 // batch, again while more were queued meanwhile. One flusher at a time has
 // a session.
-func (s *Session) flush() {
+func (s *Session) flush(sendBatch *nethernet.SendBatch) {
 	var reuse []proto.Packet
 	for {
 		s.packetsMu.Lock()
@@ -152,7 +152,7 @@ func (s *Session) flush() {
 		s.packetsMu.Unlock()
 
 		start := nanotime()
-		err := s.writeBatch(batch)
+		err := s.writeBatch(batch, sendBatch)
 		done := nanotime()
 		flushes.Inc()
 		flushSeconds.Observe(float64(done-start) / 1e9)
@@ -188,9 +188,13 @@ type batchPacketWriter interface {
 // writeBatch writes packets to the connection and flushes them: what a tick
 // showed goes out as one batch, when the tick ends rather than on a timer of
 // the connection.
-func (s *Session) writeBatch(batch []proto.Packet) error {
+func (s *Session) writeBatch(batch []proto.Packet, sendBatch *nethernet.SendBatch) error {
 	s.connWriteMu.Lock()
 	defer s.connWriteMu.Unlock()
+	if sb, ok := s.conn.(sendBatcher); ok && sendBatch != nil {
+		sb.SetSendBatch(sendBatch)
+		defer sb.SetSendBatch(nil)
+	}
 	if bw, ok := s.conn.(batchPacketWriter); ok {
 		if s.onPanic == nil {
 			s.onPanic = s.logPacketPanic
@@ -314,10 +318,6 @@ type sendBatcher interface {
 // flush flushes s, gathering its datagrams in batch; a panic of its
 // connection closes the session rather than the process.
 func (p *flushPool) flush(s *Session, batch *nethernet.SendBatch) {
-	if sb, ok := s.conn.(sendBatcher); ok {
-		sb.SetSendBatch(batch)
-		defer sb.SetSendBatch(nil)
-	}
 	defer func() {
 		if v := recover(); v != nil {
 			faultcheck.Report("session packet flush", v)
@@ -328,7 +328,7 @@ func (p *flushPool) flush(s *Session, batch *nethernet.SendBatch) {
 			s.CloseConnection()
 		}
 	}()
-	s.flush()
+	s.flush(batch)
 }
 
 // nanotime returns a monotonic time in nanoseconds for the metrics.

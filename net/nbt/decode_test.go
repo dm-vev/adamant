@@ -364,4 +364,72 @@ func TestNetworkGenericListAndVarintLimits(t *testing.T) {
 	if err := UnmarshalEncoding(strList.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
 		t.Fatalf("NetworkLittleEndian string list: got %v, want MaximumBytesReadError", err)
 	}
+
+	// Nested TAG_List(TAG_List) rejects oversized length before looping.
+	var listList bytes.Buffer
+	listList.WriteByte(byte(tagStruct))
+	listList.Write([]byte{byte(tagSlice), 0, 1, 'l', byte(tagSlice)})
+	nestedSize := (maximumNetworkOffset / 5) + 16
+	listList.Write([]byte{byte(nestedSize >> 24), byte(nestedSize >> 16), byte(nestedSize >> 8), byte(nestedSize)})
+	listList.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(listList.Bytes(), new(map[string]any), NetworkBigEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkBigEndian nested list: got %v, want MaximumBytesReadError", err)
+	}
+
+	// NetworkLittleEndian TAG_List(TAG_List) rejects oversized length.
+	var listListLE bytes.Buffer
+	listListLE.Write([]byte{byte(tagStruct), 0, byte(tagSlice), 1, 'l', byte(tagSlice)})
+	nestedLESize := (maximumNetworkOffset / 2) + 16
+	n = binary.PutUvarint(tmp[:], uint64(nestedLESize<<1))
+	listListLE.Write(tmp[:n])
+	listListLE.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(listListLE.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkLittleEndian nested list: got %v, want MaximumBytesReadError", err)
+	}
+
+	// Invalid TAG_List(TAG_End) with non-zero length returns UnexpectedTagError
+	// across unmarshalSliceAny, decodeFastSlice, and unmarshalSliceTag.
+	var endList bytes.Buffer
+	endList.Write([]byte{byte(tagStruct), 0, 0})
+	endList.Write([]byte{byte(tagSlice), 0, 1, 'e', byte(tagEnd), 0, 0, 0, 1})
+	endList.WriteByte(byte(tagEnd))
+	if err := UnmarshalEncoding(endList.Bytes(), new(map[string]any), BigEndian); !errors.As(err, new(UnexpectedTagError)) {
+		t.Fatalf("TAG_List(TAG_End) any: got %v, want UnexpectedTagError", err)
+	}
+	type fastHolder struct {
+		E []any `nbt:"e"`
+	}
+	if err := UnmarshalEncoding(endList.Bytes(), new(fastHolder), BigEndian); !errors.As(err, new(UnexpectedTagError)) {
+		t.Fatalf("TAG_List(TAG_End) fast slice: got %v, want UnexpectedTagError", err)
+	}
+	type tagHolder struct {
+		E []int16 `nbt:"e"`
+	}
+	if err := UnmarshalEncoding(endList.Bytes(), new(tagHolder), BigEndian); !errors.As(err, new(UnexpectedTagError)) {
+		t.Fatalf("TAG_List(TAG_End) reflect slice: got %v, want UnexpectedTagError", err)
+	}
+
+	// NetworkLittleEndian decodeInt32ArrayPtr and decodeInt64ArrayPtr skip loops
+	// enforce maximumNetworkOffset when NBT length != Go array length.
+	type i32ArrHolder struct {
+		I [1]int32 `nbt:"i"`
+	}
+	if err := UnmarshalEncoding(varInt32.Bytes(), new(i32ArrHolder), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkLittleEndian int32 array skip: got %v, want MaximumBytesReadError", err)
+	}
+	var varInt64 bytes.Buffer
+	varInt64.Write([]byte{byte(tagStruct), 0})
+	varInt64.Write([]byte{byte(tagInt64Array), 1, 'l'})
+	n = binary.PutUvarint(tmp[:], uint64(count<<1))
+	varInt64.Write(tmp[:n])
+	for range count {
+		varInt64.Write(elem)
+	}
+	varInt64.WriteByte(byte(tagEnd))
+	type i64ArrHolder struct {
+		L [1]int64 `nbt:"l"`
+	}
+	if err := UnmarshalEncoding(varInt64.Bytes(), new(i64ArrHolder), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+		t.Fatalf("NetworkLittleEndian int64 array skip: got %v, want MaximumBytesReadError", err)
+	}
 }

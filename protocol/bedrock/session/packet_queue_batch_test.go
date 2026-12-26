@@ -5,12 +5,16 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dm-vev/adamant/internal/faultcheck"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
+	"github.com/dm-vev/adamant/net/nethernet"
+	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -58,7 +62,7 @@ func TestWriteBatchResumesAfterEncodePanic(t *testing.T) {
 	}
 
 	batch := []proto.Packet{bad1, ok1, bad2, ok2, ok3}
-	if err := s.writeBatch(batch); err != nil {
+	if err := s.writeBatch(batch, nil); err != nil {
 		t.Fatalf("writeBatch returned error after recovered panics: %v", err)
 	}
 	if conn.flushes != 1 {
@@ -98,7 +102,7 @@ func TestWriteBatchReturnsErrorWithoutFlush(t *testing.T) {
 		conn: conn,
 	}
 
-	if err := s.writeBatch([]proto.Packet{bad, fail, after}); !errors.Is(err, wantErr) {
+	if err := s.writeBatch([]proto.Packet{bad, fail, after}, nil); !errors.Is(err, wantErr) {
 		t.Fatalf("writeBatch err = %v, want %v", err, wantErr)
 	}
 	if conn.flushes != 0 {
@@ -174,7 +178,7 @@ func TestSessionWriteBatchUsesBatchPacketWriter(t *testing.T) {
 		conf: Config{Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		conn: conn,
 	}
-	if err := s.writeBatch([]proto.Packet{bad, ok1, ok2}); err != nil {
+	if err := s.writeBatch([]proto.Packet{bad, ok1, ok2}, nil); err != nil {
 		t.Fatalf("writeBatch err = %v", err)
 	}
 	if conn.calls != 1 || conn.flushes != 1 {
@@ -265,4 +269,147 @@ func TestBoxFloat32ExactBitPatterns(t *testing.T) {
 			t.Fatalf("boxFloat32(%v) = %v (bits %#x), want bits %#x", v, got, math.Float32bits(got), math.Float32bits(v))
 		}
 	}
+}
+
+type sendBatchTestConn struct {
+	Conn
+	mu          sync.Mutex
+	batch       *nethernet.SendBatch
+	setCalls    []*nethernet.SendBatch
+	disconnects atomic.Int64
+	inFlush     atomic.Bool
+	writeErr    error
+	panicWrite  bool
+	onWrite     func()
+}
+
+func (c *sendBatchTestConn) SetSendBatch(b *nethernet.SendBatch) {
+	c.mu.Lock()
+	c.batch = b
+	c.setCalls = append(c.setCalls, b)
+	c.mu.Unlock()
+}
+
+func (c *sendBatchTestConn) WritePacket(pk proto.Packet) error {
+	if c.onWrite != nil {
+		c.onWrite()
+	}
+	if _, ok := pk.(*mc.DisconnectPacket); ok {
+		c.disconnects.Add(1)
+		c.mu.Lock()
+		b := c.batch
+		c.mu.Unlock()
+		if b != nil {
+			panic("Disconnect wrote while worker SendBatch was still attached")
+		}
+		return nil
+	}
+	if c.panicWrite {
+		panic(faultcheck.Expected{Why: "sendBatch flush panic"})
+	}
+	return c.writeErr
+}
+
+func (c *sendBatchTestConn) Flush() error {
+	c.mu.Lock()
+	b := c.batch
+	c.mu.Unlock()
+	if c.inFlush.Load() && b != nil {
+		panic("concurrent flush observed worker SendBatch")
+	}
+	return nil
+}
+
+func (c *sendBatchTestConn) Close() error { return nil }
+
+func TestFlushPoolSendBatchScopedToConnWriteMu(t *testing.T) {
+	t.Parallel()
+	newSess := func(c *sendBatchTestConn) *Session {
+		return &Session{
+			conf: Config{Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
+			conn: c,
+		}
+	}
+
+	// Normal, error, and panic exits must all clear SendBatch before returning
+	// (and strictly before s.flushing becomes false).
+	for _, tc := range []struct {
+		name       string
+		writeErr   error
+		panicWrite bool
+	}{
+		{name: "normal"},
+		{name: "error", writeErr: errors.New("write failed")},
+		{name: "panic", panicWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pool flushPool
+			batch := nethernet.NewSendBatch()
+			c := &sendBatchTestConn{writeErr: tc.writeErr, panicWrite: tc.panicWrite}
+			s := newSess(c)
+			if tc.panicWrite {
+				// Use batchPacketWriter path? No, writeBatchFrom recovers encode panics;
+				// panic in Flush triggers flushPool.flush recover.
+				c.panicWrite = false
+				s.conn = &panicFlushSendBatchConn{sendBatchTestConn: c}
+			}
+			s.pendingPackets = []proto.Packet{&mc.SetTimePacket{Time: 1}}
+			s.flushing = true
+			pool.flush(s, batch)
+
+			s.packetsMu.Lock()
+			flushing := s.flushing
+			s.packetsMu.Unlock()
+			if flushing {
+				t.Fatal("s.flushing remained true after flush")
+			}
+			c.mu.Lock()
+			finalBatch := c.batch
+			calls := len(c.setCalls)
+			c.mu.Unlock()
+			if calls != 2 || finalBatch != nil {
+				t.Fatalf("SetSendBatch calls=%d final=%p, want 2 calls ending in nil", calls, finalBatch)
+			}
+		})
+	}
+
+	// Concurrent flushPool.flush and Session.Disconnect must never race on SendBatch
+	// or let Disconnect write while a worker batch is attached.
+	var pool flushPool
+	batch := nethernet.NewSendBatch()
+	c := &sendBatchTestConn{}
+	s := newSess(c)
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.Disconnect(text.Literal("bye"))
+			}
+		}
+	})
+	for i := range 200 {
+		s.packetsMu.Lock()
+		s.pendingPackets = append(s.pendingPackets, &mc.SetTimePacket{Time: int32(i)})
+		s.flushing = true
+		s.packetsMu.Unlock()
+		pool.flush(s, batch)
+	}
+	close(stop)
+	wg.Wait()
+	if c.batch != nil {
+		t.Fatalf("final batch = %p, want nil", c.batch)
+	}
+}
+
+type panicFlushSendBatchConn struct {
+	*sendBatchTestConn
+}
+
+func (c *panicFlushSendBatchConn) Flush() error {
+	panic(faultcheck.Expected{Why: "flush panic"})
 }

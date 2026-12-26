@@ -175,10 +175,8 @@ func stripJSONC(s []byte) []byte {
 			out = append(out, '/')
 			canStart = false
 		}
-		if c == '\\' || escaped {
-			if !inComment {
-				out = append(out, c)
-			}
+		if quote && !inComment && (c == '\\' || escaped) {
+			out = append(out, c)
 			escaped = !escaped
 			continue
 		}

@@ -68,6 +68,9 @@ func (d *Decoder) checkNetworkBytes(n int64) error {
 }
 
 func (d *Decoder) checkGenericListBudget(listType tagType, length int32) error {
+	if listType == tagEnd && length > 0 {
+		return UnexpectedTagError{Off: d.r.offset(), TagType: listType}
+	}
 	var minElem int64
 	switch listType {
 	case tagInt16:
@@ -81,6 +84,20 @@ func (d *Decoder) checkGenericListBudget(listType tagType, length int32) error {
 			minElem = 1
 		} else {
 			minElem = 2
+		}
+	case tagStruct:
+		minElem = 1
+	case tagSlice:
+		if d.encKind == encNetworkLittleEndian {
+			minElem = 2
+		} else {
+			minElem = 5
+		}
+	case tagByteArray, tagInt32Array, tagInt64Array:
+		if d.encKind == encNetworkLittleEndian {
+			minElem = 1
+		} else {
+			minElem = 4
 		}
 	default:
 		return nil
@@ -935,6 +952,9 @@ func (d *Decoder) unmarshalInt64ArrayAny() (any, error) {
 func (d *Decoder) unmarshalSliceAny() (any, error) {
 	if d.depth >= maximumNestingDepth {
 		return nil, MaximumDepthReachedError{}
+	}
+	if err := d.checkNetworkBytes(0); err != nil {
+		return nil, err
 	}
 	d.depth++
 	listTypeByte, err := d.r.readByte()

@@ -43,8 +43,11 @@ func ClientSkin(data login.ClientData) skin.Skin {
 			s.Model = geometry
 		}
 	}
-	patch, _ := base64.StdEncoding.DecodeString(data.SkinResourcePatch)
-	s.ModelConfig, _ = skin.DecodeModelConfig(patch)
+	if len(data.SkinResourcePatch) <= base64.StdEncoding.EncodedLen(maxSkinResourcePatchLen) {
+		if patch, err := base64.StdEncoding.DecodeString(data.SkinResourcePatch); err == nil && len(patch) <= maxSkinResourcePatchLen {
+			s.ModelConfig, _ = skin.DecodeModelConfig(patch)
+		}
+	}
 	s.PlayFabID = clampString(data.PlayFabID, maxSkinPlayFabLen)
 	s.FullID = clampString(data.SkinID, maxSkinFullIDLen)
 

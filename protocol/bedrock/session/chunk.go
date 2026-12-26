@@ -79,7 +79,7 @@ func (s *Session) ViewSubChunks(centre world.SubChunkPos, offsets []mc.SubChunkO
 	size := 0
 	for _, offset := range offsets {
 		ind := int64(centre.Y()) + int64(offset[1]) - int64(r[0])>>4
-		if ind < 0 || ind >= int64(r.Height()>>4) {
+		if ind < 0 || ind > int64(r.Height()>>4) {
 			entries = append(entries, mc.SubChunkEntry{Result: mc.SubChunkResultIndexOutOfBounds, Offset: offset})
 			continue
 		}

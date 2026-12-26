@@ -120,7 +120,11 @@ func (h *ItemStackRequestHandler) handleRequest(req mc.ItemStackRequest, s *Sess
 		}
 		clear(h.recordedResp)
 		h.recordedResp = h.recordedResp[:0]
+		mark := len(h.batch.Changes())
 		h.batch.Commit()
+		h.recordBatchChanges(mark)
+		clear(h.recordedResp)
+		h.recordedResp = h.recordedResp[:0]
 		h.batch = nil
 		h.resolve(req.RequestID, s)
 	}()

@@ -240,7 +240,7 @@ func BenchmarkSessionCrowdFlush100(b *testing.B) {
 			for i := 0; b.Loop(); i++ {
 				tickBatches := batches[i%numTicks]
 				for s := range numSessions {
-					if err := sessions[s].writeBatch(tickBatches[s]); err != nil {
+					if err := sessions[s].writeBatch(tickBatches[s], nil); err != nil {
 						b.Fatal(err)
 					}
 				}

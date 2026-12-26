@@ -23,6 +23,10 @@ func TestStripJSONCStandaloneSlash(t *testing.T) {
 		{`a / "b" /* c */ d`, `a/"b"d`},
 		{`trailing/`, `trailing/`},
 		{`{"u":"http://example.com"}`, `{"u":"http://example.com"}`},
+		{"// comment \\\n" + `{"a":"b"}`, `{"a":"b"}`},
+		{"# comment \\\n" + `{"a":"b"}`, `{"a":"b"}`},
+		{"/* comment \\*/" + `{"a":"b"}`, `{"a":"b"}`},
+		{`{"s":"a\"b\\"}`, `{"s":"a\"b\\"}`},
 	}
 	for _, tc := range cases {
 		if got := string(stripJSONC([]byte(tc.in))); got != tc.want {

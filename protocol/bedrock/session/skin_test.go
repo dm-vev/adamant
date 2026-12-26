@@ -183,6 +183,25 @@ func TestProtocolToSkinBoundsResourcePatch(t *testing.T) {
 	}
 }
 
+func TestClientSkinBoundsResourcePatch(t *testing.T) {
+	t.Parallel()
+	oversized := append([]byte(`{"geometry":{"default":"geometry.humanoid.custom"},"pad":"`), bytes.Repeat([]byte("a"), maxSkinResourcePatchLen)...)
+	oversized = append(oversized, []byte(`"}}`)...)
+	s := ClientSkin(login.ClientData{
+		SkinResourcePatch: base64.StdEncoding.EncodeToString(oversized),
+	})
+	if s.ModelConfig.Default != "" {
+		t.Fatalf("oversized ClientData.SkinResourcePatch was decoded: %+v", s.ModelConfig)
+	}
+	valid := []byte(`{"geometry":{"default":"geometry.humanoid.custom"}}`)
+	s = ClientSkin(login.ClientData{
+		SkinResourcePatch: base64.StdEncoding.EncodeToString(valid),
+	})
+	if s.ModelConfig.Default != "geometry.humanoid.custom" {
+		t.Fatalf("valid ClientData.SkinResourcePatch = %+v, want geometry.humanoid.custom", s.ModelConfig)
+	}
+}
+
 // testEngine is the engine version of the skins of the tests: that of the
 // default protocol.
 var testEngine = oldProtocol().Version
