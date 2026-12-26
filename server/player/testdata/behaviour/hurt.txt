@@ -76,14 +76,14 @@ client ViewEntityAction(minecraft:player@(0.5000 -60.0000 0.5000), entity.HurtAc
 attacker health=10.0000 velocity=(0.0000 0.0000 0.0000)
 == armour and protection
 start pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=165/240/225/195 using=false breaking=false blockdelay=0 strength=0 mode={}
-event Hurt damage=2.7679 immune=false immunity=500ms src=entity.AttackDamageSource
+event Hurt damage=3.0464 immune=false immunity=500ms src=entity.AttackDamageSource
 event ItemDamage item.Helmet damage=2
 event ItemDamage item.Chestplate damage=2
 event ItemDamage item.Leggings damage=2
 event ItemDamage item.Boots damage=2
-hit 0 dmg=8.0000 dealt=2.7679 vulnerable=true
-after pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=17.2321 abs=0.0000 food=20 sat=5.0000 exh=0.1000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=163/238/223/193 using=false breaking=false blockdelay=0 strength=0 mode={} lastDamage=2.7679 lastHurtBy=true dead=false
-client SendHealth(17.2321, 20.0000, 0.0000)
+hit 0 dmg=8.0000 dealt=3.0464 vulnerable=true
+after pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=16.9536 abs=0.0000 food=20 sat=5.0000 exh=0.1000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=163/238/223/193 using=false breaking=false blockdelay=0 strength=0 mode={} lastDamage=3.0464 lastHurtBy=true dead=false
+client SendHealth(16.9536, 20.0000, 0.0000)
 client ViewEntityAction(minecraft:player@(0.5000 -60.0000 0.5000), entity.HurtAction{action:{}})
 attacker health=10.0000 velocity=(0.0000 0.0000 0.0000)
 == armour thorns
@@ -339,7 +339,7 @@ attacker health=10.0000 velocity=(0.0000 0.0000 0.0000)
 == totem offhand
 start pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=minecraft:iron_sword/0*1(250) off=minecraft:totem_of_undying/0*1(-1) armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=0 mode={}
 event Hurt damage=30.0000 immune=false immunity=500ms src=entity.AttackDamageSource
-hit 0 dmg=30.0000 dealt=0.0000 vulnerable=false
+hit 0 dmg=30.0000 dealt=30.0000 vulnerable=true
 after pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=2.0000 abs=8.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.regeneration:2:40s effect.fireResistance:1:40s effect.absorption:2:5s] held=minecraft:iron_sword/0*1(250) off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=0 mode={} lastDamage=30.0000 lastHurtBy=true dead=false
 client SendHealth(2.0000, 20.0000, 0.0000)
 client SendEffect(effect.Effect{t:{nopLasting:{}} d:40000000000 lvl:2 potency:0 ambient:false particlesHidden:false infinite:false tick:0})
@@ -354,7 +354,7 @@ attacker health=10.0000 velocity=(0.0000 0.0000 0.0000)
 == totem main hand
 start pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=minecraft:totem_of_undying/0*1(-1) off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=0 mode={}
 event Hurt damage=30.0000 immune=false immunity=500ms src=entity.AttackDamageSource
-hit 0 dmg=30.0000 dealt=0.0000 vulnerable=false
+hit 0 dmg=30.0000 dealt=30.0000 vulnerable=true
 after pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[-90 0] hp=2.0000 abs=8.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.regeneration:2:40s effect.fireResistance:1:40s effect.absorption:2:5s] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=0 mode={} lastDamage=30.0000 lastHurtBy=true dead=false
 client SendHealth(2.0000, 20.0000, 0.0000)
 client SendEffect(effect.Effect{t:{nopLasting:{}} d:40000000000 lvl:2 potency:0 ambient:false particlesHidden:false infinite:false tick:0})

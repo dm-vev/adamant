@@ -1,8 +1,10 @@
 package player
 
 import (
+	"math"
 	"slices"
 
+	"github.com/dm-vev/adamant/server/scoreboard"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -13,6 +15,8 @@ import (
 type tagState struct {
 	// sidebar is the last scoreboard sidebar sent to the client.
 	sidebar           string
+	sidebarModel      *scoreboard.Model
+	sidebarVersion    uint64
 	nameTag, scoreTag string
 	alwaysShowNameTag bool
 }
@@ -280,15 +284,26 @@ func (p *Player) viewers() ([]world.Viewer, bool) {
 
 // withinChunkRadius checks if the position provided is within the chunk radius of the player.
 func (p *Player) withinChunkRadius(pos mgl64.Vec3) bool {
-	playerChunkX, playerChunkZ := int(p.Position().X())>>4, int(p.Position().Z())>>4
-	posChunkX, posChunkZ := int(pos.X())>>4, int(pos.Z())>>4
-	dx, dz := playerChunkX-posChunkX, playerChunkZ-posChunkZ
-	if dx < 0 {
-		dx = -dx
+	pPos := p.Position()
+	if !finiteVec3(pPos) || !finiteVec3(pos) {
+		return false
 	}
-	if dz < 0 {
-		dz = -dz
+	const maxCoord = 1e15
+	if math.Abs(pPos.X()) > maxCoord || math.Abs(pPos.Z()) > maxCoord || math.Abs(pos.X()) > maxCoord || math.Abs(pos.Z()) > maxCoord {
+		return false
 	}
-	r := int(p.client().ChunkRadius())
-	return dx <= r && dz <= r
+	playerChunkX, playerChunkZ := int64(math.Floor(pPos.X()))>>4, int64(math.Floor(pPos.Z()))>>4
+	posChunkX, posChunkZ := int64(math.Floor(pos.X()))>>4, int64(math.Floor(pos.Z()))>>4
+	r := int64(p.client().ChunkRadius())
+	if r < 0 {
+		return false
+	}
+	return absDiffWithin(playerChunkX, posChunkX, r) && absDiffWithin(playerChunkZ, posChunkZ, r)
+}
+
+func absDiffWithin(a, b, limit int64) bool {
+	if a > b {
+		return uint64(a)-uint64(b) <= uint64(limit)
+	}
+	return uint64(b)-uint64(a) <= uint64(limit)
 }

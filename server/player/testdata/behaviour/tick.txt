@@ -219,19 +219,13 @@ client SendEffect(effect.Effect{t:{nopLasting:{}} d:10000000000 lvl:1 potency:0 
 client ViewEntityState(minecraft:player@(0.5000 -60.0000 0.5000))
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 1 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.95s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
-client SendEffectModification(effect.Effect{t:{nopLasting:{}} d:10000000000 lvl:1 potency:0 ambient:false particlesHidden:true infinite:false tick:0})
-client ViewEntityState(minecraft:player@(0.5000 -60.0000 0.5000))
+tick 1 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.9s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 2 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.95s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
-client SendEffectModification(effect.Effect{t:{nopLasting:{}} d:10000000000 lvl:1 potency:0 ambient:false particlesHidden:true infinite:false tick:0})
-client ViewEntityState(minecraft:player@(0.5000 -60.0000 0.5000))
+tick 2 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.85s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 3 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.95s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
-client SendEffectModification(effect.Effect{t:{nopLasting:{}} d:10000000000 lvl:1 potency:0 ambient:false particlesHidden:true infinite:false tick:0})
-client ViewEntityState(minecraft:player@(0.5000 -60.0000 0.5000))
+tick 3 pos=(0.5000 -60.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=true sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[effect.waterBreathing:1:9.8s] held=- off=- armour=275/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
 == elytra
@@ -468,70 +462,60 @@ client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
 == void
 start pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=62 mode={}
-event Hurt damage=4.0000 immune=false immunity=500ms src=entity.VoidDamageSource
-tick 0 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=63 mode={}
-client SendHealth(16.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
+tick 0 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=63 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-event Hurt damage=4.0000 immune=false immunity=500ms src=entity.VoidDamageSource
-tick 1 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=12.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
-client SendHealth(12.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
+tick 1 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-event Hurt damage=4.0000 immune=false immunity=500ms src=entity.VoidDamageSource
-tick 2 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=8.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
-client SendHealth(8.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
+tick 2 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-event Hurt damage=4.0000 immune=false immunity=500ms src=entity.VoidDamageSource
-tick 3 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=4.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
-client SendHealth(4.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
+tick 3 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-event Hurt damage=4.0000 immune=false immunity=500ms src=entity.VoidDamageSource
-event Death src=entity.VoidDamageSource keepInv=false
-tick 4 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-client SendHealth(0.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.DeathAction{action:{}})
-client SendHealth(0.0000, 20.0000, 0.0000)
-client SendMessage(text.Textticker fell out of the world)
-client SendExperience(0, 0.0000)
+tick 4 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 5 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 6 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 7 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 8 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 9 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 10 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-tick 11 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=0.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=true effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
-event SetOnFire duration=0s
+tick 5 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=68 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 6 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=69 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 7 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=70 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 8 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=71 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 9 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=72 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 10 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=73 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
+tick 11 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=74 mode={}
+client SendDebugShapes(world.overworldOverworld)
+client SendHudUpdates()
 == void immune
 start pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=62 mode={}
-event Hurt damage=4.0000 immune=true immunity=500ms src=entity.VoidDamageSource
-tick 0 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=63 mode={}
-client SendHealth(16.0000, 20.0000, 0.0000)
-client ViewEntityAction(minecraft:player@(0.5000 -69.0000 0.5000), entity.HurtAction{action:{}})
+tick 0 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=63 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 1 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
+tick 1 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=64 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 2 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
+tick 2 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=65 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 3 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
+tick 3 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=66 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 4 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
+tick 4 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=67 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
-tick 5 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=16.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=68 mode={}
+tick 5 pos=(0.5000 -69.0000 0.5000) vel=(0.0000 0.0000 0.0000) rot=[0 0] hp=20.0000 abs=0.0000 food=20 sat=5.0000 exh=0.0000 ground=false sleeping=false gliding=false swimming=false sprint=false sneak=false fall=0.0000 fire=0s air=15s dead=false effects=[] held=- off=- armour=-1/-1/-1/-1 using=false breaking=false blockdelay=0 strength=68 mode={}
 client SendDebugShapes(world.overworldOverworld)
 client SendHudUpdates()
 == suffocation

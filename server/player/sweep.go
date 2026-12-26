@@ -14,10 +14,47 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-// swordAttackSpeed is the attack speed of a player holding a sword: the
-// base 4 of minecraft:attack_speed with the -2.4 of every sword
-// (Item.Properties.sword).
-const swordAttackSpeed = 1.6
+// weaponAttackSpeed returns the vanilla Java attack speed of held
+// (minecraft:attack_speed, base 4.0 plus the item's modifier).
+func weaponAttackSpeed(held item.Stack) float64 {
+	if held.Empty() {
+		return 4.0
+	}
+	switch it := held.Item().(type) {
+	case item.Sword:
+		return 1.6
+	case item.Trident:
+		return 1.1
+	case item.Mace:
+		return 0.6
+	case item.Pickaxe:
+		return 1.2
+	case item.Shovel:
+		return 1.0
+	case item.Axe:
+		switch it.Tier {
+		case item.ToolTierWood, item.ToolTierStone, item.ToolTierCopper:
+			return 0.8
+		case item.ToolTierIron:
+			return 0.9
+		default:
+			return 1.0
+		}
+	case item.Hoe:
+		switch it.Tier {
+		case item.ToolTierWood, item.ToolTierGold:
+			return 1.0
+		case item.ToolTierStone, item.ToolTierCopper:
+			return 2.0
+		case item.ToolTierIron:
+			return 3.0
+		default:
+			return 4.0
+		}
+	default:
+		return 4.0
+	}
+}
 
 // tickAttackStrength counts the ticks of Player.attackStrengthTicker as
 // Player.tick does: one a tick, and none since the main hand came to hold
@@ -44,13 +81,13 @@ func (p *Player) tickAttackStrength() {
 	}
 }
 
-// takeAttackStrength returns the attack strength of a player holding a
-// sword, then restarts its count, as Player.attack reads
-// getAttackStrengthScale(0.5) and then onAttack resets the ticker. The
-// strength is the share of the delay of the attack speed counted, at most
-// 1. A punch at the air restarts the count too (handlePunch).
-func (p *Player) takeAttackStrength() float64 {
-	speed := swordAttackSpeed
+// attackStrength returns the current attack strength of the player for its
+// held item, as Player.getAttackStrengthScale(0.5), without resetting the
+// ticker. The strength is the share of the delay of the attack speed counted,
+// at most 1.
+func (p *Player) attackStrength() float64 {
+	held, _ := p.HeldItems()
+	speed := weaponAttackSpeed(held)
 	// Haste and Mining Fatigue change minecraft:attack_speed by a tenth a
 	// level (add_multiplied_total).
 	if haste, ok := p.Effect(effect.Haste); ok {
@@ -59,10 +96,18 @@ func (p *Player) takeAttackStrength() float64 {
 	if fatigue, ok := p.Effect(effect.MiningFatigue); ok {
 		speed *= 1 - 0.1*float64(fatigue.Level())
 	}
-	strength := 1.0
-	if speed > 0 {
-		strength = min(max((float64(p.attackStrengthTicks)+0.5)/(20/speed), 0), 1)
+	if speed <= 0 {
+		return 1.0
 	}
+	return min(max((float64(p.attackStrengthTicks)+0.5)/(20/speed), 0), 1)
+}
+
+// takeAttackStrength returns the attack strength of the player for its held
+// item, then restarts its count, as Player.attack reads
+// getAttackStrengthScale(0.5) and then onAttack resets the ticker. A punch at
+// the air restarts the count too (handlePunch).
+func (p *Player) takeAttackStrength() float64 {
+	strength := p.attackStrength()
 	p.attackStrengthTicks = 0
 	return strength
 }

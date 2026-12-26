@@ -61,10 +61,16 @@ func (m *hungerManager) setState(food, foodTick int, exhaustion, saturation floa
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	m.foodLevel = food
-	m.foodTick = foodTick
-	m.exhaustionLevel = exhaustion
-	m.saturationLevel = saturation
+	if !finiteFloat(exhaustion) {
+		exhaustion = 0
+	}
+	if !finiteFloat(saturation) {
+		saturation = 0
+	}
+	m.foodLevel = max(min(food, 20), 0)
+	m.foodTick = max(foodTick, 0)
+	m.exhaustionLevel = max(min(exhaustion, 40), 0)
+	m.saturationLevel = max(min(saturation, 20), 0)
 }
 
 // snapshot returns a consistent copy of the current hunger state.
@@ -95,6 +101,9 @@ func (m *hungerManager) Reset() {
 // exhaust ports FoodData.addExhaustion: exhaustion builds up to at most 40
 // and is only turned into lost saturation or food by drainAndSnapshot.
 func (m *hungerManager) exhaust(points float64) {
+	if !finiteFloat(points) || points <= 0 {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -162,6 +171,9 @@ func (m *hungerManager) regeneratePeaceful() {
 // saturate saturates the player's food and saturation by the amount of points passed. Note that the total
 // saturation will never exceed the total food value.
 func (m *hungerManager) saturate(food int, saturation float64) {
+	if !finiteFloat(saturation) {
+		saturation = 0
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

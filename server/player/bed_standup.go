@@ -150,7 +150,15 @@ func (p *Player) standUpFromBed(tx *world.Tx, pos cube.Pos, facing cube.Directio
 	if !ok {
 		stand = pos.Vec3Middle().Add(mgl64.Vec3{0, 1.1, 0})
 	}
-	p.data.Pos, p.data.Rot = stand, bedStandUpRotation(pos, stand)
+	p.data.Rot = bedStandUpRotation(pos, stand)
+	p.setPositionInTx(tx, stand)
+}
+
+func (p *Player) setPositionInTx(tx *world.Tx, pos mgl64.Vec3) {
+	p.data.Pos = pos
+	if tx != nil {
+		tx.PlayerMoved()
+	}
 }
 
 // bedStandUpRotation returns the rotation a player standing up at stand

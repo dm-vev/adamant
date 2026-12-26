@@ -132,16 +132,22 @@ func (p *Player) latencyTicks(ac *acState) int64 {
 // anticheatTick is the time a tick takes at 20 ticks a second.
 const anticheatTick = time.Second / anticheat.TicksPerSecond
 
+const maxPendingImpulses = 64
+
 // recordImpulse keeps a velocity the server gave the player, as its client
 // applies it within a round trip.
 func (p *Player) recordImpulse(vel mgl64.Vec3) {
 	ac := p.anticheat()
-	if ac == nil || vel == (mgl64.Vec3{}) {
+	if ac == nil || vel == (mgl64.Vec3{}) || !finiteVec3(vel) {
 		return
 	}
 	now := p.tickCount
-	ac.impulses = append(ac.impulses[:0:0], ac.liveImpulses(now)...)
-	ac.impulses = append(ac.impulses, impulse{vel: vel, until: now + p.latencyTicks(ac)})
+	live := ac.liveImpulses(now)
+	if len(live) >= maxPendingImpulses {
+		copy(live, live[len(live)-maxPendingImpulses+1:])
+		live = live[:maxPendingImpulses-1]
+	}
+	ac.impulses = append(live, impulse{vel: vel, until: now + p.latencyTicks(ac)})
 }
 
 // liveImpulses returns the impulses that have not expired at tick now.

@@ -38,11 +38,16 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 	end := start.Add(look.Mul(maxReach + 0.125))
 	box := cube.Box(-0.125, -0.125, -0.125, 0.125, 0.125, 0.125)
 	currentTick := p.tx.CurrentTick()
+	cooldown := int64(max(info.ContactCooldownTicks, 1))
+	seen := make(map[*world.EntityHandle]struct{})
 	for {
 		hit, ok := trace.Perform(start, end, p.tx, box, func(entities iter.Seq[world.Entity]) iter.Seq[world.Entity] {
 			return func(yield func(world.Entity) bool) {
 				for candidate := range entities {
-					if lastHit, wasHit := p.kineticRecent[candidate.H()]; wasHit && currentTick-lastHit < int64(info.ContactCooldownTicks) {
+					if _, wasSeen := seen[candidate.H()]; wasSeen {
+						continue
+					}
+					if lastHit, wasHit := p.kineticRecent[candidate.H()]; wasHit && currentTick-lastHit < cooldown {
 						continue
 					}
 					if !entity.CanBeHitByPiercingWeapon(candidate, p) {
@@ -68,6 +73,7 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 		if target == nil || start.Sub(hit.Position()).Len() < 1.875 {
 			return
 		}
+		seen[target.H()] = struct{}{}
 		p.kineticRecent[target.H()] = currentTick
 		targetLiving := target.(entity.Living)
 		targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
@@ -88,14 +94,16 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 		if dealsDamage {
 			_, affected = targetLiving.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
 		}
-		if dealsKnockback {
-			targetLiving.KnockBack(p.Position(), force, height)
-			velocity := p.Velocity()
-			p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
-			affected = true
-		}
-		if dealsDismount {
-			affected = entity.DismountRider(target, p.tx) || affected
+		if !targetLiving.H().Closed() {
+			if dealsKnockback {
+				targetLiving.KnockBack(p.Position(), force, height)
+				velocity := p.Velocity()
+				p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
+				affected = true
+			}
+			if dealsDismount {
+				affected = entity.DismountRider(target, p.tx) || affected
+			}
 		}
 		if affected {
 			p.SwingArm()
@@ -147,37 +155,45 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 			break
 		}
 		target := hitEntity.Entity()
-		if target == nil || start.Sub(hit.Position()).Len() < 1.875 {
+		if target == nil {
 			break
 		}
 		seen[target.H()] = struct{}{}
+		if start.Sub(hit.Position()).Len() < 1.875 {
+			continue
+		}
 		living := target.(entity.Living)
 		damage := held.AttackDamage()
 		if sharpness, ok := held.Enchantment(enchantment.Sharpness); ok {
 			damage += enchantment.Sharpness.Addend(sharpness.Level())
 		}
 		if strength, ok := p.Effect(effect.Strength); ok {
-			damage += damage * effect.Strength.Multiplier(strength.Level())
+			damage += 3 * float64(strength.Level())
 		}
 		if weakness, ok := p.Effect(effect.Weakness); ok {
-			damage -= damage * effect.Weakness.Multiplier(weakness.Level())
+			damage -= 4 * float64(weakness.Level())
+		}
+		if damage < 0 {
+			damage = 0
 		}
 		force, height, critical := 0.4, 0.0, false
 		if !p.dispatchAttackEntityEvent(target, &force, &height, &critical) {
 			continue
 		}
 		_, affected := living.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
-		if info.DealsKnockback {
-			if knockback, ok := held.Enchantment(enchantment.Knockback); ok {
-				force += enchantment.Knockback.Force(knockback.Level())
+		if !living.H().Closed() {
+			if info.DealsKnockback {
+				if knockback, ok := held.Enchantment(enchantment.Knockback); ok {
+					force += enchantment.Knockback.Force(knockback.Level())
+				}
+				living.KnockBack(p.Position(), force, height)
+				velocity := p.Velocity()
+				p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
+				affected = true
 			}
-			living.KnockBack(p.Position(), force, height)
-			velocity := p.Velocity()
-			p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
-			affected = true
-		}
-		if info.Dismount {
-			affected = entity.DismountRider(target, p.tx) || affected
+			if info.Dismount {
+				affected = entity.DismountRider(target, p.tx) || affected
+			}
 		}
 		hitSomething = hitSomething || affected
 		current, left := p.HeldItems()

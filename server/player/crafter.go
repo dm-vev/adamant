@@ -30,7 +30,7 @@ func (p *Player) SetCrafterSlotDisabled(pos cube.Pos, slot int, disabled bool) e
 	}
 	after, changed := crafter.SetSlotDisabled(slot, disabled)
 	if !changed {
-		p.c.ViewCrafterSlotState(slot, crafter.DisabledSlots&(1<<slot) != 0)
+		p.client().ViewCrafterSlotState(slot, crafter.DisabledSlots&(1<<slot) != 0)
 		return nil
 	}
 	p.tx.SetBlock(pos, after, nil)

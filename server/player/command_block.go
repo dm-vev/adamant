@@ -48,6 +48,7 @@ func (p *Player) EditCommandBlock(pos cube.Pos, edit block.CommandBlockEdit) err
 		return fmt.Errorf("no command block at requested position")
 	}
 	wasAuto := !b.NeedsRedstone
+	edit.TickDelay = max(0, edit.TickDelay)
 	b = b.Edited(edit)
 	b.Powered = p.tx.Redstone().Power(pos) > 0
 	p.tx.SetBlock(pos, b, nil)
@@ -65,7 +66,7 @@ func (p *Player) EditCommandMinecart(e world.Entity, edit block.CommandBlockEdit
 	if err := p.checkCommandBlockEdit(edit); err != nil {
 		return err
 	}
-	if p.Position().Sub(e.Position()).Len() > commandBlockReach {
+	if e == nil || p.Position().Sub(e.Position()).Len() > commandBlockReach {
 		return fmt.Errorf("command minecart is unavailable or out of reach")
 	}
 	updater, ok := e.(interface {
@@ -74,6 +75,6 @@ func (p *Player) EditCommandMinecart(e world.Entity, edit block.CommandBlockEdit
 	if !ok {
 		return fmt.Errorf("entity is not a command minecart")
 	}
-	updater.UpdateCommandBlock(edit.Command, edit.Name, edit.LastOutput, edit.TrackOutput, uint32(edit.TickDelay), edit.ExecuteOnFirstTick)
+	updater.UpdateCommandBlock(edit.Command, edit.Name, edit.LastOutput, edit.TrackOutput, uint32(max(0, edit.TickDelay)), edit.ExecuteOnFirstTick)
 	return nil
 }

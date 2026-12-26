@@ -90,11 +90,20 @@ func (p *Player) CollectExperience(value int) bool {
 	if !p.CanCollectExperience() {
 		return false
 	}
-	value = p.mendItems(value)
+	remaining, repaired := p.mendItemsChecked(value)
 	now := time.Now()
 	p.lastXPPickup = &now
-	if value > 0 {
-		return p.AddExperience(value) > 0
+	if remaining > 0 {
+		if p.AddExperience(remaining) > 0 {
+			return true
+		}
+		if repaired {
+			// Mending already consumed part of the orb, so consume the orb to
+			// prevent an infinite mending loop when AddExperience returns 0.
+			p.PlaySound(sound.Experience{})
+			return true
+		}
+		return false
 	}
 
 	p.PlaySound(sound.Experience{})
@@ -103,40 +112,54 @@ func (p *Player) CollectExperience(value int) bool {
 
 // mendItems handles the mending enchantment when collecting experience, it then returns the leftover experience.
 func (p *Player) mendItems(xp int) int {
-	mendingItems := make([]item.Stack, 0, 6)
+	remaining, _ := p.mendItemsChecked(xp)
+	return remaining
+}
+
+func (p *Player) mendItemsChecked(xp int) (int, bool) {
+	if xp <= 0 {
+		return xp, false
+	}
+	type candidate struct {
+		stack      item.Stack
+		armourSlot int // -1 for offHand, -2 for held, >= 0 for armour slot
+	}
+	candidates := make([]candidate, 0, 6)
 	held, offHand := p.HeldItems()
 	if _, ok := offHand.Enchantment(enchantment.Mending); ok && offHand.Durability() < offHand.MaxDurability() {
-		mendingItems = append(mendingItems, offHand)
+		candidates = append(candidates, candidate{stack: offHand, armourSlot: -1})
 	}
 	if _, ok := held.Enchantment(enchantment.Mending); ok && held.Durability() < held.MaxDurability() {
-		mendingItems = append(mendingItems, held)
+		candidates = append(candidates, candidate{stack: held, armourSlot: -2})
 	}
-	for _, i := range p.Armour().Items() {
-		if i.Durability() == i.MaxDurability() {
+	armourInv := p.Armour().Inventory()
+	for slot := range armourInv.Size() {
+		i, err := armourInv.Item(slot)
+		if err != nil || i.Empty() || i.Durability() == i.MaxDurability() {
 			continue
 		}
 		if _, ok := i.Enchantment(enchantment.Mending); ok {
-			mendingItems = append(mendingItems, i)
+			candidates = append(candidates, candidate{stack: i, armourSlot: slot})
 		}
 	}
-	length := len(mendingItems)
-	if length == 0 {
-		return xp
+	if len(candidates) == 0 {
+		return xp, false
 	}
-	foundItem := mendingItems[rand.IntN(length)]
-	repairAmount := math.Min(float64(foundItem.MaxDurability()-foundItem.Durability()), float64(xp*2))
-	repairedItem := foundItem.WithDurability(foundItem.Durability() + int(repairAmount))
+	chosen := candidates[rand.IntN(len(candidates))]
+	repairAmount := math.Min(float64(chosen.stack.MaxDurability()-chosen.stack.Durability()), float64(xp*2))
+	repairedItem := chosen.stack.WithDurability(chosen.stack.Durability() + int(repairAmount))
 	if repairAmount >= 2 {
 		// mending removes 1 experience point for every 2 durability points. If the repaired durability is less than 2,
 		// then no experience is removed.
 		xp -= int(math.Ceil(repairAmount / 2))
 	}
-	if offHand.Equal(foundItem) {
+	switch chosen.armourSlot {
+	case -1:
 		p.SetHeldItems(held, repairedItem)
-	} else if held.Equal(foundItem) {
+	case -2:
 		p.SetHeldItems(repairedItem, offHand)
-	} else if slot, ok := p.Armour().Inventory().First(foundItem); ok {
-		_ = p.Armour().Inventory().SetItem(slot, repairedItem)
+	default:
+		_ = armourInv.SetItem(chosen.armourSlot, repairedItem)
 	}
-	return xp
+	return xp, repairAmount > 0
 }

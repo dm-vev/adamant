@@ -51,6 +51,7 @@ func (p *Player) checkMenuReach() {
 	if h := m.Entity(); h != nil {
 		e, ok := h.Entity(p.tx)
 		if !ok {
+			p.closeMenu(p.tx, false)
 			return
 		}
 		dist = distanceToBox(eyes, e.H().Type().BBox(e).Translate(e.Position()))

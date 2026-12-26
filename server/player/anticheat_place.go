@@ -32,7 +32,7 @@ func (p *Player) refuseUseOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.V
 		return false
 	}
 	for _, v := range clickPos {
-		if v < -clickEpsilon || v > 1+clickEpsilon || math.IsNaN(v) {
+		if !finiteFloat(v) || v < -clickEpsilon || v > 1+clickEpsilon {
 			return true
 		}
 	}
@@ -88,12 +88,22 @@ func faceDistance(eyes mgl64.Vec3, pos cube.Pos, face cube.Face) float64 {
 // sightBlocked reports whether a full block other than the block at target
 // lies on the ray from the eyes to the point to, and which.
 func (p *Player) sightBlocked(eyes, to mgl64.Vec3, target cube.Pos) (bool, cube.Pos) {
+	if !finiteVec3(eyes) || !finiteVec3(to) {
+		return true, cube.Pos{}
+	}
 	d := to.Sub(eyes)
 	dist := d.Len()
+	if !finiteFloat(dist) {
+		return true, cube.Pos{}
+	}
 	if dist < 1e-6 {
 		return false, cube.Pos{}
 	}
-	step := d.Mul(0.05 / dist)
+	const maxSightDist = 64.0
+	if dist > maxSightDist {
+		dist = maxSightDist
+	}
+	step := d.Mul(0.05 / d.Len())
 	last := cube.Pos{math.MinInt32, 0, 0}
 	for at, travelled := eyes, 0.0; travelled < dist; at, travelled = at.Add(step), travelled+0.05 {
 		pos := cube.PosFromVec3(at)

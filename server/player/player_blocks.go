@@ -41,9 +41,11 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 		return
 	}
 	p.AbortBreaking()
-	if _, air := p.tx.Block(pos).(block.Air); air || !p.canReachBlock(pos) || !p.Permissions().Allows(client.AbilityMine) {
-		// The block was either out of range or air, or the role of the
-		// player does not mine, so it can't be broken by the player.
+	if !p.canReachBlock(pos) || !p.Permissions().Allows(client.AbilityMine) {
+		return
+	}
+	if _, air := p.tx.Block(pos).(block.Air); air {
+		// The block was air, so it can't be broken by the player.
 		return
 	}
 	if _, ok := p.tx.Block(pos.Side(face)).(block.Fire); ok {
@@ -262,13 +264,13 @@ func (p *Player) obstructedPos(pos cube.Pos, b world.Block) (obstructed, selfOnl
 // BreakBlock makes the player break a block in the world at a position passed. If the player is unable to
 // reach the block passed, the method returns immediately.
 func (p *Player) BreakBlock(pos cube.Pos) {
+	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() || !p.Permissions().Allows(client.AbilityMine) {
+		p.resendNearbyBlocks(pos)
+		return
+	}
 	b := p.tx.Block(pos)
 	if _, air := b.(block.Air); air {
 		// Don't do anything if the position broken is already air.
-		return
-	}
-	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() || !p.Permissions().Allows(client.AbilityMine) {
-		p.resendNearbyBlocks(pos)
 		return
 	}
 	if _, breakable := b.(block.Breakable); !breakable && !p.GameMode().CreativeInventory() {

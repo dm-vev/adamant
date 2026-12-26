@@ -123,7 +123,7 @@ func (p *Player) tickCarriedMapStack(stack item.Stack, current int64, seen *[64]
 	}
 	if data.ColorsChanged || current%5 == 0 {
 		if data.Tracking {
-			data.TrackedObjects = p.trackedMapObjects(mapID)
+			data.TrackedObjects = p.trackedMapObjects(mapID, nil)
 		}
 		_ = p.client().ViewMapData(data)
 	}
@@ -148,30 +148,56 @@ func (p *Player) tickMapFrames(current int64) {
 	if current%5 != 0 || !p.updatesMapFrames() {
 		return
 	}
+	type frameEntry struct {
+		pos   cube.Pos
+		frame world.MapFrameInfo
+		mapID int64
+	}
+	var frames []frameEntry
 	p.tx.Maps().ForEachFrame(func(pos cube.Pos, frame world.MapFrameInfo) {
-		mapID, ok := resolveMapID(p.tx, frame.NativeID, frame.HasNativeID, frame.CanonicalID, frame.HasCanonicalID)
-		if !ok {
-			return
+		if mapID, ok := resolveMapID(p.tx, frame.NativeID, frame.HasNativeID, frame.CanonicalID, frame.HasCanonicalID); ok {
+			frames = append(frames, frameEntry{pos: pos, frame: frame, mapID: mapID})
 		}
-		data, err := p.tx.World().MapData(mapID)
-		dimensionID, ok := world.DimensionID(p.tx.World().Dimension())
-		if err != nil || !ok || !data.Tracking || data.Dimension != int32(dimensionID) {
-			return
+	})
+	if len(frames) == 0 {
+		return
+	}
+	dimensionID, ok := world.DimensionID(p.tx.World().Dimension())
+	if !ok {
+		return
+	}
+	framePosByMap := make(map[int64][]cube.Pos, len(frames))
+	for _, f := range frames {
+		framePosByMap[f.mapID] = append(framePosByMap[f.mapID], f.pos)
+	}
+	trackedByMap := make(map[int64][]world.MapTrackedObject, len(framePosByMap))
+	for _, f := range frames {
+		data, err := p.tx.World().MapData(f.mapID)
+		if err != nil || !data.Tracking || data.Dimension != int32(dimensionID) {
+			continue
 		}
-		data.TrackedObjects = p.trackedMapObjects(mapID)
-		viewers := p.tx.Viewers(pos.Vec3Centre())
+		tracked, cached := trackedByMap[f.mapID]
+		if !cached {
+			tracked = p.trackedMapObjects(f.mapID, framePosByMap[f.mapID])
+			trackedByMap[f.mapID] = tracked
+		}
+		data.TrackedObjects = tracked
+		viewers := p.tx.Viewers(f.pos.Vec3Centre())
 		for _, viewer := range viewers {
 			if mv, ok := viewer.(client.MapViewer); ok {
 				_ = mv.ViewMapData(data)
 			}
 		}
 		p.tx.ReleaseViewers(viewers)
-	})
+	}
 }
 
-func (p *Player) trackedMapObjects(mapID int64) []world.MapTrackedObject {
+func (p *Player) trackedMapObjects(mapID int64, cachedFrames []cube.Pos) []world.MapTrackedObject {
 	objects := make([]world.MapTrackedObject, 0, 8)
-	for entity := range p.tx.Entities() {
+	for entity := range p.tx.Players() {
+		if other, ok := entity.(*Player); ok && other.carriedMaps.Load() <= 0 {
+			continue
+		}
 		carrier, ok := entity.(interface {
 			Inventory() *inventory.Inventory
 			Armour() *inventory.Armour
@@ -186,6 +212,13 @@ func (p *Player) trackedMapObjects(mapID int64) []world.MapTrackedObject {
 		if playerCarriesMap(p.tx, carrier, mapID) {
 			objects = append(objects, world.MapTrackedObject{Entity: entity.H()})
 		}
+	}
+	if cachedFrames != nil {
+		for _, pos := range cachedFrames {
+			framePos := pos
+			objects = append(objects, world.MapTrackedObject{Block: &framePos})
+		}
+		return objects
 	}
 	p.tx.Maps().ForEachFrame(func(pos cube.Pos, frame world.MapFrameInfo) {
 		if frameMapID, ok := resolveMapID(p.tx, frame.NativeID, frame.HasNativeID, frame.CanonicalID, frame.HasCanonicalID); ok && frameMapID == mapID {

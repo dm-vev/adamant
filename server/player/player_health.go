@@ -30,8 +30,8 @@ type combatState struct {
 		ver   uint64
 		valid bool
 	}
-	lastDamage  float64
-	immuneUntil time.Time
+	lastDamage      float64
+	immuneUntilTick int64
 	// The combat memory of the LivingEntity: the living entity that last
 	// hurt the player, the damage it last took and the living entity it
 	// last hurt, with the game ticks they happened at.
@@ -73,7 +73,7 @@ func (p *Player) addHealth(health float64) {
 // amount. If the health passed is negative, Heal will not do anything.
 // Heal returns the amount of health regenerated.
 func (p *Player) Heal(health float64, source world.HealingSource) float64 {
-	if p.Dead() || health < 0 || !p.GameMode().AllowsTakingDamage() {
+	if !finiteFloat(health) || p.Dead() || health < 0 || !p.GameMode().AllowsTakingDamage() {
 		return 0
 	}
 	if !p.dispatchHealEvent(&health, source) {
@@ -93,11 +93,11 @@ func (p *Player) Heal(health float64, source world.HealingSource) float64 {
 // final damage dealt to the Player and if the Player was vulnerable to this
 // kind of damage.
 func (p *Player) Hurt(dmg float64, src world.DamageSource) (float64, bool) {
-	if p.isInvulnerableTo(dmg, src) {
+	if !finiteFloat(dmg) || p.isInvulnerableTo(dmg, src) {
 		return 0, false
 	}
 	totalDamage := p.FinalDamageFrom(dmg, src)
-	if holding, using := p.Blocking(); holding && using && src.ReducedByArmour() {
+	if holding, using := p.Blocking(); holding && using {
 		if p.tryShieldBlock(dmg, totalDamage, src) {
 			return 0, false
 		}
@@ -112,12 +112,16 @@ func (p *Player) Hurt(dmg float64, src world.DamageSource) (float64, bool) {
 		return 0, false
 	}
 	p.ReleaseShoulderParrots()
-	p.setAttackImmunity(immunity, totalDamage)
+	if immune {
+		p.lastDamage = totalDamage
+	} else {
+		p.setAttackImmunity(immunity, totalDamage)
+	}
 	p.setLastHurtBy(src)
 
 	damageLeft = p.getDamageAfterAbsorb(damageLeft)
 	if p.checkTotemDeathProtection(src, damageLeft) {
-		return 0, false
+		return totalDamage, true
 	}
 
 	p.addHealth(-damageLeft)
@@ -171,7 +175,7 @@ func (p *Player) isInvulnerableTo(dmg float64, src world.DamageSource) bool {
 // player is immune, and hurt is false if nothing is left.
 func (p *Player) damageAfterImmunity(totalDamage float64) (damageLeft float64, immune, hurt bool) {
 	damageLeft = totalDamage
-	immune = time.Now().Before(p.immuneUntil)
+	immune = p.tx.CurrentTick() < p.immuneUntilTick
 	if immune {
 		if damageLeft -= p.lastDamage; damageLeft <= 0 {
 			return 0, immune, false
@@ -228,9 +232,16 @@ func (p *Player) hurtArmor(dmg float64, src world.DamageSource) {
 	p.Armour().Damage(dmg, src.Fire(), p.damageItem)
 
 	var origin world.Entity
-	if s, ok := src.(entity.AttackDamageSource); ok {
+	switch s := src.(type) {
+	case entity.AttackDamageSource:
 		origin = s.Attacker
-	} else if s, ok := src.(entity.ProjectileDamageSource); ok {
+	case entity.SpearDamageSource:
+		origin = s.Attacker
+	case entity.MaceSmashDamageSource:
+		origin = s.Attacker
+	case entity.ProjectileDamageSource:
+		origin = s.Owner
+	case entity.WindChargeDamageSource:
 		origin = s.Owner
 	}
 	if l, ok := origin.(entity.Living); ok {
@@ -256,24 +267,30 @@ func (p *Player) showHurt(src world.DamageSource) {
 // 100 ticks and the game tick it last did, as LivingEntity.getLastHurtByMob
 // and getLastHurtByMobTimestamp.
 func (p *Player) LastHurtByMob() (world.Entity, int64) {
-	if p.lastHurtBy == nil || p.tx.CurrentTick()-p.lastHurtByTick > 100 {
+	if p.lastHurtBy == nil {
+		return nil, p.lastHurtByTick
+	}
+	if p.tx.CurrentTick()-p.lastHurtByTick > 100 {
+		p.lastHurtBy = nil
 		return nil, p.lastHurtByTick
 	}
 	e, ok := p.lastHurtBy.Entity(p.tx)
 	if !ok {
+		p.lastHurtBy = nil
 		return nil, p.lastHurtByTick
 	}
 	return e, p.lastHurtByTick
 }
 
 // LastHurtMob returns the living entity the player last hurt and the game
-// tick it did, as LivingEntity.getLastHurtMob and getLastHurtMobTimestamp.
+// tick it did, as LivingEntity.getLastHurtMob.
 func (p *Player) LastHurtMob() (world.Entity, int64) {
 	if p.lastHurtMob == nil {
 		return nil, p.lastHurtMobTick
 	}
 	e, ok := p.lastHurtMob.Entity(p.tx)
 	if !ok {
+		p.lastHurtMob = nil
 		return nil, p.lastHurtMobTick
 	}
 	return e, p.lastHurtMobTick
@@ -292,9 +309,27 @@ func (p *Player) SetLastHurtMob(e world.Entity) {
 // within the ticks passed, as LivingEntity.getLastDamageSource.
 func (p *Player) LastDamageSource(timeout int64) world.DamageSource {
 	if p.tx.CurrentTick()-p.lastDamageTick > timeout {
+		p.lastDamageSource = nil
 		return nil
 	}
 	return p.lastDamageSource
+}
+
+// clearCombatMemory releases cached damage source and attacker handles.
+func (p *Player) clearCombatMemory() {
+	p.lastDamageSource = nil
+	p.lastHurtBy = nil
+	p.lastHurtMob = nil
+}
+
+// expireCombatMemory drops expired combat handles so closed entities are not retained.
+func (p *Player) expireCombatMemory(current int64) {
+	if p.lastHurtBy != nil && current-p.lastHurtByTick > 100 {
+		p.lastHurtBy = nil
+	}
+	if p.lastDamageSource != nil && current-p.lastDamageTick > 100 {
+		p.lastDamageSource = nil
+	}
 }
 
 // applyTotemEffects is an unexported function that is used to handle totem effects.
@@ -319,6 +354,9 @@ func (p *Player) applyTotemEffects() {
 // enchantments on the individual pieces.
 // The damage returned will be at the least 0.
 func (p *Player) FinalDamageFrom(dmg float64, src world.DamageSource) float64 {
+	if !finiteFloat(dmg) {
+		return 0
+	}
 	dmg = max(dmg, 0)
 
 	dmg -= p.Armour().DamageReduction(dmg, src)
@@ -330,9 +368,22 @@ func (p *Player) FinalDamageFrom(dmg float64, src world.DamageSource) float64 {
 
 // Explode ...
 func (p *Player) Explode(src world.ExplosionSource, impact float64) {
+	if !finiteFloat(impact) || impact < 0 {
+		return
+	}
 	p.Hurt(math.Floor((impact*impact+impact)*3.5*src.Size()*2+1), entity.ExplosionDamageSource{Source: src})
 	impulse := entity.ExplosionImpulse(p, src, impact).Mul(1 - p.Armour().KnockBackResistance())
+	if !finiteVec3(impulse) {
+		return
+	}
+	const maxImpulse = 64.0
+	if l := impulse.Len(); l > maxImpulse {
+		impulse = impulse.Mul(maxImpulse / l)
+	}
 	velocity := p.Velocity().Add(impulse)
+	if !finiteVec3(velocity) {
+		return
+	}
 	p.data.Vel = velocity
 	p.SetVelocity(velocity)
 }
@@ -346,6 +397,9 @@ func (p *Player) Prick(pos cube.Pos) {
 // actually increase the maximum health. Once the hearts are lost, they will not regenerate.
 // Nothing happens if a negative number is passed.
 func (p *Player) SetAbsorption(health float64) {
+	if !finiteFloat(health) {
+		return
+	}
 	p.absorptionHealth = max(health, 0)
 	p.client().SendHealth(p.Health(), p.MaxHealth(), p.absorptionHealth)
 }
@@ -359,7 +413,7 @@ func (p *Player) Absorption() float64 {
 // source of the velocity, typically the position of an attacking entity. The source is used to calculate the
 // direction which the entity should be knocked back in.
 func (p *Player) KnockBack(src mgl64.Vec3, force, height float64) {
-	if p.Dead() || !p.GameMode().AllowsTakingDamage() {
+	if !finiteVec3(src) || !finiteFloat(force) || !finiteFloat(height) || p.Dead() || !p.GameMode().AllowsTakingDamage() {
 		return
 	}
 	p.knockBack(src, force, height)
@@ -381,7 +435,8 @@ func (p *Player) knockBack(src mgl64.Vec3, force, height float64) {
 
 // setAttackImmunity sets the duration the player is immune to entity attacks.
 func (p *Player) setAttackImmunity(d time.Duration, dmg float64) {
-	p.immuneUntil = time.Now().Add(d)
+	ticks := max(0, int64(d/(time.Second/20)))
+	p.immuneUntilTick = p.tx.CurrentTick() + ticks
 	p.lastDamage = dmg
 }
 
@@ -391,10 +446,15 @@ func (p *Player) Blocking() (holding bool, using bool) {
 	held, other := p.HeldItems()
 	_, heldShield := held.Item().(item.Shield)
 	_, otherShield := other.Item().(item.Shield)
-	if p.BlockingDelay() > 0 || !p.sneaking || p.usingItem {
-		return heldShield || otherShield, false
+	holding = heldShield || otherShield
+	if p.BlockingDelay() > 0 || !holding {
+		return holding, false
 	}
-	return heldShield || otherShield, true
+	if p.usingItem {
+		_, usingShield := p.usingStack.Item().(item.Shield)
+		return holding, usingShield
+	}
+	return holding, p.sneaking
 }
 
 // BlockingDelay returns the remaining duration of the player's shield blocking delay. If this value is larger than 0,
@@ -432,9 +492,10 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 	}
 	living, isLiving := e.(entity.Living)
 
+	strength := p.attackStrength()
 	var (
 		force, height = 0.45, 0.3608
-		critical      = p.canCriticalAttack()
+		critical      = p.canCriticalAttack(strength)
 	)
 
 	if piercing, ok := held.Item().(item.PiercingWeapon); ok {
@@ -443,7 +504,10 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 	if k, ok := held.Enchantment(enchantment.Knockback); ok {
 		inc := enchantment.Knockback.Force(k.Level())
 		force += inc
-		height += inc
+	}
+	sprintHit := p.Sprinting() && strength > 0.9
+	if sprintHit {
+		force += 0.5
 	}
 
 	destructible, isDestructible := e.(entity.Destructible)
@@ -458,7 +522,7 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 	}
 
 	p.SwingArm()
-	strength := p.takeAttackStrength()
+	strength = p.takeAttackStrength()
 
 	i, left := p.HeldItems()
 	if isAttackable {
@@ -469,14 +533,12 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 	}
 
 	smash := p.maceSmash(i)
-	dmg, base := p.attackDamage(i, living, smash, critical)
+	dmg, base := p.attackDamage(i, living, smash, critical, strength)
 	n, vulnerable := living.Hurt(dmg, p.createAttackSource(smash))
 	if vulnerable {
 		p.SetLastHurtMob(e)
 	}
 	i, left = p.HeldItems()
-
-	p.itemHurtEnemy(i, left)
 
 	p.tx.PlaySound(entity.EyePosition(e), sound.Attack{Damage: !mgl64.FloatEqual(n, 0)})
 	if smash.ready && vulnerable {
@@ -485,8 +547,14 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 	if !vulnerable {
 		return true
 	}
+	p.itemHurtEnemy(i, left)
 	p.sweepAttack(e, i, base, strength, critical)
 	p.Exhaust(0.1)
+	if sprintHit {
+		vel := p.Velocity()
+		p.SetVelocity(mgl64.Vec3{vel[0] * 0.6, vel[1], vel[2] * 0.6})
+		p.StopSprinting()
+	}
 	if living.H().Closed() {
 		// Hurt may synchronously kill and remove the mob. Its viewers no
 		// longer have a runtime ID for subsequent hit effects or metadata.
@@ -503,6 +571,9 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 // along the look ray, is out of reach, it is a player while pvp is off, it is dead, or the anti-cheat refuses the
 // attack. A piercing weapon does not need the target to be in reach.
 func (p *Player) cannotAttack(ac *acState, e world.Entity, piercing bool) bool {
+	if p.Dead() || !p.GameMode().AllowsInteraction() {
+		return true
+	}
 	reach := 8.0
 	if p.GameMode().CreativeInventory() || piercing {
 		reach = 14
@@ -528,11 +599,12 @@ func (p *Player) cannotAttack(ac *acState, e world.Entity, piercing bool) bool {
 }
 
 // canCriticalAttack returns true if a hit of the player is critical (Player.canCriticalAttack): it is falling,
-// neither sprinting nor flying, and has neither Slow Falling nor Blindness.
-func (p *Player) canCriticalAttack() bool {
+// not on the ground, on a climbable block or in water, neither sprinting nor flying, has neither Slow Falling
+// nor Blindness, and is charged past 0.9 attack strength.
+func (p *Player) canCriticalAttack(strength float64) bool {
 	_, slowFalling := p.Effect(effect.SlowFalling)
 	_, blind := p.Effect(effect.Blindness)
-	return !p.Sprinting() && !p.Flying() && p.FallDistance() > 0 && !slowFalling && !blind
+	return strength > 0.9 && !p.OnGround() && !p.onClimbable() && !p.touchingWater() && !p.Sprinting() && !p.Flying() && p.FallDistance() > 0 && !slowFalling && !blind
 }
 
 // attackNonLiving finishes an attack of a target that is not a living entity, after it was told of it: a
@@ -605,34 +677,40 @@ func (p *Player) maceSmash(i item.Stack) (s maceSmash) {
 }
 
 // attackDamage returns the damage of a hit of living with the item i of the main hand (Player.attack):
-// the damage of the item, the smash, Strength and Weakness, the enchantments and the bonuses against the
-// mob, and a critical hit's half more. base is the damage before the enchantments, as the sweep scales it.
-func (p *Player) attackDamage(i item.Stack, living entity.Living, smash maceSmash, critical bool) (dmg, base float64) {
+// the damage of the item, the smash, flat Strength and Weakness bonuses (clamped at 0), scaled by the
+// attack cooldown strength, then the enchantments and bonuses against the mob scaled by strength, and a
+// critical hit's half more. base is the unscaled damage before the enchantments, as the sweep scales it.
+func (p *Player) attackDamage(i item.Stack, living entity.Living, smash maceSmash, critical bool, strength float64) (dmg, base float64) {
 	dmg = i.AttackDamage()
 	if smash.ready {
 		dmg += smash.bonus
 	}
-	if strength, ok := p.Effect(effect.Strength); ok {
-		dmg += dmg * effect.Strength.Multiplier(strength.Level())
+	if eff, ok := p.Effect(effect.Strength); ok {
+		dmg += 3 * float64(eff.Level())
 	}
-	if weakness, ok := p.Effect(effect.Weakness); ok {
-		dmg -= dmg * effect.Weakness.Multiplier(weakness.Level())
+	if eff, ok := p.Effect(effect.Weakness); ok {
+		dmg -= 4 * float64(eff.Level())
 	}
+	dmg = max(dmg, 0)
 	base = dmg
-	if s, ok := i.Enchantment(enchantment.Sharpness); ok {
-		dmg += enchantment.Sharpness.Addend(s.Level())
-		p.magicCrit(living)
-	}
-	target := living.H().Type().EncodeEntity()
-	dmg += mobDamageBonus(i, target)
-	if imp, ok := i.Enchantment(enchantment.Impaling); ok {
-		if bonus := enchantment.Impaling.Damage(imp.Level(), living, p.tx); bonus > 0 {
-			dmg += bonus
-		}
-	}
+	dmg *= 0.2 + strength*strength*0.8
 	if critical {
 		dmg *= 1.5
 	}
+
+	enchantBonus := 0.0
+	if s, ok := i.Enchantment(enchantment.Sharpness); ok {
+		enchantBonus += enchantment.Sharpness.Addend(s.Level())
+		p.magicCrit(living)
+	}
+	target := living.H().Type().EncodeEntity()
+	enchantBonus += mobDamageBonus(i, target)
+	if imp, ok := i.Enchantment(enchantment.Impaling); ok {
+		if bonus := enchantment.Impaling.Damage(imp.Level(), living, p.tx); bonus > 0 {
+			enchantBonus += bonus
+		}
+	}
+	dmg += enchantBonus * strength
 	return dmg, base
 }
 
@@ -706,32 +784,80 @@ func (p *Player) PunchAir() {
 	p.tx.PlaySound(p.Position(), sound.Attack{})
 }
 
+// shieldBlockable reports whether src can be blocked by a shield, along with
+// the world position the damage came from (if known) and any melee attacker to
+// knock back or check for axe shield disabling.
+func shieldBlockable(src world.DamageSource) (blockable bool, origin mgl64.Vec3, hasOrigin bool, attacker world.Entity) {
+	switch s := src.(type) {
+	case entity.AttackDamageSource:
+		if s.Attacker != nil {
+			return true, s.Attacker.Position(), true, s.Attacker
+		}
+		return true, mgl64.Vec3{}, false, nil
+	case entity.SpearDamageSource:
+		if s.Attacker != nil {
+			return true, s.Attacker.Position(), true, s.Attacker
+		}
+		return true, mgl64.Vec3{}, false, nil
+	case entity.MaceSmashDamageSource:
+		if s.Attacker != nil {
+			return true, s.Attacker.Position(), true, s.Attacker
+		}
+		return true, mgl64.Vec3{}, false, nil
+	case entity.ProjectileDamageSource:
+		if s.Projectile != nil {
+			return true, s.Projectile.Position(), true, nil
+		}
+		if s.Owner != nil {
+			return true, s.Owner.Position(), true, nil
+		}
+		return true, mgl64.Vec3{}, false, nil
+	case entity.WindChargeDamageSource:
+		if s.Projectile != nil {
+			return true, s.Projectile.Position(), true, nil
+		}
+		if s.Owner != nil {
+			return true, s.Owner.Position(), true, nil
+		}
+		return true, mgl64.Vec3{}, false, nil
+	case entity.ExplosionDamageSource:
+		if s.Source != nil {
+			return true, s.Source.Position(), true, nil
+		}
+		return true, mgl64.Vec3{}, false, nil
+	default:
+		return false, mgl64.Vec3{}, false, nil
+	}
+}
+
 // tryShieldBlock tries to block an attack with a shield. If the attack was blocked, true is returned. If the
 // attack was not blocked, false is returned.
 func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.DamageSource) bool {
 	holding, using := p.Blocking()
-	if !holding || !using || !src.ReducedByArmour() {
+	if !holding || !using {
 		return false
 	}
-
-	if attack, ok := src.(entity.AttackDamageSource); ok {
-		if attack.Attacker != nil {
-			diff := p.Position().Sub(attack.Attacker.Position())
-			diff[1] = 0
-			if diff.Dot(p.Rotation().Vec3()) >= 0 {
-				return false
-			}
+	blockable, origin, hasOrigin, attacker := shieldBlockable(src)
+	if !blockable {
+		return false
+	}
+	if hasOrigin {
+		diff := p.Position().Sub(origin)
+		diff[1] = 0
+		look := cube.Rotation{p.Rotation().Yaw(), 0}.Vec3()
+		if diff.Dot(look) >= 0 {
+			return false
 		}
 	}
 
 	p.tx.PlaySound(p.Position(), sound.ShieldBlock{})
 	p.SetBlockingDelay(time.Millisecond * 250)
 
-	if attack, ok := src.(entity.AttackDamageSource); ok {
-		if attacker, ok := attack.Attacker.(entity.Living); ok {
-			attacker.KnockBack(p.Position(), 0.5, 0.4)
+	if attacker != nil {
+		if living, ok := attacker.(entity.Living); ok {
+			living.KnockBack(p.Position(), 0.5, 0.4)
 		}
-		if other, ok := attack.Attacker.(*Player); ok {
+		if other, ok := attacker.(interface{ HeldItems() (item.Stack, item.Stack) }); ok {
 			held, _ := other.HeldItems()
 			if _, axe := held.Item().(item.Axe); axe {
 				p.SetBlockingDelay(time.Second * 5)
@@ -740,7 +866,7 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 	}
 
 	if dmg >= 3 {
-		damage := int(math.Ceil(totalDamage))
+		damage := int(math.Ceil(dmg))
 		held, other := p.HeldItems()
 		if _, ok := held.Item().(item.Shield); ok {
 			p.SetHeldItems(p.damageItem(held, damage), other)

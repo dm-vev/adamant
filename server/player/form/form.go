@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -141,9 +142,13 @@ func (f Custom) parseValue(elem Element, s any) (reflect.Value, error) {
 
 	switch element := elem.(type) {
 	case Input:
+		const maxInputLength = 32768
 		element.value, ok = s.(string)
 		if !ok {
 			return value, fmt.Errorf("value %v is not allowed for input element", s)
+		}
+		if len(element.value) > maxInputLength {
+			return value, fmt.Errorf("input value length %d exceeds maximum %d", len(element.value), maxInputLength)
 		}
 		if !utf8.ValidString(element.value) {
 			return value, fmt.Errorf("value %v is not valid UTF8", s)
@@ -157,8 +162,11 @@ func (f Custom) parseValue(elem Element, s any) (reflect.Value, error) {
 		value = reflect.ValueOf(element)
 	case Slider:
 		v, ok := s.(json.Number)
+		if !ok {
+			return value, fmt.Errorf("value %v is not allowed for slider element", s)
+		}
 		f, err := v.Float64()
-		if !ok || err != nil {
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return value, fmt.Errorf("value %v is not allowed for slider element", s)
 		}
 		if f > element.Max || f < element.Min {
@@ -168,22 +176,28 @@ func (f Custom) parseValue(elem Element, s any) (reflect.Value, error) {
 		value = reflect.ValueOf(element)
 	case Dropdown:
 		v, ok := s.(json.Number)
-		f, err := v.Int64()
-		if !ok || err != nil {
+		if !ok {
 			return value, fmt.Errorf("value %v is not allowed for dropdown element", s)
 		}
-		if f < 0 || int(f) >= len(element.Options) {
+		f, err := v.Int64()
+		if err != nil {
+			return value, fmt.Errorf("value %v is not allowed for dropdown element", s)
+		}
+		if f < 0 || f >= int64(len(element.Options)) {
 			return value, fmt.Errorf("dropdown value %v is out of range %v-%v", f, 0, len(element.Options)-1)
 		}
 		element.value = int(f)
 		value = reflect.ValueOf(element)
 	case StepSlider:
 		v, ok := s.(json.Number)
-		f, err := v.Int64()
-		if !ok || err != nil {
+		if !ok {
 			return value, fmt.Errorf("value %v is not allowed for dropdown element", s)
 		}
-		if f < 0 || int(f) >= len(element.Options) {
+		f, err := v.Int64()
+		if err != nil {
+			return value, fmt.Errorf("value %v is not allowed for dropdown element", s)
+		}
+		if f < 0 || f >= int64(len(element.Options)) {
 			return value, fmt.Errorf("dropdown value %v is out of range %v-%v", f, 0, len(element.Options)-1)
 		}
 		element.value = int(f)

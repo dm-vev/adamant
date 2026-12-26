@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/player/chat"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
@@ -148,7 +149,15 @@ func (p *Player) leave(tx *world.Tx) {
 	if tx != nil {
 		run(p.MoveItemsToInventory)
 		run(func() { p.closeMenu(tx, false) })
+		run(func() { p.wakeInTx(tx) })
+		run(func() { entity.DismountRider(p, tx) })
+		run(func() { p.StopFishing(tx, false) })
 	}
+	if p.data != nil {
+		p.data.Riding = nil
+	}
+	p.spectating = nil
+	p.clearCombatMemory()
 	if p.leftHook != nil {
 		run(func() { p.leftHook(tx, p) })
 	}
@@ -157,6 +166,12 @@ func (p *Player) leave(tx *world.Tx) {
 	run(func() { _ = p.inv.Close() })
 	run(func() { _ = p.offHand.Close() })
 	run(func() { _ = p.armour.Close() })
+	if p.enderChest != nil {
+		run(func() { _ = p.enderChest.Close() })
+	}
+	if p.ui != nil {
+		run(func() { _ = p.ui.Close() })
+	}
 	if !p.quitMessage.Zero() {
 		run(func() { p.chatTarget().Writet(p.quitMessage, p.Name()) })
 	}

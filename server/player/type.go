@@ -22,7 +22,7 @@ func (t ptype) Open(tx *world.Tx, handle *world.EntityHandle, data *world.Entity
 	}
 
 	pd.offHand.SlotValidatorFunc(func(s item.Stack, _ int) bool {
-		if s.Empty() {
+		if s.Empty() || pd.allowAnyOffHand.Load() {
 			return true
 		}
 		it, allowedInOffhand := s.Item().(item.OffHand)

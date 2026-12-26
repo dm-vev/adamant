@@ -22,6 +22,9 @@ type Dialogue struct {
 // dialogue interactions. The title passed is formatted following the rules of
 // fmt.Sprintln.
 func New(submittable Submittable, title ...any) Dialogue {
+	if submittable == nil {
+		panic("submittable must not be nil")
+	}
 	t := reflect.TypeOf(submittable)
 	if t.Kind() != reflect.Struct {
 		panic("submittable must be struct")

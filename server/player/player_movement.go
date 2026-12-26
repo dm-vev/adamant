@@ -11,6 +11,7 @@ import (
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/player/anticheat"
+	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -36,6 +37,8 @@ type movementState struct {
 	mc                                       *entity.MovementComputer
 	portalTravel                             *entity.PortalTravelComputer
 	collidedVertically, collidedHorizontally bool
+	hasCollisionsTick, hasOnGroundTick       bool
+	collisionsTick, onGroundTick             int64
 	prevWorld                                *world.World
 }
 
@@ -247,16 +250,37 @@ func (p *Player) TeleportToWorld(tx *world.Tx, destination *world.World, pos mgl
 	}
 	// A menu stays in the world it was opened in.
 	p.closeMenu(tx, false)
+	c := p.c
+	src := tx.World()
 	handle := transfer.Remove(tx, p)
 	task := destination.Do(func(destinationTx *world.Tx) {
 		np := destinationTx.AddEntity(handle).(*Player)
 		np.Teleport(pos)
-		np.client().SendRespawn(pos, p)
+		np.client().SendRespawn(pos, np)
 		np.SetVisible()
 	})
 	if errors.Is(task.Err(), world.ErrWorldClosed) {
 		tx.AddEntity(handle)
+		return
 	}
+	task.OnDone(func(err error) {
+		if !errors.Is(err, world.ErrWorldClosed) {
+			return
+		}
+		src.Do(func(srcTx *world.Tx) {
+			srcTx.AddEntity(handle)
+		}).OnDone(func(err error) {
+			if err == nil || errors.Is(err, world.ErrTaskPanicked) {
+				return
+			}
+			_ = handle.Close()
+			if c != nil {
+				c.Disconnect(text.Literal("teleport failed"))
+				c.CloseConnection()
+			}
+			p.leave(nil)
+		})
+	})
 }
 
 // forceTeleport teleports the player without calling the Handler.
@@ -275,6 +299,7 @@ func (p *Player) teleport(pos mgl64.Vec3) {
 	releaseBorrowedViewers(p.tx, viewers, release)
 	p.setPosition(pos)
 	p.data.Vel = mgl64.Vec3{}
+	p.hasCollisionsTick, p.hasOnGroundTick = false, false
 	p.ResetFallDistance()
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
 }
@@ -334,6 +359,9 @@ func (p *Player) showMove() {
 // position of the player.
 // Move also rotates the player, adding deltaYaw and deltaPitch to the respective values.
 func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
+	if !finiteVec3(deltaPos) || !finiteFloat(deltaYaw) || !finiteFloat(deltaPitch) {
+		return
+	}
 	if p.Dead() || (deltaPos.ApproxEqual(mgl64.Vec3{}) && mgl64.FloatEqual(deltaYaw, 0) && mgl64.FloatEqual(deltaPitch, 0)) {
 		p.onGround = true
 		p.updateFallState(deltaPos.Y())
@@ -382,6 +410,9 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		// Only update velocity if the player is not moving too fast to prevent potential OOMs.
 		p.data.Vel = deltaPos
 		p.checkBlockCollisions(deltaPos)
+		if p.tx != nil {
+			p.collisionsTick, p.hasCollisionsTick = p.tx.CurrentTick(), true
+		}
 	}
 
 	horizontalVel := deltaPos
@@ -412,6 +443,9 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 	}
 
 	p.onGround = p.checkOnGround(deltaPos)
+	if p.tx != nil {
+		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
+	}
 	p.emitMovementGameEvents(deltaPos)
 	p.updateFallState(deltaPos.Y())
 
@@ -522,6 +556,9 @@ func (p *Player) Displace(deltaPos mgl64.Vec3) {
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
 	p.checkBlockCollisions(deltaPos)
 	p.onGround = p.checkOnGround(deltaPos)
+	if p.tx != nil {
+		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
+	}
 	p.emitMovementGameEvents(deltaPos)
 	p.updateFallState(deltaPos[1])
 }
@@ -589,6 +626,7 @@ func (p *Player) TravelThroughPortal(tx *world.Tx, target world.Dimension) {
 	if !p.GameMode().HasCollision() {
 		return
 	}
+	p.closeMenu(tx, false)
 	p.portalTravel.EnterPortal(p, tx, target)
 }
 
@@ -603,6 +641,9 @@ func (p *Player) blockAtRID(pos cube.Pos, rid uint32, flags world.BlockFlags, re
 // checkCollisions checks the player's block collisions.
 func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 	if p.GameMode() == world.GameModeSpectator {
+		return
+	}
+	if !finiteVec3(vel) || math.Abs(vel[0]) > 16 || math.Abs(vel[1]) > 16 || math.Abs(vel[2]) > 16 {
 		return
 	}
 	entityBBox := Type.BBox(p).Translate(p.Position())
@@ -820,10 +861,13 @@ func (p *Player) Scale() float64 {
 	return p.scale
 }
 
-// SetScale changes the scale modifier of the Player. The default value for a normal scale is 1. A scale of 0
-// will make the Player completely invisible.
+// SetScale changes the scale modifier of the Player. The default value for a normal scale is 1.
+// Values are clamped to [0.0625, 16]; non-finite values are ignored.
 func (p *Player) SetScale(s float64) {
-	p.scale = s
+	if !finiteFloat(s) {
+		return
+	}
+	p.scale = max(0.0625, min(s, 16))
 	p.updateState()
 	// The box of the player changed, which its client applies a round trip
 	// later.

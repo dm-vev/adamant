@@ -28,11 +28,17 @@ func (p *Player) FallDistance() float64 {
 // SetFallDistance sets how far the player counts as having fallen, as
 // geysers capping it do.
 func (p *Player) SetFallDistance(distance float64) {
+	if !finiteFloat(distance) {
+		return
+	}
 	p.fallDistance = distance
 }
 
 // updateFallState is called to update the entities falling state.
 func (p *Player) updateFallState(distanceThisTick float64) {
+	if !finiteFloat(distanceThisTick) {
+		return
+	}
 	switch {
 	case p.OnGround():
 		p.fallDistance -= distanceThisTick
@@ -68,7 +74,7 @@ func (p *Player) fall(distance float64) {
 // raises the safe fall distance and the fall_damage game rule disables the
 // damage.
 func (p *Player) CauseFallDamage(distance, multiplier float64, src world.DamageSource) {
-	if !p.tx.World().FallDamage() {
+	if !finiteFloat(distance) || !finiteFloat(multiplier) || !p.tx.World().FallDamage() {
 		return
 	}
 	if src == nil {

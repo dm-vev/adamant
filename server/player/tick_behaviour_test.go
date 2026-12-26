@@ -199,9 +199,9 @@ func runTickScenario(t *testing.T, tr *transcript, s tickScenario) {
 				s.before(i, tx, p)
 			}
 			if s.immune {
-				p.immuneUntil = time.Now().Add(time.Hour)
+				p.immuneUntilTick = tx.CurrentTick() + 1000
 			} else {
-				p.immuneUntil = time.Time{}
+				p.immuneUntilTick = 0
 			}
 			p.Tick(tx, int64(62+i))
 			tr.linef("tick %d %s", i, digest(p))

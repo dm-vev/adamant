@@ -22,6 +22,9 @@ type abilityState struct {
 // SetSpeed sets the speed of the player. The value passed is the blocks/tick speed that the player will then
 // obtain.
 func (p *Player) SetSpeed(speed float64) {
+	if !finiteFloat(speed) {
+		return
+	}
 	p.speed = speed
 	p.client().SendSpeed(speed)
 }
@@ -35,6 +38,9 @@ func (p *Player) Speed() float64 {
 // SetFlightSpeed sets the flight speed of the player. The value passed represents the base speed, which is
 // multiplied by 10 to obtain the actual blocks/tick speed that the player will then obtain while flying.
 func (p *Player) SetFlightSpeed(flightSpeed float64) {
+	if !finiteFloat(flightSpeed) {
+		return
+	}
 	p.flightSpeed = flightSpeed
 	p.client().SendAbilities(p)
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.GameMode }))
@@ -50,6 +56,9 @@ func (p *Player) FlightSpeed() float64 {
 // SetVerticalFlightSpeed sets the flight speed of the player on the Y axis. The value passed represents the
 // base speed, which is the blocks/tick speed that the player will obtain while flying.
 func (p *Player) SetVerticalFlightSpeed(flightSpeed float64) {
+	if !finiteFloat(flightSpeed) {
+		return
+	}
 	p.verticalFlightSpeed = flightSpeed
 	p.client().SendAbilities(p)
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.GameMode }))

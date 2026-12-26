@@ -64,7 +64,7 @@ func (s *airState) airMax() time.Duration {
 
 // airSetMax sets the maximum air supply, in whole ticks.
 func (s *airState) airSetMax(duration time.Duration) {
-	s.maxAirSupplyTicks = int(duration.Milliseconds() / 50)
+	s.maxAirSupplyTicks = max(0, int(duration.Milliseconds()/50))
 }
 
 // airNeedless reports whether a player needs no air from what it is and has
@@ -104,7 +104,10 @@ func (p *Player) OnFireDuration() time.Duration {
 
 // SetOnFire ...
 func (p *Player) SetOnFire(duration time.Duration) {
-	ticks := int64(duration.Seconds() * 20)
+	if duration < 0 {
+		duration = 0
+	}
+	ticks := int64(duration / (time.Second / 20))
 	if level := p.Armour().HighestEnchantmentLevel(enchantment.FireProtection); level > 0 {
 		ticks -= int64(math.Floor(float64(ticks) * float64(level) * 0.15))
 	}
@@ -114,8 +117,10 @@ func (p *Player) SetOnFire(duration time.Duration) {
 	if p.Handler().HandleSetOnFire(ctx, &duration); ctx.Cancelled() {
 		return
 	}
-
-	ticks = int64(duration.Seconds() * 20)
+	if duration < 0 {
+		duration = 0
+	}
+	ticks = int64(duration / (time.Second / 20))
 	p.fireTicks = ticks
 	p.updateState()
 }
@@ -155,6 +160,9 @@ func (p *Player) WearingCreakingDisguise() bool {
 // touchingWater reports if water touches the box of the player, as
 // Entity.isInWater.
 func (p *Player) touchingWater() bool {
+	if !finiteVec3(p.Position()) {
+		return false
+	}
 	reg := p.tx.World().BlockRegistry()
 	box := Type.BBox(p).Translate(p.Position()).Grow(-.001)
 	minX, minY, minZ := int(math.Floor(box.Min()[0])), int(math.Floor(box.Min()[1])), int(math.Floor(box.Min()[2]))
@@ -237,27 +245,29 @@ func (p *Player) airFrozen() bool {
 	return airHeldByNautilus(nautilus, waterBreathing, conduitPower) && p.insideOfWater()
 }
 
-// breathingDistanceBelowEyes is the lowest distance the player can be in water and still be able to breathe based on
-// the player's eye height.
-const breathingDistanceBelowEyes = 0.11111111
-
-// insideOfWater returns true if the player is currently underwater.
+// insideOfWater returns true if the player's eyes are below the surface of water.
 func (p *Player) insideOfWater() bool {
-	pos := cube.PosFromVec3(entity.EyePosition(p))
+	eye := entity.EyePosition(p)
+	pos := cube.PosFromVec3(eye)
 	rid, ok := p.tx.LiquidRID(pos)
 	if !ok {
 		return false
 	}
-	kind, _, falling := p.tx.World().BlockRegistry().LiquidInfo(rid)
+	reg := p.tx.World().BlockRegistry()
+	kind, depth, falling := reg.LiquidInfo(rid)
 	if kind != 1 {
 		return false
 	}
-	// block.Water.SpreadDecay() is 1.
-	d := 2.0
+	height := float64(depth) / 9
 	if falling {
-		d = 1
+		height = 8.0 / 9
 	}
-	return p.Position().Y() < float64(pos[1]+1)-(d/9-breathingDistanceBelowEyes)
+	if aboveRID, ok := p.tx.LiquidRID(pos.Side(cube.FaceUp)); ok {
+		if aboveKind, _, _ := reg.LiquidInfo(aboveRID); aboveKind == kind {
+			height = 1
+		}
+	}
+	return eye.Y() < float64(pos[1])+height
 }
 
 // insideOfSolid returns true if the player is inside a solid block.

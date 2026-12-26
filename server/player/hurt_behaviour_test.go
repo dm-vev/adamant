@@ -185,9 +185,9 @@ func runHurtCase(t *testing.T, tr *transcript, c hurtCase) {
 		tr.linef("start %s", digest(p))
 		for i, hit := range c.hits {
 			if hit.immune {
-				p.immuneUntil = time.Now().Add(time.Hour)
+				p.immuneUntilTick = tx.CurrentTick() + 1000
 			} else {
-				p.immuneUntil = time.Time{}
+				p.immuneUntilTick = 0
 			}
 			dealt, vulnerable := p.Hurt(hit.dmg, hit.src(attacker))
 			tr.linef("hit %d dmg=%.4f dealt=%.4f vulnerable=%v", i, hit.dmg, dealt, vulnerable)

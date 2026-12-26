@@ -116,6 +116,7 @@ func (p *Player) kill(src world.DamageSource) {
 
 // finishDying completes the death of a player, removing it from the world.
 func finishDying(p *Player) {
+	p.clearCombatMemory()
 	if !p.hasClient() {
 		_ = p.Close()
 		return
@@ -243,6 +244,7 @@ func (p *Player) retryRespawn() {
 // restoreAfterDeath gives a dead player that respawns its health and food back, and puts out its fire and its
 // fall (ServerPlayer.restoreFrom).
 func (p *Player) restoreAfterDeath() {
+	p.clearCombatMemory()
 	p.addHealth(p.MaxHealth())
 	p.hunger.Reset()
 	p.sendFood()
@@ -256,7 +258,7 @@ func (p *Player) restoreAfterDeath() {
 func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, position cube.Pos, pos mgl64.Vec3, worldSpawn bool, f func(p *Player)) {
 	np := tx.AddEntity(handle).(*Player)
 	if bl, ok := tx.Block(position).(block.RespawnBlock); ok {
-		bl.RespawnOn(position, p, tx)
+		bl.RespawnOn(position, np, tx)
 	}
 	// Without a respawn block, PlayerSpawnFinder picks a safe position
 	// within respawn_radius unless a handler chose another position.
@@ -264,7 +266,7 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 		pos = tx.PlayerSpawnPosition(position)
 	}
 	np.Teleport(pos)
-	np.client().SendRespawn(pos, p)
+	np.client().SendRespawn(pos, np)
 	np.SetVisible()
 	np.startGrace(np.graceOf(func(g anticheat.Grace) int { return g.Respawn }))
 	if f != nil {

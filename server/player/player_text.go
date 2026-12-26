@@ -137,9 +137,35 @@ func (p *Player) ExecuteCommand(commandLine string) {
 	if p.Dead() {
 		return
 	}
+	if !cmd.IsOperator(p.UUID()) && isRestrictedMsgSelector(commandLine) {
+		o := new(cmd.Output)
+		o.Errorf("You do not have permission to use target selectors.")
+		p.SendCommandOutput(o)
+		return
+	}
 	cmd.ExecuteLine(p, commandLine, p.tx, func(command cmd.Command, args []string) bool {
 		return p.dispatchCommandEvent(command, args)
 	})
+}
+
+// isRestrictedMsgSelector reports whether commandLine invokes /msg, /tell or
+// /w with a target selector or nbt= filter in its target argument.
+func isRestrictedMsgSelector(commandLine string) bool {
+	fields := strings.Fields(commandLine)
+	if len(fields) < 2 {
+		return false
+	}
+	name := strings.ToLower(strings.TrimPrefix(fields[0], "/"))
+	if idx := strings.LastIndexByte(name, ':'); idx >= 0 {
+		name = name[idx+1:]
+	}
+	switch name {
+	case "msg", "tell", "w":
+	default:
+		return false
+	}
+	target := strings.ToLower(strings.Trim(fields[1], "\"'"))
+	return strings.HasPrefix(target, "@") || strings.Contains(target, "nbt=")
 }
 
 // SendCommandOutput sends the output of a command the player ran. It ports

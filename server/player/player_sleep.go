@@ -1,11 +1,13 @@
 package player
 
 import (
+	"slices"
 	"time"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/player/anticheat"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -94,7 +96,7 @@ func (p *Player) sleepInTx(tx *world.Tx, pos cube.Pos) {
 		return
 	}
 
-	ctx, sendReminder := NewEventContext(p.tx, p), true
+	ctx, sendReminder := NewEventContext(tx, p), true
 	if p.Handler().HandleSleep(ctx, &sendReminder); ctx.Cancelled() {
 		return
 	}
@@ -111,7 +113,7 @@ func (p *Player) sleepInTx(tx *world.Tx, pos cube.Pos) {
 
 	tx.World().SetRequiredSleepDuration(time.Millisecond * 5050)
 
-	p.setPosition(pos.Vec3Middle().Add(mgl64.Vec3{0, height + 0.125}))
+	p.setPositionInTx(tx, pos.Vec3Middle().Add(mgl64.Vec3{0, height + 0.125}))
 	tx.SetBlock(pos, b, nil)
 	p.sleepBegin(pos)
 	p.SetVelocity(mgl64.Vec3{})
@@ -163,14 +165,20 @@ func (p *Player) wakeInTx(tx *world.Tx) {
 		p.standUpFromBed(tx, pos, bed.Facing)
 	}
 	p.sleepEnd()
+	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
 
 	tx.BroadcastSleepingIndicator()
 
-	viewers, release := p.viewers()
+	viewers, ok := borrowViewers(tx, p.Position())
+	if !ok && p.c != nil {
+		viewers = []world.Viewer{p.c}
+	} else if ok && p.c != nil && slices.Index(viewers, world.Viewer(p.c)) == -1 {
+		viewers = append(viewers, p.c)
+	}
 	for _, v := range viewers {
 		v.ViewEntityWake(p)
 	}
-	releaseBorrowedViewers(tx, viewers, release)
+	releaseBorrowedViewers(tx, viewers, ok)
 	p.updateState()
 
 }

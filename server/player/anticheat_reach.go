@@ -57,7 +57,7 @@ func (p *Player) canReachBlock(pos cube.Pos) bool {
 		return p.canReach(pos.Vec3Centre())
 	}
 	if !ac.conf.Active(anticheat.BlockReach) || p.exemptFrom(ac, anticheat.BlockReach) {
-		return true
+		return p.canReachUnchecked(pos)
 	}
 	s := ac.conf.BlockReach
 	dist := eyes.Sub(pos.Vec3Centre()).Len()
@@ -73,6 +73,18 @@ func (p *Player) canReachBlock(pos cube.Pos) bool {
 	}
 	// Only a check that logs lets the action through.
 	return p.violate(ac, anticheat.BlockReach, "distance", dist-reach, fmt.Sprintf("%.2f > %.2f to %v", dist, reach, pos)) == anticheat.Log
+}
+
+// maxExemptBlockReach bounds block interaction reach even when BlockReach is
+// disabled or the player is exempt, preventing unloaded-chunk DoS.
+const maxExemptBlockReach = 64.0
+
+func (p *Player) canReachUnchecked(pos cube.Pos) bool {
+	if p.tx == nil || entity.EyePosition(p).Sub(pos.Vec3Centre()).Len() > maxExemptBlockReach {
+		return false
+	}
+	_, loaded := p.tx.ChunkState(world.ChunkPosition(pos))
+	return loaded
 }
 
 // canReachPoint reports whether the player reaches the point passed within

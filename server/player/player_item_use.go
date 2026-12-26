@@ -12,6 +12,7 @@ import (
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/event"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -21,6 +22,7 @@ import (
 // itemUseState is the item the player is using and the hook it fishes with.
 type itemUseState struct {
 	usingItem                bool
+	usingOffHand             bool
 	blockingDelayTicks       int64
 	usingSince               time.Time
 	usingTicks               int64
@@ -54,6 +56,7 @@ func (s *itemUseState) useBegin(stack item.Stack, slot uint32) {
 // useFinish ends the use of the item and forgets what was used.
 func (s *itemUseState) useFinish() {
 	s.usingItem = false
+	s.usingOffHand = false
 	s.usingTicks = 0
 	s.usingStack = item.Stack{}
 	clear(s.kineticRecent)
@@ -136,7 +139,15 @@ func (p *Player) StartFishing(tx *world.Tx, rod item.Stack) bool {
 	yCos, ySin := math.Cos(-yaw-math.Pi), math.Sin(-yaw-math.Pi)
 	xCos, xSin := -math.Cos(-pitch), math.Sin(-pitch)
 	pos := mgl64.Vec3{p.Position()[0] - ySin*0.3, p.Position()[1] + p.EyeHeight(), p.Position()[2] - yCos*0.3}
-	dir := mgl64.Vec3{-ySin, max(min(-(xSin/xCos), 5), -5), -yCos}
+	vy := 0.0
+	if math.Abs(xCos) > 1e-6 {
+		vy = max(min(-(xSin/xCos), 5), -5)
+	} else if xSin > 0 {
+		vy = 5
+	} else {
+		vy = -5
+	}
+	dir := mgl64.Vec3{-ySin, vy, -yCos}
 	dist := dir.Len()
 	triangle := func() float64 { return 0.5 + 0.0103365*(rand.Float64()-rand.Float64()) }
 	velocity := mgl64.Vec3{dir[0] * (0.6/dist + triangle()), dir[1] * (0.6/dist + triangle()), dir[2] * (0.6/dist + triangle())}
@@ -227,6 +238,11 @@ func (p *Player) UseItem() {
 			p.startItemUse(i)
 		}
 	}
+	if !p.usingItem && i.Empty() {
+		if _, offShield := left.Item().(item.Shield); offShield {
+			p.startOffHandShieldUse(left)
+		}
+	}
 }
 
 // useChargeable uses a chargeable item i in the air, such as a crossbow: it releases the charge it holds, or
@@ -297,7 +313,20 @@ func (p *Player) ReleaseItem() {
 		p.resyncInventory()
 		return
 	}
-	i, _ := p.HeldItems()
+	i, left := p.HeldItems()
+	if p.usingOffHand {
+		if !p.usingStack.Equal(left) {
+			p.cancelItemUse()
+			p.resyncInventory()
+			return
+		}
+		dur := p.useDuration()
+		p.cancelItemUse()
+		ctx := NewEventContext(p.tx, p)
+		p.Handler().HandleItemRelease(ctx, left, dur)
+		p.resyncInventory()
+		return
+	}
 	if !p.itemUseMatches(i) {
 		p.cancelItemUse()
 		p.resyncInventory()
@@ -335,6 +364,14 @@ func (p *Player) ReleaseItem() {
 
 func (p *Player) startItemUse(stack item.Stack) {
 	p.useBegin(stack, atomic.LoadUint32(p.heldSlot))
+	p.usingOffHand = false
+	p.emitGameEvent(world.GameEventItemInteractStart, p.Position(), nil)
+	p.updateState()
+}
+
+func (p *Player) startOffHandShieldUse(stack item.Stack) {
+	p.useBegin(stack, atomic.LoadUint32(p.heldSlot))
+	p.usingOffHand = true
 	p.emitGameEvent(world.GameEventItemInteractStart, p.Position(), nil)
 	p.updateState()
 }
@@ -486,8 +523,12 @@ func (p *Player) UsingItem() bool {
 // returns immediately.
 // UseItemOnBlock does nothing if the block at the cube.Pos passed is of the type block.Air.
 func (p *Player) UseItemOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3) {
-	if _, ok := p.tx.Block(pos).(block.Air); ok || !p.canReachBlock(pos) || p.refuseUseOnBlock(pos, face, clickPos) {
-		// The client used its item on a block that does not exist server-side or one it couldn't reach. Stop trying
+	if !p.canReachBlock(pos) || p.refuseUseOnBlock(pos, face, clickPos) {
+		p.resendNearbyBlocks(pos, face)
+		return
+	}
+	if _, ok := p.tx.Block(pos).(block.Air); ok {
+		// The client used its item on a block that does not exist server-side. Stop trying
 		// to use the item immediately.
 		p.resendNearbyBlocks(pos, face)
 		return
@@ -498,6 +539,10 @@ func (p *Player) UseItemOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec
 	}
 	i, left := p.HeldItems()
 	b := p.tx.Block(pos)
+	if p.refuseLockedBlockUse(b, i) {
+		p.resendNearbyBlocks(pos, face)
+		return
+	}
 	if p.activateBlock(pos, face, clickPos, b, i, left) || i.Empty() {
 		return
 	}
@@ -599,6 +644,9 @@ func (p *Player) UseItemOnEntity(e world.Entity) bool {
 		return false
 	}
 	i, left := p.HeldItems()
+	if p.refuseLockedEntityUse(e, i, left) {
+		return false
+	}
 	useCtx := p.useContext()
 
 	if usable, ok := i.Item().(item.UsableOnEntity); ok {
@@ -633,13 +681,74 @@ func (p *Player) UseItemOnEntity(e world.Entity) bool {
 	}
 	p.emitGameEvent(world.GameEventEntityInteract, e.Position(), nil)
 	p.SwingArm()
-	p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
+	newMain, newOff := p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left
+	if i.Empty() && !left.Empty() && useCtx.CountSub > 0 && e.H().Type().EncodeEntity() == "minecraft:allay" {
+		newMain, newOff = i, p.subtractItem(left, useCtx.CountSub)
+	}
+	p.SetHeldItems(newMain, newOff)
 	p.addNewItem(useCtx)
 	return true
 }
 
+func (p *Player) refuseLockedBlockUse(b world.Block, held item.Stack) bool {
+	if shelf, ok := b.(block.Shelf); ok && shelf.Powered {
+		for slot := range 9 {
+			if st, err := p.inv.Item(slot); err == nil && st.Locked() {
+				return true
+			}
+		}
+	}
+	if !held.Locked() {
+		return false
+	}
+	switch b.(type) {
+	case block.Shelf, block.ItemFrame, block.DecoratedPot, block.Jukebox, block.Lectern, block.ChiseledBookshelf:
+		return true
+	}
+	return false
+}
+
+func (p *Player) refuseLockedEntityUse(e world.Entity, main, off item.Stack) bool {
+	switch e.H().Type().EncodeEntity() {
+	case "minecraft:allay":
+		return main.Locked() || (main.Empty() && off.Locked())
+	case "minecraft:piglin":
+		return main.Locked()
+	}
+	if _, isMount := e.(*entity.Mount); isMount && main.Locked() {
+		return true
+	}
+	return false
+}
+
+func bundleHasLockedItem(b item.Bundle, stack item.Stack) bool {
+	return bundleHasLockedItemDepth(b, stack, 0)
+}
+
+func bundleHasLockedItemDepth(b item.Bundle, stack item.Stack, depth int) bool {
+	if depth > 16 {
+		return false
+	}
+	for _, s := range b.Contents(stack).Items {
+		if s.Locked() {
+			return true
+		}
+		if nested, ok := s.Item().(item.Bundle); ok && bundleHasLockedItemDepth(nested, s, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Player) tickItemUse(current int64) {
 	p.useCountTick(current)
+	if p.usingOffHand {
+		_, left := p.HeldItems()
+		if !p.usingStack.Equal(left) {
+			p.cancelItemUse()
+		}
+		return
+	}
 	held, _ := p.inv.Item(int(atomic.LoadUint32(p.heldSlot)))
 	if !p.itemUseMatches(held) {
 		p.cancelItemUse()
@@ -656,6 +765,10 @@ func (p *Player) tickItemUse(current int64) {
 	case item.KineticWeapon:
 		p.tryKineticWeapon(usable)
 	case item.UseTickable:
+		if bundle, ok := usable.(item.Bundle); ok && bundleHasLockedItem(bundle, held) {
+			p.cancelItemUse()
+			return
+		}
 		updated := usable.UseTick(p.tx, p, held, int(p.usingTicks))
 		if !held.Equal(updated) {
 			_, left := p.HeldItems()
@@ -688,6 +801,11 @@ func (p *Player) useContext() *item.UseContext {
 			dstIt, _ := dstInv.Item(dst)
 			if srcIt.LockMode() == item.LockInSlot || dstIt.LockMode() == item.LockInSlot {
 				return
+			}
+			if !p.GameMode().CreativeInventory() {
+				if _, bound := dstIt.Enchantment(enchantment.CurseOfBinding); bound {
+					return
+				}
 			}
 
 			ctx := event.C(inventory.Holder(p))

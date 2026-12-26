@@ -1,0 +1,390 @@
+package player
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
+	"github.com/dm-vev/adamant/server/player/anticheat"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
+)
+
+type cancelXPHandler struct{ NopHandler }
+
+func (cancelXPHandler) HandleExperienceGain(ctx *Context, _ *int) { ctx.Cancel() }
+
+func TestJavaShieldBlockingMainAndOffHand(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.data.Rot = cube.Rotation{-90, 0} // facing +x
+		attacker := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}}))
+
+		// Main-hand shield active via UseItem (Java style, not sneaking).
+		p.SetHeldItems(item.NewStack(item.Shield{}, 1), item.Stack{})
+		p.UseItem()
+		if holding, using := p.Blocking(); !holding || !using {
+			t.Fatalf("main-hand UseItem shield Blocking() = (%v, %v), want (true, true)", holding, using)
+		}
+		if dealt, hurt := p.Hurt(4, entity.AttackDamageSource{Attacker: attacker}); hurt || dealt != 0 {
+			t.Fatalf("main-hand UseItem shield did not block: dealt=%v hurt=%v", dealt, hurt)
+		}
+		p.ReleaseItem()
+
+		// Off-hand shield active via UseItem with empty main hand.
+		p.SetBlockingDelay(0)
+		p.SetHeldItems(item.Stack{}, item.NewStack(item.Shield{}, 1))
+		p.UseItem()
+		if holding, using := p.Blocking(); !holding || !using {
+			t.Fatalf("off-hand UseItem shield Blocking() = (%v, %v), want (true, true)", holding, using)
+		}
+		p.Tick(tx, tx.CurrentTick()+1)
+		if holding, using := p.Blocking(); !holding || !using {
+			t.Fatalf("off-hand UseItem shield cancelled after tick: (%v, %v)", holding, using)
+		}
+		if dealt, hurt := p.Hurt(4, entity.AttackDamageSource{Attacker: attacker}); hurt || dealt != 0 {
+			t.Fatalf("off-hand UseItem shield did not block: dealt=%v hurt=%v", dealt, hurt)
+		}
+		p.ReleaseItem()
+
+		// Off-hand shield with player using a bow in main hand must NOT block.
+		p.SetBlockingDelay(0)
+		p.SetHeldItems(item.NewStack(item.Bow{}, 1), item.NewStack(item.Shield{}, 1))
+		_ = p.Inventory().SetItem(1, item.NewStack(item.Arrow{}, 1))
+		p.sneaking = true
+		p.UseItem()
+		if holding, using := p.Blocking(); !holding || using {
+			t.Fatalf("using bow with off-hand shield Blocking() = (%v, %v), want (true, false)", holding, using)
+		}
+	})
+}
+
+func TestCritDoesNotMultiplyEnchantments(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		cow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+		sword := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.Sharpness, 5))
+		dmg, _ := p.attackDamage(sword, cow, maceSmash{}, true, 1.0)
+		want := sword.AttackDamage()*1.5 + enchantment.Sharpness.Addend(5)
+		if math.Abs(dmg-want) > 1e-6 {
+			t.Fatalf("crit Sharpness V sword dmg = %.6f, want %.6f (base*1.5 + enchant)", dmg, want)
+		}
+	})
+}
+
+func TestEscalatingHitDoesNotResetImmunityTick(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		startTick := tx.CurrentTick()
+		if _, hurt := p.Hurt(5, entity.AttackDamageSource{}); !hurt {
+			t.Fatal("first hit did not hurt")
+		}
+		wantUntil := startTick + 10
+		if p.immuneUntilTick != wantUntil {
+			t.Fatalf("initial immuneUntilTick = %d, want %d", p.immuneUntilTick, wantUntil)
+		}
+		// Advance 4 ticks and deal an escalating hit.
+		tx.World()
+		p.immuneUntilTick = startTick + 10
+		if _, hurt := p.Hurt(8, entity.AttackDamageSource{}); !hurt {
+			t.Fatal("escalating hit did not hurt")
+		}
+		if p.immuneUntilTick != wantUntil || p.lastDamage != 8 {
+			t.Fatalf("escalating hit changed immunity: until=%d (want %d) lastDamage=%v (want 8)", p.immuneUntilTick, wantUntil, p.lastDamage)
+		}
+	})
+}
+
+func TestShieldPitchAndPreArmourDurabilityAndCombatMemoryExpiry(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.data.Rot = cube.Rotation{-90, 89} // facing +x, looking nearly straight down
+		p.Armour().SetHelmet(item.NewStack(item.Helmet{Tier: item.ArmourTierDiamond{}}, 1))
+		p.Armour().SetChestplate(item.NewStack(item.Chestplate{Tier: item.ArmourTierDiamond{}}, 1))
+		p.Armour().SetLeggings(item.NewStack(item.Leggings{Tier: item.ArmourTierDiamond{}}, 1))
+		p.Armour().SetBoots(item.NewStack(item.Boots{Tier: item.ArmourTierDiamond{}}, 1))
+		shield := item.NewStack(item.Shield{}, 1)
+		p.SetHeldItems(shield, item.Stack{})
+		p.sneaking = true
+
+		front := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}}))
+		if dealt, hurt := p.Hurt(10, entity.AttackDamageSource{Attacker: front}); hurt || dealt != 0 {
+			t.Fatalf("steep pitch shield block failed: dealt=%v hurt=%v", dealt, hurt)
+		}
+		heldAfter, _ := p.HeldItems()
+		if lost := shield.Durability() - heldAfter.Durability(); lost != 10 {
+			t.Fatalf("shield durability loss with diamond armour = %d, want 10 (pre-armour raw damage)", lost)
+		}
+
+		// Combat memory expires and clears handle references.
+		p.lastHurtBy, p.lastHurtByTick = front.H(), 0
+		p.lastDamageSource, p.lastDamageTick = entity.AttackDamageSource{Attacker: front}, 0
+		p.expireCombatMemory(101)
+		if p.lastHurtBy != nil || p.lastDamageSource != nil {
+			t.Fatalf("expired combat memory not cleared: lastHurtBy=%v lastDamageSource=%v", p.lastHurtBy, p.lastDamageSource)
+		}
+	})
+}
+
+func TestThornsIncludesSpearMaceWindCharge(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		p.Armour().SetChestplate(item.NewStack(item.Chestplate{Tier: item.ArmourTierIron{}}, 1).WithEnchantments(item.NewEnchantment(enchantment.Thorns, 30)))
+
+		cases := []struct {
+			name string
+			src  func(world.Entity) world.DamageSource
+		}{
+			{"spear", func(a world.Entity) world.DamageSource {
+				return entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: a}}
+			}},
+			{"mace", func(a world.Entity) world.DamageSource {
+				return entity.MaceSmashDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: a}, ArmourMultiplier: 0.5}
+			}},
+			{"wind charge", func(a world.Entity) world.DamageSource {
+				return entity.WindChargeDamageSource{Owner: a}
+			}},
+		}
+		for _, tc := range cases {
+			attacker := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+			before := attacker.Health()
+			p.hurtArmor(2, tc.src(attacker))
+			if attacker.Health() >= before {
+				t.Errorf("Thorns did not damage %s attacker (hp %v -> %v)", tc.name, before, attacker.Health())
+			}
+		}
+	})
+}
+
+func TestAllayOffHandDupeAndLockBypasses(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		r := clienttest.New()
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
+
+		// Allay empty main-hand + offhand item must never duplicate the offhand item.
+		allayEnt := tx.AddEntity(entity.NewAllay(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, tickBenchmarkGround, 0.5}}))
+		p.SetHeldItems(item.Stack{}, item.NewStack(item.Arrow{}, 1))
+		if _, off := p.HeldItems(); off.Empty() {
+			t.Fatal("test setup failed: off-hand arrow was rejected")
+		}
+		if !p.UseItemOnEntity(allayEnt) {
+			t.Fatal("UseItemOnEntity(allay) returned false for unlocked off-hand item")
+		}
+		allayHeld, _ := allayEnt.(interface{ HeldItems() (item.Stack, item.Stack) }).HeldItems()
+		if _, off := p.HeldItems(); !off.Empty() && !allayHeld.Empty() {
+			t.Fatalf("allay off-hand dupe: off-hand holds %v AND allay holds %v", off, allayHeld)
+		}
+
+		// Locked off-hand item must be refused on allay.
+		allay2 := tx.AddEntity(entity.NewAllay(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, tickBenchmarkGround, 1.5}}))
+		locked := item.NewStack(item.Arrow{}, 1).WithLockMode(item.LockInInventory)
+		p.SetHeldItems(item.Stack{}, locked)
+		if _, off := p.HeldItems(); !off.Locked() {
+			t.Fatal("test setup failed: locked off-hand arrow was not stored")
+		}
+		if p.UseItemOnEntity(allay2) {
+			m, o := p.HeldItems()
+			t.Fatalf("UseItemOnEntity(allay) allowed locked off-hand item: type=%q main=%v(locked=%v) off=%v(locked=%v)", allay2.H().Type().EncodeEntity(), m, m.Locked(), o, o.Locked())
+		}
+
+		// Locked main-hand item must be refused on piglin & mount.
+		piglin := tx.AddEntity(entity.NewPiglin(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, tickBenchmarkGround, -0.5}}))
+		p.SetHeldItems(item.NewStack(item.GoldIngot{}, 1).WithLockMode(item.LockInSlot), item.Stack{})
+		if p.UseItemOnEntity(piglin) {
+			t.Fatal("UseItemOnEntity(piglin) allowed locked item")
+		}
+
+		// Locked item must be refused on Shelf/ItemFrame/DecoratedPot/Jukebox/Lectern/ChiseledBookshelf.
+		lockedBook := item.NewStack(item.WrittenBook{}, 1).WithLockMode(item.LockInInventory)
+		for _, b := range []world.Block{
+			block.Shelf{}, block.ItemFrame{}, block.DecoratedPot{}, block.Jukebox{}, block.Lectern{}, block.ChiseledBookshelf{},
+		} {
+			if !p.refuseLockedBlockUse(b, lockedBook) {
+				t.Errorf("refuseLockedBlockUse(%T, locked) = false, want true", b)
+			}
+		}
+
+		// Powered shelf must be refused when hotbar has a locked item.
+		p.SetHeldItems(item.Stack{}, item.Stack{})
+		_ = p.Inventory().SetItem(8, item.NewStack(item.Apple{}, 1).WithLockMode(item.LockInSlot))
+		if !p.refuseLockedBlockUse(block.Shelf{Powered: true}, item.Stack{}) {
+			t.Error("powered shelf allowed swap while hotbar slot 8 is locked")
+		}
+
+		// Bundle containing a locked item must cancel use instead of dropping it.
+		b := item.Bundle{}
+		bundleStack := b.WithContents(item.NewStack(b, 1), item.BundleContents{Items: []item.Stack{lockedBook}, Selected: 0})
+		if !bundleHasLockedItem(b, bundleStack) {
+			t.Fatal("bundleHasLockedItem did not detect locked item inside bundle")
+		}
+
+		// CurseOfBinding must not be bypassed via SwapHeldWithArmour.
+		cursed := item.NewStack(item.Elytra{}, 1).WithEnchantments(item.NewEnchantment(enchantment.CurseOfBinding, 1))
+		p.Armour().SetChestplate(cursed)
+		p.SetHeldItems(item.NewStack(item.Chestplate{Tier: item.ArmourTierIron{}}, 1), item.Stack{})
+		p.useContext().SwapHeldWithArmour(1)
+		if _, bound := p.Armour().Chestplate().Enchantment(enchantment.CurseOfBinding); !bound {
+			t.Fatal("SwapHeldWithArmour bypassed CurseOfBinding")
+		}
+	})
+}
+
+func TestMoveItemsToInventoryPreservesCancelledDrop(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	withClientPlayer(t, w, nil, func(tx *world.Tx, p *Player) {
+		p.Handle(cancelItemDropHandler{})
+		for i := range p.Inventory().Size() {
+			_ = p.Inventory().SetItem(i, item.NewStack(block.Cobblestone{}, 64))
+		}
+		diamond := item.NewStack(item.Diamond{}, 3)
+		_ = p.ui.SetItem(0, diamond)
+		p.MoveItemsToInventory()
+		got, _ := p.ui.Item(0)
+		if !got.Equal(diamond) || got.Count() != 3 {
+			t.Fatalf("cancelled drop lost UI item: got %v, want 3 diamonds", got)
+		}
+	})
+}
+
+func TestCloseMenuClearsMenuWorldAndPortalClosesMenu(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	r := clienttest.New()
+	withClientPlayer(t, w, r, func(tx *world.Tx, p *Player) {
+		chest := cube.Pos{1, 100, 0}
+		tx.SetBlock(chest, block.NewChest(), nil)
+		p.OpenBlockContainer(chest, tx)
+		if p.Menu() == nil || p.menuWorld == nil {
+			t.Fatal("expected open menu and menuWorld")
+		}
+		p.TravelThroughPortal(tx, world.Nether)
+		if p.Menu() != nil || p.menuWorld != nil {
+			t.Fatalf("portal travel left menu=%v menuWorld=%v", p.Menu(), p.menuWorld)
+		}
+	})
+}
+
+func TestDestroyBlockChecksReachBeforeRefuseAndExemptBound(t *testing.T) {
+	off := withPolicy(anticheat.BlockReach, func(p *anticheat.Policy) { p.Enabled = false })
+	withBreaker(t, off, func(tx *world.Tx, p *Player, r *clienttest.Recorder, h *violationRecorder, tick func(int)) {
+		far := cube.Pos{100000, 100, 100000}
+		if p.canReachBlock(far) {
+			t.Fatal("exempt/disabled BlockReach allowed reaching 100k blocks away")
+		}
+		p.DestroyBlock(far)
+		if h.count(anticheat.BreakTime) != 0 {
+			t.Fatalf("DestroyBlock reached refuseDestroy for unreachable block: %+v", h.violations)
+		}
+	})
+}
+
+func TestExecuteCommandBlocksNonOpMsgSelectors(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	r := clienttest.New()
+	withClientPlayer(t, w, r, func(tx *world.Tx, p *Player) {
+		for _, line := range []string{"/msg @a hi", "/tell @e[nbt={}] hi", "/w @p hi", "/minecraft:msg @r hi"} {
+			r.Reset()
+			p.ExecuteCommand(line)
+			if len(r.CallsTo("SendCommandOutput")) == 0 {
+				t.Errorf("expected selector refusal output for %q", line)
+			}
+		}
+	})
+}
+
+func TestCollectExperienceNoInfiniteMendingLoop(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	withClientPlayer(t, w, nil, func(tx *world.Tx, p *Player) {
+		p.Handle(cancelXPHandler{})
+		damaged := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).
+			WithEnchantments(item.NewEnchantment(enchantment.Mending, 1)).
+			Damage(50)
+		p.SetHeldItems(damaged, item.Stack{})
+		if !p.CollectExperience(10) {
+			t.Fatal("CollectExperience returned false after mending even though AddExperience returned 0 (infinite loop dupe)")
+		}
+		heldAfter, _ := p.HeldItems()
+		if heldAfter.Durability() <= damaged.Durability() {
+			t.Fatalf("expected item to be mended: %d -> %d", damaged.Durability(), heldAfter.Durability())
+		}
+	})
+}
+
+func TestTrackedMapObjectsSkipsNonCarriersAndVanishPearls(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		if objs := p.trackedMapObjects(1, nil); len(objs) != 0 {
+			t.Fatalf("trackedMapObjects returned %d objects for non-carrier, want 0", len(objs))
+		}
+		tx.World().SetGameRule("ender_pearls_vanish_on_death", true)
+		pearl := tx.AddEntity(entity.NewEnderPearl(world.EntitySpawnOpts{Position: pos}, p))
+		p.vanishEnderPearls()
+		if !pearl.H().Closed() {
+			t.Fatal("vanishEnderPearls did not close player's pearl")
+		}
+	})
+}
+
+func TestPiercingWeaponDoesNotAbortOnCloseEntity(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		p.data.Rot = cube.Rotation{-90, 18} // aim downward through both cows' hitboxes
+		p.SetHeldItems(item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1), item.Stack{})
+		closeCow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+		farCow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{3.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+		closeHP, farHP := closeCow.Health(), farCow.Health()
+		p.attackPiercingWeapon(item.Spear{Tier: item.ToolTierIron}.PiercingWeaponInfo())
+		if closeCow.Health() != closeHP {
+			t.Fatalf("close cow (<1.875) should be skipped, hp %v -> %v", closeHP, closeCow.Health())
+		}
+		if farCow.Health() >= farHP {
+			t.Fatalf("far cow behind close cow was not pierced: hp %v -> %v", farHP, farCow.Health())
+		}
+	})
+}
+
+func TestTurtleHelmetOnlyReappliesBelowNineSeconds(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		r := clienttest.New()
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
+		p.Armour().SetHelmet(item.NewStack(item.TurtleShell{}, 1))
+		p.tickSwimming()
+		r.Reset()
+		p.effects.Tick(p, tx)
+		p.tickSwimming()
+		if len(r.CallsTo("SendEffectModification")) != 0 {
+			t.Fatalf("turtle helmet reapplied Water Breathing above 9s: %+v", r.CallsTo("SendEffectModification"))
+		}
+		p.RemoveEffect(effect.WaterBreathing)
+		p.AddEffect(effect.New(effect.WaterBreathing, 1, time.Second*8).WithoutParticles())
+		r.Reset()
+		p.tickSwimming()
+		if len(r.CallsTo("SendEffectModification")) == 0 {
+			t.Fatal("turtle helmet did not refresh Water Breathing below 9s")
+		}
+	})
+}

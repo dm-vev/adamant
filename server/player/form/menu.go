@@ -3,7 +3,6 @@ package form
 import (
 	"encoding/json"
 	"fmt"
-	"reflect"
 
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -119,8 +118,8 @@ func (m Menu) Buttons() []Button {
 // Elements returns all elements of this menu form. It collects elements from the MenuSubmittable
 // fields and any elements added via WithElements().
 func (m Menu) Elements() []MenuElement {
-	v := reflect.New(reflect.TypeOf(m.submittable)).Elem()
-	v.Set(reflect.ValueOf(m.submittable))
+	value, typ, _ := structValue(m.submittable)
+	v := cloneStruct(value, typ)
 
 	elements := make([]MenuElement, 0, v.NumField()+len(m.elements))
 	for i := 0; i < v.NumField(); i++ {

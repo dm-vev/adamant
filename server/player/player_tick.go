@@ -52,9 +52,13 @@ func (p *Player) Tick(tx *world.Tx, current int64) {
 	p.tickSwimming()
 	p.tickFallFlying()
 
-	p.checkBlockCollisions(p.data.Vel)
+	if !p.hasCollisionsTick || p.collisionsTick != current {
+		p.checkBlockCollisions(p.data.Vel)
+	}
 	p.tickFreezing()
-	p.onGround = p.checkOnGround(mgl64.Vec3{})
+	if !p.hasOnGroundTick || p.onGroundTick != current {
+		p.onGround = p.checkOnGround(mgl64.Vec3{})
+	}
 	p.tickFrostWalker()
 	p.checkEntitySteppers()
 
@@ -67,6 +71,7 @@ func (p *Player) Tick(tx *world.Tx, current int64) {
 	p.tickInsideWall()
 	p.tickFire()
 	p.tickBlockingDelay()
+	p.expireCombatMemory(current)
 
 	if p.usingItem {
 		p.tickItemUse(current)
@@ -135,7 +140,9 @@ func (p *Player) tickSwimming() {
 	if _, ok := p.tx.LiquidRID(liquidPos); !ok && p.movementChunkReady(liquidPos) {
 		p.StopSwimming()
 		if _, ok := p.Armour().Helmet().Item().(item.TurtleShell); ok {
-			p.AddEffect(effect.New(effect.WaterBreathing, 1, time.Second*10).WithoutParticles())
+			if wb, hasWB := p.Effect(effect.WaterBreathing); !hasWB || (!wb.Infinite() && wb.Duration() < time.Second*9) {
+				p.AddEffect(effect.New(effect.WaterBreathing, 1, time.Second*10).WithoutParticles())
+			}
 		}
 	}
 }
@@ -170,7 +177,7 @@ func (p *Player) tickFreezing() {
 
 // checkBelowWorld hurts a player below the bottom of the world (Entity.checkBelowWorld).
 func (p *Player) checkBelowWorld() {
-	if p.Position()[1] < float64(p.tx.Range()[0]) {
+	if p.Position()[1] < float64(p.tx.Range()[0]-64) {
 		p.Hurt(4, entity.VoidDamageSource{})
 	}
 }
@@ -210,6 +217,8 @@ func (p *Player) tickBlockingDelay() {
 // since the last tick.
 func (p *Player) tickChangedWorld(tx *world.Tx) {
 	if p.prevWorld != tx.World() && p.prevWorld != nil {
+		p.closeMenu(tx, false)
+		p.clearCombatMemory()
 		p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.WorldChange }))
 		p.resetTimer()
 		p.dispatchWorldChangeEvent(p.prevWorld, tx.World())

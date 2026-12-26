@@ -2,6 +2,7 @@ package bossbar
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/text"
@@ -46,7 +47,7 @@ func (bar BossBar) Text() text.Text {
 // If a value out of that range is passed, WithHealthPercentage panics.
 // The new BossBar with the changed health percentage is returned.
 func (bar BossBar) WithHealthPercentage(v float64) BossBar {
-	if v < 0 || v > 1 {
+	if math.IsNaN(v) || v < 0 || v > 1 {
 		panic("boss bar: value out of range: health percentage must be between 0.0 and 1.0")
 	}
 	bar.health = v

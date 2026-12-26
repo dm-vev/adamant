@@ -236,6 +236,11 @@ func (p *Player) chunksFailed(low, high cube.Pos) bool {
 // rising: a client sends its position as a float32.
 const restEpsilon = 5e-4
 
+// coyoteEdgeMargin is the horizontal margin granted after a client claimed
+// ground on its previous move, covering edge and coyote jumps within a
+// block width of support.
+const coyoteEdgeMargin = 0.3
+
 // clientGround reports whether the client of the player stood on the ground
 // before its move, as the envelopes need it: whether it could jump. The
 // server's own onGround is the box below the feet of the player, 0.05 deep,
@@ -245,8 +250,10 @@ const restEpsilon = 5e-4
 // off the edge of a block. So a client also stands on the ground where its
 // box, grown by Ascend.GroundMargin to its sides, touches a block, and, if
 // its last move did not rise or it said it collided below in it, where a
-// block is within Ascend.GroundDepth below it. A client that claims ground
-// in mid-air, or after a jump, farther from the blocks than that, has none.
+// block is within Ascend.GroundDepth below it. After a ground claim, a
+// wider horizontal margin covers edge/coyote jumps without allowing mid-air
+// jumps. A client that claims ground in mid-air, or after a jump, farther
+// from the blocks than that, has none.
 func (p *Player) clientGround(ac *acState) bool {
 	if p.onGround {
 		return true
@@ -256,7 +263,10 @@ func (p *Player) clientGround(ac *acState) bool {
 	if p.groundWithin(pos, conf.GroundMargin, 0.05) {
 		return true
 	}
-	return (ac.last.claim || ac.last.vertical <= restEpsilon) && p.groundWithin(pos, conf.GroundMargin, conf.GroundDepth)
+	if ac.last.claim {
+		return p.groundWithin(pos, max(conf.GroundMargin, coyoteEdgeMargin), conf.GroundDepth)
+	}
+	return ac.last.vertical <= restEpsilon && p.groundWithin(pos, conf.GroundMargin, conf.GroundDepth)
 }
 
 // frictionAtRID returns the friction of the block with runtime ID rid below a
@@ -345,10 +355,13 @@ const maxTrustedChunks = 4
 func (p *Player) blocksTrusted(m client.Move) bool {
 	box := Type.BBox(p)
 	from, to := p.Position(), m.Position
+	if !finiteVec3(from) || !finiteVec3(to) || math.Abs(to[0]-from[0]) > 64 || math.Abs(to[2]-from[2]) > 64 {
+		return false
+	}
 	lo := cube.PosFromVec3(mgl64.Vec3{min(from[0], to[0]) + box.Min()[0] - 1, 0, min(from[2], to[2]) + box.Min()[2] - 1})
 	hi := cube.PosFromVec3(mgl64.Vec3{max(from[0], to[0]) + box.Max()[0] + 1, 0, max(from[2], to[2]) + box.Max()[2] + 1})
 	first, last := world.ChunkPosition(lo), world.ChunkPosition(hi)
-	if last[0]-first[0] >= maxTrustedChunks || last[1]-first[1] >= maxTrustedChunks {
+	if int64(last[0])-int64(first[0]) >= maxTrustedChunks || int64(last[1])-int64(first[1]) >= maxTrustedChunks {
 		return false
 	}
 	for x := first[0]; x <= last[0]; x++ {

@@ -98,6 +98,15 @@ type inventoryState struct {
 	// invVersion increments on every mutation to inv so tickAttackStrength can
 	// skip inventory locks and EncodeItem when the main hand is unchanged.
 	invVersion atomic.Uint64
+	// allowAnyOffHand lifts Bedrock's restricted off-hand item filter for
+	// Java Edition sessions.
+	allowAnyOffHand atomic.Bool
+}
+
+// SetAllowAnyOffHand controls whether the player's off-hand slot accepts any
+// item instead of only Bedrock Edition's restricted off-hand item set.
+func (p *Player) SetAllowAnyOffHand(allow bool) {
+	p.allowAnyOffHand.Store(allow)
 }
 
 func isFilledMapStack(s item.Stack) bool {
@@ -148,12 +157,23 @@ func (pd *playerData) initInventoryTracking() {
 // crafting grid of slots in an enchantment table, to the player's inventory.
 // If no space is left for these items, the leftover items are dropped.
 func (p *Player) MoveItemsToInventory() {
-	for _, i := range p.ui.Clear() {
-		if n, err := p.inv.AddItem(i); err != nil {
-			// We couldn't add the item to the main inventory (probably because
-			// it was full), so we drop it instead.
-			p.Drop(i.Grow(-n))
+	for slot := range p.ui.Size() {
+		i, err := p.ui.Item(slot)
+		if err != nil || i.Empty() {
+			continue
 		}
+		if n, addErr := p.inv.AddItem(i); addErr != nil {
+			// We couldn't add the item to the main inventory (probably because
+			// it was full), so we drop the leftover instead. If the drop is
+			// cancelled, keep whatever remains in the UI slot rather than losing it.
+			leftover := i.Grow(-n)
+			dropped := p.Drop(leftover)
+			if remaining := leftover.Grow(-dropped); !remaining.Empty() {
+				_ = p.ui.SetItem(slot, remaining)
+				continue
+			}
+		}
+		_ = p.ui.SetItem(slot, item.Stack{})
 	}
 }
 
@@ -447,6 +467,7 @@ func (p *Player) CloseMenu(clientRequested bool) {
 // is shown the close first, and the menu then releases what it held, such
 // as the viewer of a chest or the trade of a villager.
 func (p *Player) closeMenu(tx *world.Tx, clientRequested bool) {
+	p.menuWorld = nil
 	m := p.menu.Swap(nil)
 	if m == nil {
 		return

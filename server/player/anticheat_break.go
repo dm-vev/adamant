@@ -143,7 +143,7 @@ func (p *Player) finishBreakEarly() (refused bool) {
 // that breaks others at once is refused, and the block resent. Creative
 // players break any block at once, as BDS lets creative clients do.
 func (p *Player) DestroyBlock(pos cube.Pos) {
-	if p.refuseDestroy(pos) {
+	if !p.canReachBlock(pos) || p.refuseDestroy(pos) {
 		p.resendNearbyBlocks(pos)
 		return
 	}
@@ -158,7 +158,11 @@ func (p *Player) refuseDestroy(pos cube.Pos) bool {
 	if !p.checks(ac, anticheat.BreakTime) || p.GameMode().CreativeInventory() {
 		return false
 	}
-	name, _ := p.tx.Block(pos).EncodeBlock()
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return true
+	}
+	name, _ := b.EncodeBlock()
 	conf := ac.conf.BreakTime
 	var act anticheat.Action
 	switch {

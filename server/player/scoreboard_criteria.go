@@ -31,7 +31,12 @@ func (p *Player) tickScoreboard(tx *world.Tx, current int64) {
 
 // SyncScoreboard sends the model's sidebar if it changed since the last send.
 func (p *Player) SyncScoreboard(m *model.Model) {
+	ver := m.Version()
+	if p.sidebarModel == m && p.sidebarVersion == ver {
+		return
+	}
 	title, lines, ok := m.Sidebar()
+	p.sidebarModel, p.sidebarVersion = m, ver
 	key := ""
 	if ok {
 		key = title + "\n" + strings.Join(lines, "\n")

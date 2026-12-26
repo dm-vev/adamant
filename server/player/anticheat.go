@@ -24,7 +24,18 @@ import (
 // of the anti-cheat, or always for a player that is not checked.
 //
 // Plugins move a player with Move, which the game does not check.
+func finiteFloat(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func finiteVec3(v mgl64.Vec3) bool {
+	return finiteFloat(v[0]) && finiteFloat(v[1]) && finiteFloat(v[2])
+}
+
 func (p *Player) ClientMove(m client.Move) client.MoveResult {
+	if !finiteVec3(m.Position) || !finiteFloat(m.Rotation.Yaw()) || !finiteFloat(m.Rotation.Pitch()) || !finiteVec3(m.Aim) || !finiteVec3(m.Camera) {
+		return client.MoveRefused
+	}
 	ac := p.anticheat()
 	if ac != nil {
 		ac.attack.aim, ac.attack.camera = m.Aim, m.Camera

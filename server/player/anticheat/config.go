@@ -683,14 +683,14 @@ func parseMeasure(key, s string, valid []string) (string, error) {
 }
 
 func nonNegative(key string, v float64) error {
-	if v < 0 || math.IsNaN(v) {
+	if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 		return fmt.Errorf("%s %v: must not be negative", key, v)
 	}
 	return nil
 }
 
 func positive(key string, v float64) error {
-	if !(v > 0) {
+	if !(v > 0) || math.IsInf(v, 0) {
 		return fmt.Errorf("%s %v: must be above 0", key, v)
 	}
 	return nil
