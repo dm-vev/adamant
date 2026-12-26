@@ -345,6 +345,96 @@ func TestAllocationRetransmits(t *testing.T) {
 	}
 }
 
+func TestDeadlineSkipsInFlightRefreshAndPermission(t *testing.T) {
+	s := &fakeServer{t: t, nonce: "nonce-1"}
+	now := time.Unix(1000, 0)
+	c, toServer := allocate(t, s, now)
+	peer := peerAddr.Addr()
+	c.Permit(peer, now)
+	exchange(t, s, c, toServer, now)
+
+	// Trigger permission renewal at 4m without answering CreatePermission.
+	permDue := now.Add(permitLifetime - permitRefresh)
+	c.HandleTimeout(permDue)
+	if len(*toServer) == 0 {
+		t.Fatal("expected CreatePermission request")
+	}
+	want := permDue.Add(rto)
+	if got := c.Deadline(); !got.Equal(want) {
+		t.Fatalf("Deadline with CreatePermission in flight = %v, want %v", got, want)
+	}
+	// Answer permission renewal so only allocation refresh remains.
+	exchange(t, s, c, toServer, permDue)
+
+	// Trigger allocation refresh at 9m without answering Refresh.
+	refreshDue := now.Add(9 * time.Minute)
+	c.HandleTimeout(refreshDue)
+	if len(*toServer) == 0 {
+		t.Fatal("expected Refresh request")
+	}
+	want = refreshDue.Add(rto)
+	if got := c.Deadline(); !got.Equal(want) {
+		t.Fatalf("Deadline with Refresh in flight = %v, want %v", got, want)
+	}
+}
+
+func TestGrantedLifetimeAndZeroLifetime(t *testing.T) {
+	grant := func(c *Client, tx [12]byte, m uint16, secs uint32, now time.Time) {
+		b := stun.NewBuilder(nil, msgType(m, classSuccess), tx)
+		if m == methodAllocate {
+			b.Add(attrXORRelayedAddress, xorAddress(relayedAddr, tx))
+			b.Add(attrXORMappedAddress, xorAddress(mappedAddr, tx))
+		}
+		b.AddUint32(attrLifetime, secs)
+		c.HandleDatagram(b.Bytes(), now)
+	}
+	parseTx := func(t *testing.T, raw []byte) [12]byte {
+		t.Helper()
+		var m stun.Message
+		if err := stun.Parse(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Transaction
+	}
+
+	// Server grants LIFETIME=30s despite default 10m config: refresh at +15s.
+	var last []byte
+	c := New(Config{Server: serverAddr}, func(b []byte, _ netip.AddrPort) { last = append([]byte(nil), b...) })
+	now := time.Unix(1000, 0)
+	c.Start(now)
+	grant(c, parseTx(t, last), methodAllocate, 30, now)
+	if !c.Allocated() {
+		t.Fatalf("not allocated: %v", c.Err())
+	}
+	if got, want := c.Deadline(), now.Add(15*time.Second); !got.Equal(want) {
+		t.Fatalf("Deadline after LIFETIME=30s = %v, want %v", got, want)
+	}
+
+	// Refresh grants LIFETIME=10s: refresh at +5s.
+	at := now.Add(15 * time.Second)
+	c.HandleTimeout(at)
+	grant(c, parseTx(t, last), methodRefresh, 10, at)
+	if got, want := c.Deadline(), at.Add(5*time.Second); !got.Equal(want) {
+		t.Fatalf("Deadline after refresh LIFETIME=10s = %v, want %v", got, want)
+	}
+
+	// Refresh grants LIFETIME=0s: allocation fails.
+	at2 := at.Add(5 * time.Second)
+	c.HandleTimeout(at2)
+	grant(c, parseTx(t, last), methodRefresh, 0, at2)
+	if c.Allocated() || c.Err() == nil {
+		t.Fatalf("refresh LIFETIME=0s: allocated=%v err=%v", c.Allocated(), c.Err())
+	}
+
+	// Allocate grants LIFETIME=0s: allocation fails.
+	c2 := New(Config{Server: serverAddr}, func(b []byte, _ netip.AddrPort) { last = append([]byte(nil), b...) })
+	c2.Start(now)
+	grant(c2, parseTx(t, last), methodAllocate, 0, now)
+	if c2.Allocated() || c2.Err() == nil {
+		t.Fatalf("allocate LIFETIME=0s: allocated=%v err=%v", c2.Allocated(), c2.Err())
+	}
+}
+
 func FuzzHandleDatagram(f *testing.F) {
 	f.Add([]byte{0, 1, 0, 0, 0x21, 0x12, 0xa4, 0x42, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
 	f.Fuzz(func(t *testing.T, b []byte) {

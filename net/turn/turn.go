@@ -105,6 +105,7 @@ type Client struct {
 	key     []byte
 	relayed netip.AddrPort
 	mapped  netip.AddrPort
+	granted time.Duration
 	expires time.Time
 
 	// pending holds the requests waiting for a response, by transaction.
@@ -289,17 +290,29 @@ func (c *Client) succeeded(t *transaction, now time.Time) {
 			c.fail(errors.New("turn: allocation without a relayed address"))
 			return
 		}
+		lifetime := c.lifetime(m)
+		if lifetime == 0 {
+			c.fail(errors.New("turn: allocation lifetime expired"))
+			return
+		}
 		c.relayed = relayed
 		if v, ok := m.Get(attrXORMappedAddress); ok {
 			c.mapped, _ = decodeXORAddress(v, m.Transaction)
 		}
 		c.state = stateAllocated
-		c.expires = now.Add(c.lifetime(m))
+		c.granted = lifetime
+		c.expires = now.Add(lifetime)
 		for peer := range c.wanted {
 			c.ask(peer, now)
 		}
 	case methodRefresh:
-		c.expires = now.Add(c.lifetime(m))
+		lifetime := c.lifetime(m)
+		if lifetime == 0 {
+			c.fail(errors.New("turn: allocation lifetime expired"))
+			return
+		}
+		c.granted = lifetime
+		c.expires = now.Add(lifetime)
 	case methodCreatePermission:
 		delete(c.asked, t.peer)
 		c.permits[t.peer] = now.Add(permitLifetime)
@@ -415,9 +428,11 @@ func (c *Client) Deadline() time.Time {
 		earlier(t.next)
 	}
 	if c.state == stateAllocated {
-		earlier(c.refreshAt())
+		if !c.refreshing() {
+			earlier(c.refreshAt())
+		}
 		for peer, until := range c.permits {
-			if c.wanted[peer] {
+			if c.wanted[peer] && !c.asked[peer] {
 				earlier(until.Add(-permitRefresh))
 			}
 		}
@@ -428,14 +443,8 @@ func (c *Client) Deadline() time.Time {
 // refreshAt is when the allocation is refreshed: a minute before it runs
 // out, or halfway through a short lifetime.
 func (c *Client) refreshAt() time.Time {
-	return c.expires.Add(-min(time.Minute, c.cfg.lifetimeOr(10*time.Minute)/2))
-}
-
-func (cfg Config) lifetimeOr(d time.Duration) time.Duration {
-	if cfg.Lifetime > 0 {
-		return cfg.Lifetime
-	}
-	return d
+	lead := min(time.Minute, c.granted/2)
+	return c.expires.Add(-lead)
 }
 
 // HandleTimeout retransmits requests, refreshes the allocation, renews the

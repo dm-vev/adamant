@@ -463,6 +463,9 @@ func (c *Conn) handleHandshakeRecord(epoch uint16, b []byte, now time.Time) erro
 		if err := c.handleFragment(epoch, h, fragment, now); err != nil {
 			return err
 		}
+		if c.err != nil {
+			return nil
+		}
 	}
 	return nil
 }
@@ -705,6 +708,9 @@ func (c *Conn) sendClientFinished(now time.Time) error {
 	}
 	if err := c.deriveKeys(now); err != nil {
 		return err
+	}
+	if c.err != nil {
+		return nil
 	}
 	if c.certRequested {
 		scheme, ok := chooseScheme(c.requestedSignatures)
@@ -980,13 +986,16 @@ func (c *Conn) clearHandshakeBuffers() {
 	c.transcript = nil
 	c.hello = nil
 	c.queued = nil
+	c.queuedAppDat = nil
 }
 
 func (c *Conn) established() {
 	c.state = stateEstablished
 	c.retransmit = time.Time{}
 	c.deadline = time.Time{}
+	queuedAppDat := c.queuedAppDat
 	c.clearHandshakeBuffers()
+	c.queuedAppDat = queuedAppDat
 	if c.client {
 		// The server sent the last flight: nothing of ours is resent.
 		c.flight = nil
@@ -1097,6 +1106,7 @@ func (c *Conn) Close() {
 	c.sendAlert(1, alertCloseNotify)
 	c.state = stateFailed
 	c.err = ErrClosed
+	c.clearHandshakeBuffers()
 }
 
 func (c *Conn) sendAlert(level, description byte) {

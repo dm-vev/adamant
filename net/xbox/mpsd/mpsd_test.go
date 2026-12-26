@@ -359,6 +359,58 @@ func TestStalledDirectory(t *testing.T) {
 	}
 }
 
+func TestConnectAfterFuncStoppedBeforeClearingDeadline(t *testing.T) {
+	d := &directory{}
+	srv := httptest.NewServer(d)
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/connect"
+	cfg := Config{
+		Token:             func(context.Context) (string, string, error) { return "XBL3.0 x=1;token", "2535400000000001", nil },
+		NetherNetID:       1,
+		PlayerMessagingID: "pmid-1",
+		Endpoints:         Endpoints{SessionDirectory: srv.URL, RTA: wsURL},
+	}
+
+	// Canceling ctx right after connect returns must not poison the live RTA conn.
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &Host{cfg: cfg, name: "TEST", nonces: make(map[string]string), changes: make(chan struct{}, 1)}
+	if err := h.connect(ctx); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	cancel()
+	time.Sleep(20 * time.Millisecond)
+	h.mu.Lock()
+	alive := h.rta != nil
+	h.mu.Unlock()
+	if !alive {
+		t.Fatal("RTA conn died after caller canceled connect context")
+	}
+	_ = h.Close(context.Background())
+
+	// Stress connect with immediate cancel around subscribe completion.
+	for range 20 {
+		c2, cancel2 := context.WithCancel(context.Background())
+		h2 := &Host{cfg: cfg, name: "TEST", nonces: make(map[string]string), changes: make(chan struct{}, 1)}
+		go func() {
+			time.Sleep(time.Millisecond)
+			cancel2()
+		}()
+		err := h2.connect(c2)
+		cancel2()
+		h2.mu.Lock()
+		rta := h2.rta
+		h2.mu.Unlock()
+		if err != nil && rta != nil {
+			t.Fatalf("connect returned %v but retained non-nil rta conn", err)
+		}
+		if err == nil && rta == nil {
+			t.Fatal("connect returned nil with nil rta conn")
+		}
+		_ = h2.Close(context.Background())
+	}
+}
+
 func TestConnectRacingClose(t *testing.T) {
 	d := &directory{}
 	srv := httptest.NewServer(d)

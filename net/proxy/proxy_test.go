@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -345,5 +347,180 @@ func TestListenerSharesSeenTokensAcrossLinks(t *testing.T) {
 	var buf [1]byte
 	if _, err := c2.Read(buf[:]); err == nil {
 		t.Fatal("replayed token across second link was not closed")
+	}
+}
+
+func TestPlayerSetReceiverOrderedUnderRace(t *testing.T) {
+	sConn, cConn := net.Pipe()
+	defer cConn.Close()
+	link := newLink(sConn, secret, true)
+	defer link.Close()
+
+	p := newPlayer(link, 1, Token{})
+	for i := range 5 {
+		p.deliver([]byte{byte(i)})
+	}
+
+	firstEntered := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var (
+		mu       sync.Mutex
+		got      []byte
+		inFlight atomic.Int32
+		overlap  atomic.Bool
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		p.SetReceiver(func(b []byte) {
+			if inFlight.Add(1) > 1 {
+				overlap.Store(true)
+			}
+			defer inFlight.Add(-1)
+			if len(b) == 1 && b[0] == 0 {
+				close(firstEntered)
+				<-releaseFirst
+			}
+			mu.Lock()
+			got = append(got, b[0])
+			mu.Unlock()
+		})
+	}()
+
+	<-firstEntered
+	for i := 5; i < 10; i++ {
+		p.deliver([]byte{byte(i)})
+	}
+	close(releaseFirst)
+	wg.Wait()
+
+	if overlap.Load() {
+		t.Fatal("receiver was invoked concurrently")
+	}
+	want := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("received order = %v, want %v", got, want)
+	}
+}
+
+func TestListenerLinkCap(t *testing.T) {
+	l, err := Listen("127.0.0.1:0", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	conns := make([]net.Conn, 0, maxProxyLinks)
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+	for range maxProxyLinks {
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		l.mu.Lock()
+		n := len(l.links)
+		l.mu.Unlock()
+		if n == maxProxyLinks {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("listener tracked %d links, want %d", n, maxProxyLinks)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	extra, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extra.Close()
+	_ = extra.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var buf [1]byte
+	if _, err := extra.Read(buf[:]); err == nil {
+		t.Fatal("connection over maxProxyLinks was not closed")
+	}
+
+	// Freeing one slot allows a new authenticated link.
+	_ = conns[0].Close()
+	conns = conns[1:]
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		l.mu.Lock()
+		n := len(l.links)
+		l.mu.Unlock()
+		if n < maxProxyLinks {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("listener still tracked %d links after closing one", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	dialed, err := Dial(l.Addr().String(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dialed.Close()
+	if _, err := dialed.Open(Token{Addr: "192.0.2.9:1234"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Accept(); err != nil {
+		t.Fatalf("accepted link after slot freed: %v", err)
+	}
+}
+
+func TestUnauthenticatedLinkTimesOut(t *testing.T) {
+	old := authTimeout.Swap(int64(50 * time.Millisecond))
+	t.Cleanup(func() { authTimeout.Store(old) })
+
+	l, err := Listen("127.0.0.1:0", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	idle, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idle.Close()
+	_ = idle.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var buf [1]byte
+	if _, err := idle.Read(buf[:]); err == nil {
+		t.Fatal("unauthenticated idle link was not closed on authTimeout")
+	}
+
+	// An authenticated link clears its read deadline and stays open past authTimeout.
+	dialed, err := Dial(l.Addr().String(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dialed.Close()
+	p, err := dialed.Open(Token{Addr: "192.0.2.10:1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := p.Send([]byte("still-open")); err != nil {
+		t.Fatalf("authenticated link closed after authTimeout: %v", err)
+	}
+	_ = sp.SetReadDeadline(time.Now().Add(2 * time.Second))
+	msg, err := sp.ReadMessage()
+	if err != nil || string(msg) != "still-open" {
+		t.Fatalf("ReadMessage = %q, %v; want still-open", msg, err)
 	}
 }

@@ -2,6 +2,8 @@ package dtls
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	crand "crypto/rand"
 	"errors"
 	"math/rand/v2"
 	"testing"
@@ -543,6 +545,137 @@ func TestInstallReadCipherStopsAfterCloseNotify(t *testing.T) {
 	}
 	if len(delivered) != 0 {
 		t.Fatalf("delivered %q after queued close_notify", delivered)
+	}
+}
+
+func TestHandleHandshakeRecordStopsAfterAlertInMultiFragmentRecord(t *testing.T) {
+	_, server := pairConfigs(t)
+	now := time.Unix(1_700_000_000, 0)
+
+	curve := ecdh.P256()
+	srvKey, err := curve.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliKey, err := curve.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := Server(server, func([]byte) {})
+	srv.state = stateWaitClientFinished
+	srv.suite = suiteByID(suiteECDHEECDSAAES128GCMSHA256)
+	srv.ecdhKey = srvKey
+	srv.peerKey = srv.cfg.Certificate.Key.Public()
+	srv.clientRandom = [32]byte{1}
+	srv.serverRandom = [32]byte{2}
+	srv.msgSeqRecv = 0
+	srv.ccsReceived = true
+
+	// Precompute the exact read key the server will derive after ClientKeyExchange.
+	ckeBody := appendVec8(nil, cliKey.PublicKey().Bytes())
+	premaster, err := srv.ecdhKey.ECDH(cliKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := appendHandshakeHeader(nil, typeClientKeyExchange, len(ckeBody), 0, 0, len(ckeBody))
+	tr = append(tr, ckeBody...)
+	h := srv.suite.hash()
+	h.Write(tr)
+	master := masterSecret(srv.suite, premaster, h.Sum(nil), srv.clientRandom[:], srv.serverRandom[:], false)
+	keys := expandKeys(srv.suite, master[:], srv.clientRandom[:], srv.serverRandom[:])
+	writer, err := newCipherState(keys.clientKey, keys.clientIV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeRec := writer.seal(nil, contentAlert, 1, 1, []byte{1, alertCloseNotify})
+	srv.queued = [][]byte{closeRec}
+
+	// Single epoch-0 handshake record containing ClientKeyExchange followed by truncated garbage.
+	payload := appendHandshakeHeader(nil, typeClientKeyExchange, len(ckeBody), 0, 0, len(ckeBody))
+	payload = append(payload, ckeBody...)
+	payload = append(payload, typeFinished, 0) // truncated header that would yield alertDecodeError
+
+	if err := srv.handleHandshakeRecord(0, payload, now); err != nil {
+		t.Fatalf("handleHandshakeRecord err = %v, want nil after queued close_notify", err)
+	}
+	if !errors.Is(srv.Err(), ErrClosed) {
+		t.Fatalf("srv err = %v, want ErrClosed", srv.Err())
+	}
+}
+
+func TestSendClientFinishedStopsAfterQueuedAlert(t *testing.T) {
+	client, _ := pairConfigs(t)
+	now := time.Unix(1_700_000_000, 0)
+	c := Client(client, func([]byte) {})
+	c.suite = suiteByID(suiteECDHEECDSAAES128GCMSHA256)
+	curve := ecdh.P256()
+	var err error
+	if c.ecdhKey, err = curve.GenerateKey(crand.Reader); err != nil {
+		t.Fatal(err)
+	}
+	srvKey, err := curve.GenerateKey(crand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.premaster, err = c.ecdhKey.ECDH(srvKey.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	c.clientRandom = [32]byte{3}
+	c.serverRandom = [32]byte{4}
+	c.certRequested = true
+	// No compatible signature scheme: would return alertHandshakeFailure if sendClientFinished continued.
+	c.requestedSignatures = []uint16{0xffff}
+	c.ccsReceived = true
+
+	// Compute the transcript sendClientFinished will have when it calls deriveKeys.
+	certBody := marshalCertificate(c.cfg.Certificate.Chain)
+	ckeBody := appendVec8(nil, c.ecdhKey.PublicKey().Bytes())
+	tr := appendHandshakeHeader(nil, typeCertificate, len(certBody), 0, 0, len(certBody))
+	tr = append(tr, certBody...)
+	tr = appendHandshakeHeader(tr, typeClientKeyExchange, len(ckeBody), 1, 0, len(ckeBody))
+	tr = append(tr, ckeBody...)
+	h := c.suite.hash()
+	h.Write(tr)
+	master := masterSecret(c.suite, c.premaster, h.Sum(nil), c.clientRandom[:], c.serverRandom[:], false)
+	keys := expandKeys(c.suite, master[:], c.clientRandom[:], c.serverRandom[:])
+	writer, err := newCipherState(keys.serverKey, keys.serverIV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.queued = [][]byte{writer.seal(nil, contentAlert, 1, 1, []byte{1, alertCloseNotify})}
+
+	if err := c.sendClientFinished(now); err != nil {
+		t.Fatalf("sendClientFinished err = %v, want nil after queued close_notify", err)
+	}
+	if !errors.Is(c.Err(), ErrClosed) || c.state != stateFailed {
+		t.Fatalf("state=%v err=%v, want stateFailed/ErrClosed", c.state, c.Err())
+	}
+}
+
+func TestCloseAndAlertClearQueuedAppData(t *testing.T) {
+	client, _ := pairConfigs(t)
+	c := Client(client, func([]byte) {})
+	c.queuedAppDat = [][]byte{[]byte("secret")}
+	c.Close()
+	if c.queuedAppDat != nil {
+		t.Fatal("Close() retained queuedAppDat")
+	}
+
+	c2 := Client(client, func([]byte) {})
+	c2.queuedAppDat = [][]byte{[]byte("secret")}
+	if err := c2.handleAlert([]byte{1, alertCloseNotify}); err != nil {
+		t.Fatal(err)
+	}
+	if c2.queuedAppDat != nil {
+		t.Fatal("handleAlert() retained queuedAppDat")
+	}
+
+	// established() still preserves early queuedAppDat for HandleDatagram to deliver.
+	c3 := Client(client, func([]byte) {})
+	c3.queuedAppDat = [][]byte{[]byte("early")}
+	c3.established()
+	if len(c3.queuedAppDat) != 1 || string(c3.queuedAppDat[0]) != "early" {
+		t.Fatalf("established() dropped queuedAppDat: %q", c3.queuedAppDat)
 	}
 }
 

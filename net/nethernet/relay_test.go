@@ -468,6 +468,32 @@ func TestAnswerIdentityRejectsStrippedIdentity(t *testing.T) {
 	}
 }
 
+func TestRelayFireResetsNextAndReschedules(t *testing.T) {
+	l := listen(t, ListenConfig{})
+	r := newRelay(l, turn.Config{Server: netip.MustParseAddrPort("127.0.0.1:3478")})
+	t.Cleanup(r.close)
+
+	r.mu.Lock()
+	r.alive = time.Now().Add(-keepaliveInterval / 2)
+	sameAt := r.alive.Add(keepaliveInterval)
+	r.next = sameAt
+	// Simulate a timer that has already fired (stopped/expired).
+	r.timer = time.NewTimer(0)
+	<-r.timer.C
+	r.mu.Unlock()
+
+	r.fire()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.timer.Stop() {
+		t.Fatal("fire() did not re-arm timer when next matched scheduled keepalive")
+	}
+	if !r.next.Equal(sameAt) {
+		t.Fatalf("next = %v, want %v", r.next, sameAt)
+	}
+}
+
 func TestUnauthenticatedDTLSRecordDoesNotRefreshAlive(t *testing.T) {
 	l := listen(t, ListenConfig{AllowAnonymous: true})
 	d := newDialer(t)

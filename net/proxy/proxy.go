@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,6 +50,17 @@ const (
 	// maxCloseReason bounds the error reason copied from a frameClose payload.
 	maxCloseReason = 256
 )
+
+// authTimeout bounds how long an unauthenticated server link may stay idle
+// before its first valid frameOpen. Zero uses the 10-second default.
+var authTimeout atomic.Int64
+
+func linkAuthTimeout() time.Duration {
+	if d := time.Duration(authTimeout.Load()); d > 0 {
+		return d
+	}
+	return 10 * time.Second
+}
 
 // Token names a player the proxy opens: who it is and where it came from,
 // as the proxy proved them in the login of the player. The server trusts
@@ -308,6 +320,9 @@ func uvarintLen(v uint64) int {
 // parse, or a token that does not verify, ends the link: its other end is
 // not the proxy or the server it should be.
 func (l *Link) read() {
+	if l.server {
+		_ = l.conn.SetReadDeadline(time.Now().Add(linkAuthTimeout()))
+	}
 	r := bufio.NewReaderSize(l.conn, 64<<10)
 	for {
 		size, err := binary.ReadUvarint(r)
@@ -369,10 +384,14 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 			l.mu.Unlock()
 			return err
 		}
+		firstAuth := !l.authed
 		l.authed = true
 		p := newPlayer(l, id, t)
 		l.players[id] = p
 		l.mu.Unlock()
+		if firstAuth {
+			_ = l.conn.SetReadDeadline(time.Time{})
+		}
 		select {
 		case l.accept <- p:
 		case <-l.done:

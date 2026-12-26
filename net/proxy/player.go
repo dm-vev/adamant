@@ -13,6 +13,9 @@ import (
 // maxQueued bounds the batches queued for a player that reads none.
 const maxQueued = 1024
 
+// maxProxyLinks bounds the concurrent proxy links accepted by a Listener.
+const maxProxyLinks = 64
+
 // Player is a player on a link: its batches go over the link framed with
 // its ID. It is a bedrock.MessageConn, and hands the batches it receives
 // to a receiver as a NetherNet connection does.
@@ -23,15 +26,16 @@ type Player struct {
 
 	closed atomic.Bool
 
-	mu       sync.Mutex
-	queue    [][]byte
-	head     int
-	readable chan struct{}
-	receiver func([]byte)
-	closer   func(error)
-	err      error
-	deadline time.Time
-	done     chan struct{}
+	mu         sync.Mutex
+	queue      [][]byte
+	head       int
+	readable   chan struct{}
+	receiver   func([]byte)
+	delivering bool
+	closer     func(error)
+	err        error
+	deadline   time.Time
+	done       chan struct{}
 }
 
 func newPlayer(l *Link, id uint64, t Token) *Player {
@@ -51,21 +55,48 @@ func (p *Player) deliver(b []byte) {
 		p.mu.Unlock()
 		return
 	}
-	if recv := p.receiver; recv != nil {
+	if p.receiver == nil || p.delivering {
+		if len(p.queue)-p.head >= maxQueued {
+			p.mu.Unlock()
+			p.closeAsync("too many batches queued")
+			return
+		}
+		notify := p.receiver == nil
+		p.queue = append(p.queue, b)
+		p.mu.Unlock()
+		if notify {
+			select {
+			case p.readable <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
+	recv := p.receiver
+	p.delivering = true
+	p.mu.Unlock()
+	recv(b)
+	p.drain()
+}
+
+// drain delivers queued batches in FIFO order while p.delivering is true.
+func (p *Player) drain() {
+	for {
+		p.mu.Lock()
+		if p.head >= len(p.queue) || p.receiver == nil {
+			p.delivering = false
+			p.mu.Unlock()
+			return
+		}
+		recv := p.receiver
+		b := p.queue[p.head]
+		p.queue[p.head] = nil
+		p.head++
+		if p.head == len(p.queue) {
+			p.queue, p.head = p.queue[:0], 0
+		}
 		p.mu.Unlock()
 		recv(b)
-		return
-	}
-	if len(p.queue)-p.head >= maxQueued {
-		p.mu.Unlock()
-		p.closeAsync("too many batches queued")
-		return
-	}
-	p.queue = append(p.queue, b)
-	p.mu.Unlock()
-	select {
-	case p.readable <- struct{}{}:
-	default:
 	}
 }
 
@@ -133,13 +164,14 @@ func (p *Player) Send(b []byte) error {
 // ones first, on the goroutine of the link. recv must not block.
 func (p *Player) SetReceiver(recv func([]byte)) {
 	p.mu.Lock()
-	queued := p.queue[p.head:]
-	p.queue, p.head = nil, 0
 	p.receiver = recv
-	p.mu.Unlock()
-	for _, b := range queued {
-		recv(b)
+	if recv == nil || p.delivering || p.head >= len(p.queue) {
+		p.mu.Unlock()
+		return
 	}
+	p.delivering = true
+	p.mu.Unlock()
+	p.drain()
 }
 
 // OnClose has f called once the player closed, at once if it did.
@@ -292,6 +324,11 @@ func (l *Listener) serve() {
 			l.mu.Unlock()
 			_ = conn.Close()
 			return
+		}
+		if len(l.links) >= maxProxyLinks {
+			l.mu.Unlock()
+			_ = conn.Close()
+			continue
 		}
 		link := newLinkWithTokens(conn, l.secret, true, l.seenTokens)
 		l.links[link] = struct{}{}

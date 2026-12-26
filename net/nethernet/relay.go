@@ -287,6 +287,7 @@ func (r *relay) fire() {
 	if r.closed {
 		return
 	}
+	r.next = time.Time{}
 	now := time.Now()
 	r.client.HandleTimeout(now)
 	if !now.Before(r.alive.Add(keepaliveInterval)) {

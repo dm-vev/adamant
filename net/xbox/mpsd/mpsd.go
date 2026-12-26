@@ -254,6 +254,10 @@ func (h *Host) connect(ctx context.Context) error {
 			return err
 		}
 	}
+	if !stop() {
+		_ = ws.Close()
+		return context.Cause(ctx)
+	}
 	_ = ws.SetReadDeadline(time.Time{})
 	if h.cfg.FriendRequests != nil {
 		// The friends of the account, whose requests it may take.
