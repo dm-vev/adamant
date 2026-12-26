@@ -111,8 +111,9 @@ func (b *sulfurCubeBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 			cfg := block.ExplosionConfig{NoBlockDamage: mobGriefingDisabled(tx)}
 			cfg.Explode(tx, src)
 		}
-		b.fuse = -1
+		b.bodyItem = item.Stack{}
 		s.die(ExplosionDamageSource{Source: src})
+		b.fuse = -1
 		return nil
 	}
 	if s.canExplode() && tx.Redstone().Power(cube.PosFromVec3(e.data.Pos)) != 0 {

@@ -394,7 +394,10 @@ func (a *Armadillo) Hurt(v float64, src world.DamageSource) (float64, bool) {
 		return 0, false
 	}
 	if b.scared() {
-		v = (v - 1) / 2
+		v = max(0, (v-1)/2)
+	}
+	if v <= 0 {
+		return 0, false
 	}
 	v, ok := b.ai.DamageCooldown(a.tx, v)
 	if !ok {
@@ -403,6 +406,7 @@ func (a *Armadillo) Hurt(v float64, src world.DamageSource) (float64, bool) {
 	if resistance, ok := b.effects.Effect(effect.Resistance); ok {
 		v *= effect.Resistance.Multiplier(src, resistance.Level())
 	}
+	v = max(0, v)
 	b.health -= math.Max(0, v)
 	b.ai.Hurt(src)
 	resetLove(a)

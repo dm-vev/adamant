@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/identity"
 	"github.com/dm-vev/adamant/server/logging"
 	"github.com/dm-vev/adamant/server/player/anticheat"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // violationLog is what the anti-cheat logs of a check of a player: the
@@ -182,4 +183,6 @@ func (p *Player) inGrace(ac *acState) bool {
 func (ac *acState) resetMovement() {
 	ac.last = lastMove{}
 	ac.hover = 0
+	ac.supported = false
+	ac.support = mgl64.Vec3{}
 }

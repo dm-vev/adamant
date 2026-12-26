@@ -726,7 +726,8 @@ func (p *Player) checkPhase(ac *acState, m client.Move, delta mgl64.Vec3) (refus
 		return false
 	}
 	pos := p.Position()
-	before := Type.BBox(p).Translate(pos).Grow(-1e-5)
+	shape := p.clipBox(m)
+	before := shape.Translate(pos).Grow(-1e-5)
 	free := true
 	p.solidBoxes(before, func(_ cube.Pos, bb cube.BBox) bool {
 		free = !bb.IntersectsWith(before)
@@ -735,7 +736,7 @@ func (p *Player) checkPhase(ac *acState, m client.Move, delta mgl64.Vec3) (refus
 	if !free {
 		return false
 	}
-	got := p.sweep(ac, pos, delta)
+	got := p.sweep(ac, shape, pos, delta)
 	miss := math.Hypot(delta[0]-got[0], delta[2]-got[2])
 	if miss <= ac.conf.Phase.Tolerance {
 		return false
@@ -746,15 +747,15 @@ func (p *Player) checkPhase(ac *acState, m client.Move, delta mgl64.Vec3) (refus
 // sweep returns how far a move of delta from pos gets through the
 // collisions of the blocks: straight, or stepping up StepHeight if the
 // player stood on the ground and that goes farther.
-func (p *Player) sweep(ac *acState, pos, delta mgl64.Vec3) mgl64.Vec3 {
-	got := p.sweepStep(pos, delta)
+func (p *Player) sweep(ac *acState, shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
+	got := p.sweepStep(shape, pos, delta)
 	if !p.onGround || (math.Abs(got[0]-delta[0]) < 1e-7 && math.Abs(got[2]-delta[2]) < 1e-7) {
 		return got
 	}
 	step := ac.conf.Ascend.StepHeight
-	up := p.sweepStep(pos, mgl64.Vec3{0, step, 0})
-	across := p.sweepStep(pos.Add(up), mgl64.Vec3{delta[0], 0, delta[2]})
-	down := p.sweepStep(pos.Add(up).Add(across), mgl64.Vec3{0, -up[1] + min(delta[1], 0), 0})
+	up := p.sweepStep(shape, pos, mgl64.Vec3{0, step, 0})
+	across := p.sweepStep(shape, pos.Add(up), mgl64.Vec3{delta[0], 0, delta[2]})
+	down := p.sweepStep(shape, pos.Add(up).Add(across), mgl64.Vec3{0, -up[1] + min(delta[1], 0), 0})
 	if stepped := up.Add(across).Add(down); stepped[0]*stepped[0]+stepped[2]*stepped[2] > got[0]*got[0]+got[2]*got[2] {
 		return stepped
 	}
@@ -763,7 +764,7 @@ func (p *Player) sweep(ac *acState, pos, delta mgl64.Vec3) mgl64.Vec3 {
 
 // sweepStep clips a single axis-separated move of delta from pos against
 // nearby block collision boxes using a stack-backed buffer.
-func (p *Player) sweepStep(pos, delta mgl64.Vec3) mgl64.Vec3 {
+func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 	const epsilon = 0.001
 	deltaX, deltaY, deltaZ := delta[0], delta[1], delta[2]
 	moveY := !mgl64.FloatEqualThreshold(deltaY, 0, epsilon)
@@ -773,7 +774,7 @@ func (p *Player) sweepStep(pos, delta mgl64.Vec3) mgl64.Vec3 {
 		return delta
 	}
 
-	entityBBox := Type.BBox(p).Translate(pos)
+	entityBBox := shape.Translate(pos)
 	swept := entityBBox.Extend(delta)
 	sweptMin, sweptMax := swept.Min(), swept.Max()
 	grown := swept.Grow(0.25)
@@ -810,6 +811,10 @@ func (p *Player) sweepStep(pos, delta mgl64.Vec3) mgl64.Vec3 {
 					continue
 				}
 				if b, ok := p.blockAtRID(bp, rid, flags, reg); ok {
+					switch b.(type) {
+					case block.Scaffolding, block.MovingBlock:
+						continue
+					}
 					for _, bb := range b.Model().BBox(bp, p.tx) {
 						blocks = append(blocks, bb.Translate(bp.Vec3()))
 					}

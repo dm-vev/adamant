@@ -330,7 +330,7 @@ func (s *SulfurCube) setBodyItem(stack item.Stack) {
 // spitting out the one it held unless it is the same.
 func (s *SulfurCube) EquipItem(stack item.Stack) bool {
 	b := s.b()
-	if b.age < 0 || !sulfurCubeSwallowable(stack) {
+	if s.Dead() || b.fuse >= 0 || b.age < 0 || !sulfurCubeSwallowable(stack) {
 		return false
 	}
 	if !b.bodyItem.Empty() {
@@ -361,6 +361,9 @@ func (s *SulfurCube) Shear() item.Stack {
 	return out
 }
 func (s *SulfurCube) AcceptItem(from world.Entity, tx *world.Tx, ctx *item.UseContext) bool {
+	if s.Dead() || s.b().fuse >= 0 {
+		return false
+	}
 	carrier, ok := from.(interface {
 		HeldItems() (item.Stack, item.Stack)
 	})
@@ -489,18 +492,24 @@ func sulfurCubeKnockback(a *sulfurCubeArchetype, attacker world.Entity, self *Su
 	box := self.H().Type().BBox(self).Translate(self.Position())
 	centre := box.Min().Add(box.Max()).Mul(.5)
 	eye := EyePosition(attacker)
-	look := attacker.Rotation().Vec3().Normalize()
+	safeNormalize := func(v mgl64.Vec3) mgl64.Vec3 {
+		if v.LenSqr() <= 1e-12 {
+			return mgl64.Vec3{}
+		}
+		return v.Normalize()
+	}
+	look := safeNormalize(attacker.Rotation().Vec3())
 	// applyHorizontalHitAngleScale: a glancing blow turns the push further
 	// sideways.
-	toTarget := centre.Sub(eye).Normalize()
+	toTarget := safeNormalize(centre.Sub(eye))
 	angleDiff := math.Atan2(look[0]*toTarget[2]-look[2]*toTarget[0], look[0]*toTarget[0]+look[2]*toTarget[2])
 	sin, cos := math.Sincos(angleDiff * 1.6)
 	xd, zd = xd*cos-zd*sin, xd*sin+zd*cos
 	// applyVerticalHitAnglePowerTransfer: hitting the cube low lifts it,
 	// hitting it high flattens the push.
 	half := box.Height() / 2
-	top := centre.Add(mgl64.Vec3{0, half}).Sub(eye).Normalize()
-	bottom := centre.Sub(mgl64.Vec3{0, half}).Sub(eye).Normalize()
+	top := safeNormalize(centre.Add(mgl64.Vec3{0, half}).Sub(eye))
+	bottom := safeNormalize(centre.Sub(mgl64.Vec3{0, half}).Sub(eye))
 	factor := clampedMap(look[1], top[1], bottom[1], -1, 1)
 	ratio := math.Abs(factor * .5)
 	if factor < 0 {
@@ -539,6 +548,9 @@ func sulfurCubeKnockback(a *sulfurCubeArchetype, attacker world.Entity, self *Su
 
 // clampedMap ports Mth.clampedMap.
 func clampedMap(v, fromMin, fromMax, toMin, toMax float64) float64 {
+	if fromMax == fromMin {
+		return toMin
+	}
 	t := (v - fromMin) / (fromMax - fromMin)
 	t = math.Max(0, math.Min(1, t))
 	return toMin + t*(toMax-toMin)
@@ -561,7 +573,12 @@ func (s *SulfurCube) KnockBack(src mgl64.Vec3, force, height float64) {
 	if b.archetype != nil && attacker != nil {
 		v := s.Velocity()
 		push := sulfurCubeKnockback(b.archetype, attacker, s, -d[0], -d[2], b.hitDamage)
-		s.SetVelocity(mgl64.Vec3{v[0] + push[0], v[1] + push[1], v[2] + push[2]})
+		nv := mgl64.Vec3{v[0] + push[0], v[1] + push[1], v[2] + push[2]}
+		if !math.IsNaN(nv[0]) && !math.IsInf(nv[0], 0) &&
+			!math.IsNaN(nv[1]) && !math.IsInf(nv[1], 0) &&
+			!math.IsNaN(nv[2]) && !math.IsInf(nv[2], 0) {
+			s.SetVelocity(nv)
+		}
 		s.tx.PlaySound(s.Position(), sound.Custom{Name: b.archetype.hitSound(), Volume: 1, Pitch: 1})
 		return
 	}

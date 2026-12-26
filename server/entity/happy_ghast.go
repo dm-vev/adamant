@@ -529,6 +529,10 @@ func (b *happyGhastBehaviour) updateRiders(e *Ent, tx *world.Tx) {
 			b.riders[i] = nil
 			continue
 		}
+		if l, ok := p.(Living); ok && l.Dead() {
+			(&HappyGhast{Ent: e}).Dismount(tx, p)
+			continue
+		}
 		angle := float64(i) * math.Pi / 2
 		off := mgl64.Vec3{-math.Sin(angle) * 1.7, 4, math.Cos(angle) * 1.7}
 		if t, ok := p.(interface{ Teleport(mgl64.Vec3) }); ok {
@@ -566,7 +570,7 @@ func (h *HappyGhast) ControlsVehicle(passenger world.Entity) bool {
 // Mount ports HappyGhast.addPassenger: the goggles of the harness come down
 // for the first rider, and a happy ghast nobody stands on may move again.
 func (h *HappyGhast) Mount(tx *world.Tx, p world.Entity) bool {
-	if p == nil {
+	if p == nil || h.Dead() {
 		return false
 	}
 	r, ok := p.(Rider)
@@ -594,6 +598,24 @@ func (h *HappyGhast) Mount(tx *world.Tx, p world.Entity) bool {
 		}
 	}
 	return false
+}
+
+// DismountAll removes every rider from the happy ghast, broadcasting unlink
+// packets while slot 0 is still populated so LinkRider is sent accurately.
+func (b *happyGhastBehaviour) DismountAll(e *Ent, tx *world.Tx) {
+	h := &HappyGhast{Ent: e}
+	for i, rh := range b.riders {
+		if rh == nil {
+			continue
+		}
+		h.viewLink(tx, rh, false)
+		if p, ok := rh.Entity(tx); ok {
+			if r, ok := p.(Rider); ok && r.Riding() == e.H() {
+				r.SetRiding(nil)
+			}
+		}
+		b.riders[i] = nil
+	}
 }
 
 // Dismount ports HappyGhast.removePassenger: the happy ghast stays in place
@@ -657,7 +679,7 @@ func (h *HappyGhast) viewLink(tx *world.Tx, r *world.EntityHandle, on bool) {
 // Interact ports HappyGhast.mobInteract: a player gets on a harnessed happy
 // ghast unless sneaking, and snowballs make a ghastling grow up faster.
 func (h *HappyGhast) Interact(tx *world.Tx, u item.User, ctx *item.UseContext) bool {
-	if u == nil {
+	if u == nil || h.Dead() {
 		return false
 	}
 	b := h.state()

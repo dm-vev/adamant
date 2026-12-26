@@ -336,7 +336,9 @@ func (b *allayBehaviour) pickUpItem(m *Mob, e world.Entity, stack item.Stack) {
 		merged, left := b.inventory.AddStack(stack)
 		b.inventory, taken = merged, stack.Count()-left.Count()
 	}
-	world.BroadcastEntityAction(m.tx, e, PickedUpAction{Collector: m.Self.(Collector)})
+	if taken == stack.Count() {
+		world.BroadcastEntityAction(m.tx, e, PickedUpAction{Collector: m.Self.(Collector)})
+	}
 	takeItemEntity(m, e, taken)
 }
 

@@ -39,6 +39,10 @@ func (p *Player) updateFallState(distanceThisTick float64) {
 	if !finiteFloat(distanceThisTick) {
 		return
 	}
+	if p.hasEffect(effect.SlowFalling) || p.hasEffect(effect.Levitation) {
+		p.ResetFallDistance()
+		return
+	}
 	switch {
 	case p.OnGround():
 		p.fallDistance -= distanceThisTick
@@ -55,7 +59,7 @@ func (p *Player) updateFallState(distanceThisTick float64) {
 		p.ResetFallDistance()
 	case distanceThisTick < 0 && distanceThisTick < p.fallDistance:
 		p.fallDistance -= distanceThisTick
-	default:
+	case distanceThisTick > 0:
 		p.ResetFallDistance()
 	}
 }
@@ -74,7 +78,7 @@ func (p *Player) fall(distance float64) {
 // raises the safe fall distance and the fall_damage game rule disables the
 // damage.
 func (p *Player) CauseFallDamage(distance, multiplier float64, src world.DamageSource) {
-	if !finiteFloat(distance) || !finiteFloat(multiplier) || !p.tx.World().FallDamage() {
+	if !finiteFloat(distance) || !finiteFloat(multiplier) || !p.tx.World().FallDamage() || p.hasEffect(effect.SlowFalling) {
 		return
 	}
 	if src == nil {

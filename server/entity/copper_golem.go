@@ -234,8 +234,14 @@ func (c *CopperGolem) SetAntenna(stack item.Stack) {
 }
 
 func (c *CopperGolem) Tick(tx *world.Tx, n int64) {
+	if c.Dead() || c.handle.Closed() {
+		return
+	}
 	c.b().effects.Tick(c, tx)
 	c.updateWeathering(tx, n)
+	if c.Dead() || c.handle.Closed() {
+		return
+	}
 	c.Ent.Tick(tx, n)
 }
 func (b *copperGolemBehaviour) mobAI() *MobAI   { return &b.ai }
@@ -406,6 +412,7 @@ func (c *CopperGolem) updateWeathering(tx *world.Tx, tick int64) {
 	b.closeChest(tx, c.H())
 	c.dropEquipment(tx)
 	tx.PlaySound(c.Position(), sound.Custom{Name: "entity.copper_golem_become_statue", Volume: 1, Pitch: 1})
+	b.dead = true
 	_ = c.CloseIn(tx)
 }
 func (c *CopperGolem) dropEquipment(tx *world.Tx) {

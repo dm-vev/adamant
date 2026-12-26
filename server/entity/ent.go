@@ -532,6 +532,15 @@ func (e *Ent) CloseIn(tx *world.Tx) error {
 		if d, ok := e.Behaviour().(dismounter); ok {
 			d.DismountAll(e, tx)
 		}
+		if e.HolderLeashID() != 0 {
+			var self world.Entity = e
+			if w, ok := e.handle.Entity(tx); ok {
+				self = w
+			}
+			if l, ok := self.(Living); ok && l.Dead() {
+				e.DetachLeash(tx, true)
+			}
+		}
 		tx.RemoveEntity(e)
 		_ = e.handle.Close()
 	})

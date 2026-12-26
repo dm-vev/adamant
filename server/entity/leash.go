@@ -69,7 +69,11 @@ func tickLeash(e *Ent, tx *world.Tx, movement *Movement) {
 		return
 	}
 	holder, _ := tx.EntityByUniqueID(id)
-	if holder == nil || holder.H() == nil {
+	if holder == nil || holder.H() == nil || spectator(holder) {
+		e.DetachLeash(tx, true)
+		return
+	}
+	if l, ok := holder.(Living); ok && l.Dead() {
 		e.DetachLeash(tx, true)
 		return
 	}

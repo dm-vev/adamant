@@ -25,6 +25,11 @@ func (e *ExperienceManager) Experience() int {
 // Add adds experience to the total experience and recalculates the level and progress if necessary. Passing a negative
 // value is valid. If the new experience would otherwise drop below 0, it is set to 0.
 func (e *ExperienceManager) Add(amount int) (level int, progress float64) {
+	if amount > 0 && e.experience > math.MaxInt-amount {
+		e.experience = math.MaxInt
+		e.dec = 0
+		return progressFromExperience(e.total())
+	}
 	if e.experience += amount; e.experience < 0 {
 		e.Reset()
 	}

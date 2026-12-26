@@ -357,7 +357,7 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 // from an invalid respawn destination to def once the current world releases
 // transfer holds. Unlike retryRespawn, it does not check Dead().
 func (p *Player) scheduleDefaultRespawnRetry(def *world.World) {
-	if !p.hasClient() {
+	if !p.hasClient() || p.Dead() || p.closing.Load() {
 		return
 	}
 	p.H().DoAfter(transferRetryDelay, func(retryTx *world.Tx, e world.Entity) {
@@ -368,7 +368,7 @@ func (p *Player) scheduleDefaultRespawnRetry(def *world.World) {
 }
 
 func (p *Player) retryDefaultRespawn(tx *world.Tx, def *world.World) {
-	if !p.hasClient() {
+	if !p.hasClient() || p.Dead() || p.closing.Load() {
 		return
 	}
 	finishHere := func(wtx *world.Tx, rp *Player) {

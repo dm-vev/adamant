@@ -3,6 +3,7 @@ package entity
 import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -108,3 +109,25 @@ func (k *leashKnot) TransferLeashes(holder world.Entity, tx *world.Tx) bool {
 	}
 	return attached
 }
+
+// Attack releases all mobs tied to the knot and removes the knot.
+func (k *leashKnot) Attack(_ world.Entity, tx *world.Tx) {
+	if k == nil || k.H() == nil || k.handle.Closed() {
+		return
+	}
+	releaseKnotLeashes(k.Ent, tx)
+	_ = k.CloseIn(tx)
+}
+
+// Interact releases all mobs tied to the knot and removes the knot.
+func (k *leashKnot) Interact(tx *world.Tx, _ item.User, _ *item.UseContext) bool {
+	if k == nil || k.H() == nil || k.handle.Closed() {
+		return false
+	}
+	releaseKnotLeashes(k.Ent, tx)
+	_ = k.CloseIn(tx)
+	return true
+}
+
+var _ Attackable = (*leashKnot)(nil)
+var _ Interactable = (*leashKnot)(nil)

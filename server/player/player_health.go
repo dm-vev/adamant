@@ -378,6 +378,9 @@ func (p *Player) Explode(src world.ExplosionSource, impact float64) {
 		return
 	}
 	p.Hurt(math.Floor((impact*impact+impact)*3.5*src.Size()*2+1), entity.ExplosionDamageSource{Source: src})
+	if p.Dead() || p.GameMode() == world.GameModeSpectator || (p.GameMode().AllowsFlying() && p.Flying()) {
+		return
+	}
 	impulse := entity.ExplosionImpulse(p, src, impact).Mul(1 - p.Armour().KnockBackResistance())
 	if !finiteVec3(impulse) {
 		return

@@ -38,6 +38,18 @@ func TestExperienceSetLevelOverflowAndDecReset(t *testing.T) {
 	}
 }
 
+func TestExperienceAddOverflowClampsToMaxInt(t *testing.T) {
+	m := NewExperienceManager()
+	m.Add(math.MaxInt - 10)
+	m.Add(100)
+	if m.Experience() != math.MaxInt {
+		t.Fatalf("Add overflow: experience=%d, want MaxInt (%d)", m.Experience(), math.MaxInt)
+	}
+	if m.dec != 0 {
+		t.Fatalf("Add overflow: dec=%v, want 0", m.dec)
+	}
+}
+
 func TestPiglinHurtAbsorbsArmourAndProtection(t *testing.T) {
 	w := world.Config{Synchronous: true}.New()
 	defer w.Close()
