@@ -66,18 +66,13 @@ func (c Coral) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 
 // ScheduledTick ...
 func (c Coral) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
-	adjacentWater := false
-	pos.Neighbours(func(neighbour cube.Pos) {
-		if liquid, ok := tx.Liquid(neighbour); ok {
-			if _, ok := liquid.(Water); ok {
-				adjacentWater = true
-			}
+	if liquid, ok := tx.Liquid(pos); ok {
+		if _, ok := liquid.(Water); ok {
+			return
 		}
-	}, tx.Range())
-	if !adjacentWater {
-		c.Dead = true
-		tx.SetBlock(pos, c, nil)
 	}
+	c.Dead = true
+	tx.SetBlock(pos, c, nil)
 }
 
 // BreakInfo ...

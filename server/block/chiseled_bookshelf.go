@@ -110,7 +110,7 @@ func (b ChiseledBookshelf) ActivateAt(pos cube.Pos, face cube.Face, hit mgl64.Ve
 		return true
 	}
 	if b.Items[slot].Empty() {
-		return !acceptsBookshelfBook(held)
+		return false
 	}
 	book := b.Items[slot]
 	b.Items[slot] = item.Stack{}

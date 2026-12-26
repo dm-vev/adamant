@@ -79,6 +79,7 @@ func (v Vault) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.
 	if !used {
 		return false
 	}
+	v.data = v.data.clone()
 	v.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, v, user, ctx)
 	return placed(ctx)
@@ -221,6 +222,17 @@ func newVaultData() *vaultData {
 		activationRange: 4, deactivationRange: 4.5, particlesRange: 4.5,
 		key: item.NewStack(item.TrialKey{}, 1),
 	}
+}
+
+func (d *vaultData) clone() *vaultData {
+	if d == nil {
+		return newVaultData()
+	}
+	c := *d
+	c.rewarded = slices.Clone(d.rewarded)
+	c.toEject = slices.Clone(d.toEject)
+	c.connected = slices.Clone(d.connected)
+	return &c
 }
 
 const vaultMaxRewardedPlayers = 128

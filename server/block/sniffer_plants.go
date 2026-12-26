@@ -67,6 +67,9 @@ func cropSurvives(pos cube.Pos, tx *world.Tx) bool {
 // cropGrowthRoll ports the random tick roll of CropBlock and PitcherCropBlock:
 // one in floor(25/speed)+1.
 func cropGrowthRoll(r *rand.Rand, speed float64) bool {
+	if speed <= 0 {
+		return false
+	}
 	return r.IntN(int(25/speed)+1) == 0
 }
 

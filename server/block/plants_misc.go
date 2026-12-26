@@ -149,7 +149,7 @@ type UnderwaterTorch struct {
 
 // BreakInfo ...
 func (t UnderwaterTorch) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(t))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(UnderwaterTorch{}))
 }
 
 // LightEmissionLevel ...
@@ -339,21 +339,29 @@ type CactusFlower struct {
 // UseOnBlock ...
 func (c CactusFlower) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	pos, _, used := firstReplaceable(tx, pos, face, c)
-	if !used {
+	if !used || !c.canSurvive(pos, tx) {
 		return false
 	}
-	down := tx.Block(pos.Side(cube.FaceDown))
+	place(tx, pos, c, user, ctx)
+	return placed(ctx)
+}
+
+// NeighbourUpdateTick ...
+func (c CactusFlower) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
+	if !c.canSurvive(pos, tx) {
+		breakBlock(c, pos, tx)
+	}
+}
+
+func (CactusFlower) canSurvive(pos cube.Pos, tx *world.Tx) bool {
+	downPos := pos.Side(cube.FaceDown)
+	down := tx.Block(downPos)
 	switch down.(type) {
 	case Cactus, Farmland:
-		place(tx, pos, c, user, ctx)
-		return placed(ctx)
+		return true
 	default:
-		if down.Model().FaceSolid(pos.Side(cube.FaceDown), cube.FaceUp, tx) {
-			place(tx, pos, c, user, ctx)
-			return placed(ctx)
-		}
+		return down.Model().FaceSolid(downPos, cube.FaceUp, tx)
 	}
-	return false
 }
 
 // HasLiquidDrops ...
@@ -721,7 +729,7 @@ func (PaleHangingMoss) HasLiquidDrops() bool {
 
 // BreakInfo ...
 func (p PaleHangingMoss) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(p))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(PaleHangingMoss{}))
 }
 
 // FlammabilityInfo ...

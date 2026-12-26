@@ -14,9 +14,9 @@ type Portal struct {
 
 // BBox ...
 func (p Portal) BBox(cube.Pos, world.BlockSource) []cube.BBox {
-	min, max := mgl64.Vec3{0, 0, 0.375}, mgl64.Vec3{1, 1, 0.25}
+	min, max := mgl64.Vec3{0, 0, 0.375}, mgl64.Vec3{1, 1, 0.625}
 	if p.Axis == cube.Z {
-		min[0], min[2], max[0], max[2] = 0.375, 0, 0.25, 1
+		min[0], min[2], max[0], max[2] = 0.375, 0, 0.625, 1
 	}
 	return []cube.BBox{cube.Box(min[0], min[1], min[2], max[0], max[1], max[2])}
 }

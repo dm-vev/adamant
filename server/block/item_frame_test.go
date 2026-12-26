@@ -120,3 +120,21 @@ func TestItemFrameRejectsEmptySupport(t *testing.T) {
 		}
 	})
 }
+
+func TestItemFrameActivateNilUser(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Dim: world.End, Provider: world.NopProvider{}}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	pos := cube.Pos{0, 65, 0}
+	runWorld(w, func(tx *world.Tx) {
+		frame := ItemFrame{Facing: cube.FaceWest, DropChance: 1.0}
+		tx.SetBlock(pos, frame, nil)
+		if !frame.Activate(pos, cube.FaceEast, tx, nil, &item.UseContext{}) {
+			t.Fatal("expected empty ItemFrame.Activate(nil) to return true without panicking")
+		}
+		if got := tx.Block(pos).(ItemFrame); !got.Item.Empty() {
+			t.Fatalf("expected frame to stay empty, got %v", got.Item)
+		}
+	})
+}

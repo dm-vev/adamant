@@ -52,7 +52,10 @@ func (c ChorusFlower) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 // that may interact and break destroy the flower with drops.
 func (c ChorusFlower) ProjectileHit(pos cube.Pos, tx *world.Tx, projectile world.Entity, _ cube.Face) {
 	if projectileMayInteract(tx, projectile) && projectileMayBreak(tx, projectile) {
-		breakBlock(c, pos, tx)
+		if tx.World().GameRuleBool("block_drops") {
+			dropItem(tx, item.NewStack(ChorusFlower{}, 1), pos.Vec3Centre())
+		}
+		breakBlockNoDrops(c, pos, tx)
 	}
 }
 

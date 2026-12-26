@@ -21,7 +21,7 @@ type Grindstone struct {
 
 // BreakInfo ...
 func (g Grindstone) BreakInfo() BreakInfo {
-	return newBreakInfo(2, pickaxeHarvestable, pickaxeEffective, oneOf(g)).withBlastResistance(6)
+	return newBreakInfo(2, pickaxeHarvestable, pickaxeEffective, oneOf(Grindstone{})).withBlastResistance(6)
 }
 
 // Activate ...
@@ -39,6 +39,7 @@ func (g Grindstone) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 	if !used {
 		return false
 	}
+	g.Attach = StandingGrindstoneAttachment()
 	g.Facing = user.Rotation().Direction().Opposite()
 	if face == cube.FaceDown {
 		g.Attach = HangingGrindstoneAttachment()
@@ -61,7 +62,7 @@ func (g Grindstone) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 	if _, ok := tx.Block(pos.Side(supportFace)).Model().(model.Empty); ok {
 		// Grindstone is pickaxeHarvestable, so don't use breakBlock() here.
 		breakBlockNoDrops(g, pos, tx)
-		dropItem(tx, item.NewStack(g, 1), pos.Vec3Centre())
+		dropItem(tx, item.NewStack(Grindstone{}, 1), pos.Vec3Centre())
 	}
 }
 

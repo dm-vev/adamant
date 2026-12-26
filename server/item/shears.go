@@ -25,7 +25,11 @@ func (s Shears) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 	}
 	direction := face
 	if face == cube.FaceUp || face == cube.FaceDown {
-		direction = user.Rotation().Direction().Opposite().Face()
+		if user != nil {
+			direction = user.Rotation().Direction().Opposite().Face()
+		} else {
+			direction = cube.FaceNorth
+		}
 	}
 	blockName, _ := tx.Block(pos).EncodeBlock()
 	if c, ok := tx.Block(pos).(carvable); ok {

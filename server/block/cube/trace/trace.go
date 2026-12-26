@@ -6,16 +6,31 @@ import (
 	"math"
 )
 
+func nonFiniteVec3(v mgl64.Vec3) bool {
+	return math.IsNaN(v[0]) || math.IsInf(v[0], 0) ||
+		math.IsNaN(v[1]) || math.IsInf(v[1], 0) ||
+		math.IsNaN(v[2]) || math.IsInf(v[2], 0)
+}
+
 // TraverseBlocks performs a ray trace between the start and end coordinates.
 // A function 'f' is passed which is called for each voxel; if f returns false, traversal stops.
 // If start and end are the same, f is invoked once for the start position.
 func TraverseBlocks(start, end mgl64.Vec3, f func(pos cube.Pos) (con bool)) {
+	if nonFiniteVec3(start) || nonFiniteVec3(end) {
+		return
+	}
 	dir := end.Sub(start)
+	if nonFiniteVec3(dir) {
+		return
+	}
 	if mgl64.FloatEqual(dir.LenSqr(), 0) {
 		f(cube.PosFromVec3(start))
 		return
 	}
 	dir = dir.Normalize()
+	if nonFiniteVec3(dir) {
+		return
+	}
 
 	b := cube.PosFromVec3(start)
 
@@ -26,6 +41,9 @@ func TraverseBlocks(start, end mgl64.Vec3, f func(pos cube.Pos) (con bool)) {
 	delta := safeDivideVec3(step, dir)
 
 	r := start.Sub(end).Len()
+	if math.IsNaN(r) || math.IsInf(r, 0) {
+		return
+	}
 	for {
 		if !f(b) {
 			return
@@ -37,19 +55,31 @@ func TraverseBlocks(start, end mgl64.Vec3, f func(pos cube.Pos) (con bool)) {
 				return
 			}
 			b[0] += stepX
-			max[0] += delta[0]
+			next := max[0] + delta[0]
+			if !(next > max[0]) {
+				return
+			}
+			max[0] = next
 		case max[1] < max[2]:
 			if max[1] > r {
 				return
 			}
 			b[1] += stepY
-			max[1] += delta[1]
+			next := max[1] + delta[1]
+			if !(next > max[1]) {
+				return
+			}
+			max[1] = next
 		default:
 			if max[2] > r {
 				return
 			}
 			b[2] += stepZ
-			max[2] += delta[2]
+			next := max[2] + delta[2]
+			if !(next > max[2]) {
+				return
+			}
+			max[2] = next
 		}
 	}
 }

@@ -50,6 +50,8 @@ func (i ItemFrame) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User
 		}
 		i.Rotations = (i.Rotations + 1) % step
 		tx.PlaySound(pos.Vec3Centre(), sound.ItemFrameRotate{})
+	} else if u == nil {
+		return true
 	} else if held, _ := u.HeldItems(); !held.Empty() {
 		i.Item = held.Grow(-held.Count() + 1)
 		ctx.SubtractFromCount(1)

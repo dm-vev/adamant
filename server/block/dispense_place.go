@@ -111,13 +111,17 @@ func dispenseShulkerBox(src dispenseSource) dispensed {
 	if !ok {
 		return dispensed{left: src.stack, unchanged: true, effects: dispenseEffects{click: clickSilent}}
 	}
-	if s.inventory == nil {
-		typ, customName := s.Type, s.CustomName
-		s = NewShulkerBox()
-		s.Type, s.CustomName = typ, customName
+	fresh := NewShulkerBox()
+	fresh.Type, fresh.CustomName, fresh.Facing = s.Type, s.CustomName, clicked
+	if s.inventory != nil {
+		for slot, it := range s.inventory.Slots() {
+			if it.Empty() {
+				continue
+			}
+			_ = fresh.inventory.SetItem(slot, it)
+		}
 	}
-	s.Facing = clicked
-	tx.SetBlock(pos, s, nil)
+	tx.SetBlock(pos, fresh, nil)
 	res := src.done()
 	res.effects.click = clickSilent
 	return res

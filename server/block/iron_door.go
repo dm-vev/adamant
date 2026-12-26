@@ -120,9 +120,24 @@ func (d IronDoor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wor
 	d.Open = tx.Redstone().Power(pos) > 0 || tx.Redstone().Power(pos.Side(cube.FaceUp)) > 0
 
 	ctx.IgnoreBBox = true
+	upperPos := pos.Side(cube.FaceUp)
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, d, user, ctx)
-	place(tx, pos.Side(cube.FaceUp), IronDoor{Facing: d.Facing, Open: d.Open, Top: true, Right: d.Right}, user, ctx)
-	ctx.CountSub = 1
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
+	place(tx, upperPos, IronDoor{Facing: d.Facing, Open: d.Open, Top: true, Right: d.Right}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

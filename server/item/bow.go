@@ -67,7 +67,7 @@ func (Bow) Release(releaser Releaser, tx *world.Tx, ctx *UseContext, duration ti
 		if _, ok := enchant.Type().(interface{ PowerDamage(int) float64 }); ok {
 			powerLevel = enchant.Level()
 		}
-		if i, ok := enchant.Type().(interface{ ConsumesArrows() bool }); ok && !i.ConsumesArrows() {
+		if i, ok := enchant.Type().(interface{ ConsumesArrows() bool }); ok && !i.ConsumesArrows() && tip == (potion.Potion{}) {
 			consume = false
 		}
 	}

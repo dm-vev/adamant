@@ -11,7 +11,7 @@ type Podzol struct {
 // SoilFor ...
 func (p Podzol) SoilFor(block world.Block) bool {
 	switch block.(type) {
-	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, DeadBush, SugarCane, BambooSapling, Bamboo, SweetBerries, TreeSapling:
+	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, Wildflowers, ShortDryGrass, TallDryGrass, BrownMushroom, RedMushroom, DeadBush, SugarCane, BambooSapling, Bamboo, SweetBerries, TreeSapling, Azalea, FloweringAzalea:
 		return true
 	}
 	return false

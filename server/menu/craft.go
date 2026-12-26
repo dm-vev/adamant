@@ -194,6 +194,9 @@ func (t *Tx) CraftDynamic(timesCrafted int) error {
 			slot := offset + i
 			it, _ := t.o.Inv.UI.Item(slot)
 			if !it.Empty() {
+				if err := ensureUnlockedForCrafting(it); err != nil {
+					return err
+				}
 				if it.Count() < minStackCount {
 					minStackCount = it.Count()
 				}
@@ -210,9 +213,6 @@ func (t *Tx) CraftDynamic(timesCrafted int) error {
 			slot := offset + i
 			it, _ := t.o.Inv.UI.Item(slot)
 			if !it.Empty() {
-				if err := ensureUnlockedForCrafting(it); err != nil {
-					return err
-				}
 				// Consume one item from this slot per craft
 				st := it.Grow(-1 * timesCrafted)
 				_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: slot}, RoleCraftingGrid), st)

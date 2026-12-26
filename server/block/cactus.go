@@ -24,6 +24,7 @@ func (c Cactus) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 		return false
 	}
 
+	c.Age = 0
 	place(tx, pos, c, user, ctx)
 	return placed(ctx)
 }
@@ -41,13 +42,18 @@ func (c Cactus) RandomTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 		c.Age++
 	} else if c.Age == 15 {
 		c.Age = 0
-		if c.canGrowHere(pos.Side(cube.FaceDown), tx, false) {
-			for y := 1; y < 3; y++ {
-				if _, ok := tx.Block(pos.Add(cube.Pos{0, y})).(Air); ok {
-					tx.SetBlock(pos.Add(cube.Pos{0, y}), Cactus{Age: 0}, nil)
-					break
-				} else if _, ok := tx.Block(pos.Add(cube.Pos{0, y})).(Cactus); !ok {
-					break
+		up := pos.Side(cube.FaceUp)
+		if !up.OutOfBounds(tx.Range()) {
+			if _, ok := tx.Block(up).(Air); ok {
+				height := 1
+				for {
+					if _, ok := tx.Block(pos.Sub(cube.Pos{0, height})).(Cactus); !ok {
+						break
+					}
+					height++
+				}
+				if height < 3 && c.canGrowHere(up, tx, true) {
+					tx.SetBlock(up, Cactus{Age: 0}, nil)
 				}
 			}
 		}
@@ -81,7 +87,7 @@ func (c Cactus) EntityInside(pos cube.Pos, _ *world.Tx, e world.Entity) {
 
 // BreakInfo ...
 func (c Cactus) BreakInfo() BreakInfo {
-	return newBreakInfo(0.4, alwaysHarvestable, nothingEffective, oneOf(c))
+	return newBreakInfo(0.4, alwaysHarvestable, nothingEffective, oneOf(Cactus{}))
 }
 
 // EncodeItem ...

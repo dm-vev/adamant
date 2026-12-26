@@ -67,13 +67,7 @@ func (r Rotation) Direction() Direction {
 // Orientation returns an Orientation value that most closely matches the yaw
 // of r.
 func (r Rotation) Orientation() Orientation {
-	const step = 360 / 16.0
-
-	yaw := r.fix().Yaw()
-	if yaw < -step/2 {
-		yaw += 360
-	}
-	return Orientation(math.Round(yaw / step))
+	return OrientationFromYaw(r[0])
 }
 
 // Vec3 returns the direction vector of r. The length of the mgl64.Vec3 returned

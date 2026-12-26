@@ -121,9 +121,24 @@ func (d WoodDoor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wor
 	}
 
 	ctx.IgnoreBBox = true
+	upperPos := pos.Side(cube.FaceUp)
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, d, user, ctx)
-	place(tx, pos.Side(cube.FaceUp), WoodDoor{Wood: d.Wood, Facing: d.Facing, Top: true, Right: d.Right}, user, ctx)
-	ctx.CountSub = 1
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
+	place(tx, upperPos, WoodDoor{Wood: d.Wood, Facing: d.Facing, Top: true, Right: d.Right}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

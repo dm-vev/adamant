@@ -94,8 +94,23 @@ func (b Bed) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx
 	}
 
 	ctx.IgnoreBBox = true
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(sidePos)
+	beforeFirst := ctx.CountSub
 	place(tx, sidePos, side, user, ctx)
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
 	place(tx, pos, b, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(sidePos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

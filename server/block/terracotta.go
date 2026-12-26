@@ -11,8 +11,11 @@ type Terracotta struct {
 
 // SoilFor ...
 func (Terracotta) SoilFor(block world.Block) bool {
-	_, ok := block.(DeadBush)
-	return ok
+	switch block.(type) {
+	case DeadBush, ShortDryGrass, TallDryGrass:
+		return true
+	}
+	return false
 }
 
 // BreakInfo ...

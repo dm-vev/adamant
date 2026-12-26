@@ -80,13 +80,13 @@ func (c Campfire) LightEmissionLevel() uint8 {
 
 // Ignite ...
 func (c Campfire) Ignite(pos cube.Pos, tx *world.Tx, _ world.Entity) bool {
-	tx.PlaySound(pos.Vec3(), sound.Ignite{})
 	if !c.Extinguished {
 		return false
 	}
 	if _, ok := tx.Liquid(pos); ok {
 		return false
 	}
+	tx.PlaySound(pos.Vec3(), sound.Ignite{})
 
 	c.Extinguished = false
 	tx.SetBlock(pos, c, nil)

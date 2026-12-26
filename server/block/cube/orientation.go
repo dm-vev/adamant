@@ -8,8 +8,14 @@ type Orientation int
 // OrientationFromYaw returns an Orientation value that (roughly) matches the
 // yaw passed.
 func OrientationFromYaw(yaw float64) Orientation {
+	if math.IsNaN(yaw) || math.IsInf(yaw, 0) {
+		return 0
+	}
 	yaw = math.Mod(yaw, 360)
-	return Orientation(math.Round(yaw / 360 * 16))
+	if yaw < 0 {
+		yaw += 360
+	}
+	return Orientation(int(math.Round(yaw/360*16)) & 15)
 }
 
 // Yaw returns the yaw value that matches the orientation.

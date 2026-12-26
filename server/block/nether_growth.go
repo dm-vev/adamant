@@ -19,7 +19,7 @@ type Nylium struct {
 // SoilFor ...
 func (n Nylium) SoilFor(block world.Block) bool {
 	switch block.(type) {
-	case NetherSprouts, CrimsonRoots, WarpedRoots:
+	case NetherSprouts, CrimsonRoots, WarpedRoots, BrownMushroom, RedMushroom:
 		return true
 	}
 	return false
@@ -164,7 +164,7 @@ type DirtWithRoots struct {
 // SoilFor ...
 func (d DirtWithRoots) SoilFor(block world.Block) bool {
 	switch block.(type) {
-	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, SugarCane, DeadBush, TreeSapling:
+	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, Wildflowers, ShortDryGrass, TallDryGrass, SugarCane, DeadBush, TreeSapling, Azalea, FloweringAzalea:
 		return true
 	}
 	return false

@@ -21,7 +21,7 @@ type Farmland struct {
 // SoilFor ...
 func (f Farmland) SoilFor(block world.Block) bool {
 	switch block.(type) {
-	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, DeadBush, SweetBerries, TreeSapling, Azalea, FloweringAzalea:
+	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, Wildflowers, ShortDryGrass, TallDryGrass, DeadBush, SweetBerries, TreeSapling, Azalea, FloweringAzalea:
 		return true
 	}
 	return false
@@ -42,7 +42,9 @@ func (f Farmland) RandomTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 			tx.SetBlock(pos, f, nil)
 		} else {
 			blockAbove := tx.Block(pos.Side(cube.FaceUp))
-			if _, cropAbove := blockAbove.(Crop); !cropAbove {
+			switch blockAbove.(type) {
+			case Crop, TorchflowerCrop, PitcherCrop:
+			default:
 				tx.SetBlock(pos, Dirt{}, nil)
 			}
 		}

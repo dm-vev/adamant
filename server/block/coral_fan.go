@@ -24,7 +24,10 @@ type CoralFan struct {
 }
 
 // UseOnBlock ...
-func (c CoralFan) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+func (c CoralFan) UseOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+	if face.Axis() != cube.Y {
+		return (CoralWallFan{Type: c.Type, Dead: c.Dead}).UseOnBlock(pos, face, clickPos, tx, user, ctx)
+	}
 	pos, _, used := firstReplaceable(tx, pos, face, c)
 	if !used {
 		return false
@@ -75,18 +78,13 @@ func (c CoralFan) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 
 // ScheduledTick ...
 func (c CoralFan) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
-	adjacentWater := false
-	pos.Neighbours(func(neighbour cube.Pos) {
-		if liquid, ok := tx.Liquid(neighbour); ok {
-			if _, ok := liquid.(Water); ok {
-				adjacentWater = true
-			}
+	if liquid, ok := tx.Liquid(pos); ok {
+		if _, ok := liquid.(Water); ok {
+			return
 		}
-	}, tx.Range())
-	if !adjacentWater {
-		c.Dead = true
-		tx.SetBlock(pos, c, nil)
 	}
+	c.Dead = true
+	tx.SetBlock(pos, c, nil)
 }
 
 // BreakInfo ...
@@ -174,18 +172,13 @@ func (c CoralWallFan) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 
 // ScheduledTick ...
 func (c CoralWallFan) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
-	adjacentWater := false
-	pos.Neighbours(func(neighbour cube.Pos) {
-		if liquid, ok := tx.Liquid(neighbour); ok {
-			if _, ok := liquid.(Water); ok {
-				adjacentWater = true
-			}
+	if liquid, ok := tx.Liquid(pos); ok {
+		if _, ok := liquid.(Water); ok {
+			return
 		}
-	}, tx.Range())
-	if !adjacentWater {
-		c.Dead = true
-		tx.SetBlock(pos, c, nil)
 	}
+	c.Dead = true
+	tx.SetBlock(pos, c, nil)
 }
 
 // BreakInfo ...

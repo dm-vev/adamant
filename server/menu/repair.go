@@ -177,6 +177,9 @@ func applyAnvilOutcome(tx *world.Tx, co Owner, pos cube.Pos, cost int, creative,
 // combineAnvilItems combines input with a non-empty material stack in an anvil
 // and returns the resulting stack, action cost, and consumed material count.
 func combineAnvilItems(input, material item.Stack, creative bool) (item.Stack, int, int, error) {
+	if input.Count() > 1 {
+		return item.Stack{}, 0, 0, fmt.Errorf("cannot combine stacked items")
+	}
 	// First check if we are trying to repair the item with a material.
 	if repairable, ok := input.Item().(item.Repairable); ok && repairable.RepairableBy(material) {
 		return repairItemWithMaterial(input, material, input)

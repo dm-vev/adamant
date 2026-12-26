@@ -16,7 +16,7 @@ type Grass struct {
 // SoilFor ...
 func (g Grass) SoilFor(block world.Block) bool {
 	switch block.(type) {
-	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, SugarCane, DeadBush, BambooSapling, Bamboo, SweetBerries, TreeSapling, Azalea, FloweringAzalea:
+	case ShortGrass, Fern, DoubleTallGrass, Flower, GoldenDandelion, Torchflower, Eyeblossom, DoubleFlower, PitcherPlant, NetherSprouts, PinkPetals, Wildflowers, ShortDryGrass, TallDryGrass, SugarCane, DeadBush, BambooSapling, Bamboo, SweetBerries, TreeSapling, Azalea, FloweringAzalea:
 		return true
 	}
 	return false

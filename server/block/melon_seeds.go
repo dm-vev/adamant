@@ -83,13 +83,15 @@ func (m MelonSeeds) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 		return false
 	}
 
+	m.Growth = 0
+	m.Direction = cube.FaceDown
 	place(tx, pos, m, user, ctx)
 	return placed(ctx)
 }
 
 // BreakInfo ...
 func (m MelonSeeds) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(m))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, oneOf(MelonSeeds{}))
 }
 
 // EncodeItem ...

@@ -44,13 +44,14 @@ func (b BeetrootSeeds) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx
 		return false
 	}
 
+	b.Growth = 0
 	place(tx, pos, b, user, ctx)
 	return placed(ctx)
 }
 
 // BreakInfo ...
 func (b BeetrootSeeds) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, cropSeedDrops(b, item.Beetroot{}, b.Growth))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, cropSeedDrops(BeetrootSeeds{}, item.Beetroot{}, b.Growth))
 }
 
 // EncodeItem ...

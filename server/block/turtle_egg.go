@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -67,6 +68,35 @@ func (e TurtleEgg) Hash() (uint64, uint64) {
 	e = e.normalized()
 	return hashTurtleEgg, uint64(e.Eggs-1) | uint64(e.Hatch)<<2
 }
+
+// UseOnBlock places a turtle egg or adds one to an existing clutch of fewer than four eggs.
+func (e TurtleEgg) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+	if existing, ok := tx.Block(pos).(TurtleEgg); ok {
+		existing = existing.normalized()
+		if existing.Eggs >= 4 {
+			return false
+		}
+		existing.Eggs++
+		place(tx, pos, existing, user, ctx)
+		return placed(ctx)
+	}
+	pos, _, used := firstReplaceable(tx, pos, face, e)
+	if !used {
+		return false
+	}
+	if existing, ok := tx.Block(pos).(TurtleEgg); ok {
+		existing = existing.normalized()
+		if existing.Eggs >= 4 {
+			return false
+		}
+		existing.Eggs++
+		place(tx, pos, existing, user, ctx)
+		return placed(ctx)
+	}
+	place(tx, pos, TurtleEgg{Eggs: 1, Hatch: 0}, user, ctx)
+	return placed(ctx)
+}
+
 func (e TurtleEgg) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 	if _, ok := tx.Block(pos.Side(cube.FaceDown)).(Sand); !ok {
 		breakBlock(e, pos, tx)
@@ -170,6 +200,7 @@ func turtleEggHatchChance(time int, dimension world.Dimension) float32 {
 	return .002
 }
 
+var _ item.UsableOnBlock = TurtleEgg{}
 var _ world.RandomTicker = TurtleEgg{}
 var _ world.NeighbourUpdateTicker = TurtleEgg{}
 var _ EntityStepper = TurtleEgg{}
