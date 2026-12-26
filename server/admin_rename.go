@@ -29,6 +29,9 @@ func (srv *Server) followRename(k identity.Key, name, previous string) {
 	if srv.bans != nil {
 		lists = append(lists, srv.bans)
 	}
+	if srv.roles != nil {
+		lists = append(lists, srv.roles)
+	}
 	for _, l := range lists {
 		err := l.update(func(e *entries) bool {
 			en, ok := e.get(k)

@@ -334,23 +334,28 @@ func (b *banList) message(h banHit) string {
 // and the ban. A ban that expired applies no more, and is taken off.
 func (b *banList) bannedAccount(addr string, k identity.Key) (banHit, bool) {
 	return b.check(func() (banHit, bool, bool) {
+		now := b.now()
+		sawExpired := false
 		if e, ok := b.players.get(k); ok {
-			return banHit{reason: e.reason, fields: e.ban}, true, e.ban.expired(b.now())
+			if !e.ban.expired(now) {
+				return banHit{reason: e.reason, fields: e.ban}, true, false
+			}
+			sawExpired = true
 		}
-		return b.bannedIPLocked(addr)
+		h, ok, expired := b.bannedIPLocked(addr)
+		return h, ok, expired || sawExpired
 	})
 }
 
-// check runs find under the read lock: a ban that it finds and that
-// expired applies no more, and the expired bans are taken off once the
-// lock is released.
+// check runs find under the read lock: if any matching ban expired, the
+// expired bans are taken off once the lock is released, while still
+// returning any active ban that matched.
 func (b *banList) check(find func() (banHit, bool, bool)) (banHit, bool) {
 	b.mu.RLock()
 	h, ok, expired := find()
 	b.mu.RUnlock()
-	if ok && expired {
+	if expired {
 		b.prune()
-		return banHit{}, false
 	}
 	return h, ok
 }
@@ -453,15 +458,21 @@ func (b *banList) entries(ips bool) []string {
 // ban. A ban that expired applies no more, and is taken off.
 func (b *banList) banned(addr, name string) (banHit, bool) {
 	return b.check(func() (banHit, bool, bool) {
+		now := b.now()
+		sawExpired := false
 		if e, ok := b.players.match(name); ok {
-			return banHit{reason: e.reason, fields: e.ban}, true, e.ban.expired(b.now())
+			if !e.ban.expired(now) {
+				return banHit{reason: e.reason, fields: e.ban}, true, false
+			}
+			sawExpired = true
 		}
-		return b.bannedIPLocked(addr)
+		h, ok, expired := b.bannedIPLocked(addr)
+		return h, ok, expired || sawExpired
 	})
 }
 
 // bannedIPLocked reports whether the address passed is banned, the ban,
-// and whether it expired.
+// and whether any matching ban expired.
 //
 // An address is banned by a ban of it alone, or of a network that holds
 // it, unless it is a loopback address, which only a ban of it alone bans.
@@ -470,18 +481,27 @@ func (b *banList) bannedIPLocked(addr string) (banHit, bool, bool) {
 	if !ok {
 		return banHit{}, false, false
 	}
+	now := b.now()
+	sawExpired := false
 	hit := func(e banEntry) (banHit, bool, bool) {
-		return banHit{reason: e.Reason, fields: e.fields(), ip: true}, true, e.fields().expired(b.now())
+		return banHit{reason: e.Reason, fields: e.fields(), ip: true}, true, sawExpired
 	}
 	if e, ok := b.ips[a.String()]; ok {
-		return hit(e)
+		if !e.fields().expired(now) {
+			return hit(e)
+		}
+		sawExpired = true
 	}
 	for _, k := range b.prefixes {
 		if keyMatches(k, a) {
-			return hit(b.ips[k])
+			e := b.ips[k]
+			if !e.fields().expired(now) {
+				return hit(e)
+			}
+			sawExpired = true
 		}
 	}
-	return banHit{}, false, false
+	return banHit{}, false, sawExpired
 }
 
 // update runs f with the entries of the list, and writes the file if f

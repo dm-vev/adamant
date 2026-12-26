@@ -11,7 +11,6 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/item"
-	"github.com/dm-vev/adamant/server/player"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -202,6 +201,7 @@ func (s setBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("Cannot place blocks outside of the world")
 		return
 	}
+	destroyed := false
 	switch s.Mode.LoadOr("replace") {
 	case "keep":
 		if !isAir(tx.Block(pos)) {
@@ -209,9 +209,16 @@ func (s setBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 			return
 		}
 	case "destroy":
-		destroyCommandBlock(tx, pos)
+		if !isAir(tx.Block(pos)) {
+			destroyCommandBlock(tx, pos)
+			destroyed = true
+		}
 	}
 	if sameBlockState(tx.Block(pos), b) {
+		if destroyed {
+			o.Printf("Changed the block at %d, %d, %d", pos[0], pos[1], pos[2])
+			return
+		}
 		o.Error("Could not set the block")
 		return
 	}
@@ -262,6 +269,7 @@ func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, fi
 				}
 				shell := x == lo[0] || x == hi[0] || y == lo[1] || y == hi[1] || z == lo[2] || z == hi[2]
 				place, placeSource := b, source
+				destroyed := false
 				switch mode {
 				case "outline":
 					if !shell {
@@ -276,12 +284,18 @@ func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, fi
 						continue
 					}
 				case "destroy":
-					destroyCommandBlock(tx, pos)
+					if !isAir(tx.Block(pos)) {
+						destroyCommandBlock(tx, pos)
+						destroyed = true
+					}
 				}
 				if match != nil && !sameBlockState(tx.Block(pos), match) {
 					continue
 				}
 				if sameBlockState(tx.Block(pos), place) {
+					if destroyed {
+						count++
+					}
 					continue
 				}
 				tx.SetBlockFromCommand(pos, freshBlockEntity(place), placeSource)
@@ -337,13 +351,21 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	if mode == "move" {
 		for _, v := range cells {
-			tx.SetBlock(v.p, nil, nil)
+			tx.SetBlock(v.p, nil, &world.SetOpts{DisableLiquidDisplacement: true})
+			if v.liquid != nil {
+				tx.SetLiquid(v.p, nil)
+			}
 		}
 	}
 	for _, v := range cells {
 		p := dest.Add(v.p.Sub(lo))
 		if p.OutOfBounds(tx.Range()) {
 			continue
+		}
+		if v.liquid == nil {
+			if _, has := tx.Liquid(p); has {
+				tx.SetLiquid(p, nil)
+			}
 		}
 		tx.SetBlockKnownShape(p, v.b)
 		if v.liquid != nil {
@@ -647,8 +669,8 @@ func (l locateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	w := tx.World()
 	origin := w.Spawn()
-	if p, ok := src.(*player.Player); ok {
-		origin = cube.PosFromVec3(p.Position())
+	if src != nil {
+		origin = cube.PosFromVec3(src.Position())
 	}
 	switch strings.ToLower(l.Kind) {
 	case "structure":

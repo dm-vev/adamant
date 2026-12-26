@@ -182,7 +182,7 @@ func BlockEntityPayload(state world.BlockState, pos [3]int32, nbt map[string]any
 						return nil, fmt.Errorf("lectern Page has type %T, want integer", raw)
 					}
 				}
-				actor.Page = int(min(max(page, 0), int64(pages.TotalPages()-1)))
+				actor.Page = int(min(max(page, 0), max(int64(pages.TotalPages()-1), 0)))
 			}
 		}
 		data = actor.EncodeNBT()

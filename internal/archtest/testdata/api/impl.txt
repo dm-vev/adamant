@@ -7152,6 +7152,7 @@ server/entity.enderDragon	server/entity.Leashable	value
 server/entity.enderDragon	server/entity.Living	*
 server/entity.enderDragon	server/entity.Rider	value
 server/entity.enderDragon	server/entity.Traveller	value
+server/entity.enderDragon	server/entity.dragonPartHitter	*
 server/entity.enderDragon	server/entity.knockBackable	value
 server/entity.enderDragon	server/entity.mobPersistenceRequired	value
 server/entity.enderDragon	server/entity.moveTracked	value

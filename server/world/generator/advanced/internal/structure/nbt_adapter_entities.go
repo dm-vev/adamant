@@ -21,6 +21,7 @@ func (p Placement) AdaptItemFrameEntities() (Placement, error) {
 		TemplateKnownShape:   p.TemplateKnownShape,
 		PostShapeBlocks:      append([]Block(nil), p.PostShapeBlocks...),
 		PostShapeEntities:    append([]Entity(nil), p.PostShapeEntities...),
+		BeyondChunk:          p.BeyondChunk,
 	}
 	for _, placed := range p.Blocks {
 		placed.NBT = cloneNBT(placed.NBT)

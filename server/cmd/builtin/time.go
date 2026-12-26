@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"math"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/cmd"
@@ -51,11 +52,11 @@ func newTimeCommand() cmd.Command {
 }
 
 func (t timeSetValueCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	w := tx.World()
-	if w == nil {
+	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
+	w := tx.World()
 	val := t.Value % 24000
 	if val < 0 {
 		val += 24000
@@ -65,11 +66,11 @@ func (t timeSetValueCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 
 func (t timeSetPresetCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	w := tx.World()
-	if w == nil {
+	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
+	w := tx.World()
 	ticks, ok := presetTimeTicks[t.Value]
 	if !ok {
 		o.Errort(cmd.MessageParameterInvalid, string(t.Value))
@@ -80,26 +81,34 @@ func (t timeSetPresetCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 
 func (t timeAddCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	w := tx.World()
-	if w == nil {
+	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
+	w := tx.World()
 	current := w.Time()
-	next := (current + t.Value) % 24000
+	var next int
+	switch {
+	case t.Value > 0 && current > math.MaxInt-t.Value:
+		next = math.MaxInt
+	case t.Value < 0 && current < -t.Value:
+		next = 0
+	default:
+		next = current + t.Value
+	}
 	if next < 0 {
-		next += 24000
+		next = 0
 	}
 	w.SetTime(next)
 	o.Printf("Set time to %d.", next)
 }
 
 func (t timeQueryCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	w := tx.World()
-	if w == nil {
+	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
+	w := tx.World()
 	var value int
 	switch strings.ToLower(string(t.Type)) {
 	case "daytime":

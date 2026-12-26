@@ -208,8 +208,7 @@ func (p *netherPortalStart) place(chunkClip structure.Bounds, env structure.Proc
 	if err != nil {
 		return structure.Placement{}, false, err
 	}
-	out.TemplateUpdateFlags = 2
-	out.TemplateKnownShape = false
+	out.TemplateUpdateFlags, out.TemplateKnownShape, out.BeyondChunk = 2, false, true
 	overlay := make(map[[3]int32]structure.Block, len(out.Blocks)+256)
 	for _, b := range out.Blocks {
 		overlay[b.Pos] = b

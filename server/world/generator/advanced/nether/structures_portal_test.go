@@ -59,6 +59,9 @@ func TestPortalCenterOwnershipAndCrossChunkRendering(t *testing.T) {
 	if err != nil || !placed {
 		t.Fatalf("center chunk did not render portal: placed=%v err=%v", placed, err)
 	}
+	if !placement.BeyondChunk {
+		t.Fatal("center-owned portal did not set BeyondChunk=true")
+	}
 	var sawNeighborChunkBlock bool
 	for _, b := range placement.Blocks {
 		if b.Pos[1] < 0 || b.Pos[1] > 127 {

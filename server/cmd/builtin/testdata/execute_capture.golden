@@ -6254,7 +6254,7 @@ block (3,64,3) minecraft:chest map[minecraft:cardinal_direction:north]
 entity overworld cow (5.5000,64.0000,5.5000)
 entity overworld cow2 (-3.5000,64.0000,2.5000)
 entity overworld zombie (40.5000,64.0000,0.5000)
-score Fake obj 5
+score Fake obj 0
 score Fake other 7
 score Other obj 5
 score cow obj 3
@@ -6274,7 +6274,7 @@ block (3,64,3) minecraft:chest map[minecraft:cardinal_direction:north]
 entity overworld cow (5.5000,64.0000,5.5000)
 entity overworld cow2 (-3.5000,64.0000,2.5000)
 entity overworld zombie (40.5000,64.0000,0.5000)
-score Fake obj 5
+score Fake obj 0
 score Fake other 7
 score Other obj 5
 score cow obj 3
@@ -6334,7 +6334,7 @@ block (3,64,3) minecraft:chest map[minecraft:cardinal_direction:north]
 entity overworld cow (5.5000,64.0000,5.5000)
 entity overworld cow2 (-3.5000,64.0000,2.5000)
 entity overworld zombie (40.5000,64.0000,0.5000)
-score Fake obj 5
+score Fake obj 0
 score Fake other 7
 score Other obj 5
 score cow obj 3
@@ -6354,7 +6354,7 @@ block (3,64,3) minecraft:chest map[minecraft:cardinal_direction:north]
 entity overworld cow (5.5000,64.0000,5.5000)
 entity overworld cow2 (-3.5000,64.0000,2.5000)
 entity overworld zombie (40.5000,64.0000,0.5000)
-score Fake obj 5
+score Fake obj 0
 score Fake other 7
 score Other obj 5
 score cow obj 3

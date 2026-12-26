@@ -261,13 +261,18 @@ func unzipWorld(path, dir string) error {
 	}
 	defer r.Close()
 	for _, f := range r.File {
-		if f.Name == archiveJSON || strings.HasPrefix(f.Name, archiveAdmin) || strings.HasSuffix(f.Name, "/") {
+		name := strings.ReplaceAll(f.Name, "\\", "/")
+		if name == archiveJSON || strings.HasPrefix(name, archiveAdmin) || strings.HasSuffix(name, "/") {
 			continue
 		}
-		if !fs.ValidPath(f.Name) {
+		if !fs.ValidPath(name) {
 			return fmt.Errorf("the entry %q lies outside the world", f.Name)
 		}
-		to := filepath.Join(dir, filepath.FromSlash(f.Name))
+		to := filepath.Join(dir, filepath.FromSlash(name))
+		rel, err := filepath.Rel(dir, to)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return fmt.Errorf("the entry %q lies outside the world", f.Name)
+		}
 		if err := os.MkdirAll(filepath.Dir(to), 0755); err != nil {
 			return err
 		}

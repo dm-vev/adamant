@@ -393,37 +393,33 @@ func (g *Nether) applyNetherBridgeTo(chunkX, chunkZ int, c fortressRegion, r *va
 			if state == nil && !transient && intersects && hasMutableFortressState(s.pieces) {
 				state = g.fortressStates.forStart(key, s.pieces)
 			}
-			if state != nil {
-				state.mu.Lock()
-				if err = state.prepare(key, s.pieces); err != nil {
-					state.mu.Unlock()
-					panic(err)
-				}
-			}
-			if !intersects {
+			func() {
 				if state != nil {
-					state.mu.Unlock()
-				}
-				continue
-			}
-			var scratch structure.StructurePieceState
-			for i, cached := range s.pieces {
-				if !cached.pieceBase().bb.intersects(chunkBB) {
-					continue
-				}
-				var pieceState *structure.StructurePieceState
-				if state != nil {
-					pieceState = &state.pieces[i]
-					if transient {
-						scratch = *pieceState
-						pieceState = &scratch
+					state.mu.Lock()
+					defer state.mu.Unlock()
+					if err = state.prepare(key, s.pieces); err != nil {
+						panic(err)
 					}
 				}
-				renderFortressPiece(cached, c, chunkX, chunkZ, chunkBB, r, g, placement, pieceState)
-			}
-			if state != nil {
-				state.mu.Unlock()
-			}
+				if !intersects {
+					return
+				}
+				var scratch structure.StructurePieceState
+				for i, cached := range s.pieces {
+					if !cached.pieceBase().bb.intersects(chunkBB) {
+						continue
+					}
+					var pieceState *structure.StructurePieceState
+					if state != nil {
+						pieceState = &state.pieces[i]
+						if transient {
+							scratch = *pieceState
+							pieceState = &scratch
+						}
+					}
+					renderFortressPiece(cached, c, chunkX, chunkZ, chunkBB, r, g, placement, pieceState)
+				}
+			}()
 		}
 	}
 }

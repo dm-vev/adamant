@@ -509,6 +509,9 @@ func finishConditionalSync(s *executeStep, unless bool, count int, rest []string
 	if len(rest) == 0 {
 		if !pass {
 			s.error("Test failed")
+			for i := len(s.stores) - 1; i >= 0; i-- {
+				s.stores[i](false, 0)
+			}
 			return false
 		}
 		s.setResult(count)
@@ -763,7 +766,7 @@ func regionMatches(tx *world.Tx, lo, hi, dest cube.Pos, masked bool) int {
 				if masked && isAir(source) {
 					continue
 				}
-				if tx.Block(dest.Add(p.Sub(lo))) != source {
+				if !sameBlockState(tx.Block(dest.Add(p.Sub(lo))), source) {
 					return 0
 				}
 				count++

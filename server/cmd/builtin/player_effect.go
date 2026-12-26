@@ -50,17 +50,17 @@ func effectType(name string) effect.Type {
 
 func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	t := effectType(c.Effect)
-	lt, ok := t.(effect.LastingType)
-	if !ok || t == nil {
+	if t == nil {
 		o.Errort(cmd.MessageParameterInvalid, c.Effect)
 		return
 	}
+	lt, lasting := t.(effect.LastingType)
 	const maxEffectDurationSeconds = min(1_000_000, int(math.MaxInt64/int64(time.Second)))
 	seconds, present := c.Duration.Load()
 	dur := time.Duration(30) * time.Second
 	infinite := false
 	if present {
-		if strings.EqualFold(seconds, "infinite") {
+		if lasting && strings.EqualFold(seconds, "infinite") {
 			infinite = true
 		} else {
 			n, err := strconv.Atoi(seconds)
@@ -81,9 +81,13 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	level++
 	hide, _ := c.Hide.Load()
-	eff := effect.New(lt, level, dur)
-	if infinite {
+	var eff effect.Effect
+	if !lasting {
+		eff = effect.NewInstant(t, level)
+	} else if infinite {
 		eff = effect.NewInfinite(lt, level)
+	} else {
+		eff = effect.New(lt, level, dur)
 	}
 	if hide {
 		eff = eff.WithoutParticles()

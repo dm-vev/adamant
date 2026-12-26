@@ -359,7 +359,7 @@ func blockMatches(tx *world.Tx, pos cube.Pos, spec string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return tx.Block(pos) == want, nil
+	return sameBlockState(tx.Block(pos), want), nil
 }
 
 func parseRotation(words []string, base cube.Rotation) (float64, float64, error) {

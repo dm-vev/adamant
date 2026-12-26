@@ -450,12 +450,22 @@ func (a admission) allowAccount(addr string, id client.Identity) (string, bool) 
 	if !ok {
 		return errNoAccount, false
 	}
-	a.bind(k, id.Name)
 	if a.bans != nil {
 		if hit, ok := a.bans.bannedAccount(addr, k); ok {
 			return a.bans.message(hit), false
 		}
+		if pending, ok, err := a.bans.bind(k, id.Name); ok {
+			pn, _ := pending.key.Name()
+			a.logger().Info(fmt.Sprintf("Bound the ban %q to %s (%s).", pn, k, strings.TrimSpace(id.Name)))
+			if err != nil {
+				a.logger().Error("Write the list of the bound entry: "+err.Error(), "entry", "ban")
+			}
+			if hit, ok := a.bans.bannedAccount(addr, k); ok {
+				return a.bans.message(hit), false
+			}
+		}
 	}
+	a.bind(k, id.Name)
 	if a.operators.hasKey(k) {
 		return "", true
 	}

@@ -1,7 +1,5 @@
 package structure
 
-import "math"
-
 type jigsawPending struct {
 	piece, depth int
 	space        *jigsawSpace
@@ -61,9 +59,9 @@ func (q *jigsawQueue) pop() (jigsawPending, bool) {
 	}
 	bucket.size--
 	if bucket.size == 0 {
-		q.current, q.priority = nil, math.MinInt32
+		q.current = nil
 		for priority, candidate := range q.buckets {
-			if priority > q.priority && candidate.size > 0 {
+			if candidate.size > 0 && (q.current == nil || priority > q.priority) {
 				q.current, q.priority = candidate, priority
 			}
 		}

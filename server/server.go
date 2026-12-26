@@ -810,10 +810,11 @@ func (srv *Server) join(ctx context.Context, j client.Join) {
 			return
 		}
 		d.Position = pos
-		d.GameMode = w.DefaultGameMode()
 		if fallback {
 			d.Velocity = mgl64.Vec3{}
 			srv.conf.Log.Info("Relocating player from disabled dimension.", "requested", fmt.Sprint(requested), "target", fmt.Sprint(w.Dimension()))
+		} else {
+			d.GameMode = w.DefaultGameMode()
 		}
 	}
 
