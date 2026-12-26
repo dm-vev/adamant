@@ -150,8 +150,8 @@
     sha256 aea254af1722187a0b74c20158524173b041463146a3551581a756524577a4e2
 >> CreativeContent id=145 len=72595
     sha256 792ab9a4e5984f25299e834f81a51a83aa0014d1dd8da7fe56963a894779eaa4
->> CraftingData id=52 len=913920 normalised
-    sha256 9005dfff2fb59195a04a994ff9e895137d95530b9f67c28f0e02a1a501e73931
+>> CraftingData id=52 len=923044 normalised
+    sha256 813291dc6ca83c22a2c0bcfb3555fc06ce70204f5b7717ecd2fc191cee6812aa
 >> TrimData id=302 len=1269
     TrimDataPacket
       Patterns: []v2259.TrimPattern (18)

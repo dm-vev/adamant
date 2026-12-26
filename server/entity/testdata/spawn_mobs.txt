@@ -40,6 +40,7 @@
 "minecraft:evoker" minecraft:evoker 2ea66ff8edec37adbb5b1cc0
 "minecraft:fox" minecraft:fox b9298c83b745b0f082f8249b
 "minecraft:frog" minecraft:frog 3e3cf9d8d72759315cbc6a28
+"minecraft:frostbite" minecraft:frostbite f1bd881b4ff608728921fb60
 "minecraft:ghast" minecraft:ghast 3ccdfe3b0dad29daf4608d4f
 "minecraft:glow_squid" minecraft:glow_squid 0ff0ef6acd9258f6eb518ba3
 "minecraft:goat" minecraft:goat 2a43e355f2465cc9fd9b6eaf

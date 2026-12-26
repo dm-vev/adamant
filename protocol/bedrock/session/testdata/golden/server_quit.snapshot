@@ -90,8 +90,8 @@
     sha256 24159753c6f89d7b663e41f4ef5fc33d2ff323ee32982b43c04c44bf94adafa7
 >> CreativeContent id=145 len=72587
     sha256 6a869eb6e42600f5944a0ae72db23e971d7bd69b2b91a6116a6e2ada7355f420
->> CraftingData id=52 len=913888 normalised
-    sha256 d57ec2462f589af2866e34cbf93749f4a98b5eb376e46ac3c54fda80dc79cf8a
+>> CraftingData id=52 len=923009 normalised
+    sha256 14f72c3dd47a76e7d1be509f8147adce87ac9ed448f8f490cb66742c502f39d9
 >> TrimData id=302 len=1269
     TrimDataPacket
       Patterns: []v2193.TrimPattern (18)
@@ -1109,8 +1109,8 @@
     sha256 24159753c6f89d7b663e41f4ef5fc33d2ff323ee32982b43c04c44bf94adafa7
 >> CreativeContent id=145 len=72587
     sha256 6a869eb6e42600f5944a0ae72db23e971d7bd69b2b91a6116a6e2ada7355f420
->> CraftingData id=52 len=913888 normalised
-    sha256 d57ec2462f589af2866e34cbf93749f4a98b5eb376e46ac3c54fda80dc79cf8a
+>> CraftingData id=52 len=923009 normalised
+    sha256 14f72c3dd47a76e7d1be509f8147adce87ac9ed448f8f490cb66742c502f39d9
 >> TrimData id=302 len=1269
     TrimDataPacket
       Patterns: []v2193.TrimPattern (18)
@@ -2283,8 +2283,8 @@
     sha256 24159753c6f89d7b663e41f4ef5fc33d2ff323ee32982b43c04c44bf94adafa7
 >> CreativeContent id=145 len=72587
     sha256 6a869eb6e42600f5944a0ae72db23e971d7bd69b2b91a6116a6e2ada7355f420
->> CraftingData id=52 len=913888 normalised
-    sha256 d57ec2462f589af2866e34cbf93749f4a98b5eb376e46ac3c54fda80dc79cf8a
+>> CraftingData id=52 len=923009 normalised
+    sha256 14f72c3dd47a76e7d1be509f8147adce87ac9ed448f8f490cb66742c502f39d9
 >> TrimData id=302 len=1269
     TrimDataPacket
       Patterns: []v2193.TrimPattern (18)
