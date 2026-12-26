@@ -99,7 +99,11 @@ func (m *mansionPlacer) innerTurn(data *mansionPlacementData) {
 func (m *mansionPlacer) outerWalls(data *mansionPlacementData, g *mansionGrid, dir mansionDir, sx, sy, ex, ey int) error {
 	gx, gy := sx, sy
 	start := dir
-	for {
+	maxSteps := 4*g.w*g.h + 16
+	for steps := 0; ; steps++ {
+		if steps >= maxSteps {
+			return fmt.Errorf("overworld: mansion outer wall traversal exceeded %d steps", maxSteps)
+		}
 		dx, dz := dir.delta()
 		if !mansionHouse(g, gx+dx, gy+dz) {
 			if err := m.turn(data); err != nil {

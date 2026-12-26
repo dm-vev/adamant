@@ -211,6 +211,12 @@ func (s *modernSurface) TopMaterial(pos world.ChunkPos, c *chunk.Chunk, source m
 		waterHeight = int(y) + 1
 	}
 	stoneAbove, stoneBelow := 1, 1
+	if int(y) > minY && localX >= 0 && localX < 16 && localZ >= 0 && localZ < 16 {
+		lower := c.Block(uint8(localX), int16(y-1), uint8(localZ), 0)
+		if lower != air && !registry.LiquidBlock(lower) {
+			stoneBelow = 2
+		}
+	}
 	biome := surfaceBiomeTagOf(biomeName(source.BiomeAt(x, y, z)))
 	if s.verticalGradient("bedrock_floor", x, y, z, minY, minY+5) {
 		return blocks[surfaceBedrock], true

@@ -14,8 +14,9 @@ import (
 // stopped moving. What is dropped is computed again, in the same bytes, if
 // generation resumes. It is safe to call while chunks are generated.
 func (g *Overworld) ReleaseGenerationCaches() {
-	g.previewCache.clear()
+	g.previewCache.Load().clear()
 	g.rawCache.clear()
+	g.rawHeights.clear()
 	g.chunkBiomes.clear()
 	g.worldgenHeights.clear()
 	g.modernStructures.clearStartCache()

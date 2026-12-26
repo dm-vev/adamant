@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-// The bootstrap's 7,594 parameter points, compiled with Climate.RTree's
+// The bootstrap's 7,595 parameter points, compiled with Climate.RTree's
 // 19-child partitioning and stable axis sorts. The seventh (offset) interval
 // is identically zero and is omitted from the packed nodes.
 //

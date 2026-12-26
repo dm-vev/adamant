@@ -423,17 +423,14 @@ func (r *nbtReader) readPayload(tagType byte, depth int) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if length < 0 {
-			return nil, fmt.Errorf("nbt: negative list length %d", length)
+		if err := r.checkListHeader(elemType, length); err != nil {
+			return nil, err
+		}
+		if elemType == nbtTagEnd {
+			return []any{}, nil
 		}
 
 		switch elemType {
-		case nbtTagEnd:
-			// An empty list may use TAG_End as its element type.
-			if length != 0 {
-				return nil, fmt.Errorf("nbt: non-empty list with end element type")
-			}
-			return []any{}, nil
 		case nbtTagInt:
 			a := make([]int32, length)
 			for i := int32(0); i < length; i++ {
@@ -494,6 +491,46 @@ func (r *nbtReader) readPayload(tagType byte, depth int) (any, error) {
 		return r.readInt64Array()
 	default:
 		return nil, fmt.Errorf("nbt: unsupported tag type %d", tagType)
+	}
+}
+
+func (r *nbtReader) checkListHeader(elemType byte, length int32) error {
+	if length < 0 {
+		return fmt.Errorf("nbt: negative list length %d", length)
+	}
+	if elemType == nbtTagEnd {
+		// An empty list may use TAG_End as its element type.
+		if length != 0 {
+			return fmt.Errorf("nbt: non-empty list with end element type")
+		}
+		return nil
+	}
+	if length > 0 {
+		minElemBytes, err := nbtMinPayloadBytes(elemType)
+		if err != nil {
+			return err
+		}
+		if int64(length)*minElemBytes > int64(len(r.buf)-r.off) {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
+}
+
+func nbtMinPayloadBytes(tagType byte) (int64, error) {
+	switch tagType {
+	case nbtTagByte, nbtTagCompound:
+		return 1, nil
+	case nbtTagShort, nbtTagString:
+		return 2, nil
+	case nbtTagInt, nbtTagFloat, nbtTagByteArray, nbtTagIntArray, nbtTagLongArray:
+		return 4, nil
+	case nbtTagList:
+		return 5, nil
+	case nbtTagLong, nbtTagDouble:
+		return 8, nil
+	default:
+		return 0, fmt.Errorf("nbt: unsupported tag type %d", tagType)
 	}
 }
 

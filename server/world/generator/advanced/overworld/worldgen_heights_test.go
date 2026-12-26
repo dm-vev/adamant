@@ -44,7 +44,7 @@ func TestWorldgenHeightsMatchTheScan(t *testing.T) {
 		}
 	}
 	check(newRegion())
-	g.previewCache.clear()
+	g.previewCache.Load().clear()
 	check(newRegion())
 	if g.worldgenHeights.get(target) == nil {
 		t.Fatal("heights of the target chunk were not kept")

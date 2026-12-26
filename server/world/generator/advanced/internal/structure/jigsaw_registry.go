@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/internal/gamedata"
 )
 
-// A graph owns its decoded pool and template cache. Weighted choices reference
-// elements instead of copying their processor lists and nested definitions.
+// A graph owns its per-start template and part lookup cache while sharing
+// immutable decoded pool definitions across structure starts.
 type jigsawPoolRegistry struct {
 	pools      map[string]*jigsawPool
 	templates  map[string]*Template
@@ -22,11 +24,14 @@ type jigsawPool struct {
 	fallback     string
 	elements     []poolElement
 	weight       int
-	maxSize      int32
-	maxSizeKnown bool
+	maxSize      atomic.Int32
+	maxSizeKnown atomic.Bool
 }
 
-var emptyJigsawPool = jigsawPool{name: "empty", fallback: "empty", maxSizeKnown: true}
+var (
+	emptyJigsawPool   = jigsawPool{name: "empty", fallback: "empty"}
+	globalJigsawPools sync.Map // pool name -> *jigsawPool (typed nil for fs.ErrNotExist)
+)
 
 func newJigsawPoolRegistry() *jigsawPoolRegistry {
 	return &jigsawPoolRegistry{pools: make(map[string]*jigsawPool), templates: make(map[string]*Template), parts: make(map[*poolElement][]jigsawPart), connectors: make(map[jigsawPaletteKey][]connector)}
@@ -39,8 +44,14 @@ func (r *jigsawPoolRegistry) pool(name string) (*jigsawPool, error) {
 	if pool, loaded := r.pools[name]; loaded {
 		return pool, nil
 	}
+	if cached, ok := globalJigsawPools.Load(name); ok {
+		pool := cached.(*jigsawPool)
+		r.pools[name] = pool
+		return pool, nil
+	}
 	root, err := gamedata.LoadJSON("template_pool", name)
 	if errors.Is(err, fs.ErrNotExist) {
+		globalJigsawPools.Store(name, (*jigsawPool)(nil))
 		r.pools[name] = nil
 		return nil, nil
 	}
@@ -56,6 +67,8 @@ func (r *jigsawPoolRegistry) pool(name string) (*jigsawPool, error) {
 	for i := range elements {
 		pool.weight += int(elements[i].weight)
 	}
+	actual, _ := globalJigsawPools.LoadOrStore(name, pool)
+	pool = actual.(*jigsawPool)
 	r.pools[name] = pool
 	return pool, nil
 }
@@ -102,17 +115,17 @@ func (r *jigsawPoolRegistry) elementParts(element *poolElement) ([]jigsawPart, e
 			}
 			r.templates[element.template] = template
 		}
-		parts = []jigsawPart{{template: template, processors: element.processors, processorSpecs: element.processorSpecs, liquidSettings: element.liquidSettings, overrideLiquidSettings: element.overrideLiquidSettings, legacySingle: element.legacySingle}}
+		parts = []jigsawPart{{template: template, templateName: element.template, processors: element.processors, processorSpecs: element.processorSpecs, liquidSettings: element.liquidSettings, overrideLiquidSettings: element.overrideLiquidSettings, legacySingle: element.legacySingle}}
 	}
 	r.parts[element] = parts
 	return parts, nil
 }
 func (r *jigsawPoolRegistry) maxPoolSize(pool *jigsawPool) (int32, error) {
-	if pool == nil {
+	if pool == nil || pool == &emptyJigsawPool {
 		return 0, nil
 	}
-	if pool.maxSizeKnown {
-		return pool.maxSize, nil
+	if pool.maxSizeKnown.Load() {
+		return pool.maxSize.Load(), nil
 	}
 	var size int32
 	for i := range pool.elements {
@@ -130,6 +143,7 @@ func (r *jigsawPoolRegistry) maxPoolSize(pool *jigsawPool) (int32, error) {
 		bounds := makeJigsawPoolPiece(parts, [3]int32{}, None, element, ApplyWaterlogging).Bounds
 		size = max(size, bounds.Max[1]-bounds.Min[1]+1)
 	}
-	pool.maxSize, pool.maxSizeKnown = size, true
+	pool.maxSize.Store(size)
+	pool.maxSizeKnown.Store(true)
 	return size, nil
 }

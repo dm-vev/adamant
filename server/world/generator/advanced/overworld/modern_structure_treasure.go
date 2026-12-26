@@ -86,6 +86,9 @@ func buildModernBuriedTreasure(input modernStructureBuildInput) (modernStructure
 
 func modernStructureBiomeAllowed(input modernStructureBuildInput, tag string, oceanFloor bool) (bool, error) {
 	x, z := input.chunkX*16+8, input.chunkZ*16+8
+	if allowed, err := structureColumnBiomeAllowed(input.source, input.config, x, z); err != nil || !allowed {
+		return false, err
+	}
 	y := input.source.BaseHeight(x, z, oceanFloor)
 	biome := normalizeResource(input.source.NoiseBiomeAt(x>>2, y>>2, z>>2))
 	if !strings.Contains(biome, ":") {

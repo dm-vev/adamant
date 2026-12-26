@@ -100,6 +100,9 @@ func (g *Overworld) FindNearestMapFeature(tag string, origin cube.Pos, searchRad
 // at radius around the origin chunk, in Java's iteration order.
 func (s *modernStructures) firstStartOnRadius(set modernStructureSet, wanted map[string]bool, chunkX, chunkZ int32, radius int, isReferenced func(world.StructureLocation) bool) (world.StructureLocation, bool) {
 	spacing := int32(number(set.placement["spacing"]))
+	if spacing <= 0 {
+		return world.StructureLocation{}, false
+	}
 	for x := -radius; x <= radius; x++ {
 		xEdge := x == -radius || x == radius
 		for z := -radius; z <= radius; z++ {
@@ -151,6 +154,12 @@ func (g *Overworld) FindStructureAt(tag string, position cube.Pos) (location wor
 		}
 		if normalizeResource(stringValue(set.placement["type"])) == "concentric_rings" {
 			for _, candidate := range s.ringOrder[set.name] {
+				if dx := int64(candidate[0]) - int64(chunkX); dx < -32 || dx > 32 {
+					continue
+				}
+				if dz := int64(candidate[1]) - int64(chunkZ); dz < -32 || dz > 32 {
+					continue
+				}
 				start, ok := s.makeStart(set, candidate[0], candidate[1])
 				if ok && wanted[start.name] && structureStartContains(start, position) {
 					return world.StructureLocation{ID: start.name, StartChunk: world.ChunkPos{candidate[0], candidate[1]}, Position: modernLocatePosition(set.placement, candidate[0], candidate[1])}, true, nil
@@ -161,10 +170,21 @@ func (g *Overworld) FindStructureAt(tag string, position cube.Pos) (location wor
 		if normalizeResource(stringValue(set.placement["type"])) != "random_spread" {
 			continue
 		}
-		for dz := int32(-32); dz <= 32; dz++ {
-			for dx := int32(-32); dx <= 32; dx++ {
-				candidate, ok := s.candidate(set, chunkX+dx, chunkZ+dz)
-				if !ok {
+		spacing := int32(number(set.placement["spacing"]))
+		if spacing <= 0 {
+			continue
+		}
+		minX, maxX := chunkX-32, chunkX+32
+		minZ, maxZ := chunkZ-32, chunkZ+32
+		minRX, maxRX := floorDiv32(minX, spacing), floorDiv32(maxX, spacing)
+		minRZ, maxRZ := floorDiv32(minZ, spacing), floorDiv32(maxZ, spacing)
+		for rz := minRZ; rz <= maxRZ; rz++ {
+			for rx := minRX; rx <= maxRX; rx++ {
+				candidate := s.randomSpreadChunk(set, rx*spacing, rz*spacing)
+				if candidate[0] < minX || candidate[0] > maxX || candidate[1] < minZ || candidate[1] > maxZ {
+					continue
+				}
+				if !s.frequencyAllows(set, candidate[0], candidate[1]) || s.exclusionForbids(set, candidate[0], candidate[1]) {
 					continue
 				}
 				start, ok := s.makeStart(set, candidate[0], candidate[1])

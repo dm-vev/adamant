@@ -1,6 +1,7 @@
 package end
 
 import (
+	"maps"
 	"math"
 	"math/rand/v2"
 	"strings"
@@ -636,8 +637,11 @@ func (g *End) placeEndCityDataMarkers(chunkX, chunkZ int, region *endFeatureRegi
 			if !exists || actor.record.State.Name != "minecraft:chest" && actor.record.State.Name != "minecraft:trapped_chest" {
 				continue
 			}
-			actor.record.NBT["LootTable"] = "minecraft:chests/end_city_treasure"
-			actor.record.NBT["LootTableSeed"] = random.NextLong()
+			nbt := make(map[string]any, len(actor.record.NBT)+2)
+			maps.Copy(nbt, actor.record.NBT)
+			nbt["LootTable"] = "minecraft:chests/end_city_treasure"
+			nbt["LootTableSeed"] = random.NextLong()
+			actor.record.NBT = nbt
 			access := endShapeAccess{
 				endFeatureOrigin: endFeatureOrigin{region: region, chunkX: chunkX, chunkZ: chunkZ},
 				result:           result,

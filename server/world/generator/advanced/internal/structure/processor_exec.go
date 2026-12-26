@@ -719,7 +719,7 @@ func cappedLimit(value any, random *vanilla.Random) int {
 }
 
 func mergeConfigWithoutType(config map[string]any) map[string]any {
-	out := make(map[string]any, len(config)-1)
+	out := make(map[string]any, max(0, len(config)-1))
 	for key, value := range config {
 		if key != "processor_type" {
 			out[key] = value

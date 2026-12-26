@@ -1,5 +1,12 @@
 {
   "attributes": {
+    "minecraft:audio/background_music": {
+      "default": {
+        "max_delay": 24000,
+        "min_delay": 12000,
+        "sound": "minecraft:music.overworld.sulfur_caves"
+      }
+    },
     "minecraft:gameplay/natural_mob_spawns": {
       "argument": {
         "spawn_costs": {},
@@ -13,66 +20,78 @@
           ],
           "monster": [
             {
-              "type": "minecraft:frostbite",
-              "count": {
-                "type": "minecraft:uniform",
-                "max_inclusive": 4,
-                "min_inclusive": 2
-              },
+              "type": "minecraft:creeper",
+              "count": 4,
               "weight": 100
             },
             {
+              "type": "minecraft:skeleton",
+              "count": 4,
+              "weight": 90
+            },
+            {
               "type": "minecraft:stray",
+              "count": 4,
+              "weight": 10
+            },
+            {
+              "type": "minecraft:frostbite",
+              "count": 4,
+              "weight": 50
+            },
+            {
+              "type": "minecraft:slime",
+              "count": 4,
+              "weight": 100
+            },
+            {
+              "type": "minecraft:spider",
+              "count": 4,
+              "weight": 100
+            },
+            {
+              "type": "minecraft:zombie",
+              "count": 4,
+              "weight": 50
+            },
+            {
+              "type": "minecraft:enderman",
               "count": {
                 "type": "minecraft:uniform",
                 "max_inclusive": 4,
                 "min_inclusive": 1
               },
-              "weight": 80
-            },
-            {
-              "type": "minecraft:creeper",
-              "count": 2,
-              "weight": 50
-            },
-            {
-              "type": "minecraft:skeleton",
-              "count": 2,
-              "weight": 20
-            },
-            {
-              "type": "minecraft:slime",
-              "count": 1,
-              "weight": 25
-            },
-            {
-              "type": "minecraft:zombie",
-              "count": 2,
-              "weight": 30
-            },
-            {
-              "type": "minecraft:enderman",
-              "count": 1,
               "weight": 10
             },
             {
               "type": "minecraft:witch",
               "count": 1,
-              "weight": 1
+              "weight": 5
             },
             {
               "type": "minecraft:zombie_villager",
               "count": 1,
               "weight": 5
             }
+          ],
+          "underground_water_creature": [
+            {
+              "type": "minecraft:glow_squid",
+              "count": {
+                "type": "minecraft:uniform",
+                "max_inclusive": 4,
+                "min_inclusive": 2
+              },
+              "weight": 10
+            }
           ]
         }
       },
       "modifier": "overlay"
     },
-    "minecraft:visual/fog_color": "#c0d8ff",
-    "minecraft:visual/sky_color": "#78a7ff",
-    "minecraft:visual/water_fog_color": "#3d57d6"
+    "minecraft:visual/fog_color": "#14559b",
+    "minecraft:visual/sky_color": "#7fa1ff",
+    "minecraft:visual/water_fog_color": "#14559b"
   },
   "carvers": [
     "minecraft:cave",
@@ -81,8 +100,7 @@
   ],
   "downfall": 0.0,
   "effects": {
-    "grass_color": "#80b497",
-    "water_color": "#60b7ff"
+    "water_color": "#14559b"
   },
   "features": [
     [],
@@ -135,6 +153,6 @@
       "minecraft:freeze_top_layer"
     ]
   ],
-  "has_precipitation": false,
+  "has_precipitation": true,
   "temperature": 0.0
 }

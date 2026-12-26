@@ -5,7 +5,7 @@ package nether
 // generated. What is dropped is computed again, in the same bytes, if
 // generation resumes. It is safe to call while chunks are generated.
 func (g *Nether) ReleaseGenerationCaches() {
-	g.featureSource.terrain.clear()
+	g.featureSource.terrain.Load().clear()
 	g.complexMu.Lock()
 	clear(g.complexStarts)
 	g.complexMu.Unlock()

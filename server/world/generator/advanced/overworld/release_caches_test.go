@@ -14,7 +14,7 @@ func cachedEntries(g *Overworld) (records, previews, biomes int) {
 	c.mu.Lock()
 	records += len(c.entries)
 	c.mu.Unlock()
-	for _, cache := range []*previewCache{g.previewCache, g.rawCache} {
+	for _, cache := range []*previewCache{g.previewCache.Load(), g.rawCache} {
 		for i := range cache.shards {
 			s := &cache.shards[i]
 			s.mu.Lock()
@@ -61,11 +61,25 @@ func TestReleasedCachesGiveTheSameChunks(t *testing.T) {
 	if b != 0 {
 		t.Fatalf("originRecordCache still accounts for %d bytes after release", b)
 	}
-	g.modernStructures.startCacheMu.Lock()
-	starts := len(g.modernStructures.startCache)
-	g.modernStructures.startCacheMu.Unlock()
+	starts := 0
+	for i := range g.modernStructures.startShards {
+		sh := &g.modernStructures.startShards[i]
+		sh.mu.Lock()
+		starts += len(sh.posCache) + len(sh.negCache)
+		sh.mu.Unlock()
+	}
 	if starts != 0 {
 		t.Fatalf("%d structure starts still cached after release", starts)
+	}
+	rawHeights := 0
+	for i := range g.rawHeights.shards {
+		sh := &g.rawHeights.shards[i]
+		sh.mu.Lock()
+		rawHeights += len(sh.index)
+		sh.mu.Unlock()
+	}
+	if rawHeights != 0 {
+		t.Fatalf("%d raw height chunks still cached after release", rawHeights)
 	}
 	g.terrainScratchMu.Lock()
 	scratchCount := len(g.terrainScratchFree)

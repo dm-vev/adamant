@@ -95,9 +95,15 @@ func (g *End) FindStructureAt(tag string, position cube.Pos) (world.StructureLoc
 	}
 	chunkX, chunkZ := int(position[0]>>4), int(position[2]>>4)
 	cellX, cellZ := floorDiv(chunkX, 20), floorDiv(chunkZ, 20)
-	for dz := -8; dz <= 8; dz++ {
-		for dx := -8; dx <= 8; dx++ {
+	const maxEndCityReachBlocks = 256
+	for dz := -2; dz <= 2; dz++ {
+		for dx := -2; dx <= 2; dx++ {
 			startX, startZ := g.endCityStartChunk(cellX+dx, cellZ+dz)
+			distX := int64(position[0]) - int64(startX)*16
+			distZ := int64(position[2]) - int64(startZ)*16
+			if distX < -maxEndCityReachBlocks || distX > maxEndCityReachBlocks || distZ < -maxEndCityReachBlocks || distZ > maxEndCityReachBlocks {
+				continue
+			}
 			if !g.isEndCityStart(startX, startZ) {
 				continue
 			}

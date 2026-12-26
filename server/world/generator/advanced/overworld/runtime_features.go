@@ -67,9 +67,14 @@ func (r *runtimeFeatures) BoneMealFeatures(tx *world.Tx, pos cube.Pos) []string 
 		return nil
 	}
 	var out []string
+	visited := make(map[string]bool)
 	var collect func(name string)
 	collect = func(name string) {
 		name = normalizeResource(name)
+		if visited[name] {
+			return
+		}
+		visited[name] = true
 		if boneMealFeatureTag[name] {
 			out = append(out, "minecraft:"+name)
 		}
@@ -153,7 +158,9 @@ func applyRuntimeStep(tx *world.Tx, step *originStep) {
 			}
 			b := world.DefaultBlockRegistry.BlockByRuntimeIDOrAir(a.state.Block)
 			if prototype, ok := b.(world.NBTer); ok {
-				actors[pos] = world.DecodeNBT(prototype, payload.Data, world.DefaultBlockRegistry).(world.Block)
+				if decoded, ok := world.DecodeNBT(prototype, payload.Data, world.DefaultBlockRegistry).(world.Block); ok {
+					actors[pos] = decoded
+				}
 			}
 		}
 	}

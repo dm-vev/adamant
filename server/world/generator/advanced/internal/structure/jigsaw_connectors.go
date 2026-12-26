@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
@@ -20,6 +21,15 @@ type jigsawPaletteKey struct {
 	template *Template
 	palette  int
 }
+
+type jigsawConnectorCacheKey struct {
+	template string
+	palette  int
+}
+
+// globalJigsawConnectors caches immutable decoded connector lists by template
+// name and palette index without retaining *Template pointers.
+var globalJigsawConnectors sync.Map // jigsawConnectorCacheKey -> []connector
 
 func decodeJigsawConnectors(blocks []Block) ([]connector, error) {
 	var out []connector
@@ -88,15 +98,32 @@ func (r *jigsawPoolRegistry) shuffledConnectors(out []connector, parts []jigsawP
 		positional := vanilla.NewLegacyRandom(blockPositionSeed(origin))
 		palette = int(positional.NextInt(int32(len(template.Palettes))))
 	}
-	key := jigsawPaletteKey{template: template, palette: palette}
-	raw, loaded := r.connectors[key]
-	if !loaded {
-		var err error
-		raw, err = decodeJigsawConnectors(template.Palettes[palette])
-		if err != nil {
-			return nil, err
+	var raw []connector
+	if part.templateName != "" {
+		ckey := jigsawConnectorCacheKey{template: part.templateName, palette: palette}
+		if cached, ok := globalJigsawConnectors.Load(ckey); ok {
+			raw = cached.([]connector)
+		} else {
+			var err error
+			raw, err = decodeJigsawConnectors(template.Palettes[palette])
+			if err != nil {
+				return nil, err
+			}
+			actual, _ := globalJigsawConnectors.LoadOrStore(ckey, raw)
+			raw = actual.([]connector)
 		}
-		r.connectors[key] = raw
+	} else {
+		key := jigsawPaletteKey{template: template, palette: palette}
+		var loaded bool
+		raw, loaded = r.connectors[key]
+		if !loaded {
+			var err error
+			raw, err = decodeJigsawConnectors(template.Palettes[palette])
+			if err != nil {
+				return nil, err
+			}
+			r.connectors[key] = raw
+		}
 	}
 	out = append(out, raw...)
 	for i := range out {

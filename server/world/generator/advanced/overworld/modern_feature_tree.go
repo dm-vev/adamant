@@ -284,18 +284,23 @@ func treeCherryBranch(origin featurePos, height, trunkHeight, offset int32, midd
 		vertical = -1
 	}
 	for {
-		distance := abs32(end.x-pos.x) + abs32(end.y-pos.y) + abs32(end.z-pos.z)
-		if distance == 0 {
+		horiz := (dir[0] != 0 && (end.x-pos.x)*dir[0] > 0) || (dir[1] != 0 && (end.z-pos.z)*dir[1] > 0)
+		vert := pos.y != end.y
+		if !horiz && !vert {
 			return treeFoliageAttachment{pos: treePos(end, 0, 1, 0)}
 		}
+		distance := abs32(end.x-pos.x) + abs32(end.y-pos.y) + abs32(end.z-pos.z)
 		chance := float32(abs32(end.y-pos.y)) / float32(distance)
-		if r.NextFloat() < chance {
+		if r.NextFloat() < chance && vert {
 			pos.y += vertical
 			placeLog(pos, "")
-		} else {
+		} else if horiz {
 			pos.x += dir[0]
 			pos.z += dir[1]
 			placeLog(pos, axis)
+		} else if vert {
+			pos.y += vertical
+			placeLog(pos, "")
 		}
 	}
 }

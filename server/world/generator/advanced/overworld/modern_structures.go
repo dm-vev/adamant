@@ -20,23 +20,36 @@ import (
 // modernStructureStartCacheCap bounds the decoded structure start graphs kept
 // by modernStructures. Evicting a start only drops its cached graph; mutable
 // postProcess piece flags live independently in pieceStates.
-const modernStructureStartCacheCap = 512
+const (
+	modernStructureStartCacheCap    = 512
+	modernStructureNegCacheCap      = 1024
+	modernStructureStartCacheShards = 16
+)
+
+type modernStructureStartCacheShard struct {
+	mu       sync.Mutex
+	posCap   int
+	negCap   int
+	posCache map[modernStructureStartKey]*list.Element
+	posOrder *list.List
+	negCache map[modernStructureStartKey]*list.Element
+	negOrder *list.List
+	flights  map[modernStructureStartKey]*modernStructureStartFlight
+}
 
 // modernStructures plans immutable graphs from Java structure-set assets.
 // One-time postProcess flags live independently of the bounded graph cache.
 type modernStructures struct {
-	seed            int64
-	source          ModernFeatureSource
-	sets            []modernStructureSet
-	spawnSets       []modernStructureSet
-	rings           map[string]map[[2]int32]struct{}
-	ringOrder       map[string][][2]int32
-	structureSteps  map[int][]modernStructureStepEntry
-	startCache      map[modernStructureStartKey]*list.Element
-	startCacheOrder *list.List
-	startFlights    map[modernStructureStartKey]*modernStructureStartFlight
-	startCacheMu    sync.Mutex
-	pieceStates     modernStructureStateStore
+	seed             int64
+	source           ModernFeatureSource
+	sets             []modernStructureSet
+	spawnSets        []modernStructureSet
+	rings            map[string]map[[2]int32]struct{}
+	ringOrder        map[string][][2]int32
+	structureSteps   map[int][]modernStructureStepEntry
+	structureConfigs map[string]map[string]any
+	startShards      [modernStructureStartCacheShards]modernStructureStartCacheShard
+	pieceStates      modernStructureStateStore
 }
 
 type modernStructureStepEntry struct {
@@ -139,19 +152,32 @@ func newModernStructures(seed int64, source ModernFeatureSource) *modernStructur
 		panic("overworld: nil structure source")
 	}
 	s := &modernStructures{
-		seed:            seed,
-		source:          source,
-		rings:           make(map[string]map[[2]int32]struct{}),
-		ringOrder:       make(map[string][][2]int32),
-		structureSteps:  make(map[int][]modernStructureStepEntry),
-		startCache:      make(map[modernStructureStartKey]*list.Element),
-		startCacheOrder: list.New(),
-		startFlights:    make(map[modernStructureStartKey]*modernStructureStartFlight),
+		seed:             seed,
+		source:           source,
+		rings:            make(map[string]map[[2]int32]struct{}),
+		ringOrder:        make(map[string][][2]int32),
+		structureSteps:   make(map[int][]modernStructureStepEntry),
+		structureConfigs: make(map[string]map[string]any),
 	}
+	posPerShard := max((modernStructureStartCacheCap+modernStructureStartCacheShards-1)/modernStructureStartCacheShards, 1)
+	negPerShard := max((modernStructureNegCacheCap+modernStructureStartCacheShards-1)/modernStructureStartCacheShards, 1)
+	for i := range s.startShards {
+		s.startShards[i] = modernStructureStartCacheShard{
+			posCap:   posPerShard,
+			negCap:   negPerShard,
+			posCache: make(map[modernStructureStartKey]*list.Element),
+			posOrder: list.New(),
+			negCache: make(map[modernStructureStartKey]*list.Element),
+			negOrder: list.New(),
+			flights:  make(map[modernStructureStartKey]*modernStructureStartFlight),
+		}
+	}
+	s.loadStructureSteps()
 	names, err := gamedata.ResourceNames("structure_set")
 	if err != nil {
 		panic(err)
 	}
+	var allSets []modernStructureSet
 	for _, name := range names {
 		data, err := gamedata.LoadJSON("structure_set", name)
 		if err != nil {
@@ -187,23 +213,80 @@ func newModernStructures(seed int64, source ModernFeatureSource) *modernStructur
 				weight: weight,
 			})
 		}
+		allSets = append(allSets, set)
+	}
+	// Filter out structure sets whose biome tags have zero overlap with
+	// Overworld biomes (e.g. nether_fossils spacing=2, nether_complexes,
+	// end_cities), while retaining any set referenced by an exclusion_zone.
+	keep := s.filterOverworldStructureSets(allSets)
+	for _, set := range allSets {
+		if !keep[normalizeResource(set.name)] {
+			continue
+		}
 		s.sets = append(s.sets, set)
 		if setContainsWanted(set, spawnOverrideStructures) {
 			s.spawnSets = append(s.spawnSets, set)
 		}
-		if normalizeResource(stringValue(placement["type"])) == "concentric_rings" {
-			order := s.concentricRingChunks(placement)
-			s.ringOrder[name] = order
-			s.rings[name] = make(map[[2]int32]struct{}, len(order))
+		if normalizeResource(stringValue(set.placement["type"])) == "concentric_rings" {
+			order := s.concentricRingChunks(set.placement)
+			s.ringOrder[set.name] = order
+			s.rings[set.name] = make(map[[2]int32]struct{}, len(order))
 			for _, chunk := range order {
-				s.rings[name][chunk] = struct{}{}
+				s.rings[set.name][chunk] = struct{}{}
 			}
 			s.sets[len(s.sets)-1].parsed.ringCoords = order
 		}
 	}
 	s.compileSetPlacements()
-	s.loadStructureSteps()
 	return s
+}
+
+func (s *modernStructures) filterOverworldStructureSets(allSets []modernStructureSet) map[string]bool {
+	keep := make(map[string]bool, len(allSets))
+	for _, set := range allSets {
+		if s.structureSetHasOverworldBiome(set) {
+			keep[normalizeResource(set.name)] = true
+		}
+	}
+	changed := true
+	for changed {
+		changed = false
+		for _, set := range allSets {
+			if !keep[normalizeResource(set.name)] {
+				continue
+			}
+			if zone, ok := set.placement["exclusion_zone"].(map[string]any); ok {
+				other := normalizeResource(stringValue(zone["other_set"]))
+				if other != "" && !keep[other] {
+					keep[other] = true
+					changed = true
+				}
+			}
+		}
+	}
+	return keep
+}
+
+func (s *modernStructures) structureSetHasOverworldBiome(set modernStructureSet) bool {
+	for _, entry := range set.structures {
+		cfg, ok := s.structureConfigs[entry.name]
+		if !ok {
+			var err error
+			cfg, err = gamedata.LoadJSON("structure", strings.TrimPrefix(entry.name, "minecraft:"))
+			if err != nil {
+				return true
+			}
+		}
+		biomes := stringValue(cfg["biomes"])
+		if biomes == "" {
+			return true
+		}
+		tag, err := loadBiomeTagSet(biomes)
+		if err != nil || tag.hasOverworld {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *modernStructures) compileSetPlacements() {
@@ -270,7 +353,9 @@ func (s *modernStructures) loadStructureSteps() {
 			panic("overworld: unknown structure decoration step " + stepName)
 		}
 		index := int32(len(s.structureSteps[step]))
-		s.structureSteps[step] = append(s.structureSteps[step], modernStructureStepEntry{name: "minecraft:" + name, index: index})
+		fullName := "minecraft:" + name
+		s.structureSteps[step] = append(s.structureSteps[step], modernStructureStepEntry{name: fullName, index: index})
+		s.structureConfigs[fullName] = config
 	}
 }
 
@@ -314,15 +399,16 @@ func (s *modernStructures) concentricRingChunks(placement map[string]any) [][2]i
 }
 
 type preferredBiomeSet struct {
-	byIndex [256]bool
-	byName  map[string]bool
+	byIndex      [256]bool
+	byName       map[string]bool
+	hasOverworld bool
 }
 
 var preferredBiomeTagCache sync.Map // preferredBiomes string -> *preferredBiomeSet
 
-func loadPreferredBiomeSet(preferredBiomes string) *preferredBiomeSet {
+func loadBiomeTagSet(preferredBiomes string) (*preferredBiomeSet, error) {
 	if cached, ok := preferredBiomeTagCache.Load(preferredBiomes); ok {
-		return cached.(*preferredBiomeSet)
+		return cached.(*preferredBiomeSet), nil
 	}
 	set := &preferredBiomeSet{
 		byName: make(map[string]bool, vanilla.OverworldBiomeCount*2),
@@ -331,7 +417,10 @@ func loadPreferredBiomeSet(preferredBiomes string) *preferredBiomeSet {
 		full := vanilla.OverworldBiomeName(uint8(i))
 		allowed, err := gamedata.BiomeTagContains(preferredBiomes, full)
 		if err != nil {
-			panic(err)
+			return nil, err
+		}
+		if allowed {
+			set.hasOverworld = true
 		}
 		set.byIndex[i] = allowed
 		set.byName[full] = allowed
@@ -340,7 +429,15 @@ func loadPreferredBiomeSet(preferredBiomes string) *preferredBiomeSet {
 		}
 	}
 	actual, _ := preferredBiomeTagCache.LoadOrStore(preferredBiomes, set)
-	return actual.(*preferredBiomeSet)
+	return actual.(*preferredBiomeSet), nil
+}
+
+func loadPreferredBiomeSet(preferredBiomes string) *preferredBiomeSet {
+	set, err := loadBiomeTagSet(preferredBiomes)
+	if err != nil {
+		panic(err)
+	}
+	return set
 }
 
 func (s *modernStructures) locatePreferredBiome(chunkX, chunkZ int32, preferredBiomes string, random *vanilla.Random) ([2]int32, bool) {
@@ -622,20 +719,38 @@ func registerModernStructureBuilder(kind string, builder modernStructureBuilder)
 	modernStructureBuilders[kind] = builder
 }
 
+func (s *modernStructures) startShard(key modernStructureStartKey) *modernStructureStartCacheShard {
+	h := uint32(key.x)*0x9e3779b1 ^ uint32(key.z)*0x85ebca77
+	for i := 0; i < len(key.set); i++ {
+		h = h*31 + uint32(key.set[i])
+	}
+	return &s.startShards[(h^(h>>15))%modernStructureStartCacheShards]
+}
+
 func (s *modernStructures) makeStart(set modernStructureSet, cx, cz int32) (modernStructureStart, bool) {
 	key := modernStructureStartKey{set: set.name, x: cx, z: cz}
-	s.startCacheMu.Lock()
-	if elem, ok := s.startCache[key]; ok {
-		s.startCacheOrder.MoveToFront(elem)
+	sh := s.startShard(key)
+	sh.mu.Lock()
+	if elem, ok := sh.posCache[key]; ok {
+		sh.posOrder.MoveToFront(elem)
 		result := elem.Value.(*modernStructureStartCacheEntry).result
-		s.startCacheMu.Unlock()
+		sh.mu.Unlock()
 		if result.err != nil {
 			panic(result.err)
 		}
 		return result.start, result.valid
 	}
-	if flight, ok := s.startFlights[key]; ok {
-		s.startCacheMu.Unlock()
+	if elem, ok := sh.negCache[key]; ok {
+		sh.negOrder.MoveToFront(elem)
+		result := elem.Value.(*modernStructureStartCacheEntry).result
+		sh.mu.Unlock()
+		if result.err != nil {
+			panic(result.err)
+		}
+		return result.start, result.valid
+	}
+	if flight, ok := sh.flights[key]; ok {
+		sh.mu.Unlock()
 		<-flight.done
 		result := flight.result
 		if result.err != nil {
@@ -644,46 +759,78 @@ func (s *modernStructures) makeStart(set modernStructureSet, cx, cz int32) (mode
 		return result.start, result.valid
 	}
 	flight := &modernStructureStartFlight{done: make(chan struct{})}
-	s.startFlights[key] = flight
-	s.startCacheMu.Unlock()
+	sh.flights[key] = flight
+	sh.mu.Unlock()
 
 	start, valid, err := s.buildStart(set, cx, cz)
 	start.key = key
 	start.mutablePieces = hasMutableStructurePieceState(start.pieces)
 	result := modernStructureStartResult{start: start, valid: valid, err: err}
-	s.startCacheMu.Lock()
-	s.storeStartLocked(key, result)
-	delete(s.startFlights, key)
+	sh.mu.Lock()
+	sh.storeStartLocked(key, result)
+	delete(sh.flights, key)
 	flight.result = result
 	close(flight.done)
-	s.startCacheMu.Unlock()
+	sh.mu.Unlock()
 	if err != nil {
 		panic(err)
 	}
 	return start, valid
 }
 
-func (s *modernStructures) storeStartLocked(key modernStructureStartKey, result modernStructureStartResult) {
-	if s.startCacheOrder == nil {
-		s.startCacheOrder = list.New()
-	}
-	if s.startCache == nil {
-		s.startCache = make(map[modernStructureStartKey]*list.Element)
-	}
-	if elem, ok := s.startCache[key]; ok {
-		elem.Value.(*modernStructureStartCacheEntry).result = result
-		s.startCacheOrder.MoveToFront(elem)
+func (sh *modernStructureStartCacheShard) storeStartLocked(key modernStructureStartKey, result modernStructureStartResult) {
+	if result.valid && result.err == nil {
+		if sh.posOrder == nil {
+			sh.posOrder = list.New()
+		}
+		if sh.posCache == nil {
+			sh.posCache = make(map[modernStructureStartKey]*list.Element)
+		}
+		if elem, ok := sh.posCache[key]; ok {
+			elem.Value.(*modernStructureStartCacheEntry).result = result
+			sh.posOrder.MoveToFront(elem)
+			return
+		}
+		elem := sh.posOrder.PushFront(&modernStructureStartCacheEntry{key: key, result: result})
+		sh.posCache[key] = elem
+		limit := sh.posCap
+		if limit <= 0 {
+			limit = max((modernStructureStartCacheCap+modernStructureStartCacheShards-1)/modernStructureStartCacheShards, 1)
+		}
+		for sh.posOrder.Len() > limit {
+			tail := sh.posOrder.Back()
+			if tail == nil {
+				break
+			}
+			sh.posOrder.Remove(tail)
+			delete(sh.posCache, tail.Value.(*modernStructureStartCacheEntry).key)
+		}
 		return
 	}
-	elem := s.startCacheOrder.PushFront(&modernStructureStartCacheEntry{key: key, result: result})
-	s.startCache[key] = elem
-	for s.startCacheOrder.Len() > modernStructureStartCacheCap {
-		tail := s.startCacheOrder.Back()
+	if sh.negOrder == nil {
+		sh.negOrder = list.New()
+	}
+	if sh.negCache == nil {
+		sh.negCache = make(map[modernStructureStartKey]*list.Element)
+	}
+	if elem, ok := sh.negCache[key]; ok {
+		elem.Value.(*modernStructureStartCacheEntry).result = result
+		sh.negOrder.MoveToFront(elem)
+		return
+	}
+	elem := sh.negOrder.PushFront(&modernStructureStartCacheEntry{key: key, result: result})
+	sh.negCache[key] = elem
+	limit := sh.negCap
+	if limit <= 0 {
+		limit = max((modernStructureNegCacheCap+modernStructureStartCacheShards-1)/modernStructureStartCacheShards, 1)
+	}
+	for sh.negOrder.Len() > limit {
+		tail := sh.negOrder.Back()
 		if tail == nil {
 			break
 		}
-		s.startCacheOrder.Remove(tail)
-		delete(s.startCache, tail.Value.(*modernStructureStartCacheEntry).key)
+		sh.negOrder.Remove(tail)
+		delete(sh.negCache, tail.Value.(*modernStructureStartCacheEntry).key)
 	}
 }
 
@@ -691,10 +838,15 @@ func (s *modernStructures) clearStartCache() {
 	if s == nil {
 		return
 	}
-	s.startCacheMu.Lock()
-	s.startCacheOrder = list.New()
-	s.startCache = make(map[modernStructureStartKey]*list.Element)
-	s.startCacheMu.Unlock()
+	for i := range s.startShards {
+		sh := &s.startShards[i]
+		sh.mu.Lock()
+		sh.posOrder = list.New()
+		sh.posCache = make(map[modernStructureStartKey]*list.Element)
+		sh.negOrder = list.New()
+		sh.negCache = make(map[modernStructureStartKey]*list.Element)
+		sh.mu.Unlock()
+	}
 }
 
 type modernStructureStartKey struct {
@@ -770,9 +922,12 @@ func (s *modernStructures) buildStart(set modernStructureSet, cx, cz int32) (sta
 }
 
 func (s *modernStructures) buildStructure(name string, cx, cz int32) (start modernStructureStart, valid bool, err error) {
-	config, err := gamedata.LoadJSON("structure", strings.TrimPrefix(name, "minecraft:"))
-	if err != nil {
-		return modernStructureStart{}, false, err
+	config, ok := s.structureConfigs[name]
+	if !ok {
+		config, err = gamedata.LoadJSON("structure", strings.TrimPrefix(name, "minecraft:"))
+		if err != nil {
+			return modernStructureStart{}, false, err
+		}
 	}
 	kind := normalizeResource(stringValue(config["type"]))
 	builder, ok := modernStructureBuilders[kind]

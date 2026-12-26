@@ -26,6 +26,7 @@ type Overworld struct {
 	modernStructures   *modernStructures
 	modernFeatures     *ModernFeatures
 	rawCache           *previewCache
+	rawHeights         *rawHeightCache
 	terrainScratchMu   sync.Mutex
 	terrainScratchFree []*modernTerrainScratch
 	motionBlocking     sync.Map // native runtime ID -> Java heightmap tag membership
@@ -36,7 +37,7 @@ type Overworld struct {
 	waterRID uint32
 	lavaRID  uint32
 
-	previewCache *previewCache
+	previewCache atomic.Pointer[previewCache]
 	chunkBiomes  chunkBiomeCache
 	// worldgenHeights keeps the WORLDGEN heightmaps of base terrain that
 	// left previewCache.
@@ -69,9 +70,10 @@ func NewOverworld(seed int64) *Overworld {
 		stoneRID:     world.BlockRuntimeID(block.Stone{}),
 		waterRID:     world.BlockRuntimeID(block.Water{Depth: 8, Still: true}),
 		lavaRID:      world.BlockRuntimeID(block.Lava{Depth: 8, Still: true}),
-		rawCache:     newPreviewCache(128),
-		previewCache: newPreviewCache(previewCacheSize),
+		rawCache:   newPreviewCache(128),
+		rawHeights: newRawHeightCache(512),
 	}
+	g.previewCache.Store(newPreviewCache(previewCacheSize))
 	g.modernSurface = newModernSurface(seed)
 	g.modernStructures = newModernStructures(seed, modernTerrainSource{generator: g, raw: true})
 	g.modernFeatures = NewModernFeatures(seed, modernTerrainSource{generator: g})
@@ -88,7 +90,7 @@ func (g *Overworld) GenerateChunk(pos world.ChunkPos, c *chunk.Chunk, context wo
 	}
 	result := g.modernFeatures.Decorate(pos, c, context)
 	iceRng := decorationHookRandom(g.seed^0x1ceca7e5, pos)
-	decorateIceCavesChunk(c, world.DefaultBlockRegistry, &iceRng)
+	decorateIceCavesChunk(pos, c, c.BlockRegistry(), &iceRng, base.structures)
 	if h != nil && h.OnDecorate != nil {
 		rng := decorationHookRandom(g.seed, pos)
 		h.OnDecorate(pos, c, &rng)
@@ -104,7 +106,7 @@ func (g *Overworld) GenerateChunk(pos world.ChunkPos, c *chunk.Chunk, context wo
 // TuneGeneration sizes the caches of the generator for the workers of the
 // World and sets whether a chunk computes its neighbourhood in parallel.
 func (g *Overworld) TuneGeneration(tuning world.GenerationTuning) {
-	g.previewCache = newPreviewCache(max(previewCacheSize, 64*tuning.Workers))
+	g.previewCache.Store(newPreviewCache(max(previewCacheSize, 64*tuning.Workers)))
 	g.modernFeatures.Tune(tuning.Workers, tuning.Parallel)
 }
 

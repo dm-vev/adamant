@@ -57,6 +57,7 @@ type JigsawPiece struct {
 }
 type jigsawPart struct {
 	template               *Template
+	templateName           string
 	feature                any
 	processors             []string
 	processorSpecs         []ProcessorSpec

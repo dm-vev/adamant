@@ -237,10 +237,60 @@ func sourceHeightmapStructureAllowed(source ModernFeatureSource, kind string, co
 // structureColumnBiomeAllowed ports GenerationContext.couldValidBiomeExistInTerrainColumn:
 // whether any biome in the column at x, z is one the structure may start in.
 func structureColumnBiomeAllowed(source ModernFeatureSource, config map[string]any, x, z int32) (bool, error) {
+	tagName := stringValue(config["biomes"])
+	tag, err := loadBiomeTagSet(tagName)
+	if err != nil {
+		return false, err
+	}
+	qx, qz := x>>2, z>>2
+	if src, ok := source.(modernTerrainSource); ok && src.generator != nil {
+		if !tag.hasOverworld {
+			return false, nil
+		}
+		if biomes, ok := src.generator.chunkBiomes.get(world.ChunkPos{qx >> 2, qz >> 2}); ok {
+			col := &biomes.index[qx&3][qz&3]
+			for qy := int32(-16); qy <= 79; qy++ {
+				if tag.byIndex[col[qy-chunkBiomeMinQuartY]] {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+		col := src.generator.noise.SampleBiomeColumn(qx*4, qz*4)
+		var hint vanilla.ClimateHint
+		for qy := int32(-16); qy <= 79; qy++ {
+			if tag.byIndex[col.BiomeIndexNear(qy*4, &hint)] {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	var extra map[string]bool
 	bounds := world.Overworld.Range()
 	for quartY := int32(bounds[0]-1) >> 2; quartY <= int32(bounds[1])>>2; quartY++ {
-		if allowed, err := structureBiomeAllowed(source, config, x>>2, quartY, z>>2); err != nil || allowed {
-			return allowed, err
+		raw := source.NoiseBiomeAt(qx, quartY, qz)
+		allowed, known := tag.byName[raw]
+		if !known {
+			if extra != nil {
+				allowed, known = extra[raw]
+			}
+			if !known {
+				biome := normalizeResource(raw)
+				if !strings.Contains(biome, ":") {
+					biome = "minecraft:" + biome
+				}
+				allowed, err = gamedata.BiomeTagContains(tagName, biome)
+				if err != nil {
+					return false, err
+				}
+				if extra == nil {
+					extra = make(map[string]bool)
+				}
+				extra[raw] = allowed
+			}
+		}
+		if allowed {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -253,9 +303,21 @@ func structureStubBiomeAllowed(source ModernFeatureSource, config map[string]any
 }
 
 func structureBiomeAllowed(source ModernFeatureSource, config map[string]any, quartX, quartY, quartZ int32) (bool, error) {
-	biome := normalizeResource(source.NoiseBiomeAt(quartX, quartY, quartZ))
+	tagName := stringValue(config["biomes"])
+	tag, err := loadBiomeTagSet(tagName)
+	if err != nil {
+		return false, err
+	}
+	if src, ok := source.(modernTerrainSource); ok && src.generator != nil {
+		return tag.byIndex[src.noiseBiomeIndexAt(quartX, quartY, quartZ, nil)], nil
+	}
+	raw := source.NoiseBiomeAt(quartX, quartY, quartZ)
+	if allowed, known := tag.byName[raw]; known {
+		return allowed, nil
+	}
+	biome := normalizeResource(raw)
 	if !strings.Contains(biome, ":") {
 		biome = "minecraft:" + biome
 	}
-	return gamedata.BiomeTagContains(stringValue(config["biomes"]), biome)
+	return gamedata.BiomeTagContains(tagName, biome)
 }

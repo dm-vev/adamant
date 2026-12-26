@@ -92,10 +92,16 @@ type largeDripstoneShape struct {
 }
 
 func (s largeDripstoneShape) heightAtRadius(distance float64) int32 {
+	if s.radius <= 0 {
+		return 0
+	}
 	if distance < s.bluntness {
 		distance = s.bluntness
 	}
 	r := distance / float64(s.radius) * .384
+	if r <= 0 {
+		return 0
+	}
 	part1 := .75 * math.Pow(r, 1.3333333333333333)
 	part2 := math.Pow(r, .6666666666666666)
 	part3 := .3333333333333333 * math.Log(r)

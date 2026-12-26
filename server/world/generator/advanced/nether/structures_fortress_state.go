@@ -50,6 +50,9 @@ type fortressStateStore struct {
 	hasLoaded atomic.Bool
 	mu        sync.RWMutex
 	starts    map[fortressStartKey]*fortressStartState
+	// badStarts holds any loaded keys that do not match the spacing=27 region
+	// placement grid so normal verifyLoadedWindow stays O(1).
+	badStarts []fortressStartKey
 }
 
 func (s *fortressStateStore) lookup(key fortressStartKey) *fortressStartState {
@@ -81,9 +84,32 @@ func (s *fortressStateStore) verifyLoadedWindow(minX, maxX, minZ, maxZ int32, g 
 	if !s.hasLoaded.Load() {
 		return
 	}
-	var keys []fortressStartKey
+	const (
+		salt       = int32(30084232)
+		spacing    = int32(27)
+		separation = int32(4)
+	)
+	regMinX, regMaxX := floorDiv(minX, spacing), floorDiv(maxX, spacing)
+	regMinZ, regMaxZ := floorDiv(minZ, spacing), floorDiv(maxZ, spacing)
+	var keysBuf [4]fortressStartKey
+	keys := keysBuf[:0]
 	s.mu.RLock()
-	for key := range s.starts {
+	for rz := regMinZ; rz <= regMaxZ; rz++ {
+		for rx := regMinX; rx <= regMaxX; rx++ {
+			cand, err := structure.PotentialChunk(g.seed, rx*spacing, rz*spacing, salt, spacing, separation, structure.Linear)
+			if err != nil {
+				continue
+			}
+			if cand[0] < minX || cand[0] > maxX || cand[1] < minZ || cand[1] > maxZ {
+				continue
+			}
+			key := fortressStartKey{x: cand[0], z: cand[1]}
+			if s.starts[key] != nil {
+				keys = append(keys, key)
+			}
+		}
+	}
+	for _, key := range s.badStarts {
 		if key.x >= minX && key.x <= maxX && key.z >= minZ && key.z <= maxZ {
 			keys = append(keys, key)
 		}
@@ -207,8 +233,16 @@ func (g *Nether) LoadGenerationState(data []byte) error {
 			states[key] = &fortressStartState{pending: append([]savedFortressPieceState(nil), start.Pieces...)}
 		}
 	}
+	var badStarts []fortressStartKey
+	for key := range states {
+		cand, err := structure.PotentialChunk(g.seed, key.x, key.z, 30084232, 27, 4, structure.Linear)
+		if err != nil || cand != [2]int32{key.x, key.z} {
+			badStarts = append(badStarts, key)
+		}
+	}
 	g.fortressStates.mu.Lock()
 	g.fortressStates.starts = states
+	g.fortressStates.badStarts = badStarts
 	g.fortressStates.hasStates.Store(len(states) != 0)
 	g.fortressStates.hasLoaded.Store(len(states) != 0)
 	g.fortressStates.mu.Unlock()

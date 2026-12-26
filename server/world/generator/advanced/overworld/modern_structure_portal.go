@@ -2,6 +2,7 @@ package overworld
 
 import (
 	"fmt"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/gamedata"
@@ -234,6 +235,9 @@ func buildModernRuinedPortal(in modernStructureBuildInput) (modernStructureStart
 	if in.random == nil || in.source == nil {
 		return modernStructureStart{}, false, fmt.Errorf("ruined portal requires structure random and world source")
 	}
+	if allowed, err := structureColumnBiomeAllowed(in.source, in.config, in.chunkX*16, in.chunkZ*16); err != nil || !allowed {
+		return modernStructureStart{}, false, err
+	}
 	setups, ok := in.config["setups"].([]any)
 	if !ok || len(setups) == 0 {
 		return modernStructureStart{}, false, fmt.Errorf("ruined portal has no setup variants")
@@ -311,13 +315,12 @@ func buildModernRuinedPortal(in modernStructureBuildInput) (modernStructureStart
 	cold := false
 	if boolPortal(chosen["can_be_cold"]) {
 		biome := normalizeResource(in.source.NoiseBiomeAt(base[0]>>2, base[1]>>2, base[2]>>2))
-		data, err := gamedata.LoadJSON("biome", biome)
+		climate, err := loadPortalBiomeClimate(biome)
 		if err != nil {
 			return modernStructureStart{}, false, err
 		}
-		temperature, _ := data["temperature"].(float64)
 		// Biome.coldEnoughToSnow at the stub.
-		cold = heightAdjustedTemperature(float32(temperature), data["temperature_modifier"] == "frozen", base[0], base[1], base[2], in.source.SeaLevel()) < 0.15
+		cold = heightAdjustedTemperature(climate.temperature, climate.frozen, base[0], base[1], base[2], in.source.SeaLevel()) < 0.15
 	}
 	specs := portalProcessorSpecs(chosen, airPocket, cold, vertical)
 	piece := modernRuinedPortal{
@@ -432,3 +435,27 @@ func boolPortal(value any) bool {
 }
 
 var portalSpreadChance = [...]float64{1, 1, 1, 1, 1, 1, 1, 0.9, 0.9, 0.8, 0.7, 0.6, 0.4, 0.2}
+
+type portalBiomeClimate struct {
+	temperature float32
+	frozen      bool
+}
+
+var portalBiomeClimateCache sync.Map // normalized biome name -> portalBiomeClimate
+
+func loadPortalBiomeClimate(biome string) (portalBiomeClimate, error) {
+	if cached, ok := portalBiomeClimateCache.Load(biome); ok {
+		return cached.(portalBiomeClimate), nil
+	}
+	data, err := gamedata.LoadJSON("biome", biome)
+	if err != nil {
+		return portalBiomeClimate{}, err
+	}
+	temperature, _ := data["temperature"].(float64)
+	climate := portalBiomeClimate{
+		temperature: float32(temperature),
+		frozen:      data["temperature_modifier"] == "frozen",
+	}
+	portalBiomeClimateCache.Store(biome, climate)
+	return climate, nil
+}

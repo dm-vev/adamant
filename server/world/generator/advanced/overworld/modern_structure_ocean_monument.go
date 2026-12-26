@@ -170,19 +170,19 @@ func buildModernOceanMonument(input modernStructureBuildInput) (modernStructureS
 	if input.source == nil || input.random == nil {
 		return modernStructureStart{}, false, fmt.Errorf("ocean monument requires biome source and generation random")
 	}
-	allowed, err := modernOceanMonumentBiomesAllowed(input)
-	if err != nil {
+	// Check the monument's own stricter deep-ocean center column first before
+	// scanning the 15x15 surrounding biome box (up to 3,600 samples).
+	x, z := input.chunkX*16+8, input.chunkZ*16+8
+	allowed, err := structureColumnBiomeAllowed(input.source, input.config, x, z)
+	if err != nil || !allowed {
 		return modernStructureStart{}, false, err
 	}
-	if !allowed {
-		return modernStructureStart{}, false, nil
+	allowed, err = modernOceanMonumentBiomesAllowed(input)
+	if err != nil || !allowed {
+		return modernStructureStart{}, false, err
 	}
 	// onTopOfChunkCenter on OCEAN_FLOOR_WG, then the stub's own biome check:
 	// the surroundings admit rivers and shallow oceans, the monument does not.
-	x, z := input.chunkX*16+8, input.chunkZ*16+8
-	if allowed, err = structureColumnBiomeAllowed(input.source, input.config, x, z); err != nil || !allowed {
-		return modernStructureStart{}, false, err
-	}
 	if allowed, err = structureStubBiomeAllowed(input.source, input.config, x, input.source.BaseHeight(x, z, true)-1, z); err != nil || !allowed {
 		return modernStructureStart{}, false, err
 	}
@@ -195,22 +195,95 @@ func buildModernOceanMonument(input modernStructureBuildInput) (modernStructureS
 	return modernStructureStart{name: input.name, pieces: []modernStructurePiece{piece}, box: piece.Bounds(), terrain: structure.TerrainNone}, true, nil
 }
 func modernOceanMonumentBiomesAllowed(input modernStructureBuildInput) (bool, error) {
+	const (
+		tagName = "#minecraft:required_ocean_monument_surrounding"
+		minQY   = int32((63 - 29) >> 2)
+		maxQY   = int32((63 + 29) >> 2)
+	)
+	tag, err := loadBiomeTagSet(tagName)
+	if err != nil {
+		return false, err
+	}
 	centerX, centerZ := input.chunkX*16+9, input.chunkZ*16+9
-	for zIndex := range 15 {
-		for xIndex := range 15 {
-			qx, qz := (centerX>>2)+int32(xIndex-7), (centerZ>>2)+int32(zIndex-7)
-			for qy := int32((63 - 29) >> 2); qy <= int32((63+29)>>2); qy++ {
-				biome := normalizeResource(input.source.NoiseBiomeAt(qx, qy, qz))
-				if !strings.Contains(biome, ":") {
-					biome = "minecraft:" + biome
+	centerQX, centerQZ := centerX>>2, centerZ>>2
+	if src, ok := input.source.(modernTerrainSource); ok && src.generator != nil {
+		if !tag.hasOverworld {
+			return false, nil
+		}
+		checkCol := func(qx, qz int32) bool {
+			if biomes, ok := src.generator.chunkBiomes.get(world.ChunkPos{qx >> 2, qz >> 2}); ok {
+				col := &biomes.index[qx&3][qz&3]
+				for qy := minQY; qy <= maxQY; qy++ {
+					if !tag.byIndex[col[qy-chunkBiomeMinQuartY]] {
+						return false
+					}
 				}
-				allowed, err := gamedata.BiomeTagContains("#minecraft:required_ocean_monument_surrounding", biome)
-				if err != nil {
-					return false, err
+				return true
+			}
+			col := src.generator.noise.SampleBiomeColumn(qx*4, qz*4)
+			var hint vanilla.ClimateHint
+			for qy := minQY; qy <= maxQY; qy++ {
+				if !tag.byIndex[col.BiomeIndexNear(qy*4, &hint)] {
+					return false
 				}
-				if !allowed {
+			}
+			return true
+		}
+		if !checkCol(centerQX, centerQZ) {
+			return false, nil
+		}
+		for zIndex := range 15 {
+			for xIndex := range 15 {
+				if xIndex == 7 && zIndex == 7 {
+					continue
+				}
+				if !checkCol(centerQX+int32(xIndex-7), centerQZ+int32(zIndex-7)) {
 					return false, nil
 				}
+			}
+		}
+		return true, nil
+	}
+	var extra map[string]bool
+	checkColFallback := func(qx, qz int32) (bool, error) {
+		for qy := minQY; qy <= maxQY; qy++ {
+			raw := input.source.NoiseBiomeAt(qx, qy, qz)
+			allowed, known := tag.byName[raw]
+			if !known {
+				if extra != nil {
+					allowed, known = extra[raw]
+				}
+				if !known {
+					biome := normalizeResource(raw)
+					if !strings.Contains(biome, ":") {
+						biome = "minecraft:" + biome
+					}
+					allowed, err = gamedata.BiomeTagContains(tagName, biome)
+					if err != nil {
+						return false, err
+					}
+					if extra == nil {
+						extra = make(map[string]bool)
+					}
+					extra[raw] = allowed
+				}
+			}
+			if !allowed {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+	if ok, err := checkColFallback(centerQX, centerQZ); err != nil || !ok {
+		return ok, err
+	}
+	for zIndex := range 15 {
+		for xIndex := range 15 {
+			if xIndex == 7 && zIndex == 7 {
+				continue
+			}
+			if ok, err := checkColFallback(centerQX+int32(xIndex-7), centerQZ+int32(zIndex-7)); err != nil || !ok {
+				return ok, err
 			}
 		}
 	}

@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
@@ -85,7 +87,10 @@ type ModernFeatures struct {
 	// successor origins.
 	origins originRecordCache
 	// parallel is true if the records a chunk owns are computed at once.
-	parallel bool
+	parallel atomic.Bool
+	// prefetchSem bounds concurrent parallel origin prefetch goroutines; when
+	// full, callers fall back inline so recursive DAG prefetch cannot deadlock.
+	prefetchSem atomic.Pointer[chan struct{}]
 	// heightmaps caches the heightmap predicates of each native state.
 	heightmaps sync.Map
 	// oreTargets caches resolved ore target specs by configured feature name
@@ -115,6 +120,8 @@ func NewModernFeatures(seed int64, source ModernFeatureSource) *ModernFeatures {
 		carvers:      make(map[string]modernFeatureConfig),
 		temperatures: make(map[string]float64),
 	}
+	sem := make(chan struct{}, max(16, runtime.GOMAXPROCS(0)*2))
+	f.prefetchSem.Store(&sem)
 	biomeNames := requireResourceNames("biome")
 	for _, name := range biomeNames {
 		data := requireJSON("biome", name)
@@ -183,6 +190,12 @@ func NewModernFeatures(seed int64, source ModernFeatureSource) *ModernFeatures {
 		delete(data, "type")
 		f.carvers[name] = modernFeatureConfig{typeName: normalizeResource(typeName), config: data}
 	}
+	f.validateReferences()
+	f.buildFeatureRanks()
+	return f
+}
+
+func (f *ModernFeatures) validateReferences() {
 	for biomeName, biome := range f.biomes {
 		for _, stage := range biome.stages {
 			for _, placed := range stage {
@@ -201,8 +214,6 @@ func NewModernFeatures(seed int64, source ModernFeatureSource) *ModernFeatures {
 			}
 		}
 	}
-	f.buildFeatureRanks()
-	return f
 }
 
 type featureOrderNode struct{ step, index int }
@@ -353,11 +364,19 @@ func (f *ModernFeatures) DecorateInOneRegion(pos world.ChunkPos, c *chunk.Chunk,
 }
 
 // Tune sizes the record caches for workers generating chunks at once and
-// sets whether the records a chunk owns are computed in parallel. It must be
-// called before any chunk is decorated.
+// sets whether the records a chunk owns are computed in parallel. It may be
+// called concurrently with chunk decoration.
 func (f *ModernFeatures) Tune(workers int, parallel bool) {
-	f.parallel = parallel
-	f.origins.capacity = max(originRecordCacheSize, 64*workers)
+	f.parallel.Store(parallel)
+	f.origins.setCapacity(max(originRecordCacheSize, 64*workers))
+	budget := max(originRecordCacheMaxBytes, int64(workers)*originRecordCacheBytesPerWorker)
+	if budget > originRecordCacheBudgetCap {
+		budget = originRecordCacheBudgetCap
+	}
+	f.origins.setMaxBytes(budget)
+	semCap := max(16, workers*2)
+	sem := make(chan struct{}, semCap)
+	f.prefetchSem.Store(&sem)
 }
 
 // generationSteps returns the number of decoration steps of an origin.

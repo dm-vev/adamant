@@ -80,7 +80,7 @@ func BlockEntityPayload(state world.BlockState, pos [3]int32, nbt map[string]any
 		data["Items"] = converted
 	}
 	switch id {
-	case "chest", "trapped_chest":
+	case "chest", "trapped_chest", "copper_chest", "exposed_copper_chest", "weathered_copper_chest", "oxidized_copper_chest", "waxed_copper_chest", "waxed_exposed_copper_chest", "waxed_weathered_copper_chest", "waxed_oxidized_copper_chest":
 		// Java stores the pair in block states, Bedrock in block-actor NBT.
 		// Recompute it so shape-driven unpairing cannot retain stale links.
 		delete(data, "pairx")
@@ -238,7 +238,10 @@ func BlockEntityPayload(state world.BlockState, pos [3]int32, nbt map[string]any
 }
 
 var blockEntityIDs = map[string]string{
-	"chest": "Chest", "trapped_chest": "Chest", "barrel": "Barrel", "ender_chest": "EnderChest",
+	"chest": "Chest", "trapped_chest": "Chest",
+	"copper_chest": "Chest", "exposed_copper_chest": "Chest", "weathered_copper_chest": "Chest", "oxidized_copper_chest": "Chest",
+	"waxed_copper_chest": "Chest", "waxed_exposed_copper_chest": "Chest", "waxed_weathered_copper_chest": "Chest", "waxed_oxidized_copper_chest": "Chest",
+	"barrel": "Barrel", "ender_chest": "EnderChest",
 	"furnace": "Furnace", "smoker": "Smoker", "blast_furnace": "BlastFurnace",
 	"brewing_stand": "BrewingStand", "hopper": "Hopper", "dispenser": "Dispenser", "dropper": "Dropper",
 	"chiseled_bookshelf": "ChiseledBookshelf",

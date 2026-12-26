@@ -12,7 +12,7 @@ import (
 // Source graphs remain immutable and may be evicted independently of their
 // postProcess flags. A start lock serializes its pieces across chunk workers.
 type modernStructureStateStore struct {
-	mu     sync.Mutex
+	mu     sync.RWMutex
 	starts map[modernStructureStartKey]*modernStructureStartState
 }
 
@@ -23,9 +23,9 @@ type modernStructureStartState struct {
 }
 
 func (s *modernStructureStateStore) lookup(key modernStructureStartKey) *modernStructureStartState {
-	s.mu.Lock()
+	s.mu.RLock()
 	state := s.starts[key]
-	s.mu.Unlock()
+	s.mu.RUnlock()
 	return state
 }
 
@@ -161,8 +161,18 @@ func (g *Overworld) LoadGenerationState(data []byte) error {
 func (g *Overworld) SaveGenerationState() ([]byte, error) {
 	saved := savedStructureState{FormatVersion: structureStateFormatVersion, DataVersion: structureStateDataVersion, Seed: g.seed}
 	s := &g.modernStructures.pieceStates
-	s.mu.Lock()
+	type stateEntry struct {
+		key   modernStructureStartKey
+		state *modernStructureStartState
+	}
+	s.mu.RLock()
+	snapshot := make([]stateEntry, 0, len(s.starts))
 	for key, state := range s.starts {
+		snapshot = append(snapshot, stateEntry{key: key, state: state})
+	}
+	s.mu.RUnlock()
+	for _, entry := range snapshot {
+		key, state := entry.key, entry.state
 		start := savedStructureStartState{Set: key.set, X: key.x, Z: key.z}
 		state.mu.Lock()
 		start.Pieces = append(start.Pieces, state.pending...)
@@ -200,7 +210,6 @@ func (g *Overworld) SaveGenerationState() ([]byte, error) {
 			saved.Starts = append(saved.Starts, start)
 		}
 	}
-	s.mu.Unlock()
 	sort.Slice(saved.Starts, func(i, j int) bool {
 		a, b := saved.Starts[i], saved.Starts[j]
 		if a.Set != b.Set {

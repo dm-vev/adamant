@@ -906,6 +906,9 @@ func buildModernMineshaft(in modernStructureBuildInput) (modernStructureStart, b
 	if in.random == nil || in.source == nil {
 		return modernStructureStart{}, false, fmt.Errorf("mineshaft requires structure random and world source")
 	}
+	if allowed, err := structureColumnBiomeAllowed(in.source, in.config, in.chunkX*16+8, in.chunkZ*16); err != nil || !allowed {
+		return modernStructureStart{}, false, err
+	}
 	in.random.NextDouble() // Java MineshaftStructure consumes this before room generation.
 	wood, _ := in.config["mineshaft_type"].(string)
 	if wood != "mesa" {

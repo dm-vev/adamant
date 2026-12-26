@@ -61,6 +61,17 @@ func (c *previewCache) shard(pos world.ChunkPos) *previewCacheShard {
 	return &c.shards[(h^h>>15)%previewCacheShards]
 }
 
+func (c *previewCache) peek(pos world.ChunkPos) *previewCacheEntry {
+	s := c.shard(pos)
+	s.mu.Lock()
+	var entry *previewCacheEntry
+	if elem, ok := s.index[pos]; ok {
+		entry = elem.Value.(*previewCacheEntry)
+	}
+	s.mu.Unlock()
+	return entry
+}
+
 // load coalesces concurrent requests without holding the LRU lock while building.
 // Raw terrain and surfaced terrain use separate caches, so their dependencies
 // never wait on the same in-flight entry.

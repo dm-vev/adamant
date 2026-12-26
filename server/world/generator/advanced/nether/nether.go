@@ -200,7 +200,7 @@ func (g *Nether) SetLog(log *slog.Logger) { g.features.SetLog(log) }
 // TuneGeneration sizes the caches of the generator for the workers of the
 // World and sets whether a chunk computes its neighbourhood in parallel.
 func (g *Nether) TuneGeneration(tuning world.GenerationTuning) {
-	g.featureSource.terrain = newNetherTerrainCache(max(2048, 128*tuning.Workers))
+	g.featureSource.terrain.Store(newNetherTerrainCache(max(2048, 128*tuning.Workers)))
 	g.features.Tune(tuning.Workers, tuning.Parallel)
 }
 

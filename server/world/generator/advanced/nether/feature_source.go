@@ -3,6 +3,7 @@ package nether
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -13,6 +14,8 @@ import (
 	overworldFeatures "github.com/dm-vev/adamant/server/world/generator/advanced/overworld"
 )
 
+const netherRememberedChunksCap = 256
+
 // netherFeatureSource exposes the immutable base-terrain and biome queries used
 // by Java structure processors and placed-feature modifiers.
 type netherFeatureSource struct {
@@ -20,15 +23,17 @@ type netherFeatureSource struct {
 	mu        sync.RWMutex
 	chunks    map[world.ChunkPos]*chunk.Chunk
 	order     []world.ChunkPos
-	terrain   *netherTerrainCache
+	head      int
+	terrain   atomic.Pointer[netherTerrainCache]
 }
 
 func newNetherFeatureSource(g *Nether) *netherFeatureSource {
-	return &netherFeatureSource{
+	s := &netherFeatureSource{
 		generator: g,
 		chunks:    make(map[world.ChunkPos]*chunk.Chunk),
-		terrain:   newNetherTerrainCache(2048),
 	}
+	s.terrain.Store(newNetherTerrainCache(2048))
+	return s
 }
 
 func (s *netherFeatureSource) UseLegacyRandomSource() bool { return false }
@@ -113,17 +118,29 @@ func (s *netherFeatureSource) BaseHeight(x, z int32, oceanFloor bool) int32 {
 }
 
 func (s *netherFeatureSource) remember(pos world.ChunkPos, c *chunk.Chunk) {
+	cloned := c.Clone()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.chunks[pos]; !exists {
-		s.order = append(s.order, pos)
+	if _, exists := s.chunks[pos]; exists {
+		s.chunks[pos] = cloned
+		s.mu.Unlock()
+		return
 	}
-	s.chunks[pos] = c.Clone()
-	for len(s.order) > 16 {
-		old := s.order[0]
-		s.order = s.order[1:]
+	if len(s.order) == 0 {
+		s.head = 0
+	}
+	s.chunks[pos] = cloned
+	s.order = append(s.order, pos)
+	for len(s.order)-s.head > netherRememberedChunksCap {
+		old := s.order[s.head]
+		s.head++
 		delete(s.chunks, old)
 	}
+	if s.head >= netherRememberedChunksCap {
+		n := copy(s.order, s.order[s.head:])
+		s.order = s.order[:n]
+		s.head = 0
+	}
+	s.mu.Unlock()
 }
 
 // BaseChunk returns the immutable base-terrain chunk at pos, allowing
@@ -249,7 +266,7 @@ func max32(a, b int32) int32 {
 }
 
 func (s *netherFeatureSource) terrainChunk(pos world.ChunkPos) *chunk.Chunk {
-	return s.terrain.load(pos, func() *chunk.Chunk {
+	return s.terrain.Load().load(pos, func() *chunk.Chunk {
 		c := chunk.New(world.DefaultBlockRegistry, cube.Range{0, 127})
 		s.generator.prepareTerrain(pos, c)
 		return c

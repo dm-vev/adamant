@@ -179,6 +179,9 @@ type carvingMask struct {
 }
 
 func newCarvingMask(minY, maxY int32) *carvingMask {
+	if minY > maxY {
+		return &carvingMask{minY: minY}
+	}
 	height := maxY - minY + 1
 	bitCount := int(256 * height)
 	return &carvingMask{minY: minY, height: height, bits: make([]uint64, (bitCount+63)/64)}
@@ -188,6 +191,12 @@ var carvingMaskPool = sync.Pool{New: func() any { return &carvingMask{} }}
 
 func acquireCarvingMask(minY, maxY int32) *carvingMask {
 	m := carvingMaskPool.Get().(*carvingMask)
+	if minY > maxY {
+		m.bits = m.bits[:0]
+		m.minY = minY
+		m.height = 0
+		return m
+	}
 	height := maxY - minY + 1
 	words := (int(256*height) + 63) / 64
 	if cap(m.bits) < words {
@@ -484,6 +493,9 @@ func carverCanReach(target world.ChunkPos, x, z float64, current, total int32, t
 }
 
 func carveCaveEllipsoid(target world.ChunkPos, x, y, z, horizontalRadius, verticalRadius, floor float64, minY, maxY int32, mask *carvingMask) {
+	if minY > maxY || mask.height <= 0 || !(horizontalRadius > 0) || math.IsInf(horizontalRadius, 0) || !(verticalRadius > 0) || math.IsInf(verticalRadius, 0) {
+		return
+	}
 	centerX, centerZ := float64((int32(target[0])<<4)+8), float64((int32(target[1])<<4)+8)
 	if math.Abs(x-centerX) > 16+horizontalRadius*2 || math.Abs(z-centerZ) > 16+horizontalRadius*2 {
 		return
@@ -525,6 +537,9 @@ func carveCaveEllipsoid(target world.ChunkPos, x, y, z, horizontalRadius, vertic
 }
 
 func carveCanyonEllipsoid(target world.ChunkPos, x, y, z, horizontalRadius, verticalRadius float64, cMinY int32, width []float32, minY, maxY int32, mask *carvingMask) {
+	if minY > maxY || mask.height <= 0 || !(horizontalRadius > 0) || math.IsInf(horizontalRadius, 0) || !(verticalRadius > 0) || math.IsInf(verticalRadius, 0) {
+		return
+	}
 	centerX, centerZ := float64((int32(target[0])<<4)+8), float64((int32(target[1])<<4)+8)
 	if math.Abs(x-centerX) > 16+horizontalRadius*2 || math.Abs(z-centerZ) > 16+horizontalRadius*2 {
 		return

@@ -28,6 +28,10 @@ const (
 	// generator heap into hundreds of megabytes during exploration while still
 	// holding the active 3x3 origin neighbourhood of large structures.
 	originRecordCacheMaxBytes int64 = 32 << 20
+	// originRecordCacheBytesPerWorker scales the byte budget cleanly as worker
+	// counts grow, capped at originRecordCacheBudgetCap.
+	originRecordCacheBytesPerWorker int64 = 8 << 20
+	originRecordCacheBudgetCap      int64 = 256 << 20
 
 	originRecordBaseBytes = 64
 	originStepBytes       = 184
@@ -471,7 +475,7 @@ func (f *ModernFeatures) computeOriginRecord(origin world.ChunkPos, registry chu
 }
 
 func (f *ModernFeatures) applyOriginPredecessors(region *featureRegion, origin world.ChunkPos, predecessors []world.ChunkPos, registry chunk.BlockRegistry, r cube.Range, context world.GenerationContext) {
-	if !f.parallel {
+	if !f.parallel.Load() {
 		for _, p := range predecessors {
 			entry := f.originRecord(p, registry, r, context)
 			released := false
@@ -527,12 +531,34 @@ func (f *ModernFeatures) originRecord(origin world.ChunkPos, registry chunk.Bloc
 }
 
 // fill computes the record of an entry the caller owns, on its own goroutine
-// in parallel mode. A panic computing it is passed on to every chunk that
-// waits for the record, rather than leaving them waiting forever.
+// in parallel mode when a prefetch slot is available, falling back inline when
+// saturated to prevent recursive goroutine explosions and deadlocks. A panic
+// computing it is passed on to every chunk that waits for the record, rather
+// than leaving them waiting forever.
 func (f *ModernFeatures) fill(cache *originRecordCache, entry *originRecordEntry, compute func() *originRecord) {
-	if !f.parallel {
+	if !f.parallel.Load() {
 		cache.fill(entry, compute)
 		return
+	}
+	if sem := f.prefetchSem.Load(); sem != nil {
+		select {
+		case *sem <- struct{}{}:
+			ch := *sem
+			go func() {
+				// The waiters of the entry raise the panic again.
+				defer func() {
+					<-ch
+					if r := recover(); r != nil {
+						faultcheck.Report("overworld feature origin prefetch", r)
+					}
+				}()
+				cache.fill(entry, compute)
+			}()
+			return
+		default:
+			cache.fill(entry, compute)
+			return
+		}
 	}
 	go func() {
 		// The waiters of the entry raise the panic again.
@@ -683,6 +709,18 @@ func (c *originRecordCache) abandon(entry *originRecordEntry) {
 	recycled = c.evictLocked(recycled)
 	c.mu.Unlock()
 	recycleOriginRecords(recycled)
+}
+
+func (c *originRecordCache) setCapacity(capacity int) {
+	c.mu.Lock()
+	c.capacity = capacity
+	c.mu.Unlock()
+}
+
+func (c *originRecordCache) setMaxBytes(maxBytes int64) {
+	c.mu.Lock()
+	c.maxBytes = maxBytes
+	c.mu.Unlock()
 }
 
 func (c *originRecordCache) maxCapacity() int {
