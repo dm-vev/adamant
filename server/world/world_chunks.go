@@ -245,11 +245,27 @@ func (w *World) retryReadAfterCommitError(pos ChunkPos, from Provider, origCol *
 	}
 	if retryFrom == from {
 		if commit, ok := from.(Commit); ok {
-			if col, found, err := w.saver.committingColumn(commit, pos); found {
+			col, actorsOnly, found, err := w.saver.committingColumn(commit, pos)
+			if found {
 				if err != nil {
 					return nil, true, err
 				}
 				return col, true, nil
+			}
+			if actorsOnly != nil {
+				base, baseErr := w.conf.Provider.LoadColumn(pos, w.conf.Dim)
+				if baseErr != nil {
+					if !errors.Is(baseErr, leveldb.ErrNotFound) {
+						return nil, false, baseErr
+					}
+					return origCol, true, origErr
+				}
+				if base == nil {
+					return origCol, true, origErr
+				}
+				merged := *base
+				merged.Entities, merged.BlockEntities, merged.ScheduledTicks, merged.InhabitedTime, merged.Components = actorsOnly.Entities, actorsOnly.BlockEntities, actorsOnly.ScheduledTicks, actorsOnly.InhabitedTime, actorsOnly.Components
+				return &merged, true, nil
 			}
 		}
 		return origCol, true, origErr

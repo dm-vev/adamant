@@ -296,6 +296,7 @@ func (h RaidTransaction) TryApplyRaidOmen(player Entity) bool {
 			return false
 		}
 		r.omenLevel = min(5, max(1, r.omenLevel+positioned.RaidOmenLevel()))
+		r.postRaidTicks = 0
 		return true
 	}
 	groups := map[Difficulty]int{DifficultyEasy: 3, DifficultyNormal: 5, DifficultyHard: 7}[tx.World().Difficulty()]
@@ -398,7 +399,7 @@ func (tx *Tx) tickRaids() {
 				r.cooldown--
 			}
 		}
-		if r.started && r.groupsSpawned >= r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) && alive == 0 {
+		if r.started && r.groupsSpawned >= r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) && len(r.members) == 0 {
 			if r.postRaidTicks < 40 {
 				r.postRaidTicks++
 			} else {
@@ -465,6 +466,7 @@ func (tx *Tx) spawnRaidWave(r *Raid) bool {
 	r.started = true
 	r.groupsSpawned++
 	r.cooldown = -1
+	r.postRaidTicks = 0
 	return true
 }
 

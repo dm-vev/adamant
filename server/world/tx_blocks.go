@@ -602,7 +602,7 @@ func (tx *Tx) light(pos cube.Pos) uint8 {
 		return 15
 	}
 	chunkPos := chunkPosFromBlockPos(pos)
-	c, ok := w.loadedChunk(chunkPos)
+	c, ok := tx.lightReadyColumn(chunkPos)
 	w.flushLightAt(chunkPos, c)
 	if !ok {
 		return 0
@@ -837,7 +837,7 @@ func (tx *Tx) fillChunkRID(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, rid ui
 	x0, x1 := byte(max(0, lo[0]-baseX)), byte(min(15, hi[0]-baseX))
 	z0, z1 := byte(max(0, lo[2]-baseZ)), byte(min(15, hi[2]-baseZ))
 
-	beInvalidated := tx.clearFillChunkState(c, chunkPos, lo, hi, proto, flags)
+	beInvalidated, missingCleared := tx.clearFillChunkState(c, chunkPos, lo, hi, proto, flags)
 	changed := 0
 	minSub, maxSub := c.SubIndex(int16(lo[1])), c.SubIndex(int16(hi[1]))
 	subs := c.Sub()
@@ -857,6 +857,9 @@ func (tx *Tx) fillChunkRID(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, rid ui
 		c.invalidateBlockEntityPayloads()
 	}
 	if changed == 0 && !beInvalidated {
+		if missingCleared {
+			c.setModified()
+		}
 		return 0
 	}
 	c.Chunk.InvalidateHeightMap()
@@ -873,9 +876,10 @@ func (tx *Tx) fillChunkRID(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, rid ui
 	return changed
 }
 
-func (tx *Tx) clearFillChunkState(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, proto Block, flags BlockFlags) bool {
+func (tx *Tx) clearFillChunkState(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, proto Block, flags BlockFlags) (bool, bool) {
 	w := tx.World()
 	beInvalidated := false
+	missingCleared := false
 	for pos, old := range c.BlockEntities {
 		if !posInBox(pos, lo, hi) {
 			continue
@@ -894,9 +898,10 @@ func (tx *Tx) clearFillChunkState(c *Column, chunkPos ChunkPos, lo, hi cube.Pos,
 	for pos := range c.missingBlockStates {
 		if posInBox(pos, lo, hi) {
 			delete(c.missingBlockStates, pos)
+			missingCleared = true
 		}
 	}
-	return beInvalidated
+	return beInvalidated, missingCleared
 }
 
 func (tx *Tx) populateFillBlockEntities(c *Column, baseX, subY, baseZ int, x0, y0, z0, x1, y1, z1 byte, proto Block) {

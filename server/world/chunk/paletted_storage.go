@@ -177,16 +177,19 @@ func (storage *PalettedStorage) At(x, y, z byte) uint32 {
 func (storage *PalettedStorage) Set(x, y, z byte, v uint32) {
 	x, y, z = x&15, y&15, z&15
 	index := storage.palette.Index(v)
-	if len(storage.stateIDs) != 0 {
+	if len(storage.stateIDs) != 0 || len(storage.missingStateEntries) != 0 {
 		current := storage.paletteIndex(x, y, z)
 		_, currentHasState := storage.stateIDs[current]
-		targetHasState := false
+		_, currentHasMissing := storage.missingStateEntries[current]
+		targetHasMeta := false
 		if index != -1 {
-			_, targetHasState = storage.stateIDs[uint16(index)]
+			target := uint16(index)
+			_, targetHasState := storage.stateIDs[target]
+			_, targetHasMissing := storage.missingStateEntries[target]
+			targetHasMeta = targetHasState || targetHasMissing
 		}
-		if currentHasState || targetHasState {
-			hasSource := storage.palette.Value(current) == v
-			index = int16(storage.paletteIndexForMetadata(v, 0, current, hasSource))
+		if currentHasState || currentHasMissing || targetHasMeta {
+			index = int16(storage.paletteIndexForMetadata(v, 0, current, false))
 		}
 	}
 	if index == -1 {

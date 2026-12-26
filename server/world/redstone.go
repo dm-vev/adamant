@@ -885,7 +885,7 @@ func (e *redstoneEngine) directPowerFrom(pos cube.Pos, tx *Tx, face cube.Face) i
 	if neighbour.OutOfBounds(tx.Range()) {
 		return 0
 	}
-	b, ok := tx.World().blockLoaded(neighbour)
+	b, ok := tx.blockLoaded(neighbour)
 	if !ok {
 		return 0
 	}
@@ -910,7 +910,7 @@ func (e *redstoneEngine) strongPowerFrom(pos cube.Pos, tx *Tx, face cube.Face) i
 	if neighbour.OutOfBounds(tx.Range()) {
 		return 0
 	}
-	b, ok := tx.World().blockLoaded(neighbour)
+	b, ok := tx.blockLoaded(neighbour)
 	if !ok {
 		return 0
 	}
@@ -938,7 +938,7 @@ func (e *redstoneEngine) conductedStrongPowerFrom(pos cube.Pos, tx *Tx, face cub
 	if conductorPos.OutOfBounds(tx.Range()) {
 		return 0
 	}
-	conductor, ok := tx.World().blockLoaded(conductorPos)
+	conductor, ok := tx.blockLoaded(conductorPos)
 	if !ok || !redstoneStrongPowerConductor(conductorPos, conductor, tx, face.Opposite()) {
 		return 0
 	}
@@ -964,7 +964,7 @@ func (e *redstoneEngine) weakBlockPowerFrom(pos cube.Pos, tx *Tx, face cube.Face
 	if sourcePos.OutOfBounds(tx.Range()) {
 		return 0
 	}
-	b, ok := tx.World().blockLoaded(sourcePos)
+	b, ok := tx.blockLoaded(sourcePos)
 	if !ok {
 		return 0
 	}
@@ -990,7 +990,7 @@ func (e *redstoneEngine) conductedWeakPowerFrom(pos cube.Pos, tx *Tx, face cube.
 	if conductorPos.OutOfBounds(tx.Range()) {
 		return 0
 	}
-	conductor, ok := tx.World().blockLoaded(conductorPos)
+	conductor, ok := tx.blockLoaded(conductorPos)
 	if !ok || !redstoneStrongPowerConductor(conductorPos, conductor, tx, face.Opposite()) {
 		return 0
 	}
@@ -1009,7 +1009,7 @@ func (e *redstoneEngine) conductedActivationPowerFrom(pos cube.Pos, tx *Tx, face
 
 // conductivePowerTo returns power held by pos as a conductive block, excluding direct component activation.
 func (e *redstoneEngine) conductivePowerTo(pos cube.Pos, tx *Tx) int {
-	b, ok := tx.World().blockLoaded(pos)
+	b, ok := tx.blockLoaded(pos)
 	if !ok || !RedstoneFullPowerConductor(pos, b, tx) {
 		return 0
 	}
@@ -1018,7 +1018,7 @@ func (e *redstoneEngine) conductivePowerTo(pos cube.Pos, tx *Tx) int {
 
 // acceptsDirectSourcePower reports whether direct source output should activate the block at pos.
 func (e *redstoneEngine) acceptsDirectSourcePower(pos cube.Pos, tx *Tx) bool {
-	b, ok := tx.World().blockLoaded(pos)
+	b, ok := tx.blockLoaded(pos)
 	if !ok {
 		return true
 	}
@@ -1030,7 +1030,7 @@ func (e *redstoneEngine) acceptsDirectSourcePower(pos cube.Pos, tx *Tx) bool {
 
 // acceptsWeakConductedPower reports whether the block at pos may be activated by a weakly powered conductor.
 func (e *redstoneEngine) acceptsWeakConductedPower(pos cube.Pos, tx *Tx) bool {
-	b, ok := tx.World().blockLoaded(pos)
+	b, ok := tx.blockLoaded(pos)
 	if !ok {
 		return true
 	}
@@ -1046,7 +1046,7 @@ func (e *redstoneEngine) redstoneWeaklyPowersBlocks(b Block) bool {
 
 // sourcePower returns the strongest output emitted by a source block.
 func (e *redstoneEngine) sourcePower(pos cube.Pos, tx *Tx) int {
-	b, ok := tx.World().blockLoaded(pos)
+	b, ok := tx.blockLoaded(pos)
 	if !ok {
 		return 0
 	}
@@ -1239,7 +1239,7 @@ func (e *redstoneEngine) powerFrom(pos cube.Pos, tx *Tx, face cube.Face) int {
 			}
 		}
 
-		b, ok := tx.World().blockLoaded(s.pos)
+		b, ok := tx.blockLoaded(s.pos)
 		if !ok {
 			continue
 		}
@@ -1257,7 +1257,7 @@ func (e *redstoneEngine) powerFrom(pos cube.Pos, tx *Tx, face cube.Face) int {
 			if to == s.from {
 				continue
 			}
-			nextBlock, ok := tx.World().blockLoaded(next)
+			nextBlock, ok := tx.blockLoaded(next)
 			if !ok {
 				continue
 			}

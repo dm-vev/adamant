@@ -686,15 +686,15 @@ func cloneCommittedColumn(col *chunk.Column) *chunk.Column {
 }
 
 // committingColumn returns a cloned copy of the latest full column recorded
-// in s.committing[commit] for pos (with any later actor-only save overlaid).
+// in s.committing[commit] for pos (with any later actor-only save overlaid),
+// or a cloned actor-only column when only actor saves exist in the commit.
 // It closes the window between a commit ending and committed() running.
-func (s *chunkSaver) committingColumn(commit Commit, pos ChunkPos) (*chunk.Column, bool, error) {
+func (s *chunkSaver) committingColumn(commit Commit, pos ChunkPos) (col *chunk.Column, actorsOnly *chunk.Column, found bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries := s.committing[commit]
 	var (
 		full   pendingColumn
-		found  bool
 		actors *chunk.Column
 	)
 	for i := len(entries) - 1; i >= 0; i-- {
@@ -712,16 +712,19 @@ func (s *chunkSaver) committingColumn(commit Commit, pos ChunkPos) (*chunk.Colum
 		}
 	}
 	if !found {
-		return nil, false, nil
+		if actors != nil {
+			return nil, cloneCommittedColumn(actors), false, nil
+		}
+		return nil, nil, false, nil
 	}
 	if actors != nil && full.actors == nil {
 		full.actors = actors
 	}
-	col, err := s.materializePending(full)
+	col, err = s.materializePending(full)
 	if err != nil {
-		return nil, true, err
+		return nil, nil, true, err
 	}
-	return cloneCommittedColumn(col), true, nil
+	return cloneCommittedColumn(col), nil, true, nil
 }
 
 // committed tells the saver that commit was committed, or failed to, with

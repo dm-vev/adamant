@@ -124,7 +124,7 @@ func (sub *SubChunk) Fill(x0, y0, z0, x1, y1, z1 byte, rid uint32) int {
 	if len(sub.storages) == 0 && rid == sub.air {
 		return 0
 	}
-	if len(sub.storages) == 1 && sub.storages[0].bitsPerIndex == 0 && sub.storages[0].palette.values[0] == rid && len(sub.storages[0].stateIDs) == 0 {
+	if len(sub.storages) == 1 && sub.storages[0].bitsPerIndex == 0 && sub.storages[0].palette.values[0] == rid && len(sub.storages[0].stateIDs) == 0 && len(sub.storages[0].missingStateEntries) == 0 {
 		return 0
 	}
 	layer0 := sub.Layer(0)
