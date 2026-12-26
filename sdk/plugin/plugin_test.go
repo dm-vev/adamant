@@ -336,3 +336,21 @@ func TestWorldsManagerAndTransfer(t *testing.T) {
 		t.Fatalf("expected worlds closed on disable, remaining: %v", mgr.Names())
 	}
 }
+
+func TestOnDisableAfterDisabledRunsImmediatelyWithRecovery(t *testing.T) {
+	srv := newTestServer(t)
+	app := plugin.New(srv, plugin.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	var captured *plugin.Context
+	app.Use(plugin.Func("late", func(ctx *plugin.Context) {
+		captured = ctx
+	}, nil))
+	app.Disable()
+
+	var ran, ranAfterPanic bool
+	captured.OnDisable(func() { ran = true })
+	captured.OnDisable(func() { panic("late cleanup boom") })
+	captured.OnDisable(func() { ranAfterPanic = true })
+	if !ran || !ranAfterPanic {
+		t.Fatalf("expected late OnDisable hooks to run immediately (ran=%v ranAfterPanic=%v)", ran, ranAfterPanic)
+	}
+}

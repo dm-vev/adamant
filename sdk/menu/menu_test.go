@@ -76,3 +76,31 @@ func TestMenuVirtualKindsReadOnlySetSlotAndPaged(t *testing.T) {
 		t.Fatal("unexpected Next Page button on last page")
 	}
 }
+
+func TestMenuWritePanicRestoresReadOnly(t *testing.T) {
+	m := menu.Chest("Shop",
+		menu.ReadOnly(),
+		menu.OnChange(func(int, item.Stack, item.Stack) { panic("callback boom") }),
+	)
+	callAndRecover := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("%s did not panic", name)
+			}
+		}()
+		fn()
+	}
+	callAndRecover("SetSlot", func() {
+		m.SetSlot(0, menu.SlotConfig{Item: item.NewStack(item.Diamond{}, 1), Locked: true})
+	})
+	callAndRecover("SetItem", func() {
+		m.SetItem(0, item.NewStack(item.Emerald{}, 2))
+	})
+	callAndRecover("ClearSlot", func() {
+		m.ClearSlot(0)
+	})
+	if m.Inventory().Accepts(1, item.NewStack(item.Stick{}, 1)) {
+		t.Fatal("ReadOnly was disabled after OnChange panic")
+	}
+}

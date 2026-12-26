@@ -51,7 +51,6 @@ func (r *jigsawPoolRegistry) pool(name string) (*jigsawPool, error) {
 	}
 	root, err := gamedata.LoadJSON("template_pool", name)
 	if errors.Is(err, fs.ErrNotExist) {
-		globalJigsawPools.Store(name, (*jigsawPool)(nil))
 		r.pools[name] = nil
 		return nil, nil
 	}

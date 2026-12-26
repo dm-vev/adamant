@@ -121,9 +121,11 @@ func dataStorageMerge(c *dataCall, s dataStorageRef) {
 			c.out.Errorf("storage payload exceeds maximum size (%d bytes)", maxCommandStorageBytes)
 			return
 		}
-		if err := json.Unmarshal(s.data, &current); err != nil {
-			c.out.Error(err)
-			return
+		if len(s.data) > 0 {
+			if err := json.Unmarshal(s.data, &current); err != nil {
+				c.out.Error(err)
+				return
+			}
 		}
 	} else if !errors.Is(s.err, leveldb.ErrNotFound) {
 		c.out.Error(s.err)

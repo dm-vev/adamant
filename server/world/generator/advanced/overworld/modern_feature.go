@@ -322,9 +322,6 @@ func (f *ModernFeatures) Decorate(pos world.ChunkPos, c *chunk.Chunk, context wo
 	// The records other chunks are computing are waited for only after this
 	// chunk computed those it took on.
 	var records [len(origins)]*originRecordEntry
-	for i, origin := range origins {
-		records[i] = f.originRecord(origin, c.BlockRegistry(), c.Range(), context)
-	}
 	released := 0
 	defer func() {
 		for i := released; i < len(records); i++ {
@@ -333,6 +330,9 @@ func (f *ModernFeatures) Decorate(pos world.ChunkPos, c *chunk.Chunk, context wo
 			}
 		}
 	}()
+	for i, origin := range origins {
+		records[i] = f.originRecord(origin, c.BlockRegistry(), c.Range(), context)
+	}
 	for i, origin := range origins {
 		record := records[i].wait()
 		region.SetOrigin(origin[0], origin[1])

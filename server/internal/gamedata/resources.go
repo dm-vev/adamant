@@ -49,9 +49,7 @@ func LoadJSON(kind, name string) (map[string]any, error) {
 	}
 	data, err := assets.ReadFile(path)
 	if err != nil {
-		entry := cachedJSON{err: fmt.Errorf("%s %q: %w", kind, name, err)}
-		jsonResourceCache.Store(path, entry)
-		return nil, entry.err
+		return nil, fmt.Errorf("%s %q: %w", kind, name, err)
 	}
 	var out map[string]any
 	if err := json.Unmarshal(data, &out); err != nil {

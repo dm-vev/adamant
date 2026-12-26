@@ -323,7 +323,7 @@ protocol/bedrock/session	type	OffsetEntity	interface{NetworkOffset() float64}
 protocol/bedrock/session	type	PacketInterceptor	interface{OnIncoming(s *protocol/bedrock/session.Session, pk github.com/dm-vev/adamant/net/bedrock/proto.Packet) (github.com/dm-vev/adamant/net/bedrock/proto.Packet, bool); OnOutgoing(s *protocol/bedrock/session.Session, pk github.com/dm-vev/adamant/net/bedrock/proto.Packet) (github.com/dm-vev/adamant/net/bedrock/proto.Packet, bool)}
 protocol/bedrock/session	type	PlayerActionHandler	struct{}
 protocol/bedrock/session	type	PlayerAuthInputHandler	struct{}
-protocol/bedrock/session	type	PlayerSkinHandler	struct{mu sync.Mutex; last time.Time; lastHash [32]byte}
+protocol/bedrock/session	type	PlayerSkinHandler	struct{mu sync.Mutex; last time.Time}
 protocol/bedrock/session	type	PositionTrackingDBHandler	struct{}
 protocol/bedrock/session	type	RequestAbilityHandler	struct{}
 protocol/bedrock/session	type	RequestChunkRadiusHandler	struct{}
@@ -440,7 +440,7 @@ protocol/java/session	method	Session.ViewAlwaysShowNameTag	func(e server/world.E
 protocol/java/session	method	Session.ViewBlockAction	func(pos server/block/cube.Pos, a server/world.BlockAction)
 protocol/java/session	method	Session.ViewBlockUpdate	func(pos server/block/cube.Pos, b server/world.Block, layer int)
 protocol/java/session	method	Session.ViewBlockUpdates	func(u *server/world.BlockUpdates)
-protocol/java/session	method	Session.ViewBrewingUpdate	func(prevBrew time.Duration, brew time.Duration, prevFuel int32, fuel int32, prevTotalFuel int32, totalFuel int32)
+protocol/java/session	method	Session.ViewBrewingUpdate	func(prevBrew time.Duration, brew time.Duration, prevFuel int32, fuel int32, _ int32, _ int32)
 protocol/java/session	method	Session.ViewChunk	func(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)
 protocol/java/session	method	Session.ViewCrafterSlotState	func(slot int, disabled bool)
 protocol/java/session	method	Session.ViewCrafterTriggered	func(triggered bool)
@@ -14390,7 +14390,7 @@ server/menu	type	Owner	interface{CloseMenu(clientRequested bool); Drop(s server/
 server/menu	type	Ref	struct{server/menu.Slot; Name server/menu.Name}
 server/menu	type	Role	uint8
 server/menu	type	Slot	struct{Inv *server/item/inventory.Inventory; Index int}
-server/menu	type	Tx	struct{o server/menu.Opts; changes []server/menu.Change; postCommit []func(); pendingLevelCost int; pendingTradeUses map[int]int; results []server/item.Stack; ended bool; multiCraft *server/menu.MultiCraft}
+server/menu	type	Tx	struct{o server/menu.Opts; changes []server/menu.Change; postCommit []func(); pendingLevelCost int; pendingTradeUses map[int]int; results []server/item.Stack; ended bool; multiCraft *server/menu.MultiCraft; enchanted bool; undo []func()}
 server/menu	type	Viewer	interface{ViewCrafterSlotState(slot int, disabled bool); ViewEnchantmentOptions(options [3]server/menu.EnchantmentOption); ViewTrades(m *server/menu.Menu, merchant server/entity.Merchant, offers []server/entity.MerchantOffer); server/block.ContainerViewer}
 server/menu	type	VirtualKind	uint8
 server/menu	var	ErrSameSlot	error
@@ -14699,6 +14699,7 @@ server/player	method	Player.Close	func() error
 server/player	method	Player.CloseDialogue	func()
 server/player	method	Player.CloseForm	func()
 server/player	method	Player.CloseMenu	func(clientRequested bool)
+server/player	method	Player.CloseMenuInTx	func(tx *server/world.Tx, clientRequested bool)
 server/player	method	Player.Collect	func(s server/item.Stack) (int, bool)
 server/player	method	Player.CollectExperience	func(value int) bool
 server/player	method	Player.Combat	func() server/player.CombatFacet
@@ -16715,7 +16716,7 @@ server/world	type	Prefetcher	interface{Prefetch(self server/world.Entity, v *ser
 server/world	type	ProjectileCollider	interface{ProjectileBBox(pos server/block/cube.Pos, src server/world.BlockSource, projectile server/world.Entity) []server/block/cube.BBox}
 server/world	type	ProjectileHitEvent	struct{server/event.Cancellable; Tx *server/world.Tx; Projectile server/world.Entity; Owner server/world.Entity; Pos github.com/go-gl/mathgl/mgl64.Vec3; BlockPos server/block/cube.Pos; HasBlock bool; HitEntity server/world.Entity}
 server/world	type	Provider	interface{LoadColumn(pos server/world.ChunkPos, dim server/world.Dimension) (*server/world/chunk.Column, error); LoadPlayerSpawnPosition(uuid github.com/google/uuid.UUID) (pos server/block/cube.Pos, exists bool, err error); SavePlayerSpawnPosition(uuid github.com/google/uuid.UUID, pos server/block/cube.Pos) error; SaveSettings(*server/world.Settings); Settings() *server/world.Settings; StoreColumn(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world/chunk.Column) error; io.Closer}
-server/world	type	Raid	struct{id int64; center server/block/cube.Pos; status server/world.RaidStatus; active bool; started bool; ticksActive int64; omenLevel int; groupsSpawned int; groupCount int; cooldown int; postRaidTicks int; celebrationTicks int; spawnFailures int; totalHealth float64; members map[github.com/google/uuid.UUID]struct{}; heroes map[github.com/google/uuid.UUID]struct{}; leaders map[int]github.com/google/uuid.UUID; barViewers map[github.com/google/uuid.UUID]struct{}; barText string; barPercent float64; barShown bool}
+server/world	type	Raid	struct{id int64; center server/block/cube.Pos; status server/world.RaidStatus; active bool; started bool; ticksActive int64; omenLevel int; groupsSpawned int; groupCount int; cooldown int; postRaidTicks int; celebrationTicks int; spawnFailures int; totalHealth float64; members map[github.com/google/uuid.UUID]struct{}; heroes map[github.com/google/uuid.UUID]struct{}; leaders map[int]github.com/google/uuid.UUID; barViewers map[github.com/google/uuid.UUID]*server/world.EntityHandle; barText string; barPercent float64; barShown bool}
 server/world	type	RaidStatus	uint8
 server/world	type	RaidTransaction	struct{tx *server/world.Tx}
 server/world	type	RainObstructor	interface{ObstructsRain() bool}

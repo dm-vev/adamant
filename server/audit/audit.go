@@ -322,21 +322,26 @@ func (l *Log) write(r Record) {
 		<-l.gate
 	}
 	if n := l.unreported.Swap(0); n > 0 {
-		l.writeLine(Record{Time: l.conf.Now(), Actor: Actor{Kind: KindServer}, Action: "audit-dropped", Count: n})
+		if !l.writeLine(Record{Time: l.conf.Now(), Actor: Actor{Kind: KindServer}, Action: "audit-dropped", Count: n}) {
+			l.unreported.Add(n)
+		}
 	}
-	l.writeLine(r)
+	if !l.writeLine(r) {
+		l.drop()
+	}
 }
 
-// writeLine writes one record as a line of JSON.
-func (l *Log) writeLine(r Record) {
+// writeLine writes one record as a line of JSON. It returns false if the
+// record could not be written because no file is currently open.
+func (l *Log) writeLine(r Record) bool {
 	r.Time = r.Time.UTC().Truncate(time.Millisecond)
 	line, err := json.Marshal(r)
 	if err != nil {
 		l.fail(err)
-		return
+		return true
 	}
 	line = append(line, '\n')
-	if l.conf.MaxSize > 0 && l.size > 0 && l.size+int64(len(line)) > l.conf.MaxSize && !r.Time.Before(l.rotateRetryAt) {
+	if l.file != nil && l.conf.MaxSize > 0 && l.size > 0 && l.size+int64(len(line)) > l.conf.MaxSize && !r.Time.Before(l.rotateRetryAt) {
 		if err := l.rotate(r.Time); err != nil {
 			l.fail(err)
 			l.rotateRetryAt = r.Time.Add(time.Second)
@@ -346,12 +351,12 @@ func (l *Log) writeLine(r Record) {
 	}
 	if l.file == nil {
 		if r.Time.Before(l.rotateRetryAt) {
-			return
+			return false
 		}
 		if err := l.open(); err != nil {
 			l.fail(err)
 			l.rotateRetryAt = r.Time.Add(time.Second)
-			return
+			return false
 		}
 		l.rotateRetryAt = time.Time{}
 	}
@@ -361,6 +366,7 @@ func (l *Log) writeLine(r Record) {
 	if l.conf.Log != nil {
 		l.conf.Log.Debug("audit: " + strings.TrimSuffix(string(line), "\n"))
 	}
+	return true
 }
 
 // rotate renames the file to audit-<time>.log beside it, opens a new one,
@@ -371,9 +377,11 @@ func (l *Log) rotate(now time.Time) error {
 	}
 	if err := l.file.Close(); err != nil {
 		l.file = nil
+		l.size = 0
 		return err
 	}
 	l.file = nil
+	l.size = 0
 	ext := filepath.Ext(l.conf.File)
 	base := strings.TrimSuffix(l.conf.File, ext)
 	stamp := now.UTC().Format("2006-01-02T150405.000Z")

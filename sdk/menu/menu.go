@@ -206,8 +206,8 @@ func (m *Menu) SetSlot(slot int, cfg SlotConfig) {
 	m.cfg.slots[slot] = cfg
 	m.mu.Unlock()
 	m.writing.Add(1)
+	defer m.writing.Add(-1)
 	_ = m.inv.SetItem(slot, cfg.Item)
-	m.writing.Add(-1)
 }
 
 // SetItem updates only the item stack in slot while keeping existing slot rules.
@@ -224,8 +224,8 @@ func (m *Menu) SetItem(slot int, st item.Stack) {
 	m.cfg.slots[slot] = sc
 	m.mu.Unlock()
 	m.writing.Add(1)
+	defer m.writing.Add(-1)
 	_ = m.inv.SetItem(slot, st)
-	m.writing.Add(-1)
 }
 
 // ClearSlot removes slot configuration and clears its item stack.
@@ -237,8 +237,8 @@ func (m *Menu) ClearSlot(slot int) {
 	delete(m.cfg.slots, slot)
 	m.mu.Unlock()
 	m.writing.Add(1)
+	defer m.writing.Add(-1)
 	_ = m.inv.SetItem(slot, item.Stack{})
-	m.writing.Add(-1)
 }
 
 // Bind configures inv with this Menu's initial slot items, slot validator,

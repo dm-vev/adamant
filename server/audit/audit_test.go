@@ -193,3 +193,65 @@ func TestActorStringIncludesJavaUUID(t *testing.T) {
 		t.Fatalf("Actor.String() = %q, want %q", got, want)
 	}
 }
+
+func TestAuditRotateFailureRecoversAndCountsDrops(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.log")
+	clock := fixedNow
+	l, err := Open(Config{File: path, MaxSize: 100, Keep: 2, Now: func() time.Time { return clock }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.write(Record{Time: clock, Actor: Actor{Kind: KindConsole}, Action: "say", Command: strings.Repeat("a", 80), Result: ResultOK})
+
+	// Remove audit.log and make the directory read-only so rotate's rename and reopen both fail.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	clock = clock.Add(time.Second)
+	l.write(Record{Time: clock, Actor: Actor{Kind: KindConsole}, Action: "say", Command: strings.Repeat("b", 80), Result: ResultOK})
+	if l.file != nil || l.size != 0 {
+		t.Fatalf("expected file=nil and size=0 after failed rotate, got file=%v size=%d", l.file, l.size)
+	}
+
+	// Write during backoff and after backoff while still blocked; must not panic and must count drops.
+	l.write(Record{Time: clock.Add(100 * time.Millisecond), Actor: Actor{Kind: KindConsole}, Action: "drop1", Result: ResultOK})
+	clock = clock.Add(2 * time.Second)
+	l.write(Record{Time: clock, Actor: Actor{Kind: KindConsole}, Action: "drop2", Result: ResultOK})
+	if got := l.Dropped(); got != 3 {
+		t.Fatalf("Dropped() = %d, want 3", got)
+	}
+
+	// Restore directory permissions and advance past retry backoff; logging must recover.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(2 * time.Second)
+	l.write(Record{Time: clock, Actor: Actor{Kind: KindConsole}, Action: "recovered", Result: ResultOK})
+	if err := l.Close(); err == nil {
+		t.Fatal("expected Close to report the earlier failed rotate/reopen error")
+	}
+
+	var records []Record
+	rotated, _ := filepath.Glob(filepath.Join(dir, "audit-*.log"))
+	for _, f := range rotated {
+		records = append(records, readRecords(t, f)...)
+	}
+	records = append(records, readRecords(t, path)...)
+	var foundDropped, foundRecovered bool
+	for _, r := range records {
+		if r.Action == "audit-dropped" && r.Count == 3 {
+			foundDropped = true
+		}
+		if r.Action == "recovered" {
+			foundRecovered = true
+		}
+	}
+	if !foundDropped || !foundRecovered {
+		t.Fatalf("expected audit-dropped(3) and recovered, got %+v", records)
+	}
+}

@@ -11449,7 +11449,6 @@ server/world/mcdb.Commit	server/world.Provider	*
 server/world/mcdb.Commit	server/world.positionTrackingProvider	*
 server/world/mcdb.Commit	server/world.worldDataProvider	*
 server/world/mcdb.Commit	server/world/mcdb.getter	*
-server/world/mcdb.Commit	server/world/mcdb.store	*
 server/world/mcdb.DB	server.worldSnapshotter	*
 server/world/mcdb.DB	server/player/playerdb.Records	*
 server/world/mcdb.DB	server/world.ActorStorer	*
@@ -11463,6 +11462,8 @@ server/world/mcdb.DB	server/world.concurrentLoader	*
 server/world/mcdb.DB	server/world.positionTrackingProvider	*
 server/world/mcdb.DB	server/world.structureTemplateProvider	*
 server/world/mcdb.DB	server/world.worldDataProvider	*
+server/world/mcdb.commitWrite	server/world/mcdb.getter	*
+server/world/mcdb.commitWrite	server/world/mcdb.store	*
 server/world/mcdb.directStore	server/world/mcdb.getter	value
 server/world/mcdb.directStore	server/world/mcdb.store	*
 server/world/mcdb.ldbGetter	server/world/mcdb.getter	value

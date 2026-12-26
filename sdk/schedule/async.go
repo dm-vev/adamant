@@ -50,6 +50,7 @@ func Async[T any](ctx *plugin.Context, work func(context.Context) (T, error)) *A
 				log.Error("async task panicked", "panic", r, "stack", string(debug.Stack()))
 				t.mu.Lock()
 				t.done = true
+				t.stopped = true
 				t.hooks = nil
 				t.mu.Unlock()
 			}

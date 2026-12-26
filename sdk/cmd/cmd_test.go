@@ -108,3 +108,34 @@ func TestRegisterTypedAndSubcommandGroups(t *testing.T) {
 		t.Fatalf("give branch = (%q, %v)", branch, branchArgs)
 	}
 }
+
+func TestCommandGroupAllowCalledOnce(t *testing.T) {
+	var parentChecks, subChecks int
+	grp := sdkcmd.Group("sdk_allow_once",
+		sdkcmd.Sub("plain", sdkcmd.Run(func(sdkcmd.Source, []string, *world.Tx) {})),
+		sdkcmd.Sub("guarded",
+			sdkcmd.Allow(func(sdkcmd.Source) bool {
+				subChecks++
+				return true
+			}),
+			sdkcmd.Run(func(sdkcmd.Source, []string, *world.Tx) {}),
+		),
+	).Allow(func(sdkcmd.Source) bool {
+		parentChecks++
+		return true
+	}).Register()
+
+	src := &testSource{name: "Tester", level: corecmd.LevelAdmin}
+	// Execute tries overloads in registration order: plain is #0, guarded is #1.
+	// With parent.allow not chained onto subRunnable, Command.allows calls parent.allow
+	// once per overload attempt (never twice per check).
+	grp.Execute("plain", src, nil)
+	if parentChecks != 1 {
+		t.Fatalf("parent allow checks for plain = %d, want 1", parentChecks)
+	}
+	parentChecks = 0
+	grp.Execute("guarded", src, nil)
+	if parentChecks != 2 || subChecks != 1 {
+		t.Fatalf("allow checks for guarded = (parent=%d sub=%d), want (2, 1)", parentChecks, subChecks)
+	}
+}

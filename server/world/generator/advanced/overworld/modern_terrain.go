@@ -806,7 +806,8 @@ func (c *rawHeightCache) load(key rawHeightKey, build func() *rawHeightEntry) *r
 }
 
 // rawBaseHeight computes raw base-terrain heights without allocating a full
-// 98,304-block chunk or running the aquifer for ocean-floor queries.
+// 98,304-block chunk while matching chunkHeight on rawCache hits, including
+// solid aquifer barriers for ocean-floor queries.
 func (g *Overworld) rawBaseHeight(pos world.ChunkPos, lx, lz uint8, oceanFloor bool) int32 {
 	key := rawHeightKey{pos: pos, oceanFloor: oceanFloor}
 	entry := g.rawHeights.load(key, func() *rawHeightEntry {
@@ -814,11 +815,9 @@ func (g *Overworld) rawBaseHeight(pos world.ChunkPos, lx, lz uint8, oceanFloor b
 		defer g.releaseTerrainScratch(work)
 		baseX, baseZ := pos[0]*16, pos[1]*16
 		work.lattice.PrepareRaw(g.noise, baseX, baseZ)
-		var skipAirY int32
-		if !oceanFloor {
-			work.aquifer.Prepare(g.noise, baseX, baseZ)
-			skipAirY = max(work.aquifer.SkipAbove(), int32(62))
-		}
+		work.aquifer.Prepare(g.noise, baseX, baseZ)
+		aquiferSkipAbove := work.aquifer.SkipAbove()
+		skipAirY := max(aquiferSkipAbove, int32(62))
 		out := &rawHeightEntry{key: key}
 		for i := range out.heights {
 			out.heights[i] = math.MinInt16
@@ -844,7 +843,17 @@ func (g *Overworld) rawBaseHeight(pos world.ChunkPos, lx, lz uint8, oceanFloor b
 							remaining--
 							break
 						}
-						if !oceanFloor && y <= skipAirY {
+						if oceanFloor {
+							if y <= aquiferSkipAbove && y >= -54 {
+								if mat, _ := work.aquifer.Substance(worldX, y, worldZ, float64(d)); mat == vanilla.AquiferSolid {
+									out.heights[idx] = int16(y + 1)
+									remaining--
+									break
+								}
+							}
+							continue
+						}
+						if y <= skipAirY {
 							if y < -54 {
 								out.heights[idx] = int16(y + 1)
 								remaining--

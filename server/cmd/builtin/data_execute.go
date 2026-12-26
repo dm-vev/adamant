@@ -444,11 +444,14 @@ func storeDataValueWorld(w *world.World, key, path, kind string, v float64) {
 		if len(data) > maxCommandStorageBytes {
 			return
 		}
-		if json.Unmarshal(data, &current) != nil {
+		if len(data) > 0 && json.Unmarshal(data, &current) != nil {
 			return
 		}
 	} else if !errors.Is(err, leveldb.ErrNotFound) {
 		return
+	}
+	if current == nil {
+		current = map[string]any{}
 	}
 	var stored any = v
 	switch kind {

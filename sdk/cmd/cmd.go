@@ -253,13 +253,6 @@ func buildSubRunnable(parent config, sub SubCommand) Runnable {
 	if cfg.level < parent.level {
 		cfg.level = parent.level
 	}
-	switch {
-	case cfg.allow == nil:
-		cfg.allow = parent.allow
-	case parent.allow != nil:
-		pAllow, sAllow := parent.allow, cfg.allow
-		cfg.allow = func(src Source) bool { return pAllow(src) && sAllow(src) }
-	}
 	return subRunnable{
 		Sub:  subLiteral{expected: sub.name},
 		name: sub.name,

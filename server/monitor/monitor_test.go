@@ -172,3 +172,59 @@ func TestLoopback(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitoringWildcardHostCheckWithToken(t *testing.T) {
+	for _, addr := range []string{":6060", "0.0.0.0:6060", "[::]:6060"} {
+		c := DefaultConfig()
+		c.Monitoring.Address = addr
+		c.Monitoring.Token = "s3cret"
+		m := c.Service(Options{Log: slog.New(slog.DiscardHandler)})
+		h, _ := m.handler()
+
+		for _, tc := range []struct {
+			token string
+			want  int
+		}{
+			{"", http.StatusForbidden},
+			{"wrong", http.StatusForbidden},
+			{"s3cret", http.StatusOK},
+		} {
+			r := httptest.NewRequest("GET", "/livez", nil)
+			r.Host = "adamant.prod.svc.cluster.local:6060"
+			if tc.token != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("addr=%s token=%q: got %d, want %d", addr, tc.token, w.Code, tc.want)
+			}
+		}
+	}
+
+	// Wildcard without a token must still reject unknown hosts.
+	c := DefaultConfig()
+	c.Monitoring.Address = ":6060"
+	h, _ := c.Service(Options{Log: slog.New(slog.DiscardHandler)}).handler()
+	r := httptest.NewRequest("GET", "/livez", nil)
+	r.Host = "evil.example:6060"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("wildcard without token: got %d, want 403", w.Code)
+	}
+
+	// Loopback bind must reject unknown hosts even with a valid bearer token.
+	c = DefaultConfig()
+	c.Monitoring.Address = "127.0.0.1:6060"
+	c.Monitoring.Token = "s3cret"
+	h, _ = c.Service(Options{Log: slog.New(slog.DiscardHandler)}).handler()
+	r = httptest.NewRequest("GET", "/livez", nil)
+	r.Host = "evil.example:6060"
+	r.Header.Set("Authorization", "Bearer s3cret")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("loopback with valid token: got %d, want 403", w.Code)
+	}
+}

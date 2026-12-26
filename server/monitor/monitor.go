@@ -193,16 +193,27 @@ func (s *Service) handler() (http.Handler, []string) {
 
 // checkHost rejects HTTP requests whose Host header is neither localhost, an
 // IP literal, nor the configured Monitoring.Address host, preventing DNS
-// rebinding attacks against local debug endpoints.
+// rebinding attacks against local debug endpoints. When bound to a wildcard
+// address, requests carrying a valid bearer token are also accepted so remote
+// scrapers can reach the endpoint by service hostname.
 func (s *Service) checkHost(h http.Handler) http.Handler {
 	expected := hostOnly(s.conf.Monitoring.Address)
+	wildcard := isWildcardHost(expected)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !allowedHost(r.Host, expected) {
+		if !allowedHost(r.Host, expected) && !(wildcard && s.validToken(r)) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+func isWildcardHost(host string) bool {
+	if host == "" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 func hostOnly(hostport string) string {
@@ -293,16 +304,25 @@ func (s *Service) Close() error {
 	return err
 }
 
+// validToken reports whether r carries the configured Monitoring.Token as a
+// bearer token. It returns false when no token is configured.
+func (s *Service) validToken(r *http.Request) bool {
+	token := s.conf.Monitoring.Token
+	if token == "" {
+		return false
+	}
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+}
+
 // auth returns h behind the token of the table, if it has one: a request
 // without "Authorization: Bearer <token>" is answered 401.
 func (s *Service) auth(h http.Handler) http.Handler {
-	token := s.conf.Monitoring.Token
-	if token == "" {
+	if s.conf.Monitoring.Token == "" {
 		return h
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+		if !s.validToken(r) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="monitoring"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

@@ -496,9 +496,6 @@ func (f *ModernFeatures) applyOriginPredecessors(region *featureRegion, origin w
 		return
 	}
 	var entries [maxOriginPredecessors]*originRecordEntry
-	for i, p := range predecessors {
-		entries[i] = f.originRecord(p, registry, r, context)
-	}
 	released := 0
 	defer func() {
 		for i := released; i < len(predecessors); i++ {
@@ -507,6 +504,9 @@ func (f *ModernFeatures) applyOriginPredecessors(region *featureRegion, origin w
 			}
 		}
 	}()
+	for i, p := range predecessors {
+		entries[i] = f.originRecord(p, registry, r, context)
+	}
 	for i, p := range predecessors {
 		rec := entries[i].wait()
 		for j := range rec.steps {
@@ -523,9 +523,16 @@ func (f *ModernFeatures) applyOriginPredecessors(region *featureRegion, origin w
 func (f *ModernFeatures) originRecord(origin world.ChunkPos, registry chunk.BlockRegistry, r cube.Range, context world.GenerationContext) *originRecordEntry {
 	entry, owner := f.origins.acquire(origin)
 	if owner {
+		panicked := true
+		defer func() {
+			if panicked {
+				f.origins.abandon(entry)
+			}
+		}()
 		f.fill(&f.origins, entry, func() *originRecord {
 			return f.computeOriginRecord(origin, registry, r, context)
 		})
+		panicked = false
 	}
 	return entry
 }

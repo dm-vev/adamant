@@ -421,7 +421,8 @@ func (c *Context) Exec(w *world.World, fn func(tx *world.Tx)) {
 }
 
 // OnDisable registers fn to run automatically when this plugin is disabled
-// (executed in LIFO order).
+// (executed in LIFO order). If the plugin is already disabled, fn runs
+// immediately under panic recovery.
 func (c *Context) OnDisable(fn func()) {
 	if c == nil || fn == nil {
 		return
@@ -429,10 +430,20 @@ func (c *Context) OnDisable(fn func()) {
 	c.mu.Lock()
 	if c.disabled {
 		c.mu.Unlock()
+		c.runCleanup(fn)
 		return
 	}
 	c.cleanups = append(c.cleanups, fn)
 	c.mu.Unlock()
+}
+
+func (c *Context) runCleanup(fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.Log().Error("plugin cleanup panicked", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	fn()
 }
 
 func (c *Context) cleanup() {
@@ -445,14 +456,7 @@ func (c *Context) cleanup() {
 	c.cleanups = nil
 	c.mu.Unlock()
 	for i := len(fns) - 1; i >= 0; i-- {
-		func(fn func()) {
-			defer func() {
-				if r := recover(); r != nil {
-					c.Log().Error("plugin cleanup panicked", "panic", r, "stack", string(debug.Stack()))
-				}
-			}()
-			fn()
-		}(fns[i])
+		c.runCleanup(fns[i])
 	}
 }
 

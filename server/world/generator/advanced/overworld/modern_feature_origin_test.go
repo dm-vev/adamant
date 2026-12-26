@@ -295,3 +295,73 @@ func TestLocatePreferredBiomeZeroAllocs(t *testing.T) {
 		t.Fatalf("locatePreferredBiome allocated %.1f objects/op, want 0", allocs)
 	}
 }
+
+func TestOriginAcquisitionPanicAbandonsAcquiredEntries(t *testing.T) {
+	t.Parallel()
+	world.DefaultBlockRegistry.Finalize()
+	r := world.Overworld.Range()
+	seedReady := func(f *ModernFeatures, pos world.ChunkPos) *originRecordEntry {
+		entry, owner := f.origins.acquire(pos)
+		if !owner {
+			t.Fatalf("expected owner for %v", pos)
+		}
+		f.origins.fill(entry, func() *originRecord { return &originRecord{} })
+		f.origins.release(entry, originUsers(pos))
+		return entry
+	}
+	newPanicking := func() *ModernFeatures {
+		f := &ModernFeatures{}
+		f.parallel.Store(true)
+		fullSem := make(chan struct{}, 1)
+		fullSem <- struct{}{}
+		f.prefetchSem.Store(&fullSem)
+		return f
+	}
+
+	// Decorate: origins[0] succeeds (cached), origins[1] panics inline on nil source.
+	{
+		f := newPanicking()
+		pos := world.ChunkPos{0, 0}
+		origins := coloredDecorationOrigins(pos)
+		e0 := seedReady(f, origins[0])
+		c := chunk.New(world.DefaultBlockRegistry, r)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("Decorate did not panic on nil source")
+				}
+			}()
+			f.Decorate(pos, c, world.GenerationContext{})
+		}()
+		f.origins.mu.Lock()
+		active := e0.active
+		f.origins.mu.Unlock()
+		if active != 0 {
+			t.Fatalf("Decorate leaked active ref on %v: active=%d, want 0", origins[0], active)
+		}
+	}
+
+	// applyOriginPredecessors: predecessors[0] succeeds (cached), predecessors[1] panics inline.
+	{
+		f := newPanicking()
+		p0, p1 := world.ChunkPos{0, 0}, world.ChunkPos{1, 0}
+		e0 := seedReady(f, p0)
+		c := chunk.New(world.DefaultBlockRegistry, r)
+		res := world.GenerationResult{}
+		region := newFeatureRegion(f, c, world.ChunkPos{1, 1}, &res)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("applyOriginPredecessors did not panic on nil source")
+				}
+			}()
+			f.applyOriginPredecessors(region, world.ChunkPos{1, 1}, []world.ChunkPos{p0, p1}, world.DefaultBlockRegistry, r, world.GenerationContext{})
+		}()
+		f.origins.mu.Lock()
+		active := e0.active
+		f.origins.mu.Unlock()
+		if active != 0 {
+			t.Fatalf("applyOriginPredecessors leaked active ref on %v: active=%d, want 0", p0, active)
+		}
+	}
+}
