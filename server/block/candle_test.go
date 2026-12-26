@@ -110,3 +110,47 @@ func TestCandleActivateFireAspectExtinguishesLitCandle(t *testing.T) {
 		}
 	})
 }
+
+func TestCandleActivateNilUserExtinguishes(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	pos := cube.Pos{0, 64, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		candle := Candle{Lit: true}
+		tx.SetBlock(pos, candle, nil)
+		if !candle.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{}) {
+			t.Fatal("expected lit candle activation with nil user to succeed")
+		}
+		if tx.Block(pos).(Candle).Lit {
+			t.Fatal("expected candle to be extinguished when activated with nil user")
+		}
+		unlit := Candle{Lit: false}
+		tx.SetBlock(pos, unlit, nil)
+		if unlit.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{}) {
+			t.Fatal("expected unlit candle activation with nil user to return false")
+		}
+	})
+}
+
+func TestComposterActivateNilUserNoPanic(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	pos := cube.Pos{0, 64, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		c := Composter{Level: 0}
+		tx.SetBlock(pos, c, nil)
+		if c.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{}) {
+			t.Fatal("expected composter Activate with nil user to return false")
+		}
+		if !c.Fill(item.NewStack(WheatSeeds{}, 1), pos, tx) {
+			t.Fatal("expected composter Fill to succeed with wheat seeds")
+		}
+		if got := tx.Block(pos).(Composter).Level; got != 1 {
+			t.Fatalf("expected composter level 1 after Fill, got %d", got)
+		}
+	})
+}

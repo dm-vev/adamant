@@ -27,7 +27,7 @@ func (p PinkPetals) BoneMeal(pos cube.Pos, tx *world.Tx) item.BoneMealResult {
 		tx.SetBlock(pos, p, nil)
 		return item.BoneMealResultSmall
 	}
-	dropItem(tx, item.NewStack(p, 1), pos.Vec3Centre())
+	dropItem(tx, item.NewStack(PinkPetals{}, 1), pos.Vec3Centre())
 	return item.BoneMealResultSmall
 }
 
@@ -51,6 +51,7 @@ func (p PinkPetals) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 		return false
 	}
 
+	p.AdditionalCount = 0
 	p.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, p, user, ctx)
 	return placed(ctx)

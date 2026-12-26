@@ -144,20 +144,25 @@ func (s ShulkerBox) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 	if !used {
 		return
 	}
-	if s.inventory == nil {
-		typ, customName := s.Type, s.CustomName
-		//noinspection GoAssignmentToReceiver
-		s = NewShulkerBox()
-		s.Type, s.CustomName = typ, customName
+	fresh := NewShulkerBox()
+	fresh.Type, fresh.CustomName, fresh.Facing = s.Type, s.CustomName, face
+	if s.inventory != nil {
+		for slot, it := range s.inventory.Slots() {
+			if it.Empty() {
+				continue
+			}
+			_ = fresh.inventory.SetItem(slot, it)
+		}
 	}
-
-	s.Facing = face
-	place(tx, pos, s, user, ctx)
+	place(tx, pos, fresh, user, ctx)
 	return placed(ctx)
 }
 
 // open opens the shulker box, displaying the animation and playing a sound.
 func (s ShulkerBox) open(tx *world.Tx, pos cube.Pos) {
+	if s.animationStatus == nil || s.progress == nil {
+		return
+	}
 	viewers := tx.Viewers(pos.Vec3())
 	for _, v := range viewers {
 		v.ViewBlockAction(pos, OpenAction{})
@@ -170,6 +175,9 @@ func (s ShulkerBox) open(tx *world.Tx, pos cube.Pos) {
 
 // close closes the shulker box, displaying the animation and playing a sound.
 func (s ShulkerBox) close(tx *world.Tx, pos cube.Pos) {
+	if s.animationStatus == nil || s.progress == nil {
+		return
+	}
 	viewers := tx.Viewers(pos.Vec3())
 	for _, v := range viewers {
 		v.ViewBlockAction(pos, CloseAction{})
@@ -181,6 +189,9 @@ func (s ShulkerBox) close(tx *world.Tx, pos cube.Pos) {
 
 // ScheduledTick ...
 func (s ShulkerBox) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
+	if s.animationStatus == nil || s.progress == nil {
+		return
+	}
 	switch s.animationStatus.Load() {
 	case StateClosed:
 		s.progress.Store(0)

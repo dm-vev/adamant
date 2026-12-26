@@ -45,8 +45,24 @@ func (d DoubleTallGrass) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, 
 	}
 
 	d.UpperPart = false
+	upperPos := pos.Side(cube.FaceUp)
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, d, user, ctx)
-	place(tx, pos.Side(cube.FaceUp), DoubleTallGrass{Type: d.Type, UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
+	place(tx, upperPos, DoubleTallGrass{Type: d.Type, UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

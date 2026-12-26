@@ -34,6 +34,9 @@ func (t *Tx) PayBeacon(primary, secondary effect.LastingType) error {
 
 	// Check if the item present in the beacon slot is valid.
 	payment, _ := t.Item(slot)
+	if err := ensureUnlockedForCrafting(payment); err != nil {
+		return err
+	}
 	if payable, ok := payment.Item().(item.BeaconPayment); !ok || !payable.PayableForBeacon() {
 		return fmt.Errorf("item %#v in beacon slot cannot be used as payment", payment)
 	}

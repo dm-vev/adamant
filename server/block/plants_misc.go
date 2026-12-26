@@ -565,6 +565,7 @@ func (l LeafLitter) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *w
 	if !tx.BlockFaceSturdy(pos.Side(cube.FaceDown), cube.FaceUp) {
 		return false
 	}
+	l.AdditionalCount = 0
 	l.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, l, user, ctx)
 	return placed(ctx)
@@ -584,7 +585,7 @@ func (LeafLitter) HasLiquidDrops() bool {
 
 // BreakInfo ...
 func (l LeafLitter) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, simpleDrops(item.NewStack(l, l.AdditionalCount+1)))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, simpleDrops(item.NewStack(LeafLitter{}, l.AdditionalCount+1)))
 }
 
 // FlammabilityInfo ...
@@ -631,6 +632,7 @@ func (w Wildflowers) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *
 	if !supportsVegetation(w, tx.Block(pos.Side(cube.FaceDown))) {
 		return false
 	}
+	w.AdditionalCount = 0
 	w.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, w, user, ctx)
 	return placed(ctx)
@@ -650,7 +652,7 @@ func (Wildflowers) HasLiquidDrops() bool {
 
 // BreakInfo ...
 func (w Wildflowers) BreakInfo() BreakInfo {
-	return newBreakInfo(0, alwaysHarvestable, nothingEffective, simpleDrops(item.NewStack(w, w.AdditionalCount+1)))
+	return newBreakInfo(0, alwaysHarvestable, nothingEffective, simpleDrops(item.NewStack(Wildflowers{}, w.AdditionalCount+1)))
 }
 
 // FlammabilityInfo ...

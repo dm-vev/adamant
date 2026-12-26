@@ -21,6 +21,9 @@ type Ice struct {
 // liquid, or nothing where water evaporates.
 func (i Ice) BreakInfo() BreakInfo {
 	return newBreakInfo(0.5, alwaysHarvestable, pickaxeEffective, silkTouchOnlyDrop(i)).withBreakHandler(func(pos cube.Pos, tx *world.Tx, u item.User) {
+		if u == nil {
+			return
+		}
 		if mode, ok := u.(interface{ GameMode() world.GameMode }); ok && mode.GameMode().CreativeInventory() {
 			return
 		}

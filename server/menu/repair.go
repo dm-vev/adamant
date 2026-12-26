@@ -201,13 +201,14 @@ func combineAnvilItems(input, material item.Stack, creative bool) (item.Stack, i
 		result, actionCost = repairItemWithDurable(input, material, result)
 	}
 
+	repaired := actionCost > 0
+
 	// Merge enchantments on the material item onto the result item.
 	var hasCompatible, hasIncompatible bool
 	result, hasCompatible, hasIncompatible, actionCost = mergeEnchantments(input, material, result, actionCost, enchantedBook, creative)
 
-	// If we don't have any compatible enchantments and the input item isn't durable, then this is an invalid
-	// scenario, and we should return an error.
-	if !durable && hasIncompatible && !hasCompatible {
+	// If the item wasn't repaired and only incompatible enchantments were present, reject the combination.
+	if !repaired && hasIncompatible && !hasCompatible {
 		return item.Stack{}, 0, 0, fmt.Errorf("no compatible enchantments but have incompatible ones")
 	}
 	if actionCost <= 0 {

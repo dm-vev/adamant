@@ -348,8 +348,24 @@ func (d SmallDripleaf) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx
 		return false
 	}
 	facing := user.Rotation().Direction().Opposite()
+	upperPos := pos.Side(cube.FaceUp)
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, SmallDripleaf{Facing: facing}, user, ctx)
-	place(tx, pos.Side(cube.FaceUp), SmallDripleaf{Facing: facing, UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
+	place(tx, upperPos, SmallDripleaf{Facing: facing, UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

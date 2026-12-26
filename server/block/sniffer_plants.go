@@ -344,8 +344,24 @@ func (p PitcherPlant) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx 
 	if !used || !replaceableWith(tx, pos.Side(cube.FaceUp), p) || !supportsVegetation(p, tx.Block(pos.Side(cube.FaceDown))) {
 		return false
 	}
+	upperPos := pos.Side(cube.FaceUp)
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, PitcherPlant{}, user, ctx)
-	place(tx, pos.Side(cube.FaceUp), PitcherPlant{UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
+	beforeSecond := ctx.CountSub
+	place(tx, upperPos, PitcherPlant{UpperPart: true}, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

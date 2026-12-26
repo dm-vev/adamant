@@ -11,6 +11,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 const maxBeehiveOccupants = 3
@@ -134,7 +135,68 @@ func (h Beehive) BreakInfo() BreakInfo {
 
 // withContents returns the hive as an item keeping its bees and honey.
 func (h Beehive) withContents() Beehive {
-	return Beehive{HoneyLevel: h.HoneyLevel, Occupants: h.Occupants}
+	return Beehive{HoneyLevel: h.HoneyLevel, Occupants: cloneHiveOccupants(h.Occupants)}
+}
+
+// UseOnBlock places the hive facing the placer with a deep copy of its stored
+// occupants and flower position so repeated placements never share state.
+func (h Beehive) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+	pos, _, used := firstReplaceable(tx, pos, face, h)
+	if !used {
+		return false
+	}
+	h.Facing = user.Rotation().Direction().Opposite()
+	h.Occupants = cloneHiveOccupants(h.Occupants)
+	h.FlowerPos = cloneHiveMap(h.FlowerPos)
+	place(tx, pos, h, user, ctx)
+	return placed(ctx)
+}
+
+// UseOnBlock places the bee nest facing the placer with a deep copy of its
+// stored occupants and flower position.
+func (h BeeNest) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
+	pos, _, used := firstReplaceable(tx, pos, face, h)
+	if !used {
+		return false
+	}
+	h.Facing = user.Rotation().Direction().Opposite()
+	h.Occupants = cloneHiveOccupants(h.Occupants)
+	h.FlowerPos = cloneHiveMap(h.FlowerPos)
+	place(tx, pos, h, user, ctx)
+	return placed(ctx)
+}
+
+func cloneHiveOccupants(occupants []any) []any {
+	if occupants == nil {
+		return nil
+	}
+	cloned := make([]any, len(occupants))
+	for i, raw := range occupants {
+		cloned[i] = cloneHiveValue(raw)
+	}
+	return cloned
+}
+
+func cloneHiveMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	cloned := make(map[string]any, len(m))
+	for k, v := range m {
+		cloned[k] = cloneHiveValue(v)
+	}
+	return cloned
+}
+
+func cloneHiveValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneHiveMap(x)
+	case []any:
+		return cloneHiveOccupants(x)
+	default:
+		return v
+	}
 }
 
 // CreativeDrops ports BeehiveBlock.playerWillDestroy: a hive with bees or

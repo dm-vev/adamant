@@ -51,7 +51,7 @@ func (Bamboo) FlammabilityInfo() FlammabilityInfo {
 
 // BreakInfo ...
 func (b Bamboo) BreakInfo() BreakInfo {
-	return newBreakInfo(1, alwaysHarvestable, axeEffective, oneOf(b))
+	return newBreakInfo(1, alwaysHarvestable, axeEffective, oneOf(Bamboo{}))
 }
 
 // HasLiquidDrops ...
@@ -109,7 +109,8 @@ func (b Bamboo) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world
 		switch x := tx.Block(pos).(type) {
 		case Bamboo:
 			top := x.top(pos, tx)
-			if b.grow(top, 1, math.MaxInt, tx) {
+			topBamboo, ok := tx.Block(top).(Bamboo)
+			if ok && topBamboo.grow(top, 1, math.MaxInt, tx) {
 				ctx.SubtractFromCount(1)
 				return true
 			}

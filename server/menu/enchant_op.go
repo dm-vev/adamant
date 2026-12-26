@@ -39,6 +39,9 @@ func (t *Tx) Enchant(option int) error {
 	if err != nil {
 		return err
 	}
+	if err := ensureUnlockedForCrafting(input); err != nil {
+		return err
+	}
 	if input.Count() > 1 {
 		return fmt.Errorf("enchanting tables only accept one item at a time")
 	}
@@ -62,28 +65,8 @@ func (t *Tx) Enchant(option int) error {
 
 	// If we don't have infinite resources, validate Lapis Lazuli and experience.
 	creative := c.GameMode().CreativeInventory()
-	var lapis item.Stack
 	if !creative {
-		availableLevel := c.ExperienceLevel() - t.pendingLevelCost
-		if availableLevel < requirement {
-			return fmt.Errorf("not enough levels to meet requirement")
-		}
-		if availableLevel < cost {
-			return fmt.Errorf("not enough levels to meet cost")
-		}
-
-		lapis, err = t.o.Inv.UI.Item(UIEnchantingLapis)
-		if err != nil {
-			return err
-		}
-		if _, ok := lapis.Item().(item.LapisLazuli); !ok {
-			return fmt.Errorf("lapis lazuli was not input")
-		}
-		if lapis.Count() < cost {
-			return fmt.Errorf("not enough lapis lazuli to meet cost")
-		}
-
-		if err := t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingLapis}, RoleEnchantingLapis), lapis.Grow(-cost)); err != nil {
+		if err := t.consumeEnchantLapis(c, requirement, cost); err != nil {
 			return err
 		}
 	}
@@ -108,4 +91,29 @@ func (t *Tx) Enchant(option int) error {
 		c.ResetEnchantmentSeed()
 	})
 	return nil
+}
+
+func (t *Tx) consumeEnchantLapis(c Owner, requirement, cost int) error {
+	availableLevel := c.ExperienceLevel() - t.pendingLevelCost
+	if availableLevel < requirement {
+		return fmt.Errorf("not enough levels to meet requirement")
+	}
+	if availableLevel < cost {
+		return fmt.Errorf("not enough levels to meet cost")
+	}
+
+	lapis, err := t.o.Inv.UI.Item(UIEnchantingLapis)
+	if err != nil {
+		return err
+	}
+	if err := ensureUnlockedForCrafting(lapis); err != nil {
+		return err
+	}
+	if _, ok := lapis.Item().(item.LapisLazuli); !ok {
+		return fmt.Errorf("lapis lazuli was not input")
+	}
+	if lapis.Count() < cost {
+		return fmt.Errorf("not enough lapis lazuli to meet cost")
+	}
+	return t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingLapis}, RoleEnchantingLapis), lapis.Grow(-cost))
 }

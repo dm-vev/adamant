@@ -48,10 +48,25 @@ func (b StrawBed) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wor
 	}
 	// Source placement does not require a supporting block below either half.
 	ctx.IgnoreBBox = true
+	_, isPlacer := user.(Placer)
+	prev := tx.Block(pos)
+	beforeFirst := ctx.CountSub
 	place(tx, pos, b, user, ctx)
+	if isPlacer && ctx.CountSub == beforeFirst {
+		return false
+	}
 	head := b
 	head.Head = true
+	beforeSecond := ctx.CountSub
 	place(tx, headPos, head, user, ctx)
+	if isPlacer && ctx.CountSub == beforeSecond {
+		tx.SetBlock(pos, prev, &world.SetOpts{DisableBlockUpdates: true})
+		ctx.CountSub = beforeFirst
+		return false
+	}
+	if isPlacer {
+		ctx.CountSub = beforeFirst + 1
+	}
 	return placed(ctx)
 }
 

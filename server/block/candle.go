@@ -128,11 +128,13 @@ func (Candle) HasLiquidDrops() bool {
 
 // Activate ...
 func (c Candle) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User, ctx *item.UseContext) bool {
-	held, _ := u.HeldItems()
-	if _, ok := held.Enchantment(enchantment.FireAspect); ok {
-		if c.Ignite(pos, tx, nil) {
-			ctx.DamageItem(1)
-			return true
+	if u != nil {
+		held, _ := u.HeldItems()
+		if _, ok := held.Enchantment(enchantment.FireAspect); ok {
+			if c.Ignite(pos, tx, nil) {
+				ctx.DamageItem(1)
+				return true
+			}
 		}
 	}
 	if !c.Lit {

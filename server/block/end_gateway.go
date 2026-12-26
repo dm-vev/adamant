@@ -11,7 +11,6 @@ import (
 
 // EndGateway is a block entity that teleports entities within the End dimension.
 type EndGateway struct {
-	replaceable
 	transparent
 	empty
 

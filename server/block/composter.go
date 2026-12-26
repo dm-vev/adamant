@@ -99,6 +99,9 @@ func (c Composter) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User
 		}
 		return false
 	}
+	if u == nil {
+		return false
+	}
 	it, _ := u.HeldItems()
 	if c.fill(it, pos, tx) {
 		ctx.SubtractFromCount(1)
@@ -108,6 +111,10 @@ func (c Composter) Activate(pos cube.Pos, _ cube.Face, tx *world.Tx, u item.User
 }
 
 // Fill fills up the composter.
+func (c Composter) Fill(it item.Stack, pos cube.Pos, tx *world.Tx) bool {
+	return c.fill(it, pos, tx)
+}
+
 func (c Composter) fill(it item.Stack, pos cube.Pos, tx *world.Tx) bool {
 	chance, ok := item.CompostChance(it.Item())
 	if !ok {

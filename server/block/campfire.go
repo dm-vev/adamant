@@ -163,6 +163,9 @@ func (c Campfire) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wor
 	if _, ok := tx.Block(pos.Side(cube.FaceDown)).(Campfire); ok {
 		return false
 	}
+	if _, ok := tx.Liquid(pos); ok {
+		c.Extinguished = true
+	}
 	c.Facing = user.Rotation().Direction().Opposite()
 	place(tx, pos, c, user, ctx)
 	return placed(ctx)
@@ -242,9 +245,7 @@ func (c Campfire) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 func (c Campfire) EntityInside(pos cube.Pos, tx *world.Tx, e world.Entity) {
 	if flammable, ok := e.(flammableEntity); ok {
 		if flammable.OnFireDuration() > 0 && c.Extinguished {
-			c.Extinguished = false
-			tx.PlaySound(pos.Vec3(), sound.Ignite{})
-			tx.SetBlock(pos, c, nil)
+			c.Extinguished = !c.Ignite(pos, tx, e)
 		}
 		// Campfire damage burns from stepping, which Frost Walker is immune to.
 		if !c.Extinguished && !fireImmune(e) && FrostWalkerLevel(e) == 0 {

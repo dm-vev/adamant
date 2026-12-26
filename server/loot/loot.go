@@ -1206,7 +1206,7 @@ func expand(e entry, c *Context) ([]entry, error) {
 				return nil, err
 			}
 			if len(x) == 0 {
-				return nil, nil
+				return out, nil
 			}
 			out = append(out, x...)
 		}

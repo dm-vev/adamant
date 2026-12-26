@@ -48,7 +48,8 @@ func (t *Tx) Grind() error {
 	}
 
 	resultStack := nonZeroItem(firstInput, secondInput)
-	if !firstInput.Empty() && !secondInput.Empty() {
+	merged := !firstInput.Empty() && !secondInput.Empty()
+	if merged {
 		name, meta := firstInput.Item().EncodeItem()
 		name2, meta2 := secondInput.Item().EncodeItem()
 		if name != name2 || meta != meta2 {
@@ -69,10 +70,15 @@ func (t *Tx) Grind() error {
 		resultStack = resultStack.WithDurability(firstDurability + secondDurability + maxDurability*5/100)
 	}
 
+	resetCost := merged || hasNonCurseEnchantment(resultStack)
 	xp := experienceFromEnchantments(firstInput, secondInput)
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneFirst}, RoleGrindstoneFirst), item.Stack{})
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneSecond}, RoleGrindstoneSecond), item.Stack{})
-	if err := t.createResults(stripPossibleEnchantments(resultStack)); err != nil {
+	out := stripPossibleEnchantments(resultStack)
+	if resetCost {
+		out = out.WithAnvilCost(0)
+	}
+	if err := t.createResults(out); err != nil {
 		return err
 	}
 	if xp > 0 {
@@ -88,6 +94,16 @@ func (t *Tx) Grind() error {
 // curseEnchantment represents an enchantment that may be a curse enchantment.
 type curseEnchantment interface {
 	Curse() bool
+}
+
+func hasNonCurseEnchantment(stack item.Stack) bool {
+	for _, enchant := range stack.Enchantments() {
+		if c, ok := enchant.Type().(curseEnchantment); ok && c.Curse() {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // experienceFromEnchantments returns the amount of experience that is gained from the enchantments on the given stacks.
@@ -126,7 +142,7 @@ func stripPossibleEnchantments(stack item.Stack) item.Stack {
 		}
 		stack = stack.WithoutEnchantments(enchant.Type())
 	}
-	return stack.WithAnvilCost(0)
+	return stack
 }
 
 // nonZeroItem returns the item.Stack that exists out of two input items. The function expects at least one of the

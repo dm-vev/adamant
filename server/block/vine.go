@@ -45,7 +45,7 @@ func (Vines) FlammabilityInfo() FlammabilityInfo {
 func (v Vines) BreakInfo() BreakInfo {
 	return newBreakInfo(0.2, func(t item.Tool) bool {
 		return t.ToolType() == item.TypeShears
-	}, axeEffective, oneOf(v))
+	}, axeEffective, oneOf(Vines{}))
 }
 
 // EntityInside ...
@@ -113,7 +113,7 @@ func (v Vines) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.
 		return false
 	}
 	//noinspection GoAssignmentToReceiver
-	v = v.WithAttachment(face.Direction().Opposite(), true)
+	v = (Vines{}).WithAttachment(face.Direction().Opposite(), true)
 
 	place(tx, pos, v, user, ctx)
 	return placed(ctx)
@@ -210,7 +210,7 @@ func (v Vines) RandomTick(pos cube.Pos, tx *world.Tx, r *rand.Rand) {
 
 	// If the chosen direction is Up and the position above is within the height
 	// limit, attempt to spread upwards.
-	if face == cube.FaceUp && selectedPos.OutOfBounds(tx.Range()) {
+	if face == cube.FaceUp && !selectedPos.OutOfBounds(tx.Range()) {
 		// Vines can only spread upwards into an air block.
 		if _, ok := tx.Block(selectedPos).(Air); ok {
 			if !v.canSpread(tx, pos) {

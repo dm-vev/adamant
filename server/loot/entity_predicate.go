@@ -7,6 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/internal/gamedata"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -204,26 +205,33 @@ func equipmentStack(e world.Entity, slot string) (item.Stack, error) {
 		}
 		return off, nil
 	case "head", "chest", "legs", "feet":
-		a, ok := e.(interface {
-			Armour() interface {
-				Helmet() item.Stack
-				Chestplate() item.Stack
-				Leggings() item.Stack
-				Boots() item.Stack
+		if a, ok := e.(interface{ Armour() *inventory.Armour }); ok && a.Armour() != nil {
+			arm := a.Armour()
+			switch slot {
+			case "head":
+				return arm.Helmet(), nil
+			case "chest":
+				return arm.Chestplate(), nil
+			case "legs":
+				return arm.Leggings(), nil
 			}
-		})
-		if !ok {
-			return item.Stack{}, nil
+			return arm.Boots(), nil
 		}
-		switch slot {
-		case "head":
-			return a.Armour().Helmet(), nil
-		case "chest":
-			return a.Armour().Chestplate(), nil
-		case "legs":
-			return a.Armour().Leggings(), nil
+		if a, ok := e.(interface {
+			EquipmentArmour() (item.Stack, item.Stack, item.Stack, item.Stack)
+		}); ok {
+			head, chest, legs, feet := a.EquipmentArmour()
+			switch slot {
+			case "head":
+				return head, nil
+			case "chest":
+				return chest, nil
+			case "legs":
+				return legs, nil
+			}
+			return feet, nil
 		}
-		return a.Armour().Boots(), nil
+		return item.Stack{}, nil
 	}
 	return item.Stack{}, fmt.Errorf("unsupported equipment slot %q", slot)
 }

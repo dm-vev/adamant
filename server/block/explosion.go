@@ -477,14 +477,34 @@ func lerp(a, b, t float64) float64 {
 // Neighbour updates only run at the end of a tick, so the other half of a block such as a door or a bed would still be
 // standing when the explosion reaches it and would drop a second item of its own.
 func removeDependents(pos cube.Pos, tx *world.Tx, blast map[cube.Pos]struct{}) {
-	pos.Neighbours(func(neighbour cube.Pos) {
-		if _, ok := blast[neighbour]; !ok {
-			// Blocks outside the blast are removed by the neighbour updates at the end of the tick, which drop no
-			// items of their own.
-			return
-		}
-		if ticker, ok := tx.Block(neighbour).(world.NeighbourUpdateTicker); ok {
-			ticker.NeighbourUpdateTick(neighbour, pos, tx)
-		}
-	}, tx.Range())
+	var visited map[cube.Pos]struct{}
+	queue := []cube.Pos{pos}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		cur.Neighbours(func(neighbour cube.Pos) {
+			if _, ok := blast[neighbour]; !ok {
+				// Blocks outside the blast are removed by the neighbour updates at the end of the tick, which drop no
+				// items of their own.
+				return
+			}
+			if _, seen := visited[neighbour]; seen {
+				return
+			}
+			before := tx.Block(neighbour)
+			if _, isAir := before.(Air); isAir {
+				return
+			}
+			if ticker, ok := before.(world.NeighbourUpdateTicker); ok {
+				ticker.NeighbourUpdateTick(neighbour, cur, tx)
+				if _, isAir := tx.Block(neighbour).(Air); isAir {
+					if visited == nil {
+						visited = map[cube.Pos]struct{}{pos: {}}
+					}
+					visited[neighbour] = struct{}{}
+					queue = append(queue, neighbour)
+				}
+			}
+		}, tx.Range())
+	}
 }

@@ -45,7 +45,7 @@ func (d IronDoor) NeighbourUpdateTick(pos, changed cube.Pos, tx *world.Tx) {
 		}
 	} else if support := pos.Side(cube.FaceDown); below && !tx.Block(support).Model().FaceSolid(support, cube.FaceUp, tx) {
 		breakBlockNoDrops(d, pos, tx)
-		dropItem(tx, item.NewStack(d, 1), pos.Vec3Centre())
+		dropItem(tx, item.NewStack(IronDoor{}, 1), pos.Vec3Centre())
 		return
 	} else if _, ok := tx.Block(pos.Side(cube.FaceUp)).(IronDoor); above && !ok {
 		breakBlockNoDrops(d, pos, tx)
@@ -105,6 +105,7 @@ func (d IronDoor) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *wor
 	if !tx.Block(below).Model().FaceSolid(below, cube.FaceUp, tx) {
 		return false
 	}
+	d.Top, d.Open, d.Right = false, false, false
 	d.Facing = user.Rotation().Direction()
 	left := tx.Block(pos.Side(d.Facing.RotateLeft().Face()))
 	right := tx.Block(pos.Side(d.Facing.RotateRight().Face()))
