@@ -3,6 +3,8 @@
 package recipe
 
 import (
+	"math"
+
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -39,7 +41,11 @@ func dfStack(name string, meta int16, count int) (item.Stack, bool) {
 	if !ok {
 		return item.Stack{}, false
 	}
-	return item.NewStack(it, count), true
+	st := item.NewStack(it, count)
+	if meta == math.MaxInt16 {
+		st = st.WithValue("variants", true)
+	}
+	return st, true
 }
 
 func registerDeepFreezeRecipes() {
@@ -89,9 +95,8 @@ func registerDeepFreezeShaped() {
 		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:polished_calcite_brick_stairs", outMeta: 0, outCount: 4, input: []dfItemRef{{"minecraft:polished_calcite_bricks", 0, 1}, {}, {}, {"minecraft:polished_calcite_bricks", 0, 1}, {"minecraft:polished_calcite_bricks", 0, 1}, {}, {"minecraft:polished_calcite_bricks", 0, 1}, {"minecraft:polished_calcite_bricks", 0, 1}, {"minecraft:polished_calcite_bricks", 0, 1}}},
 		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:polished_calcite_stairs", outMeta: 0, outCount: 4, input: []dfItemRef{{"minecraft:polished_calcite", 0, 1}, {}, {}, {"minecraft:polished_calcite", 0, 1}, {"minecraft:polished_calcite", 0, 1}, {}, {"minecraft:polished_calcite", 0, 1}, {"minecraft:polished_calcite", 0, 1}, {"minecraft:polished_calcite", 0, 1}}},
 		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:snow_brick_stairs", outMeta: 0, outCount: 4, input: []dfItemRef{{"minecraft:snow_bricks", 0, 1}, {}, {}, {"minecraft:snow_bricks", 0, 1}, {"minecraft:snow_bricks", 0, 1}, {}, {"minecraft:snow_bricks", 0, 1}, {"minecraft:snow_bricks", 0, 1}, {"minecraft:snow_bricks", 0, 1}}},
-		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:arrow", outMeta: 47, outCount: 8, input: []dfItemRef{{"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:lingering_potion:46", 46, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}}},
-		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:arrow", outMeta: 48, outCount: 8, input: []dfItemRef{{"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:lingering_potion:47", 47, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}}},
-		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:arrow", outMeta: 49, outCount: 8, input: []dfItemRef{{"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:lingering_potion:48", 48, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}, {"minecraft:arrow:0", 0, 1}}},
+		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:arrow", outMeta: 48, outCount: 8, input: []dfItemRef{{"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:lingering_potion", 47, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}}},
+		{block: "crafting_table", w: 3, h: 3, outName: "minecraft:arrow", outMeta: 49, outCount: 8, input: []dfItemRef{{"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:lingering_potion", 48, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}, {"minecraft:arrow", 0, 1}}},
 	} {
 		out, ok := dfStack(s.outName, s.outMeta, s.outCount)
 		if !ok {

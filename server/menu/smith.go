@@ -52,6 +52,9 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 
 	// Check if the input item and material item match what the recipe requires.
 	expectedInputs := craft.Input()
+	if len(expectedInputs) < 3 {
+		return fmt.Errorf("smithing recipe requires 3 inputs")
+	}
 	if err := ensureUnlockedForCrafting(input); err != nil {
 		return err
 	}
@@ -96,5 +99,9 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 		}
 		return t.createResults(result.WithItem(trimmable.WithTrim(trim)))
 	}
-	return t.createResults(result.WithItem(craft.Output()[0].Item()))
+	outputs := craft.Output()
+	if len(outputs) == 0 {
+		return fmt.Errorf("smithing recipe has no output")
+	}
+	return t.createResults(result.WithItem(outputs[0].Item()))
 }

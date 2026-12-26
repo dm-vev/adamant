@@ -57,18 +57,19 @@ func (t *Tx) Enchant(option int) error {
 		return fmt.Errorf("enchanting table option %d is not offered", option)
 	}
 
-	// If we don't have infinite resources, we need to deduct Lapis Lazuli and experience.
-	if !c.GameMode().CreativeInventory() {
-		// First ensure that the experience level is both underneath the requirement and the cost.
-		if c.ExperienceLevel() < requirement {
+	// If we don't have infinite resources, validate Lapis Lazuli and experience.
+	creative := c.GameMode().CreativeInventory()
+	var lapis item.Stack
+	if !creative {
+		availableLevel := c.ExperienceLevel() - t.pendingLevelCost
+		if availableLevel < requirement {
 			return fmt.Errorf("not enough levels to meet requirement")
 		}
-		if c.ExperienceLevel() < cost {
+		if availableLevel < cost {
 			return fmt.Errorf("not enough levels to meet cost")
 		}
 
-		// Then ensure that the player has input Lapis Lazuli, and enough of it to meet the cost.
-		lapis, err := t.o.Inv.UI.Item(UIEnchantingLapis)
+		lapis, err = t.o.Inv.UI.Item(UIEnchantingLapis)
 		if err != nil {
 			return err
 		}
@@ -79,17 +80,28 @@ func (t *Tx) Enchant(option int) error {
 			return fmt.Errorf("not enough lapis lazuli to meet cost")
 		}
 
-		// Deduct the experience and Lapis Lazuli.
-		c.SetExperienceLevel(c.ExperienceLevel() - cost)
-		_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingLapis}, RoleEnchantingLapis), lapis.Grow(-cost))
+		if err := t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingLapis}, RoleEnchantingLapis), lapis.Grow(-cost)); err != nil {
+			return err
+		}
 	}
-
-	// Reset the enchantment seed so different enchantments can be selected.
-	c.ResetEnchantmentSeed()
 
 	// Clear the existing input item, and apply the new item into the crafting result slot of the UI. The client will
 	// automatically move the item into the input slot.
-	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingInput}, RoleEnchantingInput), item.Stack{})
-
-	return t.createResults(input.WithEnchantments(enchants...))
+	if err := t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIEnchantingInput}, RoleEnchantingInput), item.Stack{}); err != nil {
+		return err
+	}
+	if err := t.createResults(input.WithEnchantments(enchants...)); err != nil {
+		return err
+	}
+	if !creative {
+		t.pendingLevelCost += cost
+	}
+	// Defer XP deduction and enchantment seed reset until Commit so rollback loses nothing.
+	t.deferCommit(func() {
+		if !creative {
+			c.SetExperienceLevel(max(0, c.ExperienceLevel()-cost))
+		}
+		c.ResetEnchantmentSeed()
+	})
+	return nil
 }

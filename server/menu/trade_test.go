@@ -126,6 +126,13 @@ func TestTradeIntoASlotThatRefuses(t *testing.T) {
 			t.Fatalf("the bread of the trade moved to the off hand: %v, want ErrSlotRefusesItem", err)
 		}
 		b.Rollback()
+		b.Commit()
+		if got := uses(t, villager, tradeBread); got != 0 {
+			t.Errorf("the offer was used %d times after rollback", got)
+		}
+		if len(v.trades) != 0 {
+			t.Errorf("offers were shown %d times after rollback", len(v.trades))
+		}
 		if got, _ := inv.UI.Item(menu.UITradeInputA); !got.Equal(emeralds(5)) {
 			t.Errorf("the input holds %v after the rollback, want the five emeralds", got)
 		}
@@ -160,6 +167,10 @@ func TestTrade(t *testing.T) {
 			if err := b.Trade(tradeBread, 2); err != nil {
 				t.Fatal(err)
 			}
+			if n := uses(t, villager, tradeBread); n != 0 {
+				t.Fatalf("the offer has %d uses before Commit, want 0", n)
+			}
+			b.Commit()
 			changes := b.Changes()
 			if len(changes) != 3 || changes[0].Ref.Name != tradeInput || changes[1].Ref.Name != tradeInputB || changes[2].Ref.Name != result {
 				t.Fatalf("the changes are %v, want input A, input B and the result", changes)
@@ -201,11 +212,11 @@ func TestTrade(t *testing.T) {
 		usesNow int // the uses of the offer after the refusal
 	}{
 		{name: "bread for one emerald, priced at two", a: emeralds(1), offer: tradeBread, times: 1},
-		{name: "bread twice for three emeralds", a: emeralds(3), offer: tradeBread, times: 2, usesNow: 1},
+		{name: "bread twice for three emeralds", a: emeralds(3), offer: tradeBread, times: 2, usesNow: 0},
 		{name: "a sword without its stick", a: emeralds(1), offer: tradeSword, times: 1},
-		{name: "two swords, which do not stack", a: emeralds(2), b: item.NewStack(item.Stick{}, 2), offer: tradeSword, times: 2, usesNow: 1},
+		{name: "two swords, which do not stack", a: emeralds(2), b: item.NewStack(item.Stick{}, 2), offer: tradeSword, times: 2, usesNow: 0},
 		{name: "the used-up offer", a: emeralds(1), offer: tradeUsedUp, times: 1, usesNow: 16},
-		{name: "two cookies of the last use", a: emeralds(2), offer: tradeLastUse, times: 2, usesNow: 4},
+		{name: "two cookies of the last use", a: emeralds(2), offer: tradeLastUse, times: 2, usesNow: 3},
 		{name: "an offer out of range", a: emeralds(1), offer: 9, times: 1},
 		{name: "an offer of index -1", a: emeralds(1), offer: -1, times: 1},
 		{name: "a locked emerald", a: emeralds(1).WithLockMode(item.LockInInventory), b: item.NewStack(item.Stick{}, 1), offer: tradeSword, times: 1},
@@ -220,8 +231,7 @@ func TestTrade(t *testing.T) {
 				if len(b.Changes()) != 0 || len(v.trades) != 0 {
 					t.Errorf("a refusal made %d changes and showed %d offers", len(b.Changes()), len(v.trades))
 				}
-				// A trade the merchant completed before a later one failed
-				// keeps its use, as before.
+				// Refused trades are validated up front and must not consume offer uses.
 				if test.offer >= 0 && test.offer < 4 {
 					if n := uses(t, villager, test.offer); n != test.usesNow {
 						t.Errorf("the offer has %d uses, want %d", n, test.usesNow)
@@ -257,6 +267,10 @@ func TestTakeTrade(t *testing.T) {
 			if err := b.TakeTrade(tradeBread, 6, ref(inv.Main, 7, 1007)); err != nil {
 				t.Fatal(err)
 			}
+			if n := uses(t, villager, tradeBread); n != 0 {
+				t.Fatalf("the offer has %d uses before Commit, want 0", n)
+			}
+			b.Commit()
 			want := []struct {
 				name  menu.Name
 				count int
@@ -289,6 +303,7 @@ func TestTakeTrade(t *testing.T) {
 			if err := b.TakeTrade(tradeSword, 1, ref(inv.Main, 1, 1001)); err != nil {
 				t.Fatal(err)
 			}
+			b.Commit()
 			if got, _ := inv.Main.Item(1); !got.Equal(item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1)) {
 				t.Errorf("slot 1 holds %v, want the sword", got)
 			}

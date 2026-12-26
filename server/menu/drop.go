@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/dm-vev/adamant/server/event"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 )
 
@@ -16,7 +17,13 @@ func (t *Tx) Drop(from Ref, count int) error {
 	if err := t.refused(); err != nil {
 		return err
 	}
-	i, _ := t.Item(from.Slot)
+	if count < 1 {
+		return fmt.Errorf("drop count must be at least 1, got %v", count)
+	}
+	i, err := t.Item(from.Slot)
+	if err != nil {
+		return err
+	}
 	if err := t.ensureBindingAllowsRemoval(i, from.Slot, Slot{}); err != nil {
 		return err
 	}
@@ -31,11 +38,41 @@ func (t *Tx) Drop(from Ref, count int) error {
 		return err
 	}
 
-	n := t.o.Owner.Drop(i.Grow(count - i.Count()))
-	if err := t.set(from, i.Grow(-n)); err != nil {
+	toDrop := i.Grow(count - i.Count())
+	if err := t.set(from, i.Grow(-count)); err != nil {
 		return err
 	}
+	t.deferCommit(func() {
+		n := t.o.Owner.Drop(toDrop)
+		if n < toDrop.Count() {
+			t.returnUndropped(from.Slot, toDrop.Grow(-n))
+		}
+	})
 	return nil
+}
+
+// returnUndropped restores leftover items refused by Owner.Drop back into slot
+// when compatible, or into the main inventory otherwise.
+func (t *Tx) returnUndropped(slot Slot, leftover item.Stack) {
+	if leftover.Empty() {
+		return
+	}
+	if slot.Inv != nil {
+		if cur, err := slot.Inv.Item(slot.Index); err == nil {
+			if cur.Empty() {
+				if err := slot.Inv.SetItem(slot.Index, leftover); err == nil {
+					return
+				}
+			} else if cur.Comparable(leftover) && cur.Count()+leftover.Count() <= cur.MaxCount() {
+				if err := slot.Inv.SetItem(slot.Index, cur.Grow(leftover.Count())); err == nil {
+					return
+				}
+			}
+		}
+	}
+	if t.o.Inv.Main != nil {
+		_, _ = t.o.Inv.Main.AddItem(leftover)
+	}
 }
 
 // Destroy removes count items of a slot. Only a player in a game mode with
@@ -44,10 +81,16 @@ func (t *Tx) Destroy(from Ref, count int) error {
 	if err := t.refused(); err != nil {
 		return err
 	}
+	if count < 1 {
+		return fmt.Errorf("destroy count must be at least 1, got %v", count)
+	}
 	if !t.o.Owner.GameMode().CreativeInventory() {
 		return fmt.Errorf("can only destroy items in gamemode creative/spectator")
 	}
-	i, _ := t.Item(from.Slot)
+	i, err := t.Item(from.Slot)
+	if err != nil {
+		return err
+	}
 	if err := t.ensureUnlockedForInventoryRemoval(i, from.Slot); err != nil {
 		return err
 	}

@@ -48,6 +48,10 @@ func TestGrind(t *testing.T) {
 			if err := b.Grind(); err != nil {
 				t.Fatal(err)
 			}
+			if _, at := orbs(tx); len(at) != 0 {
+				t.Fatalf("grind spawned %d orbs before Commit", len(at))
+			}
+			b.Commit()
 			res := uiSlot(inv, menu.UIResult)
 			// 50 + 100 + 5% of 250.
 			if res.Durability() != 162 || res.AnvilCost() != 0 {
@@ -91,6 +95,7 @@ func TestGrindOne(t *testing.T) {
 			if err := b.Grind(); err != nil {
 				t.Fatal(err)
 			}
+			b.Commit()
 			if res := uiSlot(inv, menu.UIResult); len(res.Enchantments()) != 1 {
 				t.Errorf("the result is %v, want the book of the curse", res)
 			}
@@ -133,6 +138,25 @@ func TestGrindRefused(t *testing.T) {
 			})
 		})
 	}
+	t.Run("rollback drops no orbs", func(t *testing.T) {
+		w, _ := newWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			b, inv := stationBatch(t, tx, cube.Pos{}, block.Grindstone{}, &stationOwner{mode: world.GameModeSurvival, pos: mgl64.Vec3{0.5, 1, 0.5}}, map[int]item.Stack{
+				menu.UIGrindstoneFirst: pickaxe,
+			})
+			if err := b.Grind(); err != nil {
+				t.Fatal(err)
+			}
+			b.Rollback()
+			b.Commit()
+			if xp, at := orbs(tx); len(at) != 0 || xp != 0 {
+				t.Errorf("rollback spawned %d orbs (%d xp)", len(at), xp)
+			}
+			if uiSlot(inv, menu.UIGrindstoneFirst).Empty() || !uiSlot(inv, menu.UIResult).Empty() {
+				t.Errorf("rollback failed to restore slots")
+			}
+		})
+	})
 	t.Run("no menu", func(t *testing.T) {
 		w, _ := newWorld(t)
 		<-w.Exec(func(tx *world.Tx) {

@@ -3,6 +3,7 @@ package item
 import (
 	"fmt"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -65,9 +66,23 @@ func (s Stack) MaxCount() int {
 // is grown, whereas if a negative size is passed, the resulting Stack will have a lower count. The count of
 // the returned Stack will never be negative.
 func (s Stack) Grow(n int) Stack {
-	s.count += n
-	if s.count < 0 {
+	count, delta := int64(s.count), int64(n)
+	var next int64
+	switch {
+	case delta > 0 && count > math.MaxInt64-delta:
+		next = math.MaxInt64
+	case delta < 0 && count < math.MinInt64-delta:
+		next = math.MinInt64
+	default:
+		next = count + delta
+	}
+	switch {
+	case next < 0:
 		s.count = 0
+	case next > int64(math.MaxInt):
+		s.count = math.MaxInt
+	default:
+		s.count = int(next)
 	}
 	s.id = newID()
 	return s
@@ -103,9 +118,20 @@ func (s Stack) Damage(d int) Stack {
 	if !ok || s.unbreakable {
 		return s
 	}
-	durability := s.Durability()
+	durability := int64(s.Durability())
+	delta := int64(d)
 	info := durable.DurabilityInfo()
-	if durability-d <= 0 {
+	maxDur := int64(info.MaxDurability)
+	var next int64
+	switch {
+	case delta > 0 && durability < math.MinInt64+delta:
+		next = math.MinInt64
+	case delta < 0 && durability > math.MaxInt64+delta:
+		next = math.MaxInt64
+	default:
+		next = durability - delta
+	}
+	if next <= 0 {
 		if info.Persistent {
 			// Persistent items can't be broken.
 			return s
@@ -113,12 +139,13 @@ func (s Stack) Damage(d int) Stack {
 		// A durability of 0, so the item is broken.
 		return info.BrokenItem()
 	}
-	if durability-d > info.MaxDurability {
+	if next > maxDur {
 		// We've passed the maximum durability, so we just need to make sure the final durability of the item
 		// will be equal to the max.
-		s.damage, d = 0, 0
+		s.damage = 0
+		return s
 	}
-	s.damage += d
+	s.damage = int(maxDur - next)
 	return s
 }
 
@@ -138,8 +165,8 @@ func (s Stack) WithDurability(d int) Stack {
 		s.damage = 0
 		return s
 	}
-	if d == 0 {
-		// A durability of 0, so the item is broken.
+	if d <= 0 {
+		// A durability of 0 or below, so the item is broken.
 		return durable.DurabilityInfo().BrokenItem()
 	}
 	s.damage = maxDurability - d
@@ -387,17 +414,22 @@ func (s Stack) WithAnvilCost(anvilCost int) Stack {
 }
 
 // WithItem returns a Stack with the item type passed, copying all the
-// properties from s to the new stack. Damage to an item, enchantments and anvil
-// costs are only copied if they are still applicable to the new item type.
+// properties from s to the new stack. Damage and unbreakable are only copied
+// if the new item type is durable. Enchantments (including forced ones) are
+// preserved.
 func (s Stack) WithItem(t world.Item) Stack {
-	cp := NewStack(t, s.count).
-		Damage(s.damage).
-		WithCustomName(s.customName).
+	cp := NewStack(t, s.count)
+	if s.unbreakable && cp.MaxDurability() != -1 {
+		cp.damage = max(0, min(s.damage, cp.MaxDurability()-1))
+		cp.unbreakable = true
+	} else {
+		cp = cp.Damage(s.damage)
+	}
+	cp = cp.WithCustomName(s.customName).
 		WithLore(s.lore...).
-		WithEnchantments(s.Enchantments()...).
+		WithForcedEnchantments(s.Enchantments()...).
 		WithAnvilCost(s.anvilCost).
 		WithLockMode(s.lockMode)
-	cp.unbreakable = s.unbreakable && cp.MaxDurability() != -1
 	// Clone custom data to avoid sharing the same map between stacks.
 	cp.data = maps.Clone(s.data)
 	return cp
@@ -456,7 +488,7 @@ func (s Stack) Comparable(s2 Stack) bool {
 	if name != name2 || meta != meta2 || s.anvilCost != s2.anvilCost || s.customName != s2.customName {
 		return false
 	}
-	if s.lockMode != s2.lockMode {
+	if s.lockMode != s2.lockMode || s.unbreakable != s2.unbreakable {
 		return false
 	}
 	if !slices.Equal(s.lore, s2.lore) {

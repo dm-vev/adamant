@@ -50,14 +50,13 @@ func (w WrittenBook) DecodeNBT(data map[string]any) any {
 			if !ok {
 				continue
 			}
-			if len(text) > maxBookPageBytes {
-				text = text[:maxBookPageBytes]
-			}
-			w.Pages = append(w.Pages, text)
+			w.Pages = append(w.Pages, truncateUTF8(text, maxBookPageBytes))
 		}
 	}
-	w.Title, _ = data["title"].(string)
-	w.Author, _ = data["author"].(string)
+	title, _ := data["title"].(string)
+	author, _ := data["author"].(string)
+	w.Title = truncateUTF8(title, maxBookTitleBytes)
+	w.Author = truncateUTF8(author, maxBookAuthorBytes)
 	if v, ok := data["generation"].(uint8); ok {
 		switch v {
 		case 0:
@@ -78,15 +77,12 @@ func (w WrittenBook) EncodeNBT() map[string]any {
 		if i >= maxBookPages {
 			break
 		}
-		if len(page) > maxBookPageBytes {
-			page = page[:maxBookPageBytes]
-		}
-		pages = append(pages, map[string]any{"text": page})
+		pages = append(pages, map[string]any{"text": truncateUTF8(page, maxBookPageBytes)})
 	}
 	return map[string]any{
 		"pages":      pages,
-		"author":     w.Author,
-		"title":      w.Title,
+		"author":     truncateUTF8(w.Author, maxBookAuthorBytes),
+		"title":      truncateUTF8(w.Title, maxBookTitleBytes),
 		"generation": w.Generation.Uint8(),
 	}
 }

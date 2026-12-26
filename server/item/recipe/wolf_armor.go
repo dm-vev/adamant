@@ -55,9 +55,15 @@ func mixWolfArmorDyes(current color.RGBA, dyes []item.Colour) color.RGBA {
 	for _, dye := range dyes {
 		add(dye.RGBA())
 	}
+	if count == 0 {
+		return color.RGBA{}
+	}
 	red, green, blue := redTotal/count, greenTotal/count, blueTotal/count
 	averageIntensity := float32(intensityTotal) / float32(count)
 	resultIntensity := max(red, green, blue)
+	if resultIntensity == 0 {
+		return color.RGBA{A: 255}
+	}
 	return color.RGBA{
 		R: uint8(float32(red) * averageIntensity / float32(resultIntensity)),
 		G: uint8(float32(green) * averageIntensity / float32(resultIntensity)),

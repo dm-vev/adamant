@@ -136,7 +136,6 @@ func (a *Armour) DamageReduction(dmg float64, src world.DamageSource) float64 {
 	}
 	a.inv.mu.RUnlock()
 
-	dmg -= dmg * enchantment.ProtectionFactor(src, enchantments)
 	if src.ReducedByArmour() {
 		// Armour in Bedrock edition reduces the damage taken by 4% for each effective armour point. Effective
 		// armour point decreases as damage increases, with 1 point lost for every 2 HP of damage. The defence
@@ -148,6 +147,7 @@ func (a *Armour) DamageReduction(dmg float64, src world.DamageSource) float64 {
 		}
 		dmg -= reduction
 	}
+	dmg -= dmg * enchantment.ProtectionFactor(src, enchantments)
 	return original - dmg
 }
 

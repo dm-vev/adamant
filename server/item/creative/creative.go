@@ -139,7 +139,7 @@ func registerVanillaCreativeItems() {
 	}
 	for _, data := range m.Items {
 		creativeMu.RLock()
-		if data.GroupIndex >= int32(len(creativeGroups)) {
+		if data.GroupIndex < 0 || data.GroupIndex >= int32(len(creativeGroups)) {
 			creativeMu.RUnlock()
 			panic(fmt.Errorf("invalid group index %v for item %v", data.GroupIndex, data.Name))
 		}
@@ -185,7 +185,9 @@ func itemStackFromEntry(data creativeItemEntry) (item.Stack, bool) {
 
 	if n, ok := it.(world.NBTer); ok {
 		if len(data.NBT) > 0 {
-			it = n.DecodeNBT(data.NBT).(world.Item)
+			if decoded, ok := n.DecodeNBT(data.NBT).(world.Item); ok {
+				it = decoded
+			}
 		}
 	}
 
@@ -199,7 +201,7 @@ func itemStackFromEntry(data creativeItemEntry) (item.Stack, bool) {
 					invalid = true
 					break
 				}
-				st = st.WithEnchantments(item.NewEnchantment(t, int(nbtconv.Int16(v, "lvl"))))
+				st = st.WithEnchantments(item.NewEnchantment(t, int(max(nbtconv.Int16(v, "lvl"), 1))))
 			}
 		}
 		if invalid {

@@ -51,6 +51,9 @@ func (t *Tx) Craft(craft recipe.Recipe, timesCrafted int) error {
 	}
 	removals := make([]removal, 0, len(craft.Input()))
 	for _, expected := range craft.Input() {
+		if expected.Count() > 0 && timesCrafted > math.MaxInt/expected.Count() {
+			return fmt.Errorf("times crafted %v overflows input count %v", timesCrafted, expected.Count())
+		}
 		var (
 			processed bool
 			lockedErr error
@@ -89,6 +92,11 @@ func (t *Tx) Craft(craft recipe.Recipe, timesCrafted int) error {
 	for slot, stack := range input {
 		if !stack.Empty() && !consumed[slot] {
 			return fmt.Errorf("crafting grid contains unexpected item: %v", stack)
+		}
+	}
+	for _, o := range craft.Output() {
+		if o.Count() > 0 && timesCrafted > math.MaxInt/o.Count() {
+			return fmt.Errorf("output count overflows int")
 		}
 	}
 	output, err := craftingResults(craft, consumedInputs, timesCrafted, t.o.Tx.World().BlockRegistry())
@@ -308,9 +316,15 @@ func craftingResults(craft recipe.Recipe, consumed []item.Stack, timesCrafted in
 // repeatStacks multiplies the count of all item stacks provided by the number of repetitions provided. Item
 // stacks where the new count would exceed the item's max count are split into multiple item stacks.
 func repeatStacks(items []item.Stack, repetitions int) []item.Stack {
+	if repetitions < 1 {
+		return nil
+	}
 	output := make([]item.Stack, 0, len(items))
 	for _, o := range items {
 		count, maxCount := o.Count(), o.MaxCount()
+		if count <= 0 || maxCount <= 0 || repetitions > math.MaxInt/count {
+			continue
+		}
 		total := count * repetitions
 
 		stacks := int(math.Ceil(float64(total) / float64(maxCount)))

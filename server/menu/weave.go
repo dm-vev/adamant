@@ -2,6 +2,7 @@ package menu
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
@@ -45,6 +46,9 @@ func (t *Tx) Weave(pattern block.BannerPatternType, times int) error {
 	if b.Illager {
 		return fmt.Errorf("input item is an illager banner")
 	}
+	if len(b.Patterns) >= 6 {
+		return fmt.Errorf("banner already has the maximum number of patterns")
+	}
 
 	// Do the same with the input dye.
 	dyeSlot := Slot{Inv: t.o.Inv.UI, Index: UILoomDye}
@@ -85,7 +89,7 @@ func (t *Tx) Weave(pattern block.BannerPatternType, times int) error {
 	}
 
 	// Add a new pattern layer onto the banner, and create the result.
-	b.Patterns = append(b.Patterns, block.BannerPatternLayer{
+	b.Patterns = append(slices.Clone(b.Patterns), block.BannerPatternLayer{
 		Type:   expectedPattern,
 		Colour: d.Colour,
 	})

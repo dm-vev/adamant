@@ -3,10 +3,18 @@ package item
 import (
 	"bytes"
 	"encoding/gob"
+	"math"
 	"sort"
 
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
+)
+
+const (
+	maxDragonflyDataBytes = 64 * 1024
+	maxItemNameBytes      = 256
+	maxItemLoreLines      = 64
+	maxItemLoreBytes      = 256
 )
 
 // WriteNBT encodes a Stack in the world format into a map that can be
@@ -103,7 +111,7 @@ func writeItemStack(m, t map[string]any, s Stack) {
 		writeBlock(v, b)
 		m["Block"] = v
 	}
-	m["Count"] = byte(s.Count())
+	m["Count"] = byte(min(max(s.Count(), 0), math.MaxUint8))
 	if len(t) > 0 {
 		m["tag"] = t
 	}
@@ -122,7 +130,7 @@ func writeDragonflyData(m map[string]any, s Stack) {
 	}
 	if v := s.Values(); len(v) != 0 {
 		buf := new(bytes.Buffer)
-		if err := gob.NewEncoder(buf).Encode(mapToSlice(v)); err != nil {
+		if err := gob.NewEncoder(buf).Encode(mapToSlice(v)); err != nil || buf.Len() > maxDragonflyDataBytes {
 			return
 		}
 		m["dragonflyData"] = buf.Bytes()
@@ -175,12 +183,12 @@ func writeEnchantments(m map[string]any, s Stack) {
 		if eType, ok := EnchantmentID(e.Type()); ok {
 			enchantments = append(enchantments, map[string]any{
 				"id":  int16(eType),
-				"lvl": int16(e.Level()),
+				"lvl": int16(min(max(e.Level(), 0), math.MaxInt16)),
 			})
 		} else if IsServerOnlyEnchantment(e.Type()) {
 			serverOnly = append(serverOnly, map[string]any{
 				"id":  CanonicalEnchantmentID(e.Type()),
-				"lvl": int16(e.Level()),
+				"lvl": int16(min(max(e.Level(), 0), math.MaxInt16)),
 			})
 		} else {
 			other = true
@@ -224,13 +232,18 @@ func writeDamage(m map[string]any, s Stack) {
 	if _, ok := s.Item().(Durable); !ok {
 		return
 	}
-	m["Damage"] = int16(s.MaxDurability() - s.Durability())
+	dmg := max(s.MaxDurability()-s.Durability(), 0)
+	if dmg > math.MaxInt16 {
+		m["Damage"] = int32(min(dmg, math.MaxInt32))
+	} else {
+		m["Damage"] = int16(dmg)
+	}
 }
 
 // writeAnvilCost ...
 func writeAnvilCost(m map[string]any, s Stack) {
 	if cost := s.AnvilCost(); cost > 0 {
-		m["RepairCost"] = int32(cost)
+		m["RepairCost"] = int32(min(cost, math.MaxInt32))
 	}
 }
 
@@ -262,19 +275,38 @@ func readItemStack(m, t map[string]any, registries ...world.BlockRegistry) Stack
 		return Stack{}
 	}
 	if n, ok := it.(world.NBTer); ok {
-		it = world.DecodeNBT(n, t, registries...).(world.Item)
+		if decoded, ok := world.DecodeNBT(n, t, registries...).(world.Item); ok {
+			it = decoded
+		}
 	}
 	return NewStack(it, int(nbtUint8(m, "Count")))
 }
 
 // readDamage reads the damage value stored in the NBT with the Damage tag and saves it to the Stack passed.
 func readDamage(m map[string]any, s *Stack) {
-	*s = s.Damage(int(nbtInt16(m, "Damage")))
+	var dmg int
+	switch v := m["Damage"].(type) {
+	case int16:
+		dmg = int(v)
+	case int32:
+		dmg = int(v)
+	case uint8:
+		dmg = int(v)
+	case int8:
+		dmg = int(v)
+	default:
+		return
+	}
+	if dmg > 0 {
+		*s = s.Damage(dmg)
+	}
 }
 
 // readAnvilCost ...
 func readAnvilCost(m map[string]any, s *Stack) {
-	*s = s.WithAnvilCost(int(nbtInt32(m, "RepairCost")))
+	if cost := nbtInt32(m, "RepairCost"); cost > 0 {
+		*s = s.WithAnvilCost(int(cost))
+	}
 }
 
 // readEnchantments reads the enchantments stored in the ench tag of the NBT
@@ -316,15 +348,23 @@ func readDisplay(m map[string]any, s *Stack) {
 	if display, ok := m["display"].(map[string]any); ok {
 		if name, ok := display["Name"].(string); ok {
 			// Only add the custom name if actually set.
-			*s = s.WithCustomName(name)
+			*s = s.WithCustomName(truncateUTF8(name, maxItemNameBytes))
 		}
 		if lore, ok := display["Lore"].([]string); ok {
-			*s = s.WithLore(lore...)
+			n := min(len(lore), maxItemLoreLines)
+			loreLines := make([]string, n)
+			for i := range n {
+				loreLines[i] = truncateUTF8(lore[i], maxItemLoreBytes)
+			}
+			if len(loreLines) != 0 {
+				*s = s.WithLore(loreLines...)
+			}
 		} else if lore, ok := display["Lore"].([]any); ok {
-			loreLines := make([]string, 0, len(lore))
-			for _, l := range lore {
+			n := min(len(lore), maxItemLoreLines)
+			loreLines := make([]string, 0, n)
+			for _, l := range lore[:n] {
 				if line, ok := l.(string); ok {
-					loreLines = append(loreLines, line)
+					loreLines = append(loreLines, truncateUTF8(line, maxItemLoreBytes))
 				}
 			}
 			if len(loreLines) != 0 {
@@ -341,12 +381,19 @@ func readDragonflyData(m map[string]any, s *Stack) {
 		d, ok := customData.([]byte)
 		if !ok {
 			if itf, ok := customData.([]int8); ok {
+				if len(itf) > maxDragonflyDataBytes {
+					return
+				}
 				d = make([]byte, 0, len(itf))
 				for _, v := range itf {
 					d = append(d, byte(v))
 				}
 			}
 			if itf, ok := customData.([]any); ok {
+				if len(itf) > maxDragonflyDataBytes {
+					return
+				}
+				d = make([]byte, 0, len(itf))
 				for _, v := range itf {
 					switch b := v.(type) {
 					case byte:
@@ -357,7 +404,7 @@ func readDragonflyData(m map[string]any, s *Stack) {
 				}
 			}
 		}
-		if len(d) == 0 {
+		if len(d) == 0 || len(d) > maxDragonflyDataBytes {
 			return
 		}
 		var values []mapValue

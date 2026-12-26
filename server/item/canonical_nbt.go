@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/item/potion"
@@ -417,13 +418,20 @@ func withComponentLore(s Stack, value any) Stack {
 // damage to the max_damage, and the codec keeps a stack at or past it. A
 // durability of 0 breaks a stack here, so such a stack keeps one point,
 // which its next use takes.
+func finiteFloatToInt64(v float64) (int64, bool) {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < -9223372036854775808.0 || v >= 9223372036854775808.0 {
+		return 0, false
+	}
+	return int64(v), true
+}
+
 func withComponentDamage(s Stack, value any) (Stack, error) {
 	d, ok := canonicalInt(value)
 	switch f := value.(type) {
 	case float32:
-		d, ok = int64(f), true
+		d, ok = finiteFloatToInt64(float64(f))
 	case float64:
-		d, ok = int64(f), true
+		d, ok = finiteFloatToInt64(f)
 	}
 	if !ok || d < 0 {
 		return Stack{}, fmt.Errorf("damage %v is not a non-negative integer", value)
@@ -474,8 +482,11 @@ func applyCanonicalEnchantments(s *Stack, value any) {
 // all the same (NumericTag.intValue).
 func canonicalEnchantmentLevel(raw any) (int64, bool) {
 	level, ok := canonicalInt(raw)
-	if f, isFloat := raw.(float64); isFloat {
-		level, ok = int64(f), true
+	switch f := raw.(type) {
+	case float32:
+		level, ok = finiteFloatToInt64(float64(f))
+	case float64:
+		level, ok = finiteFloatToInt64(f)
 	}
 	return level, ok && level > 0
 }
@@ -511,12 +522,12 @@ func GoatHornFromInstrument(id string) (sound.Horn, bool) {
 }
 
 func unbreakable(value any) bool {
-	if value == true || value == int8(1) || value == int32(1) {
+	if value == true || value == int8(1) || value == uint8(1) || value == int32(1) {
 		return true
 	}
 	if data, ok := value.(map[string]any); ok {
 		if flag, exists := data["unbreakable"]; exists {
-			return flag == true || flag == int8(1)
+			return flag == true || flag == int8(1) || flag == uint8(1)
 		}
 		return true
 	}
@@ -525,6 +536,8 @@ func unbreakable(value any) bool {
 
 func canonicalInt(v any) (int64, bool) {
 	switch n := v.(type) {
+	case uint8:
+		return int64(n), true
 	case int8:
 		return int64(n), true
 	case int16:

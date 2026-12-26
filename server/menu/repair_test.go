@@ -160,6 +160,10 @@ func TestRepair(t *testing.T) {
 				if err := b.Repair(tc.rename); err != nil {
 					t.Fatal(err)
 				}
+				if o.level != level {
+					t.Errorf("level changed before Commit: %d, want %d", o.level, level)
+				}
+				b.Commit()
 				if o.level != tc.wantLevel {
 					t.Errorf("level %d, want %d", o.level, tc.wantLevel)
 				}
@@ -274,6 +278,10 @@ func TestRepairWearsTheAnvilLast(t *testing.T) {
 				if err := b.Repair(name("Blade")); err != nil {
 					t.Fatal(err)
 				}
+				if tx.Block(pos) != anvil {
+					t.Fatalf("the block was %v before Commit", tx.Block(pos))
+				}
+				b.Commit()
 				if atResult != anvil {
 					t.Fatalf("the block was %v when the result was made", atResult)
 				}
@@ -289,5 +297,97 @@ func TestRepairWearsTheAnvilLast(t *testing.T) {
 				t.Errorf("%T: the anvil broke %v", mode, broke)
 			}
 		}
+	})
+}
+
+func TestRepairMergeFixes(t *testing.T) {
+	t.Run("maxed book with incompatible enchant refused without destroying book", func(t *testing.T) {
+		w, _ := newWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			input := item.NewStack(item.EnchantedBook{}, 1).WithEnchantments(item.NewEnchantment(enchantment.Sharpness, 5))
+			material := item.NewStack(item.EnchantedBook{}, 1).WithEnchantments(
+				item.NewEnchantment(enchantment.Sharpness, 5),
+				item.NewEnchantment(enchantment.Smite, 1),
+			)
+			o := &stationOwner{mode: world.GameModeSurvival, level: 30}
+			b, inv := stationBatch(t, tx, cube.Pos{}, block.Anvil{Type: block.UndamagedAnvil()}, o, map[int]item.Stack{
+				menu.UIAnvilInput: input, menu.UIAnvilMaterial: material,
+			})
+			if err := b.Repair(nil); err == nil {
+				t.Fatal("expected maxed + incompatible book merge to be refused")
+			}
+			if got := uiSlot(inv, menu.UIAnvilMaterial).Count(); got != 1 {
+				t.Fatalf("material count = %d, want 1", got)
+			}
+		})
+	})
+
+	t.Run("material book consumes single item", func(t *testing.T) {
+		w, _ := newWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			input := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1)
+			material := item.NewStack(item.EnchantedBook{}, 1).WithEnchantments(item.NewEnchantment(enchantment.Sharpness, 2))
+			o := &stationOwner{mode: world.GameModeSurvival, level: 30}
+			b, inv := stationBatch(t, tx, cube.Pos{}, block.Anvil{Type: block.UndamagedAnvil()}, o, map[int]item.Stack{
+				menu.UIAnvilInput: input, menu.UIAnvilMaterial: material,
+			})
+			if err := b.Repair(nil); err != nil {
+				t.Fatal(err)
+			}
+			if !uiSlot(inv, menu.UIAnvilMaterial).Empty() {
+				t.Fatalf("material slot left = %v, want empty", uiSlot(inv, menu.UIAnvilMaterial))
+			}
+		})
+	})
+
+	t.Run("item-incompatible enchantment does not add conflict cost", func(t *testing.T) {
+		w, _ := newWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			// Pickaxe has Silk Touch; book has Sharpness I (invalid for pickaxe) and Efficiency II (cost 1*2=2).
+			// If Sharpness ran the conflict loop against Silk Touch, cost would be 3 instead of 2.
+			input := item.NewStack(item.Pickaxe{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.SilkTouch, 1))
+			material := item.NewStack(item.EnchantedBook{}, 1).WithEnchantments(
+				item.NewEnchantment(enchantment.Sharpness, 1),
+				item.NewEnchantment(enchantment.Efficiency, 2),
+			)
+			o := &stationOwner{mode: world.GameModeSurvival, level: 30}
+			b, _ := stationBatch(t, tx, cube.Pos{}, block.Anvil{Type: block.UndamagedAnvil()}, o, map[int]item.Stack{
+				menu.UIAnvilInput: input, menu.UIAnvilMaterial: material,
+			})
+			if err := b.Repair(nil); err != nil {
+				t.Fatal(err)
+			}
+			b.Commit()
+			if o.level != 28 {
+				t.Fatalf("remaining level = %d, want 28 (cost 2)", o.level)
+			}
+		})
+	})
+	t.Run("rollback preserves level and anvil", func(t *testing.T) {
+		w, _ := newWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := cube.Pos{}
+			anvil := block.Anvil{Type: block.VeryDamagedAnvil()}
+			for range 100 {
+				o := &stationOwner{mode: world.GameModeSurvival, level: 30}
+				b, inv := stationBatch(t, tx, pos, anvil, o, map[int]item.Stack{
+					menu.UIAnvilInput: item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1),
+				})
+				if err := b.Repair(name("Blade")); err != nil {
+					t.Fatal(err)
+				}
+				b.Rollback()
+				b.Commit()
+				if o.level != 30 {
+					t.Fatalf("level after rollback = %d, want 30", o.level)
+				}
+				if tx.Block(pos) != anvil {
+					t.Fatalf("anvil damaged after rollback: %v", tx.Block(pos))
+				}
+				if uiSlot(inv, menu.UIAnvilInput).Empty() || !uiSlot(inv, menu.UIResult).Empty() {
+					t.Fatalf("slots not restored after rollback")
+				}
+			}
+		})
 	})
 }

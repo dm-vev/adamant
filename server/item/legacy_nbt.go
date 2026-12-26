@@ -31,7 +31,10 @@ func legacyComponents(id string, legacy map[string]any) map[string]any {
 	}
 	// moveTagToComponent: a value equal to the default IntTag(0) is none.
 	moveInt := func(key, component string) {
-		if v, ok := take(key); ok && v != int32(0) {
+		if v, ok := take(key); ok {
+			if n, isInt := canonicalInt(v); isInt && n == 0 {
+				return
+			}
 			c[component] = v
 		}
 	}
@@ -46,7 +49,7 @@ func legacyComponents(id string, legacy map[string]any) map[string]any {
 		}
 	}
 	if v, ok := take("Unbreakable"); ok {
-		if n, isInt := canonicalInt(v); isInt && int8(n) != 0 {
+		if n, isInt := canonicalInt(v); isInt && n != 0 {
 			c["minecraft:unbreakable"] = map[string]any{}
 		}
 	}

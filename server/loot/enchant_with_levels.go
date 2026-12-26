@@ -25,7 +25,8 @@ func selectSourceEnchantments(random *vanilla.Random, stack item.Stack, cost int
 		return nil
 	}
 	enchantability := value.EnchantmentValue()
-	cost += 1 + int(random.NextInt(int32(enchantability/4+1))) + int(random.NextInt(int32(enchantability/4+1)))
+	bound := clampInt32Bound(int64(enchantability)/4 + 1)
+	cost += 1 + int(random.NextInt(bound)) + int(random.NextInt(bound))
 	span := (random.NextFloat() + random.NextFloat() - 1) * .15
 	cost = max(1, int(math.Floor(float64(float32(cost)+float32(cost)*span+.5))))
 	available := availableSourceEnchantments(stack, cost, options)
@@ -84,18 +85,18 @@ func availableSourceEnchantments(stack item.Stack, cost int, options []string) [
 }
 
 func weightedSourceEnchantment(random *vanilla.Random, candidates []selectedEnchantment) selectedEnchantment {
-	total := int32(0)
+	total := int64(0)
 	for _, candidate := range candidates {
-		total += int32(candidate.definition.Weight)
+		total += int64(candidate.definition.Weight)
 	}
-	draw := random.NextInt(total)
+	draw := int64(random.NextInt(clampInt32Bound(total)))
 	for _, candidate := range candidates {
-		draw -= int32(candidate.definition.Weight)
+		draw -= int64(candidate.definition.Weight)
 		if draw < 0 {
 			return candidate
 		}
 	}
-	panic("weighted enchantment selection exceeded total weight")
+	return candidates[len(candidates)-1]
 }
 
 func filterSourceCompatible(candidates []selectedEnchantment, selected *sourceEnchantmentDefinition) []selectedEnchantment {
@@ -172,7 +173,8 @@ func EnchantMobSpawnEquipment(stack item.Stack, specialMultiplier float32, rando
 		return item.Stack{}, fmt.Errorf("mob-spawn enchantment provider requires a random source")
 	}
 	maxCost := 5 + int(specialMultiplier*17)
-	cost := 5 + int(random.NextInt(int32(maxCost-5+1)))
+	bound := clampInt32Bound(int64(maxCost) - 5 + 1)
+	cost := 5 + int(random.NextInt(bound))
 	data, err := item.StackToStructureNBT(stack)
 	if err != nil {
 		return item.Stack{}, err

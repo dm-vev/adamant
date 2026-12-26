@@ -2,6 +2,7 @@ package menu
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/dm-vev/adamant/server/item"
@@ -65,7 +66,15 @@ func (t *Tx) BeginAutoCraft(craft recipe.Recipe, timesCrafted int) (*AutoCraft, 
 
 	remaining := make([]int, len(flattenedInputs))
 	for i, expected := range flattenedInputs {
+		if expected.Count() > 0 && timesCrafted > math.MaxInt/expected.Count() {
+			return nil, fmt.Errorf("times crafted %v overflows input count %v", timesCrafted, expected.Count())
+		}
 		remaining[i] = expected.Count() * timesCrafted
+	}
+	for _, o := range craft.Output() {
+		if o.Count() > 0 && timesCrafted > math.MaxInt/o.Count() {
+			return nil, fmt.Errorf("output count overflows int")
+		}
 	}
 	return &AutoCraft{
 		t:         t,

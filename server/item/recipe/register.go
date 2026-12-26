@@ -58,9 +58,12 @@ func Register(recipe Recipe) {
 	if ok || okTwo {
 		// Both potion recipes and container changes name their reagent
 		// second, and both make it a brewing reagent.
-		stack := recipe.Input()[1].(item.Stack)
-		name, _ := stack.Item().EncodeItem()
-		reagent[name] = stack
+		if inputs := recipe.Input(); len(inputs) > 1 {
+			if stack, isStack := inputs[1].(item.Stack); isStack && !stack.Empty() {
+				name, _ := stack.Item().EncodeItem()
+				reagent[name] = stack
+			}
+		}
 	}
 
 	if ok || okTwo {
@@ -101,7 +104,7 @@ func Perform(block string, input ...world.Item) (output []item.Stack, ok bool) {
 	recipeMu.RUnlock()
 	_, containerChange := r.(PotionContainerChange)
 	for ind, it := range r.Output() {
-		if containerChange {
+		if containerChange && ind < len(input) && input[ind] != nil {
 			name, _ := it.Item().EncodeItem()
 			_, meta := input[ind].EncodeItem()
 			if i, ok := world.ItemByName(name, meta); ok {

@@ -34,7 +34,11 @@ func (quickCharge) Rarity() item.EnchantmentRarity {
 
 // ChargeDuration returns the charge duration.
 func (quickCharge) ChargeDuration(level int) time.Duration {
-	return time.Duration((1.25 - 0.25*float64(level)) * float64(time.Second))
+	d := time.Duration((1.25 - 0.25*float64(level)) * float64(time.Second))
+	if d < 50*time.Millisecond {
+		return 50 * time.Millisecond
+	}
+	return d
 }
 
 // CompatibleWithEnchantment ...

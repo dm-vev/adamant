@@ -3,6 +3,7 @@ package menu
 import (
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -52,6 +53,9 @@ func deriveMultiCraftResult(craft *MultiCraft) (item.Stack, error) {
 			default:
 				return item.Stack{}, fmt.Errorf("firework multi recipe contains invalid input %v", stack)
 			}
+		}
+		if craft.times < 1 || craft.times > 64/3 {
+			return item.Stack{}, fmt.Errorf("firework multi recipe supplied invalid inputs")
 		}
 		count := 3 * craft.times
 		if paper != 1 || gunpowder < 1 || gunpowder > 3 || count > 64 {
@@ -119,6 +123,9 @@ func deriveMultiCraftResult(craft *MultiCraft) (item.Stack, error) {
 		} else {
 			book.Generation = item.CopyOfCopyGeneration()
 		}
+		if craft.times < 1 || writable+1 > math.MaxInt/craft.times {
+			return item.Stack{}, fmt.Errorf("book cloning output count overflows int")
+		}
 		return withCount(source.WithItem(book), (writable+1)*craft.times)
 	case bannerDuplicateMultiRecipe:
 		if len(inputs) != 2 {
@@ -134,52 +141,63 @@ func deriveMultiCraftResult(craft *MultiCraft) (item.Stack, error) {
 		if len(second.Patterns) != 0 {
 			source = inputs[1]
 		}
+		if craft.times < 1 || craft.times > math.MaxInt/2 {
+			return item.Stack{}, fmt.Errorf("banner duplication output count overflows int")
+		}
 		return withCount(source, 2*craft.times)
 	case bannerAddPatternMultiRecipe:
-		var source item.Stack
-		var colour item.Colour
-		dyes, patterns := 0, 0
-		var pattern item.BannerPattern
-		for _, stack := range inputs {
-			switch it := stack.Item().(type) {
-			case block.Banner:
-				if !source.Empty() {
-					return item.Stack{}, fmt.Errorf("banner pattern recipe contains multiple banners")
-				}
-				source = stack
-			case item.Dye:
-				if dyes > 0 && colour != it.Colour {
-					return item.Stack{}, fmt.Errorf("banner pattern recipe contains different dyes")
-				}
-				colour, dyes = it.Colour, dyes+1
-			case item.BannerPattern:
-				pattern, patterns = it, patterns+1
-			default:
-				return item.Stack{}, fmt.Errorf("banner pattern recipe contains invalid input")
-			}
+		result, err := deriveBannerPatternMultiResult(craft.input, inputs)
+		if err != nil {
+			return item.Stack{}, err
 		}
-		sourceBanner, ok := source.Item().(block.Banner)
-		if !ok || sourceBanner.Illager || len(sourceBanner.Patterns) >= 6 || dyes == 0 || patterns > 1 {
-			return item.Stack{}, fmt.Errorf("banner pattern recipe supplied invalid inputs")
-		}
-
-		var added block.BannerPatternType
-		if patterns == 1 {
-			if len(inputs) != 3 {
-				return item.Stack{}, fmt.Errorf("banner template recipe requires one banner, dye and template")
-			}
-			added, ok = bannerPatternForItem(pattern.Type)
-		} else {
-			added, ok = bannerPatternFromGrid(craft.input)
-		}
-		if !ok {
-			return item.Stack{}, fmt.Errorf("banner pattern recipe has no valid pattern for its inputs")
-		}
-		sourceBanner.Patterns = append(slices.Clone(sourceBanner.Patterns), block.BannerPatternLayer{Type: added, Colour: colour})
-		return withCount(source.WithItem(sourceBanner), craft.times)
+		return withCount(result, craft.times)
 	default:
 		return item.Stack{}, fmt.Errorf("unsupported multi recipe UUID %v", craft.recipe.UUID())
 	}
+}
+
+func deriveBannerPatternMultiResult(grid, inputs []item.Stack) (item.Stack, error) {
+	var source item.Stack
+	var colour item.Colour
+	dyes, patterns := 0, 0
+	var pattern item.BannerPattern
+	for _, stack := range inputs {
+		switch it := stack.Item().(type) {
+		case block.Banner:
+			if !source.Empty() {
+				return item.Stack{}, fmt.Errorf("banner pattern recipe contains multiple banners")
+			}
+			source = stack
+		case item.Dye:
+			if dyes > 0 && colour != it.Colour {
+				return item.Stack{}, fmt.Errorf("banner pattern recipe contains different dyes")
+			}
+			colour, dyes = it.Colour, dyes+1
+		case item.BannerPattern:
+			pattern, patterns = it, patterns+1
+		default:
+			return item.Stack{}, fmt.Errorf("banner pattern recipe contains invalid input")
+		}
+	}
+	sourceBanner, ok := source.Item().(block.Banner)
+	if !ok || sourceBanner.Illager || len(sourceBanner.Patterns) >= 6 || dyes == 0 || patterns > 1 {
+		return item.Stack{}, fmt.Errorf("banner pattern recipe supplied invalid inputs")
+	}
+
+	var added block.BannerPatternType
+	if patterns == 1 {
+		if len(inputs) != 3 {
+			return item.Stack{}, fmt.Errorf("banner template recipe requires one banner, dye and template")
+		}
+		added, ok = bannerPatternForItem(pattern.Type)
+	} else {
+		added, ok = bannerPatternFromGrid(grid)
+	}
+	if !ok {
+		return item.Stack{}, fmt.Errorf("banner pattern recipe has no valid pattern for its inputs")
+	}
+	sourceBanner.Patterns = append(slices.Clone(sourceBanner.Patterns), block.BannerPatternLayer{Type: added, Colour: colour})
+	return source.WithItem(sourceBanner), nil
 }
 
 // repairedMultiResult returns the item two damaged items of the same kind

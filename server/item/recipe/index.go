@@ -207,6 +207,8 @@ func indexedRecipeMatches(j indexedRecipe, r Recipe) bool {
 	}
 }
 
+const maxUnorderedMatchSteps = 4096
+
 func unorderedInputsMatch(rawInputs []json.RawMessage, inputs []Item) bool {
 	if len(rawInputs) != len(inputs) {
 		return false
@@ -220,12 +222,17 @@ func unorderedInputsMatch(rawInputs []json.RawMessage, inputs []Item) bool {
 		}
 	}
 	used := make([]bool, len(inputs))
+	steps := 0
 	var assign func(int) bool
 	assign = func(index int) bool {
 		if index == len(alternatives) {
 			return true
 		}
 		for i, in := range inputs {
+			steps++
+			if steps > maxUnorderedMatchSteps {
+				return false
+			}
 			if !used[i] && ingredientMatches(in, alternatives[index]) {
 				used[i] = true
 				if assign(index + 1) {

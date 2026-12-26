@@ -69,6 +69,12 @@ func TestPayBeacon(t *testing.T) {
 						t.Errorf("level %d, primary %T, secondary %T: paid %v, want %v (%v)", level, primary, second, err == nil, allowed, err)
 						continue
 					}
+					if allowed {
+						if got := tx.Block(pos).(block.Beacon); got.Primary != nil {
+							t.Errorf("level %d: beacon changed before Commit", level)
+						}
+						b.Commit()
+					}
 					got := tx.Block(pos).(block.Beacon)
 					if !allowed {
 						if len(b.Changes()) != 0 || got.Primary != nil {
@@ -141,10 +147,39 @@ func TestPayBeaconRefuses(t *testing.T) {
 					}
 					return
 				}
+				b.Commit()
 				if got := tx.Block(pos).(block.Beacon); got.Primary != effect.Haste || got.Secondary != effect.Regeneration {
 					t.Errorf("no effects changed the effects of the beacon to %T and %T", got.Primary, got.Secondary)
 				}
 			})
 		})
 	}
+	t.Run("consumes one item from stack and defers block update", func(t *testing.T) {
+		w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+		t.Cleanup(func() { _ = w.Close() })
+		<-w.Exec(func(tx *world.Tx) {
+			pos := cube.Pos{0, 64, 0}
+			beaconOfLevel(tx, pos, 1)
+			m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+			b, inv := testBatch(tx, m, nil)
+			_ = inv.UI.SetItem(menu.UIBeaconPayment, item.NewStack(item.Diamond{}, 64))
+			if err := b.PayBeacon(effect.Speed, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := inv.UI.Item(menu.UIBeaconPayment); got.Count() != 63 {
+				t.Fatalf("payment count after PayBeacon = %d, want 63", got.Count())
+			}
+			if got := tx.Block(pos).(block.Beacon); got.Primary != nil {
+				t.Fatalf("beacon primary changed before Commit: %v", got.Primary)
+			}
+			b.Rollback()
+			b.Commit()
+			if got, _ := inv.UI.Item(menu.UIBeaconPayment); got.Count() != 64 {
+				t.Fatalf("payment count after Rollback = %d, want 64", got.Count())
+			}
+			if got := tx.Block(pos).(block.Beacon); got.Primary != nil {
+				t.Fatalf("beacon primary changed after Rollback: %v", got.Primary)
+			}
+		})
+	})
 }

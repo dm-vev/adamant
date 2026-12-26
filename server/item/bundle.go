@@ -10,6 +10,11 @@ import (
 	"github.com/dm-vev/adamant/server/world/sound"
 )
 
+const (
+	maxBundleDepth = 16
+	maxBundleItems = 64
+)
+
 // Bundle is a container item with up to one item-equivalent of contents.
 type Bundle struct {
 	contents []Stack
@@ -89,10 +94,17 @@ func (Bundle) WithContents(stack Stack, contents BundleContents) Stack {
 
 // Weight returns the bundle fullness as a fraction from zero through one.
 func (b Bundle) Weight(stack Stack) float64 {
+	return b.weight(stack, 0)
+}
+
+func (b Bundle) weight(stack Stack, depth int) float64 {
+	if depth >= maxBundleDepth {
+		return 1
+	}
 	contents := b.Contents(stack)
 	var weight float64
 	for _, content := range contents.Items {
-		weight += b.itemWeight(content) * float64(content.Count())
+		weight += b.itemWeightDepth(content, depth+1) * float64(content.Count())
 	}
 	return math.Min(weight, 1)
 }
@@ -220,11 +232,15 @@ func (b Bundle) Select(bundle Stack, offset int) Stack {
 // one over their stack size. Items that cannot fit inside container items,
 // shulker boxes, weigh nothing so none fit.
 func (b Bundle) itemWeight(stack Stack) float64 {
-	if stack.Empty() || !canFitInsideContainerItems(stack.Item()) {
+	return b.itemWeightDepth(stack, 0)
+}
+
+func (b Bundle) itemWeightDepth(stack Stack, depth int) float64 {
+	if stack.Empty() || !canFitInsideContainerItems(stack.Item()) || depth >= maxBundleDepth {
 		return 0
 	}
 	if nested, ok := stack.Item().(Bundle); ok {
-		return 1.0/16 + nested.Weight(stack)
+		return 1.0/16 + nested.weight(stack, depth+1)
 	}
 	if hive, ok := stack.Item().(interface{ HasBees() bool }); ok && hive.HasBees() {
 		return 1
@@ -241,34 +257,74 @@ func canFitInsideContainerItems(it world.Item) bool {
 
 // EncodeNBT preserves nested item stacks across save/load.
 func (b Bundle) EncodeNBT() map[string]any {
-	items := make([]any, 0, len(b.contents))
-	for _, stack := range b.contents {
-		items = append(items, encodeBundleStack(stack))
+	return b.encodeNBT(0)
+}
+
+func (b Bundle) encodeNBT(depth int) map[string]any {
+	if depth >= maxBundleDepth {
+		return map[string]any{"Items": []any{}}
+	}
+	n := min(len(b.contents), maxBundleItems)
+	items := make([]any, 0, n)
+	for _, stack := range b.contents[:n] {
+		encoded := encodeBundleStack(stack, depth+1)
+		if len(encoded) == 0 {
+			continue
+		}
+		items = append(items, encoded)
 	}
 	return map[string]any{"Items": items}
 }
 
 // DecodeNBT restores nested stacks from bundle item data.
 func (b Bundle) DecodeNBT(data map[string]any) any {
+	return b.decodeNBT(data, 0)
+}
+
+func (b Bundle) decodeNBT(data map[string]any, depth int) Bundle {
+	if depth >= maxBundleDepth {
+		b.contents, b.selected = nil, -1
+		return b
+	}
 	contents := BundleContents{Selected: -1}
 	registry := world.BlockRegistryFromNBT(data)
-	add := func(raw any) {
+	var totalWeight float64
+	add := func(raw any) bool {
+		if len(contents.Items) >= maxBundleItems {
+			return false
+		}
 		encoded, ok := raw.(map[string]any)
 		if !ok {
-			return
+			return true
 		}
-		if stack := decodeBundleStack(encoded, registry); !stack.Empty() {
-			contents.Items = append(contents.Items, stack)
+		stack := decodeBundleStack(encoded, registry, depth)
+		if stack.Empty() || !canFitInsideContainerItems(stack.Item()) {
+			return true
 		}
+		w := b.itemWeightDepth(stack, depth)
+		if w <= 0 {
+			return true
+		}
+		stackWeight := w * float64(stack.Count())
+		if totalWeight+stackWeight > 1+1e-9 {
+			return true
+		}
+		totalWeight += stackWeight
+		contents.Items = append(contents.Items, stack)
+		return true
 	}
 	switch items := data["Items"].(type) {
 	case []any:
-		for _, raw := range items {
-			add(raw)
+		for i, raw := range items {
+			if i >= maxBundleItems || !add(raw) {
+				break
+			}
 		}
 	case []map[string]any:
-		for _, encoded := range items {
-			add(encoded)
+		for i, encoded := range items {
+			if i >= maxBundleItems || !add(encoded) {
+				break
+			}
 		}
 	}
 	if len(contents.Items) == 0 {
@@ -276,12 +332,50 @@ func (b Bundle) DecodeNBT(data map[string]any) any {
 	}
 	b.contents, b.selected = contents.Items, contents.Selected
 	return b
-
 }
-func encodeBundleStack(stack Stack) map[string]any {
+
+func encodeBundleStack(stack Stack, depth int) map[string]any {
+	if nested, ok := stack.Item().(Bundle); ok {
+		if depth >= maxBundleDepth {
+			return nil
+		}
+		clean := Bundle{Colour: nested.Colour, Dyed: nested.Dyed}
+		m := WriteNBT(stack.WithItem(clean))
+		nestedTag := nested.encodeNBT(depth)
+		if len(nestedTag) > 0 {
+			tag, ok := m["tag"].(map[string]any)
+			if !ok {
+				tag = make(map[string]any, len(nestedTag))
+				m["tag"] = tag
+			}
+			for k, v := range nestedTag {
+				tag[k] = v
+			}
+		}
+		return m
+	}
 	return WriteNBT(stack)
 }
 
-func decodeBundleStack(data map[string]any, registry world.BlockRegistry) Stack {
+func decodeBundleStack(data map[string]any, registry world.BlockRegistry, depth int) Stack {
+	if name, _ := data["Name"].(string); strings.HasSuffix(name, "bundle") {
+		if v, ok := world.ItemByName(name, nbtInt16(data, "Damage")); ok {
+			if nested, isBundle := v.(Bundle); isBundle {
+				if depth+1 >= maxBundleDepth {
+					return Stack{}
+				}
+				tag, _ := data["tag"].(map[string]any)
+				if tag == nil {
+					tag = map[string]any{}
+				}
+				decoded := nested.decodeNBT(tag, depth+1)
+				count := int(nbtUint8(data, "Count"))
+				if count <= 0 {
+					return Stack{}
+				}
+				return ReadTag(tag, NewStack(decoded, 1))
+			}
+		}
+	}
 	return ReadNBT(data, registry)
 }

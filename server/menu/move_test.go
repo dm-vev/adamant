@@ -431,9 +431,16 @@ func TestDrop(t *testing.T) {
 		if err := b.Drop(ref(inv.Main, 0, 5), 3); err != nil {
 			t.Fatal(err)
 		}
+		if len(o.dropped) != 0 {
+			t.Fatalf("dropped before Commit: %v", o.dropped)
+		}
+		b.Commit()
 		if len(o.dropped) != 1 || !o.dropped[0].Equal(apples(3)) || !slotOf(inv.Main, 0).Equal(apples(7)) {
 			t.Fatalf("dropped %v, %v left", o.dropped, slotOf(inv.Main, 0))
 		}
+		b, inv = ownerBatch(tx, nil, o)
+		_ = inv.Main.SetItem(0, apples(7))
+		inv.Main.Handle(cancelling{log: &log, cancel: "drop 1"})
 		if err := b.Drop(ref(inv.Main, 0, 5), 8); err == nil {
 			t.Error("eight apples of seven were dropped")
 		}
@@ -441,15 +448,31 @@ func TestDrop(t *testing.T) {
 		if err := b.Drop(ref(inv.Main, 0, 5), 2); err != nil {
 			t.Fatal(err)
 		}
+		b.Commit()
 		if !slotOf(inv.Main, 0).Equal(apples(7)) {
 			t.Errorf("%v left of a drop the player did not make", slotOf(inv.Main, 0))
 		}
+		b, inv = ownerBatch(tx, nil, o)
+		inv.Main.Handle(cancelling{log: &log, cancel: "drop 1"})
 		_ = inv.Main.SetItem(1, apples(1))
 		if err := b.Drop(ref(inv.Main, 1, 5), 1); err == nil {
 			t.Error("a drop the handler cancelled was made")
 		}
 		if want := []string{"drop 0 of 3", "drop 0 of 2", "drop 1 of 1"}; !slices.Equal(log, want) {
 			t.Errorf("the handler saw %q, want %q", log, want)
+		}
+		// Rollback must not drop the item entity and must restore the slot.
+		o.refuseDrops = false
+		o.dropped = nil
+		b, inv = ownerBatch(tx, nil, o)
+		_ = inv.Main.SetItem(0, apples(5))
+		if err := b.Drop(ref(inv.Main, 0, 5), 3); err != nil {
+			t.Fatal(err)
+		}
+		b.Rollback()
+		b.Commit()
+		if len(o.dropped) != 0 || !slotOf(inv.Main, 0).Equal(apples(5)) {
+			t.Errorf("after rollback: dropped %v, slot 0 holds %v", o.dropped, slotOf(inv.Main, 0))
 		}
 	})
 }

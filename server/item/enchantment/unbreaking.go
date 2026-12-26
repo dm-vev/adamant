@@ -47,6 +47,9 @@ func (unbreaking) CompatibleWithItem(i world.Item) bool {
 
 // Reduce returns the amount of damage that should be reduced with unbreaking.
 func (unbreaking) Reduce(it world.Item, level, amount int) int {
+	if level <= 0 || amount <= 0 {
+		return amount
+	}
 	after := amount
 	_, ok := it.(item.Armour)
 	for i := 0; i < amount; i++ {

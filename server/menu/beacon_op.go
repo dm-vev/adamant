@@ -51,9 +51,12 @@ func (t *Tx) PayBeacon(primary, secondary effect.LastingType) error {
 	if secondary != nil {
 		beacon.Secondary = secondary
 	}
-	t.o.Tx.SetBlock(pos, beacon, nil)
-
-	_ = t.set(t.named(slot, RoleBeaconPayment), item.Stack{})
+	if err := t.set(t.named(slot, RoleBeaconPayment), payment.Grow(-1)); err != nil {
+		return err
+	}
+	t.deferCommit(func() {
+		t.o.Tx.SetBlock(pos, beacon, nil)
+	})
 	return nil
 }
 

@@ -55,10 +55,13 @@ func (f Firework) UseOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3, 
 	return true
 }
 
+const maxFireworkExplosions = 256
+
 // EncodeNBT ...
 func (f Firework) EncodeNBT() map[string]any {
-	explosions := make([]any, 0, len(f.Explosions))
-	for _, explosion := range f.Explosions {
+	n := min(len(f.Explosions), maxFireworkExplosions)
+	explosions := make([]any, 0, n)
+	for _, explosion := range f.Explosions[:n] {
 		explosions = append(explosions, explosion.EncodeNBT())
 	}
 	flightTicks := encodeFireworkFlightTicks(f.Duration)
@@ -72,8 +75,9 @@ func (f Firework) EncodeNBT() map[string]any {
 func (f Firework) DecodeNBT(data map[string]any) any {
 	if fireworks, ok := data["Fireworks"].(map[string]any); ok {
 		if explosions, ok := fireworks["Explosions"].([]any); ok {
-			f.Explosions = make([]FireworkExplosion, 0, len(explosions))
-			for _, raw := range explosions {
+			n := min(len(explosions), maxFireworkExplosions)
+			f.Explosions = make([]FireworkExplosion, 0, n)
+			for _, raw := range explosions[:n] {
 				explosionData, ok := raw.(map[string]any)
 				if !ok {
 					continue

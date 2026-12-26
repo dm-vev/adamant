@@ -2,6 +2,7 @@ package menu
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item/recipe"
@@ -34,6 +35,9 @@ func (t *Tx) Cut(r recipe.Recipe, times int) error {
 	}
 
 	expectedInputs := craft.Input()
+	if len(expectedInputs) == 0 {
+		return fmt.Errorf("stonecutter recipe has no input")
+	}
 	inputSlot := Slot{Inv: t.o.Inv.UI, Index: UIStonecutterInput}
 	input, _ := t.Item(inputSlot)
 	if err := ensureUnlockedForCrafting(input); err != nil {
@@ -47,6 +51,11 @@ func (t *Tx) Cut(r recipe.Recipe, times int) error {
 	}
 
 	output := craft.Output()
+	for _, o := range output {
+		if o.Count() > 0 && timesCrafted > math.MaxInt/o.Count() {
+			return fmt.Errorf("output count overflows int")
+		}
+	}
 	_ = t.set(t.named(inputSlot, RoleStonecutterInput), input.Grow(-timesCrafted))
 	return t.createResults(repeatStacks(output, timesCrafted)...)
 }

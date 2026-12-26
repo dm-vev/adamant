@@ -105,19 +105,31 @@ type Opts struct {
 
 // Tx is a batch of operations on the slots of a player and its menu. It
 // takes effect whole or not at all: an operation that fails leaves the batch
-// to be rolled back. The world effects of operations, such as experience
-// paid, blocks changed and entities spawned, happen as the operation runs and
-// are not rolled back, as before. A Tx is used within the transaction of
+// to be rolled back, and world side effects (drops, experience, trade uses,
+// beacon updates, anvil wear and seed resets) are deferred until Commit so
+// they never run on rollback. A Tx is used within the transaction of
 // Opts.Tx, and ends with Commit or Rollback.
 type Tx struct {
-	o       Opts
-	changes []Change
+	o          Opts
+	changes    []Change
+	postCommit []func()
+	// pendingLevelCost tracks experience levels reserved by deferred anvil or
+	// enchanting operations within this batch.
+	pendingLevelCost int
+	// pendingTradeUses tracks merchant offer uses reserved by deferred trades
+	// within this batch.
+	pendingTradeUses map[int]int
 	// results are the results of the crafts of the batch not taken yet, in
 	// the order they were made; a result taken is left empty in its place.
 	results []item.Stack
 	ended   bool
 	// multiCraft is the special recipe the batch crafts, nil if none.
 	multiCraft *MultiCraft
+}
+
+// deferCommit schedules fn to run only when the batch commits.
+func (t *Tx) deferCommit(fn func()) {
+	t.postCommit = append(t.postCommit, fn)
 }
 
 type txWithBuf struct {
@@ -140,6 +152,9 @@ func (t *Tx) refused() error {
 
 // Item returns the stack in a slot.
 func (t *Tx) Item(s Slot) (item.Stack, error) {
+	if s.Inv == nil {
+		return item.Stack{}, fmt.Errorf("nil inventory")
+	}
 	return s.Inv.Item(s.Index)
 }
 
@@ -169,7 +184,7 @@ func (t *Tx) TakeResult(i int) error {
 
 // createResults adds the results of a craft to the results of the batch.
 // The client takes each of several results itself (TakeResult); a single
-// result is taken at once, as index 0.
+// result is taken at once.
 func (t *Tx) createResults(results ...item.Stack) error {
 	t.results = append(t.results, results...)
 	if len(results) > 1 {
@@ -188,6 +203,9 @@ func (t *Tx) named(s Slot, r Role) Ref {
 // anything changes: its inventory would leave it as it was. A stack put in
 // a disabled slot of the crafter of the menu enables the slot first.
 func (t *Tx) set(r Ref, s item.Stack) error {
+	if r.Inv == nil {
+		return fmt.Errorf("nil inventory")
+	}
 	before, err := r.Inv.Item(r.Index)
 	if err != nil {
 		return err
@@ -210,11 +228,19 @@ func (t *Tx) set(r Ref, s item.Stack) error {
 	return nil
 }
 
-// Commit ends the batch. If a slot of the inventory of a block container of
-// the menu changed, the comparators reading it, and those of the other half
-// of a pair, are updated.
+// Commit ends the batch. Deferred side effects run once, then if a slot of the
+// inventory of a block container of the menu changed, the comparators reading
+// it, and those of the other half of a pair, are updated.
 func (t *Tx) Commit() {
+	if t.ended {
+		return
+	}
 	defer t.end()
+	fns := t.postCommit
+	t.postCommit = nil
+	for _, fn := range fns {
+		fn()
+	}
 	m := t.o.Menu
 	if m == nil {
 		return
@@ -242,12 +268,19 @@ func (t *Tx) Commit() {
 }
 
 // Rollback ends the batch with every slot it changed restored, the last
-// change first, so that each slot holds what it held before the batch.
+// change first, so that each slot holds what it held before the batch, and
+// discards all deferred side effects.
 func (t *Tx) Rollback() {
+	if t.ended {
+		return
+	}
 	defer t.end()
+	t.postCommit = nil
 	for i := len(t.changes) - 1; i >= 0; i-- {
 		c := t.changes[i]
-		_ = c.Ref.Inv.SetItem(c.Ref.Index, c.Before)
+		if c.Ref.Inv != nil {
+			_ = c.Ref.Inv.SetItem(c.Ref.Index, c.Before)
+		}
 	}
 }
 

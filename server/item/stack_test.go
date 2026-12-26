@@ -70,6 +70,9 @@ func TestStackWithDurability(t *testing.T) {
 	if !sword.WithDurability(0).Empty() {
 		t.Error("WithDurability(0) did not break the sword")
 	}
+	if !sword.WithDurability(-5).Empty() {
+		t.Error("WithDurability(-5) did not break the sword")
+	}
 	if got := NewStack(Apple{}, 1).WithDurability(5); got.Durability() != -1 {
 		t.Error("an apple got a durability")
 	}

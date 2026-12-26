@@ -69,13 +69,20 @@ func (t *Tx) Grind() error {
 		resultStack = resultStack.WithDurability(firstDurability + secondDurability + maxDurability*5/100)
 	}
 
-	for _, o := range entity.NewExperienceOrbs(t.o.Tx, entity.EyePosition(t.o.Owner), experienceFromEnchantments(resultStack)) {
-		t.o.Tx.AddEntity(o)
-	}
-
+	xp := experienceFromEnchantments(resultStack)
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneFirst}, RoleGrindstoneFirst), item.Stack{})
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIGrindstoneSecond}, RoleGrindstoneSecond), item.Stack{})
-	return t.createResults(stripPossibleEnchantments(resultStack))
+	if err := t.createResults(stripPossibleEnchantments(resultStack)); err != nil {
+		return err
+	}
+	if xp > 0 {
+		t.deferCommit(func() {
+			for _, o := range entity.NewExperienceOrbs(t.o.Tx, entity.EyePosition(t.o.Owner), xp) {
+				t.o.Tx.AddEntity(o)
+			}
+		})
+	}
+	return nil
 }
 
 // curseEnchantment represents an enchantment that may be a curse enchantment.
@@ -87,7 +94,7 @@ type curseEnchantment interface {
 func experienceFromEnchantments(stack item.Stack) int {
 	var totalCost int
 	for _, enchant := range stack.Enchantments() {
-		if _, ok := enchant.Type().(curseEnchantment); ok {
+		if c, ok := enchant.Type().(curseEnchantment); ok && c.Curse() {
 			continue
 		}
 		cost, _ := enchant.Type().Cost(enchant.Level())
@@ -112,7 +119,7 @@ func experienceFromEnchantments(stack item.Stack) int {
 // stripPossibleEnchantments strips all enchantments possible, excluding curses.
 func stripPossibleEnchantments(stack item.Stack) item.Stack {
 	for _, enchant := range stack.Enchantments() {
-		if _, ok := enchant.Type().(curseEnchantment); ok {
+		if c, ok := enchant.Type().(curseEnchantment); ok && c.Curse() {
 			continue
 		}
 		stack = stack.WithoutEnchantments(enchant.Type())

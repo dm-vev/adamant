@@ -2,10 +2,13 @@ package menu
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 )
 
@@ -54,44 +57,19 @@ func (t *Tx) Repair(name *string) (err error) {
 	// The sum of the input's anvil cost as well as the material's anvil cost.
 	anvilCost := input.AnvilCost()
 	if !material.Empty() {
-		anvilCost += material.AnvilCost()
+		if anvilCost > math.MaxInt-material.AnvilCost() {
+			anvilCost = math.MaxInt
+		} else {
+			anvilCost += material.AnvilCost()
+		}
 	}
 
 	// The material input may be empty (if the player is only renaming, for example).
 	var actionCost, renameCost, repairCount int
 	if !material.Empty() {
-		// First check if we are trying to repair the item with a material.
-		if repairable, ok := input.Item().(item.Repairable); ok && repairable.RepairableBy(material) {
-			result, actionCost, repairCount, err = repairItemWithMaterial(input, material, result)
-			if err != nil {
-				return err
-			}
-		} else {
-			_, book := material.Item().(item.EnchantedBook)
-			_, durable := input.Item().(item.Durable)
-
-			// Ensure that the input item is repairable, or the material item is an enchanted book. If not, this is an
-			// invalid scenario, and we should return an error.
-			enchantedBook := book && len(material.Enchantments()) > 0
-			if !enchantedBook && (input.Item() != material.Item() || !durable) {
-				return fmt.Errorf("input item is not repairable/same type or material item is not an enchanted book")
-			}
-
-			// If the material is another durable item, we just need to increase the durability of the result by the
-			// material's durability at 12%.
-			if durable && !enchantedBook {
-				result, actionCost = repairItemWithDurable(input, material, result)
-			}
-
-			// Merge enchantments on the material item onto the result item.
-			var hasCompatible, hasIncompatible bool
-			result, hasCompatible, hasIncompatible, actionCost = mergeEnchantments(input, material, result, actionCost, enchantedBook, c)
-
-			// If we don't have any compatible enchantments and the input item isn't durable, then this is an invalid
-			// scenario, and we should return an error.
-			if !durable && hasIncompatible && !hasCompatible {
-				return fmt.Errorf("no compatible enchantments but have incompatible ones")
-			}
+		result, actionCost, repairCount, err = combineAnvilItems(input, material, c)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -122,11 +100,8 @@ func (t *Tx) Repair(name *string) (err error) {
 	}
 
 	// Ensure we have enough levels (or if we're in creative mode, ignore the cost) to perform the action.
-	level := co.ExperienceLevel()
-	if level < cost && !c {
+	if !c && co.ExperienceLevel()-t.pendingLevelCost < cost {
 		return fmt.Errorf("not enough experience")
-	} else if !c {
-		co.SetExperienceLevel(level - cost)
 	}
 
 	// If we had a result item, we need to calculate the new anvil cost and update it on the item.
@@ -136,32 +111,93 @@ func (t *Tx) Repair(name *string) (err error) {
 			updatedAnvilCost = material.AnvilCost()
 		}
 		if renameCost != actionCost || renameCost == 0 {
-			updatedAnvilCost = updatedAnvilCost*2 + 1
+			if updatedAnvilCost > (math.MaxInt-1)/2 {
+				updatedAnvilCost = math.MaxInt
+			} else {
+				updatedAnvilCost = updatedAnvilCost*2 + 1
+			}
 		}
 		result = result.WithAnvilCost(updatedAnvilCost)
 	}
 
-	// If we're not in creative mode, we have a 12% chance of the anvil degrading down one state. If that is the case, we
-	// need to play the related sound and update the block state. Otherwise, we play a regular anvil use sound.
-	if !c && rand.Float64() < 0.12 {
-		damaged := anvil.Break()
-		if _, ok := damaged.(block.Air); ok {
-			tx.PlaySound(pos.Vec3Centre(), sound.AnvilBreak{})
-		} else {
-			tx.PlaySound(pos.Vec3Centre(), sound.AnvilUse{})
-		}
-		defer tx.SetBlock(pos, damaged, nil)
+	if err := t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIAnvilInput}, RoleAnvilInput), item.Stack{}); err != nil {
+		return err
+	}
+	if repairCount > 0 {
+		material = material.Grow(-repairCount)
+	} else if !material.Empty() {
+		material = material.Grow(-1)
+	}
+	if err := t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIAnvilMaterial}, RoleAnvilMaterial), material); err != nil {
+		return err
+	}
+	if err := t.createResults(result); err != nil {
+		return err
+	}
+	if !c {
+		t.pendingLevelCost += cost
+	}
+	// If we're not in creative mode, we have a 12% chance of the anvil degrading down one state.
+	// Defer XP deduction, sounds and anvil damage until Commit so rollback loses nothing.
+	shouldBreak := !c && rand.Float64() < 0.12
+	t.deferCommit(func() {
+		applyAnvilOutcome(tx, co, pos, anvil, cost, c, shouldBreak)
+	})
+	return nil
+}
+
+func applyAnvilOutcome(tx *world.Tx, co Owner, pos cube.Pos, anvil block.Anvil, cost int, creative, shouldBreak bool) {
+	if !creative {
+		co.SetExperienceLevel(max(0, co.ExperienceLevel()-cost))
+	}
+	if !shouldBreak {
+		tx.PlaySound(pos.Vec3Centre(), sound.AnvilUse{})
+		return
+	}
+	damaged := anvil.Break()
+	if _, ok := damaged.(block.Air); ok {
+		tx.PlaySound(pos.Vec3Centre(), sound.AnvilBreak{})
 	} else {
 		tx.PlaySound(pos.Vec3Centre(), sound.AnvilUse{})
 	}
+	tx.SetBlock(pos, damaged, nil)
+}
 
-	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIAnvilInput}, RoleAnvilInput), item.Stack{})
-	if repairCount > 0 {
-		_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIAnvilMaterial}, RoleAnvilMaterial), material.Grow(-repairCount))
-	} else {
-		_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UIAnvilMaterial}, RoleAnvilMaterial), item.Stack{})
+// combineAnvilItems combines input with a non-empty material stack in an anvil
+// and returns the resulting stack, action cost, and consumed material count.
+func combineAnvilItems(input, material item.Stack, creative bool) (item.Stack, int, int, error) {
+	// First check if we are trying to repair the item with a material.
+	if repairable, ok := input.Item().(item.Repairable); ok && repairable.RepairableBy(material) {
+		return repairItemWithMaterial(input, material, input)
 	}
-	return t.createResults(result)
+	_, book := material.Item().(item.EnchantedBook)
+	_, durable := input.Item().(item.Durable)
+
+	// Ensure that the input item is repairable, or the material item is an enchanted book. If not, this is an
+	// invalid scenario, and we should return an error.
+	enchantedBook := book && len(material.Enchantments()) > 0
+	if !enchantedBook && (input.Item() != material.Item() || !durable) {
+		return item.Stack{}, 0, 0, fmt.Errorf("input item is not repairable/same type or material item is not an enchanted book")
+	}
+
+	result := input
+	var actionCost int
+	// If the material is another durable item, we just need to increase the durability of the result by the
+	// material's durability at 12%.
+	if durable && !enchantedBook {
+		result, actionCost = repairItemWithDurable(input, material, result)
+	}
+
+	// Merge enchantments on the material item onto the result item.
+	var hasCompatible, hasIncompatible bool
+	result, hasCompatible, hasIncompatible, actionCost = mergeEnchantments(input, material, result, actionCost, enchantedBook, creative)
+
+	// If we don't have any compatible enchantments and the input item isn't durable, then this is an invalid
+	// scenario, and we should return an error.
+	if !durable && hasIncompatible && !hasCompatible {
+		return item.Stack{}, 0, 0, fmt.Errorf("no compatible enchantments but have incompatible ones")
+	}
+	return result, actionCost, 0, nil
 }
 
 // repairItemWithMaterial is a helper function that repairs an item stack with a given material stack. It returns the new item
@@ -212,11 +248,15 @@ func mergeEnchantments(input item.Stack, material item.Stack, result item.Stack,
 		if _, ok := input.Item().(item.EnchantedBook); ok {
 			compatible = true
 		}
+		if !compatible {
+			hasIncompatible = true
+			continue
+		}
 
 		// Then ensure that each input enchantment is compatible with this material enchantment. If one is not compatible,
 		// increase the cost by one.
 		for _, otherEnchant := range input.Enchantments() {
-			if otherType := otherEnchant.Type(); enchantType != otherType && !enchantType.CompatibleWithEnchantment(otherType) {
+			if otherType := otherEnchant.Type(); enchantType != otherType && (!enchantType.CompatibleWithEnchantment(otherType) || !otherType.CompatibleWithEnchantment(enchantType)) {
 				compatible = false
 				cost++
 			}
@@ -227,7 +267,6 @@ func mergeEnchantments(input item.Stack, material item.Stack, result item.Stack,
 			hasIncompatible = true
 			continue
 		}
-		hasCompatible = true
 
 		resultLevel := enchant.Level()
 		levelCost := resultLevel
@@ -246,6 +285,7 @@ func mergeEnchantments(input item.Stack, material item.Stack, result item.Stack,
 			// Update the level cost. (result level - existing level)
 			levelCost = resultLevel - existingEnchant.Level()
 		}
+		hasCompatible = true
 
 		// Now calculate the rarity cost. This is just the application cost of the rarity, however if the
 		// material is an enchanted book, then the rarity cost gets halved. If the new rarity cost is under one,

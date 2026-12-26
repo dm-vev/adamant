@@ -2,6 +2,8 @@ package loot
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/item"
 )
@@ -110,7 +112,7 @@ func enchantedCountIncreaseFunction(it lootItem, m *modifier, c *Context) (lootI
 		level = lootEnchantmentLevel(c.ToolStack, m.Enchantment)
 	}
 	if level > 0 {
-		it.count += int(c.Random.NextInt(int32(level + 1)))
+		it.count += int(c.Random.NextInt(clampInt32Bound(int64(level) + 1)))
 	}
 	return it, nil
 }
@@ -133,15 +135,16 @@ func setDamageFunction(it lootItem, m *modifier, c *Context) (lootItem, error) {
 
 // setComponentsFunction ports SetComponentsFunction, with the levels of enchantment components resolved.
 func setComponentsFunction(it lootItem, m *modifier, c *Context) (lootItem, error) {
-	for k, v := range m.Components {
+	for _, k := range slices.Sorted(maps.Keys(m.Components)) {
+		v := m.Components[k]
 		if k == "minecraft:enchantments" || k == "minecraft:stored_enchantments" {
 			raw, ok := v.(map[string]any)
 			if !ok {
 				return it, fmt.Errorf("invalid enchantment component %T", v)
 			}
 			levels := make(map[string]any, len(raw))
-			for id, value := range raw {
-				level, err := integerNumber(value, c)
+			for _, id := range slices.Sorted(maps.Keys(raw)) {
+				level, err := integerNumber(raw[id], c)
 				if err != nil {
 					return it, err
 				}
@@ -164,7 +167,8 @@ func setEnchantmentsFunction(it lootItem, m *modifier, c *Context) (lootItem, er
 			levels[id] = level
 		}
 	}
-	for id, provider := range m.Enchantments {
+	for _, id := range slices.Sorted(maps.Keys(m.Enchantments)) {
+		provider := m.Enchantments[id]
 		if _, ok := registeredEnchantmentType(id); !ok {
 			return it, fmt.Errorf("set_enchantments references unsupported enchantment %q", id)
 		}
@@ -222,7 +226,7 @@ func enchantWithLevelsFunction(it lootItem, m *modifier, c *Context) (lootItem, 
 	if err != nil {
 		return it, err
 	}
-	base, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(it.count), "components": it.components})
+	base, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(min(max(it.count, 1), 99)), "components": it.components})
 	if err != nil {
 		return it, err
 	}
@@ -238,8 +242,11 @@ func enchantWithLevelsFunction(it lootItem, m *modifier, c *Context) (lootItem, 
 		it.dropped = true
 		return it, nil
 	}
-	it.id = result["id"].(string)
-	it.count = int(result["count"].(int32))
+	newID := result["id"].(string)
+	if it.id == "minecraft:book" && newID == "minecraft:enchanted_book" {
+		it.count = 1
+	}
+	it.id = newID
 	it.components, _ = result["components"].(map[string]any)
 	if it.components == nil {
 		it.components = make(map[string]any)
@@ -250,7 +257,7 @@ func enchantWithLevelsFunction(it lootItem, m *modifier, c *Context) (lootItem, 
 // furnaceSmeltFunction ports SmeltItemFunction: the item becomes its furnace product, keeping the count;
 // unsmeltable items are left unchanged.
 func furnaceSmeltFunction(it lootItem, _ *modifier, _ *Context) (lootItem, error) {
-	base, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(max(it.count, 1)), "components": it.components})
+	base, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(min(max(it.count, 1), 99)), "components": it.components})
 	if err != nil {
 		return it, err
 	}
@@ -325,9 +332,12 @@ func (it lootItem) make(c *Context) (item.Stack, error) {
 	if it.count <= 0 {
 		return item.Stack{}, nil
 	}
-	native, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(it.count), "components": it.components})
+	native, err := item.StackFromStructureNBT(map[string]any{"id": it.id, "count": int32(min(it.count, 99)), "components": it.components})
 	if err != nil {
 		return item.Stack{}, fmt.Errorf("decode loot item %q: %w", it.id, err)
+	}
+	if it.count > 99 {
+		native = native.Grow(it.count - native.Count())
 	}
 	if it.enchanted && it.id == "minecraft:book" {
 		native = native.WithItem(item.EnchantedBook{})

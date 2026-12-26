@@ -18,9 +18,10 @@ func OpenBlock(tx *world.Tx, pos cube.Pos, v Viewer, ender *inventory.Inventory)
 	b := tx.Block(pos)
 	if container, ok := b.(block.Container); ok {
 		container.AddViewer(v, tx, pos) // Paired chests might update the block here.
-		container = tx.Block(pos).(block.Container)
-		m.kind, m.inv = containerKind(container), container.Inventory(tx, pos)
-		return m
+		if updated, ok := tx.Block(pos).(block.Container); ok {
+			m.kind, m.inv = containerKind(updated), updated.Inventory(tx, pos)
+			return m
+		}
 	}
 	m.kind, m.inv = blockKind(b), inventory.New(1, nil)
 	if enderChest, ok := b.(block.EnderChest); ok {

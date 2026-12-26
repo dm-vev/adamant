@@ -1,6 +1,21 @@
 package item
 
-import "slices"
+import (
+	"slices"
+	"unicode/utf8"
+)
+
+// truncateUTF8 shortens s to at most maxBytes without splitting a UTF-8 rune.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
 
 // BookAndQuill is an item used to write WrittenBook(s).
 type BookAndQuill struct {
@@ -9,8 +24,10 @@ type BookAndQuill struct {
 }
 
 const (
-	maxBookPages     = 50
-	maxBookPageBytes = 256
+	maxBookPages       = 50
+	maxBookPageBytes   = 256
+	maxBookTitleBytes  = 32
+	maxBookAuthorBytes = 32
 )
 
 // MaxCount always returns 1.
@@ -47,13 +64,11 @@ func (b BookAndQuill) DeletePage(page int) BookAndQuill {
 
 // InsertPage attempts to insert a page within the book
 func (b BookAndQuill) InsertPage(page int, text string) BookAndQuill {
-	if page < 0 || page >= maxBookPages {
+	if page < 0 || page >= maxBookPages || len(b.Pages) >= maxBookPages {
 		// Ignore invalid input to avoid panics from malformed client data.
 		return b
 	}
-	if len(text) > maxBookPageBytes {
-		text = text[:maxBookPageBytes]
-	}
+	text = truncateUTF8(text, maxBookPageBytes)
 	if page > len(b.Pages) {
 		return b
 	}
@@ -68,9 +83,7 @@ func (b BookAndQuill) SetPage(page int, text string) BookAndQuill {
 		// Ignore invalid input to avoid panics from malformed client data.
 		return b
 	}
-	if len(text) > maxBookPageBytes {
-		text = text[:maxBookPageBytes]
-	}
+	text = truncateUTF8(text, maxBookPageBytes)
 	if _, ok := b.Page(page); !ok {
 		pages := make([]string, page+1)
 		copy(pages, b.Pages)
@@ -115,10 +128,7 @@ func (b BookAndQuill) DecodeNBT(data map[string]any) any {
 		if !ok {
 			continue
 		}
-		if len(text) > maxBookPageBytes {
-			text = text[:maxBookPageBytes]
-		}
-		b.Pages = append(b.Pages, text)
+		b.Pages = append(b.Pages, truncateUTF8(text, maxBookPageBytes))
 	}
 	return b
 }
@@ -133,10 +143,7 @@ func (b BookAndQuill) EncodeNBT() map[string]any {
 		if i >= maxBookPages {
 			break
 		}
-		if len(page) > maxBookPageBytes {
-			page = page[:maxBookPageBytes]
-		}
-		pages = append(pages, map[string]any{"text": page})
+		pages = append(pages, map[string]any{"text": truncateUTF8(page, maxBookPageBytes)})
 	}
 	return map[string]any{"pages": pages}
 }

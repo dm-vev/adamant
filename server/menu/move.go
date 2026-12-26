@@ -24,19 +24,28 @@ func (t *Tx) Move(from, to Ref, count int) error {
 	if err := t.refused(); err != nil {
 		return err
 	}
+	if count < 1 {
+		return fmt.Errorf("move count must be at least 1, got %v", count)
+	}
 	if t.sameSlot(from.Slot, to.Slot) {
 		// The items would be taken out of the slot and added to what it
 		// held before.
 		return fmt.Errorf("move %v items: %w", count, ErrSameSlot)
 	}
-	i, _ := t.Item(from.Slot)
+	i, err := t.Item(from.Slot)
+	if err != nil {
+		return err
+	}
 	if err := t.ensureBindingAllowsRemoval(i, from.Slot, to.Slot); err != nil {
 		return err
 	}
 	if i.Count() < count {
 		return fmt.Errorf("client tried subtracting %v from item count, but there are only %v", count, i.Count())
 	}
-	dest, _ := t.Item(to.Slot)
+	dest, err := t.Item(to.Slot)
+	if err != nil {
+		return err
+	}
 	if err := t.ensureUnlockedForInventoryMove(i, from.Slot, to.Slot); err != nil {
 		return err
 	}
@@ -64,7 +73,7 @@ func (t *Tx) Move(from, to Ref, count int) error {
 
 	ctx := event.C(inventory.Holder(t.o.Owner))
 	_ = call(ctx, from.Index, i.Grow(count-i.Count()), from.Inv.Handler().HandleTake)
-	err := call(ctx, to.Index, i.Grow(count-i.Count()), to.Inv.Handler().HandlePlace)
+	err = call(ctx, to.Index, i.Grow(count-i.Count()), to.Inv.Handler().HandlePlace)
 	if err != nil {
 		return err
 	}
@@ -195,6 +204,9 @@ func (t *Tx) Swap(a, b Ref) error {
 // take it there: the inventory would leave the slot as it was while the
 // operation went on, and the items moved there would vanish.
 func ensureAccepts(r Ref, s item.Stack) error {
+	if r.Inv == nil {
+		return fmt.Errorf("slot %d has nil inventory", r.Index)
+	}
 	if !r.Inv.Accepts(r.Index, s) {
 		return fmt.Errorf("slot %d does not take %v: %w", r.Index, s, ErrSlotRefusesItem)
 	}

@@ -2,10 +2,13 @@ package menu
 
 import (
 	"fmt"
+	"math"
 
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/event"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
+	"github.com/dm-vev/adamant/server/world"
 )
 
 // Trade makes offer index of the merchant of the menu times times, paid with
@@ -19,6 +22,9 @@ func (t *Tx) Trade(index, times int) error {
 	if err := t.refused(); err != nil {
 		return err
 	}
+	if times < 1 {
+		return fmt.Errorf("trade times must be at least 1, got %v", times)
+	}
 	tx, owner := t.o.Tx, t.o.Owner
 	_, merchant, err := t.o.Menu.Merchant(tx)
 	if err != nil {
@@ -27,38 +33,19 @@ func (t *Tx) Trade(index, times int) error {
 
 	inputA, _ := t.o.Inv.UI.Item(UITradeInputA)
 	inputB, _ := t.o.Inv.UI.Item(UITradeInputB)
+	if err := ensureUnlockedForCrafting(inputA); err != nil {
+		return err
+	}
+
+	// Validate upfront before changing slots or deferring merchant state mutation.
+	offer, err := t.validateTrade(merchant, index, times, inputA, inputB)
+	if err != nil {
+		return err
+	}
+
+	costA, costB := offer.CostA(), offer.SecondaryInput
 	var output item.Stack
 	for range times {
-		offers, err := merchant.MerchantOffersFor(owner)
-		if err != nil {
-			t.notifyMerchantError("failed to load merchant offers for trade", err)
-			return err
-		}
-		if index < 0 || index >= len(offers) {
-			return fmt.Errorf("merchant offer %d is out of range", index)
-		}
-		offer := offers[index]
-		if offer.Uses >= offer.MaxUses || offer.Input.Empty() || offer.Output.Empty() {
-			return fmt.Errorf("merchant offer %d is unavailable", index)
-		}
-		costA, costB := offer.CostA(), offer.SecondaryInput
-		if !merchantPays(inputA, costA) || !merchantPays(inputB, costB) {
-			return fmt.Errorf("merchant offer %d: inputs %v and %v do not pay %v and %v", index, inputA, inputB, costA, costB)
-		}
-		if !output.Empty() && (!output.Comparable(offer.Output) || output.Count()+offer.Output.Count() > output.MaxCount()) {
-			return fmt.Errorf("merchant offer %d: repeated results do not stack", index)
-		}
-		if err := ensureUnlockedForCrafting(inputA); err != nil {
-			return err
-		}
-		completed, err := merchant.CompleteMerchantTrade(tx, owner, index)
-		if err != nil {
-			t.notifyMerchantError("failed to complete merchant trade", err)
-			return err
-		}
-		if !completed {
-			return fmt.Errorf("merchant rejected offer %d", index)
-		}
 		inputA = inputA.Grow(-costA.Count())
 		if !costB.Empty() {
 			inputB = inputB.Grow(-costB.Count())
@@ -77,10 +64,28 @@ func (t *Tx) Trade(index, times int) error {
 			return err
 		}
 	}
-	if updated, err := merchant.MerchantOffersFor(owner); err == nil {
-		t.o.Viewer.ViewTrades(t.o.Menu, merchant, updated)
+	if err := t.createResults(output); err != nil {
+		return err
 	}
-	return t.createResults(output)
+	t.recordPendingTrade(index, times)
+	t.deferCommit(func() {
+		for range times {
+			completed, err := merchant.CompleteMerchantTrade(tx, owner, index)
+			if err != nil {
+				t.notifyMerchantError("failed to complete merchant trade", err)
+				return
+			}
+			if !completed {
+				return
+			}
+		}
+		if t.o.Viewer != nil {
+			if updated, err := merchant.MerchantOffersFor(owner); err == nil {
+				t.o.Viewer.ViewTrades(t.o.Menu, merchant, updated)
+			}
+		}
+	})
+	return nil
 }
 
 // TakeTrade makes offer index once, paid from the main inventory, and puts
@@ -111,33 +116,15 @@ func (t *Tx) TakeTrade(index, count int, to Ref) error {
 		return fmt.Errorf("merchant offer %d is out of range", index)
 	}
 	offer := offers[index]
-	if offer.Uses >= offer.MaxUses || offer.Input.Empty() || offer.Output.Empty() || count != offer.Output.Count() {
+	if offer.Uses+t.pendingTradeUses[index] >= offer.MaxUses || offer.Input.Empty() || offer.Output.Empty() || count != offer.Output.Count() {
 		return fmt.Errorf("merchant offer %d is unavailable", index)
 	}
 
 	main := t.o.Inv.Main
 	originals := main.Slots()
-	remaining := append([]item.Stack(nil), originals...)
-	inputA := offer.CostA()
-	for _, cost := range [2]item.Stack{inputA, offer.SecondaryInput} {
-		if cost.Empty() {
-			continue
-		}
-		needed := cost.Count()
-		for slot, stack := range remaining {
-			if stack.Empty() || !stack.Comparable(cost) {
-				continue
-			}
-			removed := min(needed, stack.Count())
-			remaining[slot] = stack.Grow(-removed)
-			needed -= removed
-			if needed == 0 {
-				break
-			}
-		}
-		if needed != 0 {
-			return fmt.Errorf("merchant trade inputs are missing")
-		}
+	remaining, err := deductTradeInputs(originals, offer.CostA(), offer.SecondaryInput)
+	if err != nil {
+		return err
 	}
 
 	destInventory := to.Inv
@@ -180,14 +167,6 @@ func (t *Tx) TakeTrade(index, count int, to Ref) error {
 	if err := call(context, to.Index, offer.Output, destInventory.Handler().HandlePlace); err != nil {
 		return err
 	}
-	completed, err := merchant.CompleteMerchantTrade(tx, c, index)
-	if err != nil {
-		t.notifyMerchantError("failed to complete merchant trade", err)
-		return err
-	}
-	if !completed {
-		return fmt.Errorf("merchant rejected offer %d", index)
-	}
 	for slot, after := range remaining {
 		if originals[slot].Equal(after) {
 			continue
@@ -199,14 +178,112 @@ func (t *Tx) TakeTrade(index, count int, to Ref) error {
 	if err := t.set(to, result); err != nil {
 		return err
 	}
+	t.recordPendingTrade(index, 1)
+	t.deferCommit(func() {
+		t.completeMerchantTrade(tx, c, merchant, index)
+	})
+	return nil
+}
+
+func (t *Tx) completeMerchantTrade(tx *world.Tx, c Owner, merchant entity.Merchant, index int) {
+	completed, err := merchant.CompleteMerchantTrade(tx, c, index)
+	if err != nil {
+		t.notifyMerchantError("failed to complete merchant trade", err)
+		return
+	}
+	if !completed {
+		return
+	}
 	updatedOffers, err := merchant.MerchantOffersFor(c)
 	if err != nil {
 		t.notifyMerchantError("failed to reload merchant offers", err)
 		c.CloseMenu(false)
-		return nil
+		return
 	}
-	t.o.Viewer.ViewTrades(t.o.Menu, merchant, updatedOffers)
-	return nil
+	if t.o.Viewer != nil {
+		t.o.Viewer.ViewTrades(t.o.Menu, merchant, updatedOffers)
+	}
+}
+
+// recordPendingTrade records deferred uses for merchant offer index within
+// this batch so subsequent trades cannot exceed MaxUses before Commit.
+func (t *Tx) recordPendingTrade(index, times int) {
+	if t.pendingTradeUses == nil {
+		t.pendingTradeUses = make(map[int]int)
+	}
+	t.pendingTradeUses[index] += times
+}
+
+// validateTrade checks upfront that merchant offer index can be performed
+// times times with inputA and inputB before mutating merchant state.
+func (t *Tx) validateTrade(merchant entity.Merchant, index, times int, inputA, inputB item.Stack) (entity.MerchantOffer, error) {
+	initialOffers, err := merchant.MerchantOffersFor(t.o.Owner)
+	if err != nil {
+		t.notifyMerchantError("failed to load merchant offers for trade", err)
+		return entity.MerchantOffer{}, err
+	}
+	if index < 0 || index >= len(initialOffers) {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d is out of range", index)
+	}
+	first := initialOffers[index]
+	used := first.Uses + t.pendingTradeUses[index]
+	if used >= first.MaxUses || first.Input.Empty() || first.Output.Empty() {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d is unavailable", index)
+	}
+	if first.MaxUses-used < times {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d does not have %d uses left", index, times)
+	}
+	firstCostA, firstCostB := first.CostA(), first.SecondaryInput
+	if firstCostA.Count() > 0 && times > math.MaxInt/firstCostA.Count() {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d cost overflows int", index)
+	}
+	if firstCostB.Count() > 0 && times > math.MaxInt/firstCostB.Count() {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d secondary cost overflows int", index)
+	}
+	if first.Output.Count() > 0 && times > math.MaxInt/first.Output.Count() {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d output overflows int", index)
+	}
+	if !merchantPays(inputA, firstCostA) || !merchantPays(inputB, firstCostB) ||
+		inputA.Count() < firstCostA.Count()*times ||
+		(!firstCostB.Empty() && inputB.Count() < firstCostB.Count()*times) {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d: inputs %v and %v do not pay %d times %v and %v", index, inputA, inputB, times, firstCostA, firstCostB)
+	}
+	if first.Output.Count()*times > first.Output.MaxCount() {
+		return entity.MerchantOffer{}, fmt.Errorf("merchant offer %d: repeated results do not stack", index)
+	}
+	if !firstCostB.Empty() {
+		if err := ensureUnlockedForCrafting(inputB); err != nil {
+			return entity.MerchantOffer{}, err
+		}
+	}
+	return first, nil
+}
+
+// deductTradeInputs returns a copy of originals with costA and costB removed,
+// or an error if the inventory lacks either cost.
+func deductTradeInputs(originals []item.Stack, costA, costB item.Stack) ([]item.Stack, error) {
+	remaining := append([]item.Stack(nil), originals...)
+	for _, cost := range [2]item.Stack{costA, costB} {
+		if cost.Empty() {
+			continue
+		}
+		needed := cost.Count()
+		for slot, stack := range remaining {
+			if stack.Empty() || !stack.Comparable(cost) {
+				continue
+			}
+			removed := min(needed, stack.Count())
+			remaining[slot] = stack.Grow(-removed)
+			needed -= removed
+			if needed == 0 {
+				break
+			}
+		}
+		if needed != 0 {
+			return nil, fmt.Errorf("merchant trade inputs are missing")
+		}
+	}
+	return remaining, nil
 }
 
 // merchantPays reports if the stack in an input slot pays a cost: an empty

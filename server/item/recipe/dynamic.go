@@ -49,12 +49,12 @@ func (r DecoratedPotRecipe) Match(input []Item) (output []item.Stack, ok bool) {
 		it := input[i]
 		if i%2 == 0 {
 			// Even slots (0, 2, 4, 6, 8) should be empty
-			if !it.Empty() {
+			if it != nil && !it.Empty() {
 				return nil, false
 			}
 		} else {
 			// Odd slots (1, 3, 5, 7) should have items
-			if it.Empty() {
+			if it == nil || it.Empty() {
 				return nil, false
 			}
 

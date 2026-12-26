@@ -395,29 +395,57 @@ type Context struct {
 	Damage           world.DamageSource
 	RandomSequence   func(sequence string, seed int64) *vanilla.Random
 	Biome            string
+	// depth and visiting guard against cyclic table/entry references.
+	depth    int
+	visiting map[string]bool
+}
+
+const maxLootDepth = 64
+
+// clampInt32NonNeg converts f to a non-negative int32, returning 0 for NaN or
+// non-positive values and math.MaxInt32 when f would overflow int32.
+func clampInt32NonNeg(f float64) int32 {
+	if math.IsNaN(f) || f <= 0 {
+		return 0
+	}
+	if f >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(math.Floor(f))
+}
+
+// clampInt32Bound clamps a positive int64 bound for Random.NextInt into [1, math.MaxInt32].
+func clampInt32Bound(n int64) int32 {
+	if n <= 1 {
+		return 1
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
 }
 
 // Generate rolls a builtin Java loot table using its native loot operators.
 // Unsupported tables/operators are errors; output is never silently discarded.
 func Generate(id string, seed int64, ctx Context) ([]item.Stack, error) {
-	t, ok := tables[normalize(id)]
+	key := normalize(id)
+	t, ok := tables[key]
 	if !ok {
 		return nil, fmt.Errorf("unknown Java loot table %q", id)
 	}
 	if ctx.Random == nil {
-		switch {
-		case seed != 0:
+		if seed == 0 && ctx.RandomSequence != nil && t.RandomSequence != "" {
+			ctx.Random = ctx.RandomSequence(t.RandomSequence, seed)
+		} else {
 			r := vanilla.NewLegacyRandom(seed)
 			ctx.Random = &r
-		case ctx.RandomSequence != nil && t.RandomSequence != "":
-			ctx.Random = ctx.RandomSequence(t.RandomSequence, seed)
-		default:
-			return nil, fmt.Errorf("loot table %q needs its Java random sequence stream", id)
 		}
 	}
 	if ctx.Random == nil {
 		return nil, fmt.Errorf("loot table %q random sequence %q returned nil", id, t.RandomSequence)
 	}
+	ctx.depth = 0
+	ctx.visiting = map[string]bool{key: true}
 	var out []item.Stack
 	for _, p := range t.Pools {
 		pass, err := testPoolConditions(p, &ctx)
@@ -507,7 +535,11 @@ func integerNumber(v any, c *Context) (int, error) {
 			if hi < lo {
 				return lo, nil
 			}
-			return lo + int(c.Random.NextInt(int32(hi-lo+1))), nil
+			span := int64(hi) - int64(lo) + 1
+			if span <= 0 || span > math.MaxInt32 {
+				return 0, fmt.Errorf("uniform loot range [%d, %d] exceeds int32", lo, hi)
+			}
+			return lo + int(c.Random.NextInt(int32(span))), nil
 		case "minecraft:constant":
 			return integerNumber(n["value"], c)
 		case "minecraft:binomial":
@@ -1072,7 +1104,7 @@ func testEntryConditions(e entry, c *Context) (bool, error) {
 }
 func choose(es []entry, c *Context) ([]entry, error) {
 	var opts []entry
-	total := int32(0)
+	total := int64(0)
 	weights := make([]int32, 0, len(es))
 	for _, e := range es {
 		ok, err := testEntryConditions(e, c)
@@ -1082,7 +1114,7 @@ func choose(es []entry, c *Context) ([]entry, error) {
 		if !ok {
 			continue
 		}
-		w := int32(max(0, int(math.Floor(float64(e.Weight)+float64(e.Quality)*c.Luck))))
+		w := clampInt32NonNeg(float64(e.Weight) + float64(e.Quality)*c.Luck)
 		if w == 0 {
 			continue
 		}
@@ -1094,15 +1126,21 @@ func choose(es []entry, c *Context) ([]entry, error) {
 				return nil, err
 			}
 			for _, id := range members {
+				if total > math.MaxInt32-int64(w) {
+					return nil, fmt.Errorf("loot entry weight sum overflows int32")
+				}
 				opts = append(opts, e.itemOfTag(id))
 				weights = append(weights, w)
-				total += w
+				total += int64(w)
 			}
 			continue
 		}
+		if total > math.MaxInt32-int64(w) {
+			return nil, fmt.Errorf("loot entry weight sum overflows int32")
+		}
 		opts = append(opts, e)
 		weights = append(weights, w)
-		total += w
+		total += int64(w)
 	}
 	if len(opts) == 0 {
 		return nil, nil
@@ -1110,7 +1148,7 @@ func choose(es []entry, c *Context) ([]entry, error) {
 	if len(opts) == 1 {
 		return expand(opts[0], c)
 	}
-	v := c.Random.NextInt(total)
+	v := c.Random.NextInt(int32(total))
 	for i, w := range weights {
 		v -= w
 		if v < 0 {
@@ -1120,6 +1158,9 @@ func choose(es []entry, c *Context) ([]entry, error) {
 	return expand(opts[len(opts)-1], c)
 }
 func expand(e entry, c *Context) ([]entry, error) {
+	if c.depth >= maxLootDepth {
+		return nil, fmt.Errorf("loot table recursion depth limit exceeded")
+	}
 	children := e.Children
 	if len(children) == 0 {
 		children = e.Entries
@@ -1141,53 +1182,10 @@ func expand(e entry, c *Context) ([]entry, error) {
 		}
 		return out, nil
 	case "minecraft:loot_table":
-		var nested table
-		if e.Inline != nil {
-			nested = *e.Inline
-		} else {
-			id, ok := e.Value.(string)
-			if !ok || id == "" {
-				id = e.Name
-			}
-			if id == "" {
-				return nil, fmt.Errorf("loot table entry has invalid value %T", e.Value)
-			}
-			var exists bool
-			nested, exists = tables[normalize(id)]
-			if !exists {
-				return nil, fmt.Errorf("loot table entry references missing table %q", id)
-			}
-		}
-		var out []entry
-		for _, p := range nested.Pools {
-			pass, err := testPoolConditions(p, c)
-			if err != nil {
-				return nil, err
-			}
-			if !pass {
-				continue
-			}
-			n, err := integerNumber(p.Rolls, c)
-			if err != nil {
-				return nil, err
-			}
-			bonus, err := number(p.BonusRolls, c)
-			if err != nil {
-				return nil, err
-			}
-			n += int(math.Floor(bonus * c.Luck))
-			for range max(0, n) {
-				x, err := choose(p.Entries, c)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, withModifiers(x, p.Modifier)...)
-			}
-		}
-		// The nested table's functions, then the reference's own, apply to
-		// every item the nested table yields.
-		return withModifiers(out, nested.Modifier, e.Functions, e.Modifier), nil
+		return expandLootTableEntry(e, c)
 	case "minecraft:alternatives":
+		c.depth++
+		defer func() { c.depth-- }()
 		for _, child := range children {
 			x, err := choose([]entry{child}, c)
 			if err != nil {
@@ -1199,6 +1197,8 @@ func expand(e entry, c *Context) ([]entry, error) {
 		}
 		return nil, nil
 	case "minecraft:sequence":
+		c.depth++
+		defer func() { c.depth-- }()
 		var out []entry
 		for _, child := range children {
 			x, err := choose([]entry{child}, c)
@@ -1212,6 +1212,8 @@ func expand(e entry, c *Context) ([]entry, error) {
 		}
 		return out, nil
 	case "minecraft:group":
+		c.depth++
+		defer func() { c.depth-- }()
 		var out []entry
 		for _, child := range children {
 			x, err := choose([]entry{child}, c)
@@ -1226,6 +1228,69 @@ func expand(e entry, c *Context) ([]entry, error) {
 	default:
 		return nil, fmt.Errorf("unsupported loot entry type %q", e.Type)
 	}
+}
+
+func expandLootTableEntry(e entry, c *Context) ([]entry, error) {
+	var nested table
+	var key string
+	if e.Inline != nil {
+		nested = *e.Inline
+	} else {
+		id, ok := e.Value.(string)
+		if !ok || id == "" {
+			id = e.Name
+		}
+		if id == "" {
+			return nil, fmt.Errorf("loot table entry has invalid value %T", e.Value)
+		}
+		key = normalize(id)
+		if c.visiting[key] {
+			return nil, fmt.Errorf("cyclic loot table reference %q", id)
+		}
+		var exists bool
+		nested, exists = tables[key]
+		if !exists {
+			return nil, fmt.Errorf("loot table entry references missing table %q", id)
+		}
+	}
+	c.depth++
+	defer func() { c.depth-- }()
+	if key != "" {
+		if c.visiting == nil {
+			c.visiting = make(map[string]bool)
+		}
+		c.visiting[key] = true
+		defer delete(c.visiting, key)
+	}
+	var out []entry
+	for _, p := range nested.Pools {
+		pass, err := testPoolConditions(p, c)
+		if err != nil {
+			return nil, err
+		}
+		if !pass {
+			continue
+		}
+		n, err := integerNumber(p.Rolls, c)
+		if err != nil {
+			return nil, err
+		}
+		bonus, err := number(p.BonusRolls, c)
+		if err != nil {
+			return nil, err
+		}
+		n += int(math.Floor(bonus * c.Luck))
+		for range max(0, n) {
+			x, err := choose(p.Entries, c)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, withModifiers(x, p.Modifier)...)
+		}
+	}
+	// The nested table's functions, then the reference's own, apply to
+	// every item the nested table yields.
+	return withModifiers(out, nested.Modifier, e.Functions, e.Modifier), nil
 }
 
 // tagMembers returns the items of the item tag of a tag entry in the order
@@ -1429,10 +1494,16 @@ func applyBonus(count int, m modifier, c *Context) int {
 	}
 	switch m.Formula {
 	case "minecraft:ore_drops":
-		return count * (max(0, int(c.Random.NextInt(int32(level+2)))-1) + 1)
+		bound := clampInt32Bound(int64(level) + 2)
+		return count * (max(0, int(c.Random.NextInt(bound))-1) + 1)
 	case "minecraft:uniform_bonus_count":
 		bonus, _ := number(m.Multiplier, c)
-		return count + int(c.Random.NextInt(int32(level*int(bonus)+1)))
+		span := float64(level)*bonus + 1
+		if math.IsNaN(span) || math.IsInf(span, 0) || span <= 1 {
+			return count
+		}
+		bound := clampInt32Bound(int64(span))
+		return count + int(c.Random.NextInt(bound))
 	case "minecraft:binomial_with_bonus_count":
 		probability, _ := number(m.Multiplier, c)
 		for range max(0, level) {

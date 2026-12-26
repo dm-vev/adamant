@@ -48,6 +48,10 @@ func TestEnchant(t *testing.T) {
 				if err := b.Enchant(tc.option); err != nil {
 					t.Fatal(err)
 				}
+				if o.level != 30 || o.resets != 0 {
+					t.Errorf("level %d and %d seed resets before Commit, want 30 and 0", o.level, o.resets)
+				}
+				b.Commit()
 				if o.level != tc.wantLevel || o.resets != 1 {
 					t.Errorf("level %d and %d seed resets, want %d and 1", o.level, o.resets, tc.wantLevel)
 				}
@@ -143,8 +147,8 @@ func TestEnchantRefused(t *testing.T) {
 	})
 }
 
-// TestEnchantTwice takes an option twice in a batch: the second takes the
-// result of the first again and fails after it paid, as the session did.
+// TestEnchantTwice takes an option twice in a batch and rolls back: XP and
+// seed resets are deferred until Commit, so rollback leaves both untouched.
 func TestEnchantTwice(t *testing.T) {
 	w, _ := newWorld(t)
 	<-w.Exec(func(tx *world.Tx) {
@@ -157,13 +161,17 @@ func TestEnchantTwice(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = inv.UI.SetItem(menu.UIEnchantingInput, item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1))
-		if err := b.Enchant(0); err == nil {
-			t.Fatal("the result was taken twice")
+		if err := b.Enchant(0); err != nil {
+			t.Fatalf("second enchant in same batch failed: %v", err)
 		}
-		if o.level != 28 || o.resets != 2 || len(b.Changes()) != 5 {
-			t.Errorf("level %d, %d resets, %d changes; want 28, 2 and 5", o.level, o.resets, len(b.Changes()))
+		if o.level != 30 || o.resets != 0 {
+			t.Errorf("before Commit: level %d, %d resets; want 30 and 0", o.level, o.resets)
 		}
 		b.Rollback()
+		b.Commit()
+		if o.level != 30 || o.resets != 0 {
+			t.Errorf("after Rollback: level %d, %d resets; want 30 and 0", o.level, o.resets)
+		}
 		if uiSlot(inv, menu.UIEnchantingLapis).Count() != 5 || !uiSlot(inv, menu.UIResult).Empty() {
 			t.Error("the rollback did not restore the lapis and the result slot")
 		}

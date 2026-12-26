@@ -179,8 +179,12 @@ func (c Crossbow) shoot(releaser Releaser, tx *world.Tx, offsetAngle float64, ar
 		}, firework, releaser, 1.0, 0, false)
 		tx.AddEntity(projectile)
 	} else {
+		arrowItem, ok := c.Item.Item().(Arrow)
+		if !ok {
+			return
+		}
 		createArrow := tx.World().EntityRegistry().Config().Arrow
-		arrowConf.Tip = c.Item.Item().(Arrow).Tip
+		arrowConf.Tip = arrowItem.Tip
 		arrow := createArrow(world.EntitySpawnOpts{
 			Position: torsoPosition(releaser),
 			Velocity: dirVec.Mul(3.15),

@@ -55,7 +55,14 @@ func (inv *Inventory) Clone(f SlotFunc) *Inventory {
 	if f == nil {
 		f = func(slot int, before, after item.Stack) {}
 	}
-	return &Inventory{h: NopHandler{}, slots: inv.Slots(), f: f, validator: func(s item.Stack, slot int) bool { return true }}
+	inv.mu.RLock()
+	slots := slices.Clone(inv.slots)
+	validator := inv.validator
+	inv.mu.RUnlock()
+	if validator == nil {
+		validator = func(s item.Stack, slot int) bool { return true }
+	}
+	return &Inventory{h: NopHandler{}, slots: slots, f: f, validator: validator}
 }
 
 // SlotFunc changes the function called when a slot in the inventory is changed.
@@ -67,6 +74,9 @@ func (inv *Inventory) SlotFunc(f SlotFunc) {
 
 // SlotValidatorFunc changes the function that limits item placement in the inventory slot.
 func (inv *Inventory) SlotValidatorFunc(f SlotValidatorFunc) {
+	if f == nil {
+		f = func(s item.Stack, slot int) bool { return true }
+	}
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
 	inv.validator = f
@@ -194,6 +204,10 @@ func (inv *Inventory) Swap(slotA, slotB int) error {
 		return ErrSlotOutOfRange
 	}
 	a, b := inv.slots[slotA], inv.slots[slotB]
+	if !inv.validator(b, slotA) || !inv.validator(a, slotB) {
+		inv.mu.Unlock()
+		return nil
+	}
 	fa, ba, aa := inv.setItem(slotA, b)
 	fb, bb, ab := inv.setItem(slotB, a)
 
@@ -235,8 +249,9 @@ func (inv *Inventory) AddItem(it item.Stack) (n int, err error) {
 			continue
 		}
 		a, b := invIt.AddStack(it)
-		if it.Count() == b.Count() {
-			// Count stayed the same, meaning this slot either wasn't equal to this stack or was max size.
+		if it.Count() == b.Count() || !inv.validator(a, slot) {
+			// Count stayed the same, meaning this slot either wasn't equal to this stack or was max size,
+			// or the validator rejects the merged stack for this slot.
 			continue
 		}
 		if f, before, after := inv.setItem(slot, a); f != nil {
@@ -252,6 +267,9 @@ func (inv *Inventory) AddItem(it item.Stack) (n int, err error) {
 	}
 	for _, slot := range emptySlots {
 		a, b := it.Grow(-math.MaxInt32).AddStack(it)
+		if !inv.validator(a, slot) {
+			continue
+		}
 
 		if f, before, after := inv.setItem(slot, a); f != nil {
 			notes = append(notes, slotNotify{f: f, slot: slot, before: before, after: after})
@@ -319,6 +337,9 @@ func (inv *Inventory) RemoveItem(it item.Stack) error {
 // visited. No items will be deducted from slots if the comparable function returns false.
 // If less than n items were removed, an error is returned.
 func (inv *Inventory) RemoveItemFunc(n int, comparable func(stack item.Stack) bool) error {
+	if n <= 0 {
+		return nil
+	}
 	var stackNotes [8]slotNotify
 	notes := stackNotes[:0]
 	inv.mu.Lock()
@@ -362,8 +383,8 @@ func (inv *Inventory) ContainsItem(it item.Stack) bool {
 // ContainsItemFunc checks if the Inventory contains at least n items. It will visit all slots in the Inventory until it
 // finds n items on which the comparable function returns true. ContainsItemFunc returns true if this is the case.
 func (inv *Inventory) ContainsItemFunc(n int, comparable func(stack item.Stack) bool) bool {
-	inv.mu.Lock()
-	defer inv.mu.Unlock()
+	inv.mu.RLock()
+	defer inv.mu.RUnlock()
 
 	inv.check()
 	for _, slotIt := range inv.slots {
@@ -378,8 +399,8 @@ func (inv *Inventory) ContainsItemFunc(n int, comparable func(stack item.Stack) 
 
 // Merge merges two inventories into one. The function passed is called for every slot change in the new inventory.
 func (inv *Inventory) Merge(inv2 *Inventory, f func(int, item.Stack, item.Stack)) *Inventory {
-	if inv == inv2 {
-		// Avoid self-deadlocks and return a stable snapshot of the inventory.
+	if inv2 == nil || inv == inv2 {
+		// Avoid nil dereference or self-deadlocks and return a stable snapshot of the inventory.
 		inv.mu.RLock()
 		defer inv.mu.RUnlock()
 
