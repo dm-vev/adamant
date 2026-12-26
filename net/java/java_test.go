@@ -370,3 +370,72 @@ func TestFramingLimitsAndReaderStringUTF16(t *testing.T) {
 	}
 	_ = cb
 }
+
+func TestHardeningGuards(t *testing.T) {
+	// Double EnableEncryptionPair is rejected.
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	c := NewConn(a)
+	key := []byte("0123456789abcdef")
+	if err := c.EnableEncryptionPair(key, key, key, key); err != nil {
+		t.Fatalf("first EnableEncryptionPair: %v", err)
+	}
+	if err := c.EnableEncryptionPair(key, key, key, key); err == nil {
+		t.Fatal("second EnableEncryptionPair succeeded, want error")
+	}
+
+	// ReadPacketMax rejects packets larger than maxSize.
+	a2, b2 := net.Pipe()
+	defer a2.Close()
+	defer b2.Close()
+	c2 := NewConn(a2)
+	go func() {
+		bw := appendVarInt(nil, 20)
+		bw = append(bw, make([]byte, 20)...)
+		_, _ = b2.Write(bw)
+	}()
+	if _, _, err := c2.ReadPacketMax(10); err == nil {
+		t.Fatal("ReadPacketMax accepted oversized packet")
+	}
+
+	// SetMaxUncompressedPacket rejects oversized compressed payloads.
+	a3, b3 := net.Pipe()
+	defer a3.Close()
+	defer b3.Close()
+	ca, cb := NewConn(a3), NewConn(b3)
+	ca.SetCompression(0)
+	cb.SetCompression(0)
+	cb.SetMaxUncompressedPacket(64)
+	go func() {
+		_ = ca.WritePacket(1, make([]byte, 128))
+	}()
+	if _, _, err := cb.ReadPacket(); err == nil {
+		t.Fatal("ReadPacket accepted compressed payload over maxUncompressed")
+	}
+
+	// Auth checks: empty expectedToken and wrong RSA ciphertext length.
+	sk, err := GenerateServerKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sk.DecryptPKCS1v15([]byte{1, 2, 3}); err == nil {
+		t.Fatal("DecryptPKCS1v15 accepted short ciphertext")
+	}
+	if _, err := sk.VerifyEncryptionResponse(make([]byte, sk.Private.Size()), make([]byte, sk.Private.Size()), nil); err != ErrVerifyTokenMismatch {
+		t.Fatalf("VerifyEncryptionResponse empty expectedToken: got %v, want ErrVerifyTokenMismatch", err)
+	}
+
+	// DecodeNetworkNBT enforces MaxElements budget.
+	var bomb bytes.Buffer
+	bomb.WriteByte(tagCompound)
+	bomb.Write([]byte{0x09, 0, 1, 'x', tagCompound, 0, 1, 0x05, 0}) // 66816 empty compounds
+	bomb.Write(make([]byte, 0x010500))
+	bomb.WriteByte(tagEnd)
+	r := NewReader(bomb.Bytes())
+	var v any
+	r.DecodeNetworkNBT(&v)
+	if r.Err() == nil {
+		t.Fatal("DecodeNetworkNBT accepted empty-compound bomb")
+	}
+}

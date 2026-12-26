@@ -31,7 +31,7 @@ func NewSinglePalettedContainer(id int32) PalettedContainer {
 // PackPalettedIndices packs entryCount indices into 64-bit words matching
 // net.minecraft.util.SimpleBitStorage (values never span across 64-bit boundaries).
 func PackPalettedIndices(indices []int32, bpe int) []uint64 {
-	if bpe <= 0 {
+	if bpe <= 0 || bpe > 64 {
 		return nil
 	}
 	vpl := 64 / bpe
@@ -48,7 +48,7 @@ func PackPalettedIndices(indices []int32, bpe int) []uint64 {
 
 // UnpackPalettedIndices extracts entryCount indices from SimpleBitStorage words.
 func UnpackPalettedIndices(words []uint64, bpe, entryCount int) []int32 {
-	if bpe <= 0 || entryCount <= 0 {
+	if bpe <= 0 || bpe > 64 || entryCount <= 0 {
 		return nil
 	}
 	vpl := 64 / bpe
@@ -166,6 +166,12 @@ func EncodeChunkSections(sections []LevelChunkSection) ([]byte, error) {
 
 // DecodeChunkSections decodes sectionCount LevelChunkSections from raw ChunkData.Data.
 func DecodeChunkSections(data []byte, sectionCount int) ([]LevelChunkSection, error) {
+	if sectionCount < 0 {
+		return nil, fmt.Errorf("v777: negative chunk section count %d", sectionCount)
+	}
+	if sectionCount > len(data)/6 {
+		return nil, fmt.Errorf("v777: chunk section count %d exceeds %d bytes", sectionCount, len(data))
+	}
 	r := java.NewReader(data)
 	out := make([]LevelChunkSection, sectionCount)
 	for i := range out {

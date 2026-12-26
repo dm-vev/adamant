@@ -475,7 +475,7 @@ func decodeCustomClickAction(r *java.Reader) (string, java.Optional[any]) {
 	if r.Err() != nil {
 		return "", java.Optional[any]{}
 	}
-	sr := java.NewReader(raw)
+	sr := r.SubReader(raw)
 	val := sr.NetworkNBT()
 	if err := sr.Err(); err != nil {
 		r.Fail(err)

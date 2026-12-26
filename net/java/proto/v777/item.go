@@ -1,9 +1,11 @@
 package v777
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/nbt"
 )
 
 // EnchantmentEntry represents an enchantment registry ID and level.
@@ -248,9 +250,13 @@ func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int3
 	if r.Err() != nil {
 		return DataComponent{TypeID: id}
 	}
-	sub := java.NewReader(raw)
+	sub := r.SubReader(raw)
 	if v, ok := decodeKnownComponentValue(sub, id, mapComp); ok && sub.Err() == nil && sub.Len() == 0 {
-		return DataComponent{TypeID: id, Value: v, Raw: raw}
+		return DataComponent{TypeID: id, Value: v}
+	}
+	if errors.Is(sub.Err(), nbt.ErrMaxElements) {
+		r.Fail(sub.Err())
+		return DataComponent{TypeID: id}
 	}
 	return DataComponent{TypeID: id, Raw: raw}
 }
@@ -340,8 +346,15 @@ func EncodeItemStackWith(w *java.Writer, s ItemStack, delimited bool, mapComp fu
 // DecodeItemStackWith decodes an ItemStack using an optional component-ID mapper.
 func DecodeItemStackWith(r *java.Reader, delimited bool, mapComp func(int32) int32) ItemStack {
 	count := r.VarInt()
-	if r.Err() != nil || count <= 0 {
-		return ItemStack{Count: count}
+	if r.Err() != nil {
+		return ItemStack{}
+	}
+	if count < 0 {
+		r.Failf("v777: negative item stack count %d", count)
+		return ItemStack{}
+	}
+	if count == 0 {
+		return ItemStack{}
 	}
 	return ItemStack{
 		Count:  count,

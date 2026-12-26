@@ -66,6 +66,9 @@ func (k *ServerKey) DecryptPKCS1v15(ciphertext []byte) ([]byte, error) {
 	if k == nil || k.Private == nil {
 		return nil, errors.New("java: server key is uninitialized")
 	}
+	if len(ciphertext) != k.Private.Size() {
+		return nil, fmt.Errorf("java: invalid RSA ciphertext length %d, want %d", len(ciphertext), k.Private.Size())
+	}
 	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
 	plain, err := rsa.DecryptPKCS1v15(rand.Reader, k.Private, ciphertext)
 	if err != nil {
@@ -88,17 +91,46 @@ func (k *ServerKey) DecryptSharedSecret(encSecret []byte) ([]byte, error) {
 }
 
 // VerifyEncryptionResponse decrypts the verify token and shared secret from a
-// client's Encryption Response, confirms expectedToken matches in constant
-// time, and returns the 16-byte shared secret.
+// client's Encryption Response using constant-time PKCS#1 v1.5 session-key
+// decryption (preventing Bleichenbacher padding/timing oracles), confirms
+// expectedToken matches in constant time, and returns the 16-byte shared secret.
 func (k *ServerKey) VerifyEncryptionResponse(encSecret, encVerifyToken, expectedToken []byte) ([]byte, error) {
-	token, err := k.DecryptPKCS1v15(encVerifyToken)
-	if err != nil {
-		return nil, err
+	if k == nil || k.Private == nil {
+		return nil, errors.New("java: server key is uninitialized")
 	}
-	if subtle.ConstantTimeCompare(token, expectedToken) != 1 {
+	if len(expectedToken) == 0 {
 		return nil, ErrVerifyTokenMismatch
 	}
-	return k.DecryptSharedSecret(encSecret)
+	size := k.Private.Size()
+	if len(encVerifyToken) != size || len(encSecret) != size {
+		return nil, fmt.Errorf("java: invalid RSA ciphertext length, want %d", size)
+	}
+	// Pre-fill both buffers with random bytes so DecryptPKCS1v15SessionKey
+	// masks invalid padding without returning a distinguishing error.
+	token := make([]byte, len(expectedToken))
+	if _, err := rand.Read(token); err != nil {
+		return nil, fmt.Errorf("java: rand token fallback: %w", err)
+	}
+	secret := make([]byte, 16)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, fmt.Errorf("java: rand secret fallback: %w", err)
+	}
+	// Always decrypt both ciphertexts before checking token equality.
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
+	tokErr := rsa.DecryptPKCS1v15SessionKey(rand.Reader, k.Private, encVerifyToken, token)
+	//nolint:staticcheck // Java Edition protocol mandates RSA PKCS#1 v1.5 for login encryption.
+	secErr := rsa.DecryptPKCS1v15SessionKey(rand.Reader, k.Private, encSecret, secret)
+	tokOK := subtle.ConstantTimeCompare(token, expectedToken)
+	if tokErr != nil {
+		return nil, fmt.Errorf("java: RSA decrypt verify token: %w", tokErr)
+	}
+	if secErr != nil {
+		return nil, fmt.Errorf("java: RSA decrypt shared secret: %w", secErr)
+	}
+	if tokOK != 1 {
+		return nil, ErrVerifyTokenMismatch
+	}
+	return secret, nil
 }
 
 // GenerateVerifyToken generates a random 4-byte login verification token.

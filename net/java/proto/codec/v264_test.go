@@ -290,3 +290,71 @@ func TestV264ComponentMapping(t *testing.T) {
 		t.Fatalf("expected components >= 46 shifted by -1")
 	}
 }
+
+func TestV264SetEntityDataParticle83And84(t *testing.T) {
+	pk := &v777.PlayS2CSetEntityDataPacket{
+		EntityID: 7,
+		Items: []v777.EntityDataEntry{
+			{Index: 1, Serializer: v777.SerParticle, Value: v777.ParticleOptions{TypeID: 83}},
+			{Index: 2, Serializer: v777.SerParticle, Value: v777.ParticleOptions{TypeID: 84}},
+			{Index: 3, Serializer: v777.SerParticles, Value: []v777.ParticleOptions{
+				{TypeID: 0},
+				{TypeID: 83},
+				{TypeID: 84},
+			}},
+		},
+	}
+	for _, c := range []*Codec{V778, V779} {
+		id, body, send, err := c.EncodePacket(StatePlay, pk)
+		if err != nil || !send || id != v777.PlayS2CSetEntityData+1 {
+			t.Fatalf("v%d SetEntityData = (%#x, %v, %v)", c.Number, id, send, err)
+		}
+		r := java.NewReader(body)
+		if eid := r.VarInt(); eid != 7 {
+			t.Fatalf("v%d EntityID = %d, want 7", c.Number, eid)
+		}
+		// Entry 1: SerParticle(83) + float32(0.5)
+		if idx, ser, tid, f := r.Byte(), r.VarInt(), r.VarInt(), r.Float32(); idx != 1 || ser != v777.SerParticle || tid != 83 || f != 0.5 {
+			t.Fatalf("v%d entry1 = (%d, %d, %d, %v), want (1, %d, 83, 0.5)", c.Number, idx, ser, tid, f, v777.SerParticle)
+		}
+		// Entry 2: SerParticle(84) + float32(0.5)
+		if idx, ser, tid, f := r.Byte(), r.VarInt(), r.VarInt(), r.Float32(); idx != 2 || ser != v777.SerParticle || tid != 84 || f != 0.5 {
+			t.Fatalf("v%d entry2 = (%d, %d, %d, %v), want (2, %d, 84, 0.5)", c.Number, idx, ser, tid, f, v777.SerParticle)
+		}
+		// Entry 3: SerParticles([0, 83+0.5, 84+0.5])
+		if idx, ser, n := r.Byte(), r.VarInt(), r.VarInt(); idx != 3 || ser != v777.SerParticles || n != 3 {
+			t.Fatalf("v%d entry3 header = (%d, %d, %d)", c.Number, idx, ser, n)
+		}
+		if tid := r.VarInt(); tid != 0 {
+			t.Fatalf("v%d entry3[0] = %d, want 0", c.Number, tid)
+		}
+		if tid, f := r.VarInt(), r.Float32(); tid != 83 || f != 0.5 {
+			t.Fatalf("v%d entry3[1] = (%d, %v), want (83, 0.5)", c.Number, tid, f)
+		}
+		if tid, f := r.VarInt(), r.Float32(); tid != 84 || f != 0.5 {
+			t.Fatalf("v%d entry3[2] = (%d, %v), want (84, 0.5)", c.Number, tid, f)
+		}
+		if term := r.Byte(); term != 0xFF || r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d SetEntityData term=%#x rem=%d err=%v", c.Number, term, r.Len(), r.Err())
+		}
+	}
+}
+
+func TestAddEntityMotionGuardedOnPre264(t *testing.T) {
+	pk := &PlayS2CAddEntityMotionPacket{EntityID: 99, Impulse: v777.Vec3{X: 0.1, Y: 0.2, Z: 0.3}}
+	for _, c := range []*Codec{V775, V776, V777} {
+		id, body, send, err := c.EncodePacket(StatePlay, pk)
+		if err != nil || send || id != 0 || len(body) != 0 {
+			t.Fatalf("v%d AddEntityMotion = (id=%#x, len=%d, send=%v, err=%v), want skipped (0, 0, false, nil)",
+				c.Number, id, len(body), send, err)
+		}
+	}
+	for _, c := range []*Codec{V778, V779} {
+		if _, _, send, err := c.EncodePacket(StateLogin, pk); err == nil || send {
+			t.Fatalf("v%d AddEntityMotion in StateLogin should fail, got send=%v err=%v", c.Number, send, err)
+		}
+		if _, _, send, err := c.EncodePacket(StateConfig, pk); err == nil || send {
+			t.Fatalf("v%d AddEntityMotion in StateConfig should fail, got send=%v err=%v", c.Number, send, err)
+		}
+	}
+}

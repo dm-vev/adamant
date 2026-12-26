@@ -176,8 +176,8 @@ func (p *LoginKeyPacket) Encode(w *java.Writer) {
 	w.ByteArray(p.EncryptedChallenge)
 }
 func (p *LoginKeyPacket) Decode(r *java.Reader) {
-	p.KeyBytes = r.ByteArray()
-	p.EncryptedChallenge = r.ByteArray()
+	p.KeyBytes = r.ByteArrayMax(512)
+	p.EncryptedChallenge = r.ByteArrayMax(512)
 }
 
 // LoginCustomQueryAnswerPacket is Login C2S 0x02 (minecraft:custom_query_answer).

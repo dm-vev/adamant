@@ -15,6 +15,9 @@ import (
 const (
 	tagEnd      byte = 0x00
 	tagCompound byte = 0x0a
+	// maxNetworkNBTElements bounds decoded NBT tags and list elements per value
+	// to stop heap amplification from lists of empty compounds.
+	maxNetworkNBTElements = 65536
 )
 
 // Position is a packed block coordinate (26-bit signed X, 12-bit signed Y,
@@ -93,9 +96,9 @@ func ReadSlice[T any](r *Reader, max int, decode func(*Reader) T) []T {
 	if r.Err() != nil || n == 0 {
 		return nil
 	}
-	out := make([]T, n)
-	for i := range out {
-		out[i] = decode(r)
+	out := make([]T, 0, min(n, 256))
+	for range n {
+		out = append(out, decode(r))
 		if r.Err() != nil {
 			return nil
 		}
@@ -304,12 +307,27 @@ func AppendVarLong(b []byte, v int64) []byte {
 // Reader reads the fields of a packet, failing softly: the first error
 // sticks and later reads return zero values.
 type Reader struct {
-	b   []byte
-	err error
+	b         []byte
+	err       error
+	nbtBudget *int
 }
 
 // NewReader returns a Reader of the fields of a packet.
 func NewReader(b []byte) *Reader { return &Reader{b: b} }
+
+func (r *Reader) ensureNBTBudget() *int {
+	if r.nbtBudget == nil {
+		rem := maxNetworkNBTElements
+		r.nbtBudget = &rem
+	}
+	return r.nbtBudget
+}
+
+// SubReader returns a Reader over b that shares r's remaining network NBT
+// element budget so nested delimited components cannot multiply the limit.
+func (r *Reader) SubReader(b []byte) *Reader {
+	return &Reader{b: b, nbtBudget: r.ensureNBTBudget()}
+}
 
 // Err returns the first error of the reads.
 func (r *Reader) Err() error { return r.err }
@@ -619,25 +637,220 @@ func (r *Reader) DecodeNetworkNBT(dst any) {
 		r.fail()
 		return
 	}
+	budget := r.ensureNBTBudget()
+	if *budget <= 0 {
+		r.Fail(nbt.ErrMaxElements)
+		return
+	}
+	used, err := countNetworkNBTElements(r.b, *budget)
+	if err != nil {
+		r.Fail(err)
+		return
+	}
 	if r.b[0] == tagEnd || r.b[0] == tagCompound {
 		br := bytes.NewReader(r.b)
 		dec := nbt.NewDecoderWithEncoding(br, nbt.NetworkBigEndian)
 		dec.AllowZero = true
+		dec.MaxElements = *budget
 		if err := dec.Decode(dst); err != nil {
 			r.Fail(err)
 			return
 		}
+		*budget -= used
 		r.b = r.b[len(r.b)-br.Len():]
 		return
 	}
 	nr := &nbtRootReader{data: r.b}
 	dec := nbt.NewDecoderWithEncoding(nr, nbt.NetworkBigEndian)
 	dec.AllowZero = true
+	dec.MaxElements = *budget
 	if err := dec.Decode(dst); err != nil {
 		r.Fail(err)
 		return
 	}
+	*budget -= used
 	r.b = r.b[nr.pos:]
+}
+
+type nbtElementCounter struct {
+	data  []byte
+	pos   int
+	used  int
+	limit int
+	depth int
+}
+
+// countNetworkNBTElements counts NBT tags and list elements in the single root
+// network NBT value starting at data[0], stopping early with nbt.ErrMaxElements
+// if the count exceeds limit.
+func countNetworkNBTElements(data []byte, limit int) (int, error) {
+	if len(data) == 0 {
+		return 0, errFrame
+	}
+	if data[0] == tagEnd {
+		return 1, nil
+	}
+	c := nbtElementCounter{data: data, pos: 1, limit: limit}
+	if err := c.walkPayload(data[0]); err != nil {
+		return 0, err
+	}
+	return c.used, nil
+}
+
+func (c *nbtElementCounter) charge(n int) error {
+	if n < 0 || c.used > c.limit-n {
+		return nbt.ErrMaxElements
+	}
+	c.used += n
+	return nil
+}
+
+func (c *nbtElementCounter) skip(n int) error {
+	if n < 0 || c.pos > len(c.data)-n {
+		return errFrame
+	}
+	c.pos += n
+	return nil
+}
+
+func (c *nbtElementCounter) readByte() (byte, error) {
+	if c.pos >= len(c.data) {
+		return 0, errFrame
+	}
+	b := c.data[c.pos]
+	c.pos++
+	return b, nil
+}
+
+func (c *nbtElementCounter) readInt32() (int32, error) {
+	if c.pos > len(c.data)-4 {
+		return 0, errFrame
+	}
+	v := int32(binary.BigEndian.Uint32(c.data[c.pos : c.pos+4]))
+	c.pos += 4
+	return v, nil
+}
+
+func (c *nbtElementCounter) skipString() error {
+	if c.pos > len(c.data)-2 {
+		return errFrame
+	}
+	n := int(binary.BigEndian.Uint16(c.data[c.pos : c.pos+2]))
+	c.pos += 2
+	return c.skip(n)
+}
+
+func (c *nbtElementCounter) walkPayload(tag byte) error {
+	switch tag {
+	case tagEnd:
+		return nil
+	case 0x01: // Byte
+		return c.skip(1)
+	case 0x02: // Short
+		return c.skip(2)
+	case 0x03, 0x05: // Int, Float
+		return c.skip(4)
+	case 0x04, 0x06: // Long, Double
+		return c.skip(8)
+	case 0x07: // ByteArray
+		n, err := c.readInt32()
+		if err != nil {
+			return err
+		}
+		if n < 0 {
+			return errFrame
+		}
+		if err := c.charge(int(n)); err != nil {
+			return err
+		}
+		return c.skip(int(n))
+	case 0x08: // String
+		return c.skipString()
+	case 0x0b: // IntArray
+		n, err := c.readInt32()
+		if err != nil {
+			return err
+		}
+		if n < 0 {
+			return errFrame
+		}
+		if err := c.charge(int(n)); err != nil {
+			return err
+		}
+		return c.skip(int(n) * 4)
+	case 0x0c: // LongArray
+		n, err := c.readInt32()
+		if err != nil {
+			return err
+		}
+		if n < 0 {
+			return errFrame
+		}
+		if err := c.charge(int(n)); err != nil {
+			return err
+		}
+		return c.skip(int(n) * 8)
+	case 0x09: // List
+		return c.walkList()
+	case tagCompound:
+		return c.walkCompound()
+	default:
+		return errFrame
+	}
+}
+
+func (c *nbtElementCounter) walkList() error {
+	if c.depth >= 512 {
+		return errFrame
+	}
+	c.depth++
+	defer func() { c.depth-- }()
+	elemTag, err := c.readByte()
+	if err != nil {
+		return err
+	}
+	n, err := c.readInt32()
+	if err != nil {
+		return err
+	}
+	if n < 0 {
+		return errFrame
+	}
+	if err := c.charge(int(n)); err != nil {
+		return err
+	}
+	for range n {
+		if err := c.walkPayload(elemTag); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *nbtElementCounter) walkCompound() error {
+	if c.depth >= 512 {
+		return errFrame
+	}
+	c.depth++
+	defer func() { c.depth-- }()
+	for {
+		tag, err := c.readByte()
+		if err != nil {
+			return err
+		}
+		if err := c.charge(1); err != nil {
+			return err
+		}
+		if tag == tagEnd {
+			return nil
+		}
+		if err := c.skipString(); err != nil {
+			return err
+		}
+		if err := c.walkPayload(tag); err != nil {
+			return err
+		}
+	}
 }
 
 // nbtRootReader adapts Java 1.20.2+ nameless non-compound root tags to

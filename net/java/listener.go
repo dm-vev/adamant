@@ -1,12 +1,14 @@
 package java
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // States a handshake picks.
@@ -40,6 +42,9 @@ type Status struct {
 	Online, Max int
 	// Sample optionally lists online players shown when hovering the player count.
 	Sample []StatusPlayer
+	// Favicon is an optional base64-encoded 64×64 PNG data URI
+	// ("data:image/png;base64,...").
+	Favicon string
 }
 
 // Login is a client that started to log in: its name and UUID as it named
@@ -52,6 +57,26 @@ type Login struct {
 	Port     uint16
 	Transfer bool
 	Conn     *Conn
+	release  func()
+}
+
+// Release frees the listener's per-IP and global handshake slots once login
+// finishes. It is safe to call multiple times, and closing Login.Conn also
+// releases the slots automatically.
+func (l *Login) Release() {
+	if l.release != nil {
+		l.release()
+	}
+}
+
+type releaseConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *releaseConn) Close() error {
+	c.release()
+	return c.Conn.Close()
 }
 
 // Disconnect ends a login with a message.
@@ -69,14 +94,24 @@ type Listener struct {
 	status func() Status
 	logins chan *Login
 	// handshakes holds a slot for each connection in its handshake.
-	handshakes chan struct{}
-	done       chan struct{}
-	once       sync.Once
+	handshakes     chan struct{}
+	ipMu           sync.Mutex
+	handshakesByIP map[string]int
+	mu             sync.Mutex
+	closed         bool
+	done           chan struct{}
+	once           sync.Once
 }
 
-// maxHandshakes bounds the connections in their handshake at once, so that
-// connections that send little hold no more than that.
-const maxHandshakes = 1024
+const (
+	// maxHandshakes bounds the connections in their handshake at once, so that
+	// connections that send little hold no more than that.
+	maxHandshakes = 1024
+	// maxHandshakesPerIP bounds concurrent handshakes from a single remote IP.
+	maxHandshakesPerIP = 16
+	// maxHandshakePacket bounds pre-authentication handshake/status/login packets.
+	maxHandshakePacket = 4096
+)
 
 // Listen listens on a TCP address; status gives the status asked for.
 func Listen(addr string, status func() Status) (*Listener, error) {
@@ -84,7 +119,14 @@ func Listen(addr string, status func() Status) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &Listener{ln: ln, status: status, logins: make(chan *Login, 16), handshakes: make(chan struct{}, maxHandshakes), done: make(chan struct{})}
+	l := &Listener{
+		ln:             ln,
+		status:         status,
+		logins:         make(chan *Login, 16),
+		handshakes:     make(chan struct{}, maxHandshakes),
+		handshakesByIP: make(map[string]int),
+		done:           make(chan struct{}),
+	}
 	go l.serve()
 	return l, nil
 }
@@ -106,6 +148,8 @@ func (l *Listener) Accept() (*Login, error) {
 // Close stops the listener and closes any unaccepted queued logins.
 func (l *Listener) Close() error {
 	l.once.Do(func() {
+		l.mu.Lock()
+		l.closed = true
 		close(l.done)
 		_ = l.ln.Close()
 		for {
@@ -113,11 +157,43 @@ func (l *Listener) Close() error {
 			case lg := <-l.logins:
 				_ = lg.Conn.Close()
 			default:
+				l.mu.Unlock()
 				return
 			}
 		}
 	})
 	return nil
+}
+
+func remoteIP(addr net.Addr) string {
+	if addr == nil {
+		return ""
+	}
+	s := addr.String()
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		return host
+	}
+	return s
+}
+
+func (l *Listener) acquireIP(ip string) bool {
+	l.ipMu.Lock()
+	defer l.ipMu.Unlock()
+	if l.handshakesByIP[ip] >= maxHandshakesPerIP {
+		return false
+	}
+	l.handshakesByIP[ip]++
+	return true
+}
+
+func (l *Listener) releaseIP(ip string) {
+	l.ipMu.Lock()
+	if n := l.handshakesByIP[ip]; n <= 1 {
+		delete(l.handshakesByIP, ip)
+	} else {
+		l.handshakesByIP[ip] = n - 1
+	}
+	l.ipMu.Unlock()
 }
 
 func (l *Listener) serve() {
@@ -151,9 +227,24 @@ func (l *Listener) serve() {
 		delay = 0
 		select {
 		case l.handshakes <- struct{}{}:
+			ip := remoteIP(c.RemoteAddr())
+			if !l.acquireIP(ip) {
+				<-l.handshakes
+				_ = c.Close()
+				continue
+			}
 			go func() {
-				defer func() { <-l.handshakes }()
-				l.handle(c)
+				var once sync.Once
+				release := func() {
+					once.Do(func() {
+						l.releaseIP(ip)
+						<-l.handshakes
+					})
+				}
+				rc := &releaseConn{Conn: c, release: release}
+				if !l.handle(rc, release) {
+					release()
+				}
 			}()
 		default:
 			_ = c.Close()
@@ -164,14 +255,17 @@ func (l *Listener) serve() {
 // handshakeTimeout bounds the handshake and a status exchange.
 const handshakeTimeout = 10 * time.Second
 
-// handle reads the handshake of a connection and serves its state.
-func (l *Listener) handle(nc net.Conn) {
+// handle reads the handshake of a connection and serves its state. It reports
+// whether ownership of the connection (and its handshake slot release) was
+// transferred to l.logins.
+func (l *Listener) handle(nc net.Conn, release func()) bool {
 	_ = nc.SetDeadline(time.Now().Add(handshakeTimeout))
 	c := NewConn(nc)
-	id, fields, err := c.ReadPacket()
+	c.SetMaxUncompressedPacket(maxC2SUncompressedPacket)
+	id, fields, err := c.ReadPacketMax(maxHandshakePacket)
 	if err != nil || id != 0x00 {
 		_ = c.Close()
-		return
+		return false
 	}
 	r := NewReader(fields)
 	protocol := r.VarInt()
@@ -180,24 +274,25 @@ func (l *Listener) handle(nc net.Conn) {
 	next := r.VarInt()
 	if r.Err() != nil || r.Len() != 0 {
 		_ = c.Close()
-		return
+		return false
 	}
 	switch next {
 	case stateStatus:
 		_ = l.serveStatus(c, protocol)
 		_ = c.Close()
+		return false
 	case stateLogin, stateTransfer:
-		id, fields, err := c.ReadPacket()
+		id, fields, err := c.ReadPacketMax(maxHandshakePacket)
 		if err != nil || id != 0x00 {
 			_ = c.Close()
-			return
+			return false
 		}
 		r := NewReader(fields)
 		name := r.StringMax(16)
 		uuid := r.UUID()
 		if r.Err() != nil || r.Len() != 0 || name == "" || len(name) > 16 {
 			_ = c.Close()
-			return
+			return false
 		}
 		login := &Login{
 			Name:     name,
@@ -207,23 +302,33 @@ func (l *Listener) handle(nc net.Conn) {
 			Port:     port,
 			Transfer: next == stateTransfer,
 			Conn:     c,
+			release:  release,
+		}
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			_ = c.Close()
+			return false
 		}
 		select {
 		case l.logins <- login:
-		case <-l.done:
-			_ = c.Close()
+			l.mu.Unlock()
+			return true
 		default:
+			l.mu.Unlock()
 			_ = (&Login{Conn: c}).Disconnect("The server is busy.")
+			return false
 		}
 	default:
 		_ = c.Close()
+		return false
 	}
 }
 
 // serveStatus answers a status request and a ping.
 func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 	for range 2 {
-		id, fields, err := c.ReadPacket()
+		id, fields, err := c.ReadPacketMax(maxHandshakePacket)
 		if err != nil {
 			return err
 		}
@@ -237,13 +342,24 @@ func (l *Listener) serveStatus(c *Conn, protocol int32) error {
 			if len(st.Sample) > 0 {
 				players["sample"] = st.Sample
 			}
-			b, err := json.Marshal(map[string]any{
+			resp := map[string]any{
 				"version":     map[string]any{"name": st.Name, "protocol": protocol},
 				"players":     players,
 				"description": map[string]any{"text": st.Description},
-			})
+			}
+			if st.Favicon != "" {
+				resp["favicon"] = st.Favicon
+			}
+			b, err := json.Marshal(resp)
 			if err != nil {
 				return err
+			}
+			if utf8.RuneCount(b) > 32767 && st.Favicon != "" {
+				delete(resp, "favicon")
+				b, err = json.Marshal(resp)
+				if err != nil {
+					return err
+				}
 			}
 			if err := c.WritePacket(0x00, AppendString(nil, string(b))); err != nil {
 				return err
@@ -270,8 +386,17 @@ func QueryStatus(addr string, timeout time.Duration) ([]byte, time.Duration, err
 	defer nc.Close()
 	_ = nc.SetDeadline(time.Now().Add(timeout))
 	c := NewConn(nc)
-	host, portStr, _ := net.SplitHostPort(addr)
-	port, _ := net.LookupPort("tcp", portStr)
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var resolver net.Resolver
+	port, err := resolver.LookupPort(ctx, "tcp", portStr)
+	if err != nil {
+		return nil, 0, err
+	}
 	hs := AppendVarInt(nil, -1)
 	hs = AppendString(hs, host)
 	hs = append(hs, byte(port>>8), byte(port))

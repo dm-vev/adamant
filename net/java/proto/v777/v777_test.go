@@ -462,7 +462,7 @@ func TestItemsParticlesAndEntityData(t *testing.T) {
 				Count: 1, ItemID: 42,
 				Patch: DataComponentPatch{
 					Added: []DataComponent{
-						{TypeID: ComponentDamage, Value: int32(4), Raw: []byte{0x04}},
+						{TypeID: ComponentDamage, Value: int32(4)},
 						{TypeID: 99, Raw: []byte{0xDE, 0xAD, 0xBE, 0xEF}},
 					},
 				},
@@ -812,5 +812,49 @@ func TestCustomClickActionWireNoBoolPrefix(t *testing.T) {
 	// PackHeightmapValues bit width for worldHeight=255 should be 8 bits (256 * 8 / 64 = 32 longs).
 	if got := PackHeightmapValues(make([]int32, 256), 255); len(got) != 32 {
 		t.Fatalf("heightmap 255 word count = %d, want 32 (8 bpe)", len(got))
+	}
+}
+
+func TestHardeningV777(t *testing.T) {
+	// LoginKeyPacket rejects >512 byte arrays.
+	var lw java.Writer
+	lw.ByteArray(make([]byte, 513))
+	lw.ByteArray(make([]byte, 4))
+	lr := java.NewReader(lw.B)
+	var kp LoginKeyPacket
+	kp.Decode(lr)
+	if lr.Err() == nil {
+		t.Fatal("LoginKeyPacket accepted >512 byte key")
+	}
+
+	// DecodeItemStackWith rejects negative count.
+	var iw java.Writer
+	iw.VarInt(-1)
+	ir := java.NewReader(iw.B)
+	_ = DecodeItemStackWith(ir, false, nil)
+	if ir.Err() == nil {
+		t.Fatal("DecodeItemStackWith accepted negative count")
+	}
+
+	// decodeComponent drops Raw when known component decodes cleanly into Value.
+	var cw java.Writer
+	cw.ByteArray([]byte{0x04})
+	cr := java.NewReader(cw.B)
+	dc := decodeComponent(cr, ComponentDamage, true, nil)
+	if cr.Err() != nil || dc.Value != int32(4) || dc.Raw != nil {
+		t.Fatalf("decodeComponent got %+v err=%v, want Value=4 Raw=nil", dc, cr.Err())
+	}
+
+	// Paletted helpers guard bpe > 64 without divide-by-zero panic.
+	if got := PackPalettedIndices([]int32{1}, 65); got != nil {
+		t.Fatalf("PackPalettedIndices(bpe=65) = %v, want nil", got)
+	}
+	if got := UnpackPalettedIndices([]uint64{1}, 65, 1); got != nil {
+		t.Fatalf("UnpackPalettedIndices(bpe=65) = %v, want nil", got)
+	}
+
+	// DecodeChunkSections rejects negative count.
+	if _, err := DecodeChunkSections(nil, -1); err == nil {
+		t.Fatal("DecodeChunkSections accepted negative count")
 	}
 }

@@ -27,6 +27,8 @@ const (
 	MaxPacket = (1 << 21) - 1
 	// maxUncompressedPacket bounds the decompressed payload length (8 MiB).
 	maxUncompressedPacket = 8 << 20
+	// maxC2SUncompressedPacket bounds decompressed inbound client-to-server packets (1 MiB).
+	maxC2SUncompressedPacket = 1 << 20
 	// maxString bounds a string of a packet, in UTF-16 units as the game
 	// counts them, times three bytes.
 	maxString = 32767 * 3
@@ -61,12 +63,15 @@ type Conn struct {
 	r       *bufio.Reader
 	scratch []byte
 
-	threshold atomic.Int64 // -1 while compression is off
+	threshold       atomic.Int64 // -1 while compression is off
+	maxUncompressed atomic.Int64
 
 	writeMu     sync.Mutex
 	encrypt     cipher.Stream
 	decrypt     cipher.Stream
 	writeBuf    []byte
+	buffered    bool
+	outBuf      []byte
 	compressBuf bytes.Buffer
 	idBuf       [5]byte
 	dlBuf       [5]byte
@@ -76,7 +81,16 @@ type Conn struct {
 func NewConn(c net.Conn) *Conn {
 	conn := &Conn{conn: c, r: bufio.NewReaderSize(c, 16<<10)}
 	conn.threshold.Store(-1)
+	conn.maxUncompressed.Store(maxUncompressedPacket)
 	return conn
+}
+
+// SetMaxUncompressedPacket caps the decompressed payload size accepted by ReadPacket/ReadPacketMax.
+func (c *Conn) SetMaxUncompressedPacket(n int) {
+	if n <= 0 || n > maxUncompressedPacket {
+		n = maxUncompressedPacket
+	}
+	c.maxUncompressed.Store(int64(n))
 }
 
 // SetCompression turns compression on for packets of threshold bytes or
@@ -109,37 +123,61 @@ func (c *Conn) EnableEncryptionPair(inKey, inIV, outKey, outIV []byte) error {
 		return err
 	}
 	c.writeMu.Lock()
-	c.encrypt = newCFB8(outBlock, outIV, false)
-	c.writeMu.Unlock()
-	c.decrypt = newCFB8(inBlock, inIV, true)
+	if c.encrypt != nil || c.decrypt != nil {
+		c.writeMu.Unlock()
+		return errors.New("java: encryption already enabled")
+	}
+	if err := c.flushLocked(); err != nil {
+		c.writeMu.Unlock()
+		return err
+	}
 	var src io.Reader = c.conn
 	if buffered := c.r.Buffered(); buffered > 0 {
-		peeked, _ := c.r.Peek(buffered)
+		peeked, err := c.r.Peek(buffered)
+		if err != nil {
+			c.writeMu.Unlock()
+			return err
+		}
 		rem := make([]byte, buffered)
 		copy(rem, peeked)
 		src = io.MultiReader(bytes.NewReader(rem), c.conn)
 	}
+	c.encrypt = newCFB8(outBlock, outIV, false)
+	c.decrypt = newCFB8(inBlock, inIV, true)
 	c.r = bufio.NewReaderSize(cipher.StreamReader{S: c.decrypt, R: src}, 16<<10)
+	c.writeMu.Unlock()
 	return nil
 }
 
 // ReadPacket reads the next packet: its ID and its fields.
 func (c *Conn) ReadPacket() (int32, []byte, error) {
+	return c.ReadPacketMax(MaxPacket)
+}
+
+// ReadPacketMax reads the next packet enforcing maxSize on the framed wire length.
+func (c *Conn) ReadPacketMax(maxSize int) (int32, []byte, error) {
+	if maxSize <= 0 || maxSize > MaxPacket {
+		maxSize = MaxPacket
+	}
 	size, _, err := readVarIntLimited(c.r, 3)
 	if err != nil {
 		return 0, nil, err
 	}
-	if size <= 0 || size > MaxPacket {
+	if size <= 0 || int(size) > maxSize {
 		return 0, nil, errFrame
 	}
 	threshold := int(c.threshold.Load())
+	maxUncomp := int(c.maxUncompressed.Load())
+	if maxUncomp <= 0 {
+		maxUncomp = maxUncompressedPacket
+	}
 	var frame []byte
 	if threshold >= 0 {
 		dataLength, dlLen, err := readVarIntLimited(c.r, int(size))
 		if err != nil {
 			return 0, nil, err
 		}
-		if dataLength < 0 || dataLength > maxUncompressedPacket {
+		if dataLength < 0 || int(dataLength) > maxUncomp {
 			return 0, nil, errFrame
 		}
 		restLen := int(size) - dlLen
@@ -200,11 +238,17 @@ func decompressFrame(rest []byte, dataLength int) ([]byte, error) {
 		err = pr.z.(zlib.Resetter).Reset(&pr.src, nil)
 	}
 	if err != nil {
+		if pr.z != nil {
+			_ = pr.z.Close()
+			pr.z = nil
+		}
 		pr.src.Reset(nil)
+		zlibReaderPool.Put(pr)
 		return nil, err
 	}
 	frame, err := readAll(pr.z, dataLength)
 	if err != nil {
+		_ = pr.z.Close()
 		pr.src.Reset(nil)
 		zlibReaderPool.Put(pr)
 		return nil, err
@@ -213,7 +257,9 @@ func decompressFrame(rest []byte, dataLength int) ([]byte, error) {
 	cerr := pr.z.Close()
 	trailing := pr.src.Len()
 	pr.src.Reset(nil)
-	zlibReaderPool.Put(pr)
+	if cerr == nil {
+		zlibReaderPool.Put(pr)
+	}
 	if n != 0 || !errors.Is(rerr, io.EOF) || cerr != nil || trailing != 0 {
 		return nil, errFrame
 	}
@@ -239,6 +285,37 @@ func readAll(r io.Reader, n int) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// SetBuffered enables or disables write buffering for WritePacket. Disabling
+// flushes any pending buffered bytes.
+func (c *Conn) SetBuffered(enabled bool) {
+	c.writeMu.Lock()
+	c.buffered = enabled
+	if !enabled {
+		_ = c.flushLocked()
+	}
+	c.writeMu.Unlock()
+}
+
+// Flush writes any bytes buffered by SetBuffered(true) to the underlying conn.
+func (c *Conn) Flush() error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.flushLocked()
+}
+
+func (c *Conn) flushLocked() error {
+	if len(c.outBuf) == 0 {
+		return nil
+	}
+	_, err := c.conn.Write(c.outBuf)
+	if cap(c.outBuf) <= maxPooledBuf {
+		c.outBuf = c.outBuf[:0]
+	} else {
+		c.outBuf = nil
+	}
+	return err
 }
 
 // WritePacket writes a packet of an ID and its fields.
@@ -298,7 +375,15 @@ func (c *Conn) WritePacket(id int32, fields []byte) error {
 	if c.encrypt != nil {
 		c.encrypt.XORKeyStream(buf, buf)
 	}
-	_, err := c.conn.Write(buf)
+	var err error
+	if c.buffered {
+		c.outBuf = append(c.outBuf, buf...)
+		if len(c.outBuf) >= maxPooledBuf {
+			err = c.flushLocked()
+		}
+	} else {
+		_, err = c.conn.Write(buf)
+	}
 	if cap(buf) <= maxPooledBuf {
 		c.writeBuf = buf[:0]
 	} else {

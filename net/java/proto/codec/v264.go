@@ -201,14 +201,15 @@ func encode779(w *java.Writer, state State, pk v777.Packet) (int32, bool, error)
 }
 
 func encode264(w *java.Writer, proto int32, state State, pk v777.Packet) (int32, bool, error) {
-	if state == StatePlay {
-		if p, ok := pk.(*PlayS2CAddEntityMotionPacket); ok {
-			p.Encode(w)
-			if err := w.Err(); err != nil {
-				return 0, false, fmt.Errorf("codec: encode v%d %T: %w", proto, pk, err)
-			}
-			return PlayS2CAddEntityMotion, true, nil
+	if p, ok := pk.(*PlayS2CAddEntityMotionPacket); ok {
+		if state != StatePlay {
+			return 0, false, fmt.Errorf("codec: packet %T (id 0x%02X) invalid for state %d in v%d", pk, pk.ID(), state, proto)
 		}
+		p.Encode(w)
+		if err := w.Err(); err != nil {
+			return 0, false, fmt.Errorf("codec: encode v%d %T: %w", proto, pk, err)
+		}
+		return PlayS2CAddEntityMotion, true, nil
 	}
 	wireID, valid := wireID778779(state, pk.ID())
 	if !valid {
@@ -312,7 +313,7 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 	case *v777.PlayS2CSetEntityDataPacket:
 		w.VarInt(p.EntityID)
 		for _, it := range p.Items {
-			v777.EncodeEntityDataEntryWith(w, it, mapParticle778, mapComponent778779)
+			encode264EntityDataEntry(w, it)
 		}
 		w.Byte(0xFF)
 	case *v777.PlayS2CSetEquipmentPacket:
@@ -369,6 +370,32 @@ func encode264SpawnInfo(w *java.Writer, c v777.CommonPlayerSpawnInfo) {
 	})
 	w.VarInt(c.PortalCooldown)
 	w.VarInt(c.SeaLevel)
+}
+
+func encode264EntityDataEntry(w *java.Writer, e v777.EntityDataEntry) {
+	switch e.Serializer {
+	case v777.SerParticle:
+		w.Byte(e.Index)
+		w.VarInt(e.Serializer)
+		if p, ok := e.Value.(v777.ParticleOptions); ok {
+			encode264ParticleOptions(w, p)
+		} else {
+			w.Fail(fmt.Errorf("codec: entity data SerParticle: got %T, want v777.ParticleOptions", e.Value))
+		}
+	case v777.SerParticles:
+		w.Byte(e.Index)
+		w.VarInt(e.Serializer)
+		switch list := e.Value.(type) {
+		case []v777.ParticleOptions:
+			java.WriteSlice(w, list, encode264ParticleOptions)
+		case nil:
+			w.VarInt(0)
+		default:
+			w.Fail(fmt.Errorf("codec: entity data SerParticles: got %T, want []v777.ParticleOptions", e.Value))
+		}
+	default:
+		v777.EncodeEntityDataEntryWith(w, e, mapParticle778, mapComponent778779)
+	}
 }
 
 func encode264ParticleOptions(w *java.Writer, p v777.ParticleOptions) {

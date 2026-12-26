@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math"
 	"net"
 	"reflect"
@@ -455,5 +456,34 @@ func TestListenerExtendedFieldsAndSample(t *testing.T) {
 	}
 	if !strings.HasPrefix(FormatUUID(login.UUID), "6") && len(FormatUUID(login.UUID)) != 36 {
 		t.Fatalf("unexpected UUID %x", login.UUID)
+	}
+}
+
+func TestSharedNetworkNBTElementBudget(t *testing.T) {
+	// A list of 20000 empty compounds (~40003 elements) fits under maxNetworkNBTElements (65536) once,
+	// but decoding two of them from the same Reader (or via SubReader) must fail.
+	items := make([]map[string]any, 20000)
+	for i := range items {
+		items[i] = map[string]any{}
+	}
+	w := NewWriter()
+	if err := w.NetworkNBT(map[string]any{"items": items}); err != nil {
+		t.Fatal(err)
+	}
+	chunk := bytes.Clone(w.B)
+	var combined []byte
+	combined = append(combined, chunk...)
+	combined = append(combined, chunk...)
+
+	r := NewReader(combined)
+	var first, second any
+	r.DecodeNetworkNBT(&first)
+	if r.Err() != nil {
+		t.Fatalf("first NBT decode failed unexpectedly: %v", r.Err())
+	}
+	sub := r.SubReader(chunk)
+	sub.DecodeNetworkNBT(&second)
+	if !errors.Is(sub.Err(), nbt.ErrMaxElements) {
+		t.Fatalf("second NBT decode via SubReader got %v, want nbt.ErrMaxElements", sub.Err())
 	}
 }

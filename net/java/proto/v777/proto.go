@@ -295,7 +295,7 @@ func decodeVecDelta(r *java.Reader) (VecDelta, bool) {
 	if steps == 0 {
 		return VecDelta{XA: r.Int16(), YA: r.Int16(), ZA: r.Int16()}, onGround
 	}
-	if steps*7 > r.Len() {
+	if steps > r.Len()/7 {
 		r.Failf("v777: vec delta steps %d exceed remaining bytes %d", steps, r.Len())
 		return VecDelta{}, false
 	}

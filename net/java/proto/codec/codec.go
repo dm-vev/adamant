@@ -117,6 +117,11 @@ func (c *Codec) EncodePacket(state State, pk v777.Packet) (wireID int32, body []
 }
 
 func (c *Codec) encodeInto(w *java.Writer, state State, pk v777.Packet) (wireID int32, send bool, err error) {
+	if c == nil || c.Number < 778 {
+		if _, isMotion := pk.(*PlayS2CAddEntityMotionPacket); isMotion {
+			return 0, false, nil
+		}
+	}
 	if c != nil && c.encode != nil {
 		return c.encode(w, state, pk)
 	}
