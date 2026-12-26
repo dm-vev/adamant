@@ -61,6 +61,11 @@ func (p *Player) DeathPosition() (mgl64.Vec3, world.Dimension, bool) {
 func (p *Player) kill(src world.DamageSource) {
 	// The container of a player that dies closes, as ServerPlayer.die does.
 	p.closeMenu(p.tx, false)
+	p.wakeInTx(p.tx)
+	entity.DismountRider(p, p.tx)
+	if p.Riding() != nil {
+		p.SetRiding(nil)
+	}
 	p.broadcastAction(entity.DeathAction{})
 
 	p.addHealth(-p.MaxHealth())
@@ -138,8 +143,11 @@ func finishDying(p *Player) {
 func (p *Player) dropItems() {
 	pos := p.Position()
 
-	p.MoveItemsToInventory()
-	for _, it := range append(p.inv.Clear(), append(p.armour.Clear(), p.offHand.Clear()...)...) {
+	all := append(p.inv.Clear(), append(p.armour.Clear(), p.offHand.Clear()...)...)
+	if p.ui != nil {
+		all = append(all, p.ui.Clear()...)
+	}
+	for _, it := range all {
 		if _, ok := it.Enchantment(enchantment.CurseOfVanishing); ok {
 			continue
 		}
@@ -314,7 +322,7 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 					})
 					return
 				} else if f == nil {
-					np.retryRespawn()
+					np.scheduleDefaultRespawnRetry(def)
 					return
 				} else {
 					worldSpawn = true
@@ -343,6 +351,63 @@ func (p *Player) arriveAtRespawn(tx *world.Tx, handle *world.EntityHandle, posit
 	if f != nil {
 		f(np)
 	}
+}
+
+// scheduleDefaultRespawnRetry retries transferring an already-healed player
+// from an invalid respawn destination to def once the current world releases
+// transfer holds. Unlike retryRespawn, it does not check Dead().
+func (p *Player) scheduleDefaultRespawnRetry(def *world.World) {
+	if !p.hasClient() {
+		return
+	}
+	p.H().DoAfter(transferRetryDelay, func(retryTx *world.Tx, e world.Entity) {
+		if rp, ok := e.(*Player); ok {
+			rp.retryDefaultRespawn(retryTx, def)
+		}
+	})
+}
+
+func (p *Player) retryDefaultRespawn(tx *world.Tx, def *world.World) {
+	if !p.hasClient() {
+		return
+	}
+	finishHere := func(wtx *world.Tx, rp *Player) {
+		pos := wtx.PlayerSpawnPosition(wtx.World().Spawn())
+		rp.Teleport(pos)
+		rp.client().SendRespawn(pos, rp)
+		rp.SetVisible()
+		rp.startGrace(rp.graceOf(func(g anticheat.Grace) int { return g.Respawn }))
+	}
+	if def == nil || def == tx.World() {
+		finishHere(tx, p)
+		return
+	}
+	transfer, ok := world.BeginTransfer(tx)
+	if !ok {
+		p.scheduleDefaultRespawnRetry(def)
+		return
+	}
+	src := tx.World()
+	c := p.c
+	h := transfer.Remove(tx, p)
+	defPos := def.Spawn()
+	restore := func(srcTx *world.Tx) {
+		rnp := srcTx.AddEntity(h).(*Player)
+		finishHere(srcTx, rnp)
+	}
+	task := def.Do(func(defTx *world.Tx) {
+		p.arriveAtRespawn(defTx, h, defPos, defPos.Vec3Middle(), true, false, nil)
+	})
+	if errors.Is(task.Err(), world.ErrWorldClosed) {
+		restore(tx)
+		return
+	}
+	task.OnDone(func(err error) {
+		if !errors.Is(err, world.ErrWorldClosed) {
+			return
+		}
+		p.respawnInSource(src, h, c, restore)
+	})
 }
 
 // respawnInSource falls back to the source world src when the destination of a respawn closed, so that the

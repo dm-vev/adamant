@@ -229,7 +229,7 @@ func (s *netherBeastState) activitySound(m *Mob) string {
 // converting ports Hoglin.isConverting: a hoglin out of the nether turns
 // into a zoglin.
 func (s *netherBeastState) converting(m *Mob) bool {
-	return !s.immune && !m.AI.NoAI && m.tx.World().Dimension() == world.Overworld
+	return !s.immune && !m.AI.NoAI && m.tx.World().Dimension() != world.Nether
 }
 
 // finishConversion ports Hoglin.finishConversion: the hoglin becomes a

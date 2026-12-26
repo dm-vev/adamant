@@ -57,7 +57,7 @@ func TestRound3ReturningTridentBypassesBlockAndEntityCollisions(t *testing.T) {
 		th := NewTrident(world.EntitySpawnOpts{Position: mgl64.Vec3{6.5, 65.5, 0.5}}, owner, item.NewStack(item.Trident{}, 1), 3, 0, true)
 		trident := tx.AddEntity(th).(*Ent)
 		b := trident.Behaviour().(*tridentBehaviour)
-		b.startReturn()
+		b.startReturn(tx)
 		start := trident.Position()
 		m := b.Tick(trident, tx)
 		if m == nil {

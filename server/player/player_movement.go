@@ -142,15 +142,10 @@ func (p *Player) StopSwimming() {
 // StartCrawling makes the player start crawling if it is not currently doing so. If the player is sneaking
 // while StartCrawling is called, the sneaking is stopped.
 func (p *Player) StartCrawling() {
-	if p.crawling {
+	if p.crawling || !p.hasCrawlingCeiling() {
 		return
 	}
-	for _, corner := range p.H().Type().BBox(p).Translate(p.Position()).Corners() {
-		if _, isAir := p.tx.Block(cube.PosFromVec3(corner).Add(cube.Pos{0, 1, 0})).(block.Air); !isAir {
-			p.crawling = true
-			break
-		}
-	}
+	p.crawling = true
 	p.StopSneaking()
 	p.updateState()
 }

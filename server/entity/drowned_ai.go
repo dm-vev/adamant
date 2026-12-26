@@ -210,6 +210,9 @@ func (c *drownedMoveControl) tick(m *Mob) {
 	wanted := mc.Wanted()
 	xd, yd, zd := wanted[0]-m.data.Pos[0], wanted[1]-m.data.Pos[1], wanted[2]-m.data.Pos[2]
 	dd := math.Sqrt(xd*xd + yd*yd + zd*zd)
+	if dd < 1e-7 {
+		return
+	}
 	yd /= dd
 	yaw := moveRotlerp(m.Yaw(), math.Atan2(zd, xd)*180/math.Pi-90, 90)
 	m.SetYaw(yaw)

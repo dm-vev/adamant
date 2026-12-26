@@ -288,6 +288,18 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 			held = true
 			return nil, nil
 		}
+		if waker, ok := e.(interface{ Wake() }); ok {
+			waker.Wake()
+		}
+		if r, ok := e.(Rider); ok && r.Riding() != nil {
+			DismountRider(e, tx)
+			if r.Riding() != nil {
+				r.SetRiding(nil)
+			}
+		}
+		if fisher, ok := e.(interface{ StopFishing(*world.Tx, bool) int }); ok {
+			fisher.StopFishing(tx, false)
+		}
 		if closer, ok := e.(interface{ CloseMenuInTx(*world.Tx, bool) }); ok {
 			closer.CloseMenuInTx(tx, false)
 		}

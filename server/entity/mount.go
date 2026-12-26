@@ -172,6 +172,7 @@ func (b *mountBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	return mv
 }
 func (b *mountBehaviour) updatePassengers(e *Ent, tx *world.Tx) {
+	changed := false
 	for i, h := range b.passengers {
 		if h == nil {
 			continue
@@ -179,11 +180,20 @@ func (b *mountBehaviour) updatePassengers(e *Ent, tx *world.Tx) {
 		p, ok := h.Entity(tx)
 		if !ok {
 			b.passengers[i] = nil
+			changed = true
 			continue
 		}
 		r, ok := p.(Rider)
 		if !ok || r.Riding() != e.H() {
 			b.passengers[i] = nil
+			changed = true
+			continue
+		}
+		if l, ok := p.(Living); ok && l.Dead() {
+			b.passengers[i] = nil
+			r.SetRiding(nil)
+			(&Mount{Ent: e}).broadcastLink(tx, h, false)
+			changed = true
 			continue
 		}
 		offset := 1.35
@@ -203,6 +213,9 @@ func (b *mountBehaviour) updatePassengers(e *Ent, tx *world.Tx) {
 		if m, ok := p.(interface{ Teleport(mgl64.Vec3) }); ok {
 			m.Teleport(e.Position().Add(seat))
 		}
+	}
+	if changed {
+		(&Mount{Ent: e}).updateState()
 	}
 }
 func (b *mountBehaviour) restorePassengers(e *Ent, tx *world.Tx) {

@@ -264,8 +264,7 @@ func (i *ItemBehaviour) checkNearby(e *Ent, tx *world.Tx) {
 		if !player.H().Type().BBox(player).Translate(player.Position()).IntersectsWith(grown) {
 			continue
 		}
-		if collector, ok := player.(Collector); ok {
-			i.collect(e, collector, tx)
+		if collector, ok := player.(Collector); ok && i.collect(e, collector, tx) {
 			return
 		}
 	}
@@ -274,8 +273,7 @@ func (i *ItemBehaviour) checkNearby(e *Ent, tx *world.Tx) {
 		if !other.H().Type().BBox(other).Translate(other.Position()).IntersectsWith(grown) {
 			continue
 		}
-		if collector, ok := other.(Collector); ok {
-			i.collect(e, collector, tx)
+		if collector, ok := other.(Collector); ok && i.collect(e, collector, tx) {
 			return
 		}
 	}
@@ -335,20 +333,22 @@ func (i *ItemBehaviour) setCount(e *Ent, count int, tx *world.Tx) {
 	world.BroadcastEntityAction(tx, e, ItemStackSizeAction{Count: count})
 }
 
-// collect makes a collector collect the item (or at least part of it).
-func (i *ItemBehaviour) collect(e *Ent, collector Collector, tx *world.Tx) {
+// collect makes a collector collect the item (or at least part of it),
+// reporting whether the entire item entity was consumed and closed.
+func (i *ItemBehaviour) collect(e *Ent, collector Collector, tx *world.Tx) bool {
 	n, _ := collector.Collect(i.i)
 	if n == 0 {
-		return
+		return false
 	}
 	if n == i.i.Count() {
 		// TakeItemActor removes the client actor, so only send it when the
 		// whole stack was collected. A partial pickup updates its count.
 		world.BroadcastEntityAction(tx, e, PickedUpAction{Collector: collector})
 		_ = e.CloseIn(tx)
-		return
+		return true
 	}
 	i.setCount(e, i.i.Count()-n, tx)
+	return false
 }
 
 func (i *ItemBehaviour) burnsInHazard(e *Ent, tx *world.Tx, positions ...cube.Pos) bool {

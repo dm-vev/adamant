@@ -94,11 +94,22 @@ type tridentBehaviour struct {
 	returning  bool
 }
 
+// validLoyaltyOwner reports whether owner is present, alive, and not a spectator.
+func validLoyaltyOwner(owner world.Entity) bool {
+	if owner == nil || spectator(owner) {
+		return false
+	}
+	if l, ok := owner.(Living); ok && l.Dead() {
+		return false
+	}
+	return true
+}
+
 // Tick progresses the trident's behaviour.
 func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	if b.loyalty > 0 && !b.returning {
 		if b.ProjectileBehaviour.collided || e.Age() >= loyaltyReturnDelay {
-			b.startReturn()
+			b.startReturn(tx)
 		}
 	}
 
@@ -107,7 +118,7 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		b.ProjectileBehaviour.collisionPos = cube.Pos{}
 		b.ProjectileBehaviour.conf.DisablePickup = true
 
-		if owner := b.ProjectileBehaviour.owner(tx); owner != nil {
+		if owner := b.ProjectileBehaviour.owner(tx); validLoyaltyOwner(owner) {
 			target := EyePosition(owner)
 			startPos := e.data.Pos
 			velBefore := e.data.Vel
@@ -175,8 +186,11 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 				rotChanged: rotChanged,
 			}
 		} else {
-			b.returning = false
-			b.ProjectileBehaviour.conf.DisablePickup = b.item.Empty()
+			if !b.item.Empty() {
+				tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: e.Position()}, b.item))
+			}
+			_ = e.CloseIn(tx)
+			return nil
 		}
 	}
 
@@ -190,7 +204,7 @@ func (b *tridentBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 func (b *tridentBehaviour) hit(e *Ent, tx *world.Tx, result trace.Result) {
 	switch r := result.(type) {
 	case trace.EntityResult:
-		b.startReturn()
+		b.startReturn(tx)
 	case trace.BlockResult:
 		if b.channeling && tx.ThunderingAt(r.BlockPosition()) {
 			if create := tx.World().EntityRegistry().Config().Lightning; create != nil {
@@ -198,12 +212,12 @@ func (b *tridentBehaviour) hit(e *Ent, tx *world.Tx, result trace.Result) {
 			}
 			tx.PlaySound(r.Position(), sound.TridentChanneling{})
 		}
-		b.startReturn()
+		b.startReturn(tx)
 	}
 }
 
-func (b *tridentBehaviour) startReturn() {
-	if b.loyalty <= 0 {
+func (b *tridentBehaviour) startReturn(tx *world.Tx) {
+	if b.loyalty <= 0 || !validLoyaltyOwner(b.ProjectileBehaviour.owner(tx)) {
 		return
 	}
 	b.returning = true

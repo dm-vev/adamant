@@ -278,6 +278,9 @@ func (c *guardianMoveControl) tick(m *Mob) {
 	wanted := mc.Wanted()
 	delta := mgl64.Vec3{wanted[0] - m.data.Pos[0], wanted[1] - m.data.Pos[1], wanted[2] - m.data.Pos[2]}
 	length := delta.Len()
+	if length < 1e-7 {
+		return
+	}
 	xd, yd, zd := delta[0]/length, delta[1]/length, delta[2]/length
 	yaw := moveRotlerp(m.Yaw(), math.Atan2(delta[2], delta[0])*180/math.Pi-90, 90)
 	m.SetYaw(yaw)

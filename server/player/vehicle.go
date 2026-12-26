@@ -24,7 +24,10 @@ func (p *Player) ridden() (e world.Entity, ok, riding bool) {
 func (p *Player) SteerVehicle(strafe, forward float64, jumping bool) (riding bool) {
 	ridden, ok, riding := p.ridden()
 	if !ok {
-		return riding
+		if riding {
+			p.SetRiding(nil)
+		}
+		return false
 	}
 	input, ok := ridden.(entity.VehicleInput)
 	if !ok {
@@ -71,8 +74,11 @@ func (p *Player) RideJump() bool {
 // DismountVehicle dismounts the player from the entity it rides, and reports
 // whether that entity let it off.
 func (p *Player) DismountVehicle() bool {
-	ridden, ok, _ := p.ridden()
+	ridden, ok, riding := p.ridden()
 	if !ok {
+		if riding {
+			p.SetRiding(nil)
+		}
 		return false
 	}
 	return p.dismountFrom(ridden)

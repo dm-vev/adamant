@@ -193,7 +193,7 @@ func randomTeleport(m *Mob, x, y, z float64, invalid func(world.Block) bool, all
 		}
 		dest := mgl64.Vec3{x, y, z}
 		box := m.H().Type().BBox(m.Self).Translate(dest)
-		if !boxFreeOfLiquid(m, box) || blockWithin(m.tx, box, invalid) || !allowed(x, y, z) {
+		if !boxFreeOfLiquid(m, box) || boxCollides(m.tx, box) || blockWithin(m.tx, box, invalid) || !allowed(x, y, z) {
 			return false
 		}
 		m.Teleport(dest)

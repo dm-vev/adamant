@@ -50,6 +50,7 @@ func (p *Player) Tick(tx *world.Tx, current int64) {
 	p.tickScoreboard(tx, current)
 	p.tickMapFrames(current)
 	p.tickSwimming()
+	p.tickCrawling()
 	p.tickFallFlying()
 
 	if !p.hasCollisionsTick || p.collisionsTick != current {
@@ -147,6 +148,17 @@ func (p *Player) tickSwimming() {
 				p.AddEffect(effect.New(effect.WaterBreathing, 1, time.Second*10).WithoutParticles())
 			}
 		}
+	}
+}
+
+// tickCrawling stops the player crawling once its chunk is ready and there is
+// no longer a solid ceiling forcing the crawling pose.
+func (p *Player) tickCrawling() {
+	if !p.crawling {
+		return
+	}
+	if p.movementChunkReady(cube.PosFromVec3(p.Position())) && !p.hasCrawlingCeiling() {
+		p.StopCrawling()
 	}
 }
 

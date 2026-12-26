@@ -58,7 +58,8 @@ func TestRound2TridentSurvivingBlockHitInvokesHitCallback(t *testing.T) {
 	defer w.Close()
 	<-w.Exec(func(tx *world.Tx) {
 		tx.SetBlock(cube.Pos{1, 64, 0}, block.Stone{}, nil)
-		trident := tx.AddEntity(NewTrident(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64.5, 0.5}, Velocity: mgl64.Vec3{1.0, 0, 0}}, nil, item.NewStack(item.Trident{}, 1), 3, 0, true)).(*Ent)
+		owner := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{-4, 64, 0.5}}))
+		trident := tx.AddEntity(NewTrident(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64.5, 0.5}, Velocity: mgl64.Vec3{1.0, 0, 0}}, owner, item.NewStack(item.Trident{}, 1), 3, 0, true)).(*Ent)
 		tb := trident.Behaviour().(*tridentBehaviour)
 		tb.ProjectileBehaviour.Tick(trident, tx)
 		if !tb.returning {

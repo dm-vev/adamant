@@ -126,6 +126,9 @@ func MaceSmashKnockback(tx *world.Tx, attacker, target world.Entity, fallDistanc
 		if !ok || spectator(e) || e.H() == attacker.H() || e.H() == target.H() || creativeFlying(e) {
 			continue
 		}
+		if isPlayerEntity(attacker) && isPlayerEntity(e) && !tx.World().GameRuleBool("pvp") {
+			continue
+		}
 		if tamedBy(e, attacker) {
 			continue
 		}

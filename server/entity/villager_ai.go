@@ -882,8 +882,8 @@ func (b *villagerBehaviour) makeBread(m *Mob) {
 		return
 	}
 	removeInventoryItems(b.inventory, "minecraft:wheat", loaves*3)
-	if _, err := b.inventory.AddItem(item.NewStack(item.Bread{}, loaves)); err != nil {
-		m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.data.Pos.Add(mgl64.Vec3{0, .5})}, item.NewStack(item.Bread{}, loaves)))
+	if n, err := b.inventory.AddItem(item.NewStack(item.Bread{}, loaves)); err != nil && loaves-n > 0 {
+		m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.data.Pos.Add(mgl64.Vec3{0, .5})}, item.NewStack(item.Bread{}, loaves-n)))
 	}
 }
 
@@ -922,7 +922,7 @@ func (b *villagerBehaviour) compostItems(m *Mob, pos cube.Pos, c block.Composter
 			if c.Level >= 7 {
 				return
 			}
-			used := c.Activate(pos, cube.FaceUp, m.tx, nil, &item.UseContext{})
+			used := c.Fill(s, pos, m.tx)
 			s = s.Grow(-1)
 			_ = b.inventory.SetItem(i, s)
 			if !used {
@@ -1859,9 +1859,10 @@ func newVillagerMakeLove() *behavior {
 			self := m.Self.(*Villager)
 			lockGazeAndWalkToEachOther(m, target, villagerSpeed, 2)
 			if time >= birth {
-				self.EatAndDigestFood()
-				target.EatAndDigestFood()
-				villagerTryToGiveBirth(m, self, target)
+				if villagerTryToGiveBirth(m, self, target) {
+					self.EatAndDigestFood()
+					target.EatAndDigestFood()
+				}
 			} else if m.Random().NextInt(35) == 0 {
 				target.viewAction(LoveHeartsAction{})
 				self.viewAction(LoveHeartsAction{})
@@ -1872,15 +1873,15 @@ func newVillagerMakeLove() *behavior {
 }
 
 // villagerTryToGiveBirth ports VillagerMakeLove.tryToGiveBirth.
-func villagerTryToGiveBirth(m *Mob, self, partner *Villager) {
+func villagerTryToGiveBirth(m *Mob, self, partner *Villager) bool {
 	bed, ok := villagerTakeVacantBed(m)
 	if !ok {
-		return
+		return false
 	}
 	child := self.BreedWith(m.tx, partner, m.Random())
 	if child == nil {
 		m.tx.POIs().Release(bed, m.H().UUID())
-		return
+		return false
 	}
 	added := m.tx.AddEntity(child)
 	if kid, ok := added.(*Villager); ok {
@@ -1890,6 +1891,7 @@ func villagerTryToGiveBirth(m *Mob, self, partner *Villager) {
 		m.tx.POIs().Claim(bed, kid.H().UUID())
 		kid.behaviour().br.set(memHome, globalPos{dim: m.tx.World().Dimension(), pos: bed})
 	}
+	return true
 }
 
 // villagerTakeVacantBed ports VillagerMakeLove.takeVacantBed: the nearest

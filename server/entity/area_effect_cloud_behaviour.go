@@ -213,7 +213,7 @@ func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *wo
 	// further for the boxes of large mobs.
 	for e := range tx.EntitiesWithin(box.Grow(4)) {
 		l, living := e.(Living)
-		if _, target := a.targets[e.H()]; !living || target || !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
+		if _, target := a.targets[e.H()]; !living || target || l.Dead() || spectator(e) || !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
 			continue
 		}
 		delta := e.Position().Sub(pos)
