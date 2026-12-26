@@ -27,7 +27,7 @@ func NewProvider(path string) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{db: db, readOnly: true}, nil
+	return &Provider{db: db}, nil
 }
 
 // OpenReadOnly opens the data a Provider saved under the path passed, to

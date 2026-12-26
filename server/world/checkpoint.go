@@ -84,6 +84,7 @@ func (cp *Checkpoint) Committed(err error) {
 	}
 	w := cp.w
 	if w.saver != nil {
+		w.saver.flush()
 		w.saver.committed(cp.commit, err)
 	}
 	if err == nil && cp.tracking != nil {

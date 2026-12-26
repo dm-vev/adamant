@@ -57,7 +57,7 @@ type Raid struct {
 	heroes           map[uuid.UUID]struct{}
 	// leaders are the captains of the waves, as Raid.groupToLeaderMap.
 	leaders    map[int]uuid.UUID
-	barViewers map[uuid.UUID]struct{}
+	barViewers map[uuid.UUID]*EntityHandle
 	barText    string
 	barPercent float64
 	barShown   bool
@@ -595,14 +595,14 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 	id := fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)
 	var bar bossbar.BossBar
 	barReady := false
-	nextViewers := make(map[uuid.UUID]struct{}, len(r.barViewers))
+	nextViewers := make(map[uuid.UUID]*EntityHandle, len(r.barViewers))
 	for player := range tx.Players() {
 		pid := player.H().UUID()
 		_, wasShown := r.barViewers[pid]
 		distance := player.Position().Sub(mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])}).LenSqr()
 		inRange := distance <= float64(raidVillageRadius*raidVillageRadius)
 		if inRange {
-			nextViewers[pid] = struct{}{}
+			nextViewers[pid] = player.H()
 		}
 		viewer, ok := player.(interface {
 			SendBossBar(bossbar.BossBar)
@@ -629,6 +629,13 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 			tx.ActOn(player, func() { viewer.RemoveBossBarID(id) })
 		}
 	}
+	for pid, handle := range r.barViewers {
+		if _, ok := nextViewers[pid]; !ok {
+			if _, stillInWorld := tx.EntityByUUID(pid); !stillInWorld {
+				removeRaidBarViaHandle(handle, id)
+			}
+		}
+	}
 	r.barViewers = nextViewers
 }
 
@@ -637,15 +644,28 @@ func (tx *Tx) hideRaidBar(r *Raid) {
 		return
 	}
 	id := fmt.Sprintf("%s%d", raidIDBossBarPrefix, r.id)
-	for pid := range r.barViewers {
+	for pid, handle := range r.barViewers {
 		if player, ok := tx.EntityByUUID(pid); ok {
 			if viewer, ok := player.(interface{ RemoveBossBarID(string) }); ok {
 				tx.ActOn(player, func() { viewer.RemoveBossBarID(id) })
 			}
+		} else {
+			removeRaidBarViaHandle(handle, id)
 		}
 	}
 	clear(r.barViewers)
 	r.barShown = false
+}
+
+func removeRaidBarViaHandle(handle *EntityHandle, id string) {
+	if handle == nil || handle.Closed() {
+		return
+	}
+	handle.Do(func(_ *Tx, e Entity) {
+		if viewer, ok := e.(interface{ RemoveBossBarID(string) }); ok {
+			viewer.RemoveBossBarID(id)
+		}
+	})
 }
 
 type raidSave struct {

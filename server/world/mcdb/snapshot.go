@@ -436,7 +436,7 @@ func (c *snapshotCopy) worldFiles(name string) error {
 	dst, _ := filepath.Abs(c.dst)
 	for _, e := range entries {
 		switch e.Name() {
-		case "db", "level.dat", "level.dat_old", "level.dat_old_new", "level.dat_new":
+		case "db", "level.dat", "level.dat_old", "level.dat_old_new", "level.dat_new", "levelname.txt.tmp":
 			continue
 		case "levelname.txt":
 			if name != "" {

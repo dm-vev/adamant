@@ -98,8 +98,8 @@ func (tx *Tx) FindNearestPOIByType(origin cube.Pos, name string, radius int) (cu
 	if radius < 0 {
 		return cube.Pos{}, POI{}, false
 	}
-	minCX, maxCX := int32((origin[0]-radius)>>4), int32((origin[0]+radius)>>4)
-	minCZ, maxCZ := int32((origin[2]-radius)>>4), int32((origin[2]+radius)>>4)
+	minCX, maxCX := chunkRange(origin[0], radius)
+	minCZ, maxCZ := chunkRange(origin[2], radius)
 	tx.World().forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, true, func(pos cube.Pos, poi POI) bool {
 		if poi.Type != name {
 			return true
@@ -115,4 +115,27 @@ func (tx *Tx) FindNearestPOIByType(origin cube.Pos, name string, radius int) (cu
 		return true
 	})
 	return best, value, found
+}
+
+func chunkRange(origin, radius int) (int32, int32) {
+	minB, maxB := int64(origin)-int64(radius), int64(origin)+int64(radius)
+	if radius > 0 {
+		if minB > int64(origin) {
+			minB = math.MinInt64
+		}
+		if maxB < int64(origin) {
+			maxB = math.MaxInt64
+		}
+	}
+	return clampChunkCoord(minB >> 4), clampChunkCoord(maxB >> 4)
+}
+
+func clampChunkCoord(c int64) int32 {
+	if c < math.MinInt32 {
+		return math.MinInt32
+	}
+	if c > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(c)
 }

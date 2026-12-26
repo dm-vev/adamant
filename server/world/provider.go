@@ -326,6 +326,26 @@ func releaseProvider(ref *providerRef) bool {
 }
 
 func (r *providerRef) finishClose() {
+	r.trackerMu.Lock()
+	if r.tracker != nil {
+		r.tracker.mu.Lock()
+		r.tracker.byHandle = nil
+		r.tracker.byPosition = nil
+		r.tracker.inactive = nil
+		r.tracker.mu.Unlock()
+	}
+	r.trackerMu.Unlock()
+	r.staging.mu.Lock()
+	r.staging.cur = nil
+	r.staging.taken = nil
+	r.staging.mu.Unlock()
+	r.staging.writeMu.Lock()
+	r.staging.written = nil
+	r.staging.writeMu.Unlock()
+	r.structureMu.Lock()
+	r.structures = nil
+	r.structureMu.Unlock()
+
 	providerRefs.Lock()
 	r.closed = true
 	close(r.closing)

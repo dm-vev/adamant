@@ -427,9 +427,46 @@ func (w *World) evictPOIChunk(pos ChunkPos) {
 }
 
 func (w *World) forPOIsInChunks(minCX, minCZ, maxCX, maxCZ int32, includeSaved bool, fn func(cube.Pos, POI) bool) {
-	for cx := minCX; cx <= maxCX; cx++ {
-		for cz := minCZ; cz <= maxCZ; cz++ {
-			cp := ChunkPos{cx, cz}
+	if minCX > maxCX || minCZ > maxCZ {
+		return
+	}
+	mapCount := int64(len(w.pois))
+	if includeSaved {
+		mapCount += int64(len(w.savedPOIs))
+	}
+	if mapCount == 0 {
+		return
+	}
+	dx := int64(maxCX) - int64(minCX) + 1
+	dz := int64(maxCZ) - int64(minCZ) + 1
+	if dx > mapCount/dz || dx*dz > mapCount {
+		for cp, m := range w.pois {
+			if cp[0] < minCX || cp[0] > maxCX || cp[1] < minCZ || cp[1] > maxCZ {
+				continue
+			}
+			for pos, poi := range m {
+				if !fn(pos, poi) {
+					return
+				}
+			}
+		}
+		if includeSaved {
+			for cp, m := range w.savedPOIs {
+				if cp[0] < minCX || cp[0] > maxCX || cp[1] < minCZ || cp[1] > maxCZ {
+					continue
+				}
+				for pos, poi := range m {
+					if !fn(pos, poi) {
+						return
+					}
+				}
+			}
+		}
+		return
+	}
+	for cx := int64(minCX); cx <= int64(maxCX); cx++ {
+		for cz := int64(minCZ); cz <= int64(maxCZ); cz++ {
+			cp := ChunkPos{int32(cx), int32(cz)}
 			for pos, poi := range w.pois[cp] {
 				if !fn(pos, poi) {
 					return

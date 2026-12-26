@@ -455,23 +455,31 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 		}
 	}
 	s.mu.Unlock()
+	if ok && now.commit != nil {
+		target := now
+		if !before.empty() {
+			target = before
+			target.actors = now.col
+			target.saved = now.saved
+			target.commit = now.commit
+		}
+		if _, err := s.write(target); err != nil {
+			s.mu.Lock()
+			target.commit = nil
+			s.failLocked(target)
+			s.mu.Unlock()
+			return nil, false, nil, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return nil, false, s.inCommit[pos], nil
+	}
 	if ok && now.hasBlocks() {
 		col, err := s.materializePending(now)
 		if err != nil {
 			s.mu.Lock()
 			now.commit = nil
 			s.failLocked(now)
-			s.mu.Unlock()
-			return nil, true, nil, err
-		}
-		return col, true, nil, nil
-	}
-	if !before.empty() && !ok {
-		col, err := s.materializePending(before)
-		if err != nil {
-			s.mu.Lock()
-			before.commit = nil
-			s.failLocked(before)
 			s.mu.Unlock()
 			return nil, true, nil, err
 		}
@@ -484,25 +492,12 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 		col, err := s.materializePending(merged)
 		if err != nil {
 			s.mu.Lock()
-			before.commit = nil
-			s.failLocked(before)
+			merged.commit = nil
+			s.failLocked(merged)
 			s.mu.Unlock()
 			return nil, true, nil, err
 		}
 		return col, true, nil, nil
-	}
-	if !before.empty() {
-		if _, err := s.write(before); err != nil {
-			s.mu.Lock()
-			before.commit = nil
-			s.failLocked(before)
-			if ok {
-				now.commit = nil
-				s.failLocked(now)
-			}
-			s.mu.Unlock()
-			return nil, false, nil, err
-		}
 	}
 	if ok {
 		if _, err := s.write(now); err != nil {

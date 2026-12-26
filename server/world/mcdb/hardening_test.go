@@ -134,7 +134,9 @@ func TestCommitRestoresPlayersOnRecordErrorAndRejectsEndedWrites(t *testing.T) {
 	c := db.BeginCommit().(*Commit)
 	playerKey := []byte("player_test_restore")
 	playerVal := []byte("saved-player-record")
-	c.put(playerKey, playerVal)
+	if err := c.put(playerKey, playerVal); err != nil {
+		t.Fatal(err)
+	}
 	c.mu.Lock()
 	c.players[string(playerKey)] = true
 	c.mu.Unlock()
@@ -240,16 +242,16 @@ func (f *failingKeyIter) Next() bool {
 	}
 	return false
 }
-func (f *failingKeyIter) Key() []byte                  { return []byte("non-chunk-key") }
-func (f *failingKeyIter) Value() []byte                { return nil }
-func (f *failingKeyIter) Error() error                 { return f.err }
-func (f *failingKeyIter) Release()                     { f.released = true }
-func (f *failingKeyIter) First() bool                  { return false }
-func (f *failingKeyIter) Last() bool                   { return false }
-func (f *failingKeyIter) Seek([]byte) bool             { return false }
-func (f *failingKeyIter) Prev() bool                   { return false }
-func (f *failingKeyIter) Valid() bool                  { return f.nonChunkRemaining > 0 }
-func (f *failingKeyIter) SetReleaser(util.Releaser) {}
+func (f *failingKeyIter) Key() []byte                 { return []byte("non-chunk-key") }
+func (f *failingKeyIter) Value() []byte               { return nil }
+func (f *failingKeyIter) Error() error                { return f.err }
+func (f *failingKeyIter) Release()                    { f.released = true }
+func (f *failingKeyIter) First() bool                 { return false }
+func (f *failingKeyIter) Last() bool                  { return false }
+func (f *failingKeyIter) Seek([]byte) bool            { return false }
+func (f *failingKeyIter) Prev() bool                  { return false }
+func (f *failingKeyIter) Valid() bool                 { return f.nonChunkRemaining > 0 }
+func (f *failingKeyIter) SetReleaser(util.Releaser)   {}
 func (f *failingKeyIter) ReleaseSetter(util.Releaser) {}
 
 var _ iterator.Iterator = (*failingKeyIter)(nil)

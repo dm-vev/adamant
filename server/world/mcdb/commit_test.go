@@ -468,3 +468,119 @@ func TestCommitDeduplicatesOverwrittenKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestCommitEndedClearsBuffersAndRejectsWrites(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	c := db.BeginCommit().(*Commit)
+	if err := c.SaveWorldData("test:k", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	c.Discard()
+
+	c.mu.Lock()
+	opsNil := c.ops == nil
+	indexNil := c.index == nil
+	slabsNil := c.keySlabs == nil
+	slabNil := c.keySlab == nil
+	c.mu.Unlock()
+	if !opsNil || !indexNil || !slabsNil || !slabNil {
+		t.Fatalf("after Discard: opsNil=%v indexNil=%v slabsNil=%v slabNil=%v, want all true", opsNil, indexNil, slabsNil, slabNil)
+	}
+	if err := c.put([]byte("a"), []byte("b")); !errors.Is(err, errCommitEnded) {
+		t.Errorf("put after Discard = %v, want errCommitEnded", err)
+	}
+	if err := c.delete([]byte("a")); !errors.Is(err, errCommitEnded) {
+		t.Errorf("delete after Discard = %v, want errCommitEnded", err)
+	}
+	w := &commitWrite{c: c}
+	w.put([]byte("a"), []byte("b"))
+	if !errors.Is(w.err, errCommitEnded) {
+		t.Errorf("commitWrite.put after Discard = %v, want errCommitEnded", w.err)
+	}
+	if err := c.StoreColumn(markerA, world.Overworld, markerColumn(t, block.Stone{})); !errors.Is(err, errCommitEnded) {
+		t.Errorf("StoreColumn after Discard = %v, want errCommitEnded", err)
+	}
+	if err := c.SaveWorldData("test:k2", []byte("v2")); !errors.Is(err, errCommitEnded) {
+		t.Errorf("SaveWorldData after Discard = %v, want errCommitEnded", err)
+	}
+}
+
+func TestReconcileSameTickWithCheckpointID(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.ldat.CurrentTick = 100
+	db.ldat.LevelName = "old-name"
+	db.ldat.ExtraState = nil
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a checkpoint record at the exact same tick (100) whose LevelDat carries checkpoint_id.
+	db, err = Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpData := *db.ldat
+	cpData.CurrentTick = 100
+	cpData.LevelName = "reconciled-name"
+	cpData.ExtraState = map[string]any{levelDatCheckpointIDKey: int64(7)}
+	c := db.BeginCommit().(*Commit)
+	rec, err := c.record(7, &cpData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Discard()
+	if err := db.ldb.Put([]byte(keyCheckpoint), rec, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Reset in-memory ldat without checkpoint_id and re-run reconcile at the same tick.
+	db.ldat.CurrentTick = 100
+	db.ldat.LevelName = "old-name"
+	db.ldat.ExtraState = nil
+	found, err := db.reconcile(true)
+	if err != nil || !found {
+		t.Fatalf("reconcile(true) = (%v, %v), want (true, nil)", found, err)
+	}
+	if db.ldat.LevelName != "reconciled-name" {
+		t.Errorf("LevelName = %q, want %q", db.ldat.LevelName, "reconciled-name")
+	}
+	_ = db.Close()
+
+	// Verify same tick WITHOUT checkpoint_id does NOT reconcile.
+	db, err = Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cpDataNoID := *db.ldat
+	cpDataNoID.CurrentTick = 100
+	cpDataNoID.LevelName = "should-not-overwrite"
+	cpDataNoID.ExtraState = nil
+	c2 := db.BeginCommit().(*Commit)
+	rec2, err := c2.record(8, &cpDataNoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2.Discard()
+	if err := db.ldb.Put([]byte(keyCheckpoint), rec2, nil); err != nil {
+		t.Fatal(err)
+	}
+	db.ldat.CurrentTick = 100
+	db.ldat.LevelName = "keep-me"
+	db.ldat.ExtraState = nil
+	if _, err := db.reconcile(true); err != nil {
+		t.Fatal(err)
+	}
+	if db.ldat.LevelName != "keep-me" {
+		t.Errorf("LevelName = %q, want %q", db.ldat.LevelName, "keep-me")
+	}
+}

@@ -813,27 +813,6 @@ func (tx *Tx) FillRID(lo, hi cube.Pos, rid uint32) int {
 	if chunkCount <= 0 || chunkCount > maxFillChunks {
 		return 0
 	}
-	for cx := minCX; cx <= maxCX; cx++ {
-		for cz := minCZ; cz <= maxCZ; cz++ {
-			cp := ChunkPos{cx, cz}
-			for pos := range w.pois[cp] {
-				if posInBox(pos, lo, hi) {
-					delete(w.pois[cp], pos)
-				}
-			}
-			if len(w.pois[cp]) == 0 {
-				delete(w.pois, cp)
-			}
-			for pos := range w.savedPOIs[cp] {
-				if posInBox(pos, lo, hi) {
-					delete(w.savedPOIs[cp], pos)
-				}
-			}
-			if len(w.savedPOIs[cp]) == 0 {
-				delete(w.savedPOIs, cp)
-			}
-		}
-	}
 	touched := make([]ChunkPos, 0, int(chunkCount))
 	total := 0
 	for cx := minCX; cx <= maxCX; cx++ {
@@ -887,7 +866,7 @@ func (tx *Tx) fillChunkRID(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, rid ui
 	c.invalidateSubChunkHeightMaps()
 	c.setModified()
 	clearPendingBlocksInBox(c, lo, hi)
-	tx.refreshFillChunkIndices(c, chunkPos, flags, rid)
+	tx.refreshFillChunkIndices(c, chunkPos, lo, hi, flags, rid)
 	for viewer := range c.viewers {
 		w.view(viewer, func(v Viewer) { v.ViewChunk(chunkPos, w.Dimension(), c) })
 	}
@@ -938,10 +917,27 @@ func (tx *Tx) populateFillBlockEntities(c *Column, baseX, subY, baseZ int, x0, y
 	}
 }
 
-func (tx *Tx) refreshFillChunkIndices(c *Column, chunkPos ChunkPos, flags BlockFlags, rid uint32) {
+func (tx *Tx) refreshFillChunkIndices(c *Column, chunkPos ChunkPos, lo, hi cube.Pos, flags BlockFlags, rid uint32) {
 	w := tx.World()
 	if _, isPOI := w.poiTypeOf(rid); isPOI {
 		w.indexPOIChunk(chunkPos, c)
+	} else {
+		for pos := range w.pois[chunkPos] {
+			if posInBox(pos, lo, hi) {
+				delete(w.pois[chunkPos], pos)
+			}
+		}
+		if len(w.pois[chunkPos]) == 0 {
+			delete(w.pois, chunkPos)
+		}
+		for pos := range w.savedPOIs[chunkPos] {
+			if posInBox(pos, lo, hi) {
+				delete(w.savedPOIs[chunkPos], pos)
+			}
+		}
+		if len(w.savedPOIs[chunkPos]) == 0 {
+			delete(w.savedPOIs, chunkPos)
+		}
 	}
 	re := w.redstone
 	if re != nil && (flags.IsRedstoneRelevant() || len(re.power) > 0 || len(re.output) > 0 || len(re.circuits) > 0 || len(re.producers) > 0) {

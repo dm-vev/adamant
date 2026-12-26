@@ -51,3 +51,26 @@ func TestProviderListsItsPlayers(t *testing.T) {
 		t.Errorf("the record of Steve loads with XUID %q, %v", conf.XUID, err)
 	}
 }
+
+func TestNewProviderIsWritable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "players")
+	p, err := NewProvider(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.readOnly {
+		_ = p.Close()
+		t.Fatal("NewProvider returned readOnly=true; Close() would skip WAL fsync")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	if !ro.readOnly {
+		t.Fatal("OpenReadOnly returned readOnly=false")
+	}
+}

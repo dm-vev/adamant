@@ -536,6 +536,7 @@ func TestSnapshotCopiesTheWorld(t *testing.T) {
 		"behavior_packs/pack/manifest.json":  "{}",
 		"resource_packs/pack/textures/a.png": "png",
 		"levelname.txt":                      "half writ",
+		"levelname.txt.tmp":                  "stale tmp",
 	} {
 		p := filepath.Join(src, filepath.FromSlash(path))
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
@@ -569,7 +570,7 @@ func TestSnapshotCopiesTheWorld(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	for _, path := range []string{"db/LOG", "level.dat_new"} {
+	for _, path := range []string{"db/LOG", "level.dat_new", "levelname.txt.tmp"} {
 		if _, err := os.Stat(filepath.Join(dir, path)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%v copied: %v", path, err)
 		}

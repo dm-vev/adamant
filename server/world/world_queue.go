@@ -123,7 +123,6 @@ func (w *World) enqueueTransaction(tx transaction) bool {
 		default:
 		}
 	}
-	w.scheduling.Add(1)
 	w.queueOverflow = append(w.queueOverflow, tx)
 	select {
 	case w.queueWake <- struct{}{}:
@@ -152,7 +151,6 @@ func (w *World) runOverflowTransaction() bool {
 		return false
 	}
 	w.runTransaction(tx)
-	w.scheduling.Done()
 	return true
 }
 

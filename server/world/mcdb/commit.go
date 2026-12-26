@@ -202,18 +202,40 @@ func (c *Commit) get(key []byte) ([]byte, error) {
 
 // put records a write of key and value. Commit copies key into its internal slab;
 // callers hand ownership of value to the commit (external entry points clone caller-owned buffers first).
-func (c *Commit) put(key, value []byte) {
+func (c *Commit) put(key, value []byte) error {
 	c.mu.Lock()
-	c.add(commitOp{key: key, value: value})
+	err := c.add(commitOp{key: key, value: value})
 	c.mu.Unlock()
+	return err
 }
 
 // delete records a deletion of key. Commit copies key into its internal slab.
-func (c *Commit) delete(key []byte) {
+func (c *Commit) delete(key []byte) error {
 	c.mu.Lock()
-	c.add(commitOp{key: key, del: true})
+	err := c.add(commitOp{key: key, del: true})
 	c.mu.Unlock()
+	return err
 }
+
+// commitWrite adapts Commit to store while capturing any errCommitEnded
+// returned by writes that race with Commit or Discard.
+type commitWrite struct {
+	c   *Commit
+	err error
+}
+
+func (w *commitWrite) get(key []byte) ([]byte, error) { return w.c.get(key) }
+func (w *commitWrite) put(key, value []byte) {
+	if w.err == nil {
+		w.err = w.c.put(key, value)
+	}
+}
+func (w *commitWrite) delete(key []byte) {
+	if w.err == nil {
+		w.err = w.c.delete(key)
+	}
+}
+func (w *commitWrite) keys(prefix []byte, f func(key []byte)) error { return w.c.keys(prefix, f) }
 
 // allocKey copies key into an immutable slab owned by c and returns both the
 // slice and a string view sharing those immutable bytes. The caller holds mu.
@@ -234,9 +256,9 @@ func (c *Commit) allocKey(key []byte) ([]byte, string) {
 
 // add records op, overwriting an earlier write of the same key in place so
 // ops contains each key at most once. The caller holds mu.
-func (c *Commit) add(op commitOp) {
+func (c *Commit) add(op commitOp) error {
 	if c.ended.Load() || c.index == nil {
-		return
+		return errCommitEnded
 	}
 	if i, ok := c.index[string(op.key)]; ok {
 		old := c.ops[i]
@@ -244,13 +266,14 @@ func (c *Commit) add(op commitOp) {
 		op.key = old.key
 		c.ops[i] = op
 		c.size += len(op.key) + len(op.value)
-		return
+		return nil
 	}
 	keySlice, keyStr := c.allocKey(op.key)
 	op.key = keySlice
 	c.index[keyStr] = len(c.ops)
 	c.ops = append(c.ops, op)
 	c.size += len(op.key) + len(op.value)
+	return nil
 }
 
 func (c *Commit) keys(prefix []byte, f func(key []byte)) error {
@@ -297,16 +320,20 @@ func (c *Commit) Settings() *world.Settings { return c.db.Settings() }
 func (c *Commit) SaveSettings(s *world.Settings) {
 	s = s.Snapshot()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.settings = s
+	if !c.ended.Load() {
+		c.settings = s
+	}
+	c.mu.Unlock()
 }
 
 // SaveTick records the current tick of a dimension the commit saves, in the
 // record of the checkpoint.
 func (c *Commit) SaveTick(dim world.Dimension, tick int64) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ticks[dim] = tick
+	if !c.ended.Load() && c.ticks != nil {
+		c.ticks[dim] = tick
+	}
+	c.mu.Unlock()
 }
 
 // LoadColumn reads a column as the commit leaves it.
@@ -323,8 +350,12 @@ func (c *Commit) StoreColumn(pos world.ChunkPos, dim world.Dimension, col *chunk
 	if c.ended.Load() {
 		return fmt.Errorf("store column %v (%v): %w", pos, dim, errCommitEnded)
 	}
-	if err := c.db.storeColumn(c, dbKey{pos: pos, dim: dim}, col); err != nil {
+	w := &commitWrite{c: c}
+	if err := c.db.storeColumn(w, dbKey{pos: pos, dim: dim}, col); err != nil {
 		return fmt.Errorf("store column %v (%v): %w", pos, dim, err)
+	}
+	if w.err != nil {
+		return fmt.Errorf("store column %v (%v): %w", pos, dim, w.err)
 	}
 	return nil
 }
@@ -336,8 +367,12 @@ func (c *Commit) StoreColumnActors(pos world.ChunkPos, dim world.Dimension, col 
 	if c.ended.Load() {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, errCommitEnded)
 	}
-	if err := c.db.storeActors(c, dbKey{pos: pos, dim: dim}, col); err != nil {
+	w := &commitWrite{c: c}
+	if err := c.db.storeActors(w, dbKey{pos: pos, dim: dim}, col); err != nil {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
+	}
+	if w.err != nil {
+		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, w.err)
 	}
 	return nil
 }
@@ -364,8 +399,7 @@ func (c *Commit) SaveWorldData(namespace string, data []byte) error {
 	if c.ended.Load() {
 		return errCommitEnded
 	}
-	c.put(worldDataKey(namespace), slices.Clone(data))
-	return nil
+	return c.put(worldDataKey(namespace), slices.Clone(data))
 }
 
 // SaveCheckpointPlayer records a checkpoint-captured online player snapshot in
@@ -376,19 +410,24 @@ func (c *Commit) SaveCheckpointPlayer(id uuid.UUID, record []byte) error {
 	if c.ended.Load() {
 		return errCommitEnded
 	}
-	c.put(playerKey(id), slices.Clone(record))
-	return nil
+	return c.put(playerKey(id), slices.Clone(record))
 }
 
 // LoadMap reads a map as the commit leaves it.
-func (c *Commit) LoadMap(id int64) (world.MapData, error) { return c.db.loadMap(c, id) }
+func (c *Commit) LoadMap(id int64) (world.MapData, error) {
+	return c.db.loadMap(&commitWrite{c: c}, id)
+}
 
 // StoreMap stores a map in the commit.
 func (c *Commit) StoreMap(data world.MapData) error {
 	if c.ended.Load() {
 		return errCommitEnded
 	}
-	return c.db.storeMap(c, data)
+	w := &commitWrite{c: c}
+	if err := c.db.storeMap(w, data); err != nil {
+		return err
+	}
+	return w.err
 }
 
 // AllocateMapID reserves a map ID in the DB at once, as the DB does.
@@ -411,11 +450,19 @@ func (c *Commit) SaveDragonFightData(d world.DragonFightData) error {
 	if c.ended.Load() {
 		return errCommitEnded
 	}
-	root, err := c.db.encodeDragonFight(c, d)
+	w := &commitWrite{c: c}
+	root, err := c.db.encodeDragonFight(w, d)
 	if err != nil {
 		return err
 	}
+	if w.err != nil {
+		return w.err
+	}
 	c.mu.Lock()
+	if c.ended.Load() {
+		c.mu.Unlock()
+		return errCommitEnded
+	}
 	c.fight = root
 	c.mu.Unlock()
 	return nil
@@ -424,7 +471,7 @@ func (c *Commit) SaveDragonFightData(d world.DragonFightData) error {
 // LoadPositionTrackingData reads the position tracking data as the commit
 // leaves it.
 func (c *Commit) LoadPositionTrackingData() (world.PositionTrackingData, error) {
-	return c.db.loadPositionTracking(c)
+	return c.db.loadPositionTracking(&commitWrite{c: c})
 }
 
 // SavePositionTrackingData stores the position tracking data in the commit.
@@ -432,7 +479,11 @@ func (c *Commit) SavePositionTrackingData(data world.PositionTrackingData) error
 	if c.ended.Load() {
 		return errCommitEnded
 	}
-	return c.db.savePositionTracking(c, data)
+	w := &commitWrite{c: c}
+	if err := c.db.savePositionTracking(w, data); err != nil {
+		return err
+	}
+	return w.err
 }
 
 // Close discards the commit.
@@ -455,7 +506,13 @@ func (c *Commit) Discard() {
 // end ends the commit. The caller holds cmu.
 func (c *Commit) end() {
 	c.done = true
+	c.mu.Lock()
 	c.ended.Store(true)
+	c.ops = nil
+	c.index = nil
+	c.keySlabs = nil
+	c.keySlab = nil
+	c.mu.Unlock()
 	if c.db.open == c {
 		c.db.open = nil
 	}
@@ -496,7 +553,10 @@ func (c *Commit) Commit(id uint64) error {
 		db.restorePlayers(c)
 		return fmt.Errorf("commit: %w", err)
 	}
-	c.put([]byte(keyCheckpoint), record)
+	if err := c.put([]byte(keyCheckpoint), record); err != nil {
+		db.restorePlayers(c)
+		return fmt.Errorf("commit: %w", err)
+	}
 
 	c.mu.Lock()
 	c.ended.Store(true)
@@ -694,7 +754,7 @@ func (db *DB) reconcile(found bool) (bool, error) {
 			if r.ID <= ldatID {
 				return found, nil
 			}
-		} else if r.CurrentTick <= db.ldat.CurrentTick {
+		} else if r.CurrentTick < db.ldat.CurrentTick {
 			return found, nil
 		}
 	}
@@ -705,6 +765,11 @@ func (db *DB) reconcile(found bool) (bool, error) {
 	var data leveldat.Data
 	if err := l.Unmarshal(&data); err != nil {
 		return found, fmt.Errorf("decode the level.dat of %s: %w", keyCheckpoint, err)
+	}
+	if found && !hasID && r.CurrentTick == db.ldat.CurrentTick {
+		if _, cpHasID := levelDatCheckpointID(&data); !cpHasID {
+			return found, nil
+		}
 	}
 	if found {
 		if hasID {

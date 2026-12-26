@@ -739,11 +739,23 @@ func (db *DB) scheduledUpdates(g getter, k dbKey) ([]chunk.SavedScheduledTick, e
 // error is returned if storing was unsuccessful.
 func (db *DB) StoreColumn(pos world.ChunkPos, dim world.Dimension, col *chunk.Column) error {
 	k := dbKey{pos: pos, dim: dim}
-	s := db.direct()
-	if err := db.storeColumn(s, k, col); err != nil {
+	postProcessing, err := encodePostProcessing(col.PostProcessing, k.dim)
+	if err != nil {
+		return fmt.Errorf("store column %v (%v): encode Adamant post-processing markers: %w", pos, dim, err)
+	}
+	actors, err := db.prepareActors(k, col)
+	if err != nil {
 		return fmt.Errorf("store column %v (%v): %w", pos, dim, err)
 	}
-	if err := s.flush(); err != nil {
+	data := chunk.Encode(col.Chunk, chunk.DiskEncoding)
+
+	s := db.direct()
+	db.writeColumnBlocks(s, k, data, col.Chunk.Range(), postProcessing)
+	db.emu.Lock()
+	db.applyActorsLocked(s, k, actors)
+	err = s.flush()
+	db.emu.Unlock()
+	if err != nil {
 		return fmt.Errorf("store column %v (%v): %w", pos, dim, err)
 	}
 	return nil
@@ -755,11 +767,16 @@ func (db *DB) StoreColumn(pos world.ChunkPos, dim world.Dimension, col *chunk.Co
 // world.ActorStorer.
 func (db *DB) StoreColumnActors(pos world.ChunkPos, dim world.Dimension, col *chunk.Column) error {
 	k := dbKey{pos: pos, dim: dim}
-	s := db.direct()
-	if err := db.storeActors(s, k, col); err != nil {
+	actors, err := db.prepareActors(k, col)
+	if err != nil {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
 	}
-	if err := s.flush(); err != nil {
+	s := db.direct()
+	db.emu.Lock()
+	db.applyActorsLocked(s, k, actors)
+	err = s.flush()
+	db.emu.Unlock()
+	if err != nil {
 		return fmt.Errorf("store the actors of column %v (%v): %w", pos, dim, err)
 	}
 	return nil
@@ -803,11 +820,16 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 		return err
 	}
 	data := chunk.Encode(col.Chunk, chunk.DiskEncoding)
+	db.writeColumnBlocks(s, k, data, col.Chunk.Range(), postProcessing)
+	db.applyActors(s, k, actors)
+	return nil
+}
 
+func (db *DB) writeColumnBlocks(s store, k dbKey, data chunk.SerialisedData, r cube.Range, postProcessing []byte) {
 	var keyBuf [64]byte
 	db.storeVersion(s, k, chunkVersion, keyBuf[:0])
 	db.storeBiomes(s, k, data.Biomes, keyBuf[:0])
-	db.storeSubChunks(s, k, data.SubChunks, col.Chunk.Range(), keyBuf[:0])
+	db.storeSubChunks(s, k, data.SubChunks, r, keyBuf[:0])
 	db.storeFinalisation(s, k, finalisationPopulated, keyBuf[:0])
 	ppKey := k.appendStr(keyBuf[:0], keyAdamantPostProcessing)
 	if len(postProcessing) == 0 {
@@ -815,8 +837,6 @@ func (db *DB) storeColumn(s store, k dbKey, col *chunk.Column) error {
 	} else {
 		s.put(ppKey, postProcessing)
 	}
-	db.applyActors(s, k, actors)
-	return nil
 }
 
 // storeActors stores the entities, block entities, scheduled ticks and
@@ -869,10 +889,14 @@ func (db *DB) prepareActors(k dbKey, col *chunk.Column) (preparedActors, error) 
 }
 
 func (db *DB) applyActors(s store, k dbKey, actors preparedActors) {
-	var keyBuf [64]byte
 	db.emu.Lock()
+	defer db.emu.Unlock()
+	db.applyActorsLocked(s, k, actors)
+}
+
+func (db *DB) applyActorsLocked(s store, k dbKey, actors preparedActors) {
+	var keyBuf [64]byte
 	db.applyEntities(s, k, actors.entities)
-	db.emu.Unlock()
 
 	beKey := k.appendTo(keyBuf[:0], keyBlockEntities)
 	if len(actors.blockEntities) == 0 {
@@ -1247,14 +1271,14 @@ func (db *DB) Close() error {
 
 	var err error
 	if !db.readOnly() {
+		if syncErr := db.syncWAL(); syncErr != nil {
+			err = fmt.Errorf("close: sync wal: %w", syncErr)
+		}
 		ldat, name, marshalErr := db.marshalLevelDat()
 		if marshalErr != nil {
-			err = fmt.Errorf("close: %w", marshalErr)
+			err = errors.Join(err, fmt.Errorf("close: %w", marshalErr))
 		} else if writeErr := db.writeLevelDat(ldat, name); writeErr != nil {
-			err = fmt.Errorf("close: %w", writeErr)
-		}
-		if syncErr := db.syncWAL(); syncErr != nil {
-			err = errors.Join(err, fmt.Errorf("close: sync wal: %w", syncErr))
+			err = errors.Join(err, fmt.Errorf("close: %w", writeErr))
 		}
 	}
 	return errors.Join(err, db.ldb.Close())

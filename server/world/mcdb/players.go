@@ -39,7 +39,9 @@ func (db *DB) SavePlayer(id uuid.UUID, record []byte) error {
 	db.cmu.Lock()
 	defer db.cmu.Unlock()
 	if c := db.open; c != nil {
-		c.put(key, slices.Clone(record))
+		if err := c.put(key, slices.Clone(record)); err != nil {
+			return err
+		}
 		c.mu.Lock()
 		c.players[string(key)] = true
 		c.mu.Unlock()
@@ -54,7 +56,7 @@ func (db *DB) PlayerRecords(yield func(id uuid.UUID, record []byte) bool) error 
 	var s store = db.direct()
 	db.cmu.Lock()
 	if c := db.open; c != nil {
-		s = c
+		s = &commitWrite{c: c}
 	}
 	db.cmu.Unlock()
 	var keys [][]byte
