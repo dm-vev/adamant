@@ -2211,6 +2211,7 @@ server/block.Piston	server/world.RedstoneCircuitComponent	value
 server/block.Piston	server/world.RedstonePowerContextAction	value
 server/block.Piston	server/world.ScheduledTicker	value
 server/block.Piston	server/world.TickerBlock	value
+server/block.PistonAction	server/world.BlockAction	value
 server/block.PistonHead	server/block.Breakable	value
 server/block.PistonHead	server/block.LightDiffuser	value
 server/block.PistonHead	server/world.Block	value
@@ -3581,6 +3582,9 @@ server/cmd/builtin.attributeModifierRemoveCommand	server/cmd.Requirer	value
 server/cmd/builtin.attributeModifierRemoveCommand	server/cmd.Runnable	value
 server/cmd/builtin.attributeModifierValueCommand	server/cmd.Requirer	value
 server/cmd/builtin.attributeModifierValueCommand	server/cmd.Runnable	value
+server/cmd/builtin.attributeNameEnum	server/cmd.Enum	value
+server/cmd/builtin.attributeNameEnum	server/cmd.Parameter	value
+server/cmd/builtin.attributeOperationEnum	server/cmd.Enum	value
 server/cmd/builtin.backupCmd	server/cmd.Requirer	value
 server/cmd/builtin.backupCmd	server/cmd.Runnable	value
 server/cmd/builtin.backupListCmd	server/cmd.Requirer	value
@@ -3596,6 +3600,8 @@ server/cmd/builtin.banIPCmd	server/cmd.Runnable	value
 server/cmd/builtin.banListCmd	server/cmd.Requirer	value
 server/cmd/builtin.banListCmd	server/cmd.Runnable	value
 server/cmd/builtin.banListTarget	server/cmd.Enum	value
+server/cmd/builtin.biomeNameEnum	server/cmd.Enum	value
+server/cmd/builtin.biomeNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.blockArgument	server/cmd.ConstrainedEnum	value
 server/cmd/builtin.blockArgument	server/cmd.Enum	value
 server/cmd/builtin.blockArgument	server/cmd.ParamOptioner	value
@@ -3619,6 +3625,9 @@ server/cmd/builtin.cloneCommand	server/cmd.Runnable	value
 server/cmd/builtin.cloneMaskMode	server/cmd.Enum	value
 server/cmd/builtin.commandAngle	server/cmd.Parameter	value
 server/cmd/builtin.commandDescription	server/player/chat.TranslationString	value
+server/cmd/builtin.commandNameEnum	server/cmd.DynamicEnum	value
+server/cmd/builtin.commandNameEnum	server/cmd.Enum	value
+server/cmd/builtin.commandNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.damageAtCommand	server/cmd.Requirer	value
 server/cmd/builtin.damageAtCommand	server/cmd.Runnable	value
 server/cmd/builtin.damageByCommand	server/cmd.Requirer	value
@@ -3627,6 +3636,8 @@ server/cmd/builtin.damageByFromCommand	server/cmd.Requirer	value
 server/cmd/builtin.damageByFromCommand	server/cmd.Runnable	value
 server/cmd/builtin.damageCommand	server/cmd.Requirer	value
 server/cmd/builtin.damageCommand	server/cmd.Runnable	value
+server/cmd/builtin.damageTypeEnum	server/cmd.Enum	value
+server/cmd/builtin.damageTypeEnum	server/cmd.Parameter	value
 server/cmd/builtin.dataCommand	server/cmd.Requirer	value
 server/cmd/builtin.dataCommand	server/cmd.Runnable	value
 server/cmd/builtin.defaultGameModeCommand	server/cmd.Requirer	value
@@ -3635,13 +3646,21 @@ server/cmd/builtin.deopCmd	server/cmd.Requirer	value
 server/cmd/builtin.deopCmd	server/cmd.Runnable	value
 server/cmd/builtin.difficultyCommand	server/cmd.Requirer	value
 server/cmd/builtin.difficultyCommand	server/cmd.Runnable	value
+server/cmd/builtin.difficultyEnum	server/cmd.Enum	value
+server/cmd/builtin.difficultyEnum	server/cmd.Parameter	value
 server/cmd/builtin.dismountCommand	server/cmd.Requirer	value
 server/cmd/builtin.dismountCommand	server/cmd.Runnable	value
 server/cmd/builtin.effectCommand	server/cmd.Requirer	value
 server/cmd/builtin.effectCommand	server/cmd.Runnable	value
+server/cmd/builtin.effectNameEnum	server/cmd.Enum	value
+server/cmd/builtin.effectNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.enchantCommand	server/cmd.Requirer	value
 server/cmd/builtin.enchantCommand	server/cmd.Runnable	value
+server/cmd/builtin.enchantmentNameEnum	server/cmd.Enum	value
+server/cmd/builtin.enchantmentNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.entityAnchor	server/cmd.Enum	value
+server/cmd/builtin.entityTypeEnum	server/cmd.Enum	value
+server/cmd/builtin.entityTypeEnum	server/cmd.Parameter	value
 server/cmd/builtin.executeCommand	server/cmd.Requirer	value
 server/cmd/builtin.executeCommand	server/cmd.Runnable	value
 server/cmd/builtin.executeStateSource	server/cmd.Source	value
@@ -3704,6 +3723,7 @@ server/cmd/builtin.killDamageSource	server/world.DamageSource	value
 server/cmd/builtin.listCommand	server/cmd.Runnable	value
 server/cmd/builtin.locateCommand	server/cmd.Requirer	value
 server/cmd/builtin.locateCommand	server/cmd.Runnable	value
+server/cmd/builtin.locateKindEnum	server/cmd.Enum	value
 server/cmd/builtin.lootGiveCommand	server/cmd.Requirer	value
 server/cmd/builtin.lootGiveCommand	server/cmd.Runnable	value
 server/cmd/builtin.lootInsertCommand	server/cmd.Requirer	value
@@ -3718,6 +3738,9 @@ server/cmd/builtin.meCommand	server/cmd.Runnable	value
 server/cmd/builtin.msgCommand	server/cmd.Runnable	value
 server/cmd/builtin.netstatCommand	server/cmd.Requirer	value
 server/cmd/builtin.netstatCommand	server/cmd.Runnable	value
+server/cmd/builtin.objectiveNameEnum	server/cmd.DynamicEnum	value
+server/cmd/builtin.objectiveNameEnum	server/cmd.Enum	value
+server/cmd/builtin.objectiveNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.opCmd	server/cmd.Requirer	value
 server/cmd/builtin.opCmd	server/cmd.Runnable	value
 server/cmd/builtin.owner	server/cmd.Requirer	value
@@ -3725,6 +3748,9 @@ server/cmd/builtin.pardonCmd	server/cmd.Requirer	value
 server/cmd/builtin.pardonCmd	server/cmd.Runnable	value
 server/cmd/builtin.pardonIPCmd	server/cmd.Requirer	value
 server/cmd/builtin.pardonIPCmd	server/cmd.Runnable	value
+server/cmd/builtin.particleModeEnum	server/cmd.Enum	value
+server/cmd/builtin.particleNameEnum	server/cmd.Enum	value
+server/cmd/builtin.particleNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.permissionListCmd	server/cmd.Requirer	value
 server/cmd/builtin.permissionListCmd	server/cmd.Runnable	value
 server/cmd/builtin.permissionReloadCmd	server/cmd.Requirer	value
@@ -3802,6 +3828,7 @@ server/cmd/builtin.setBlockCommand	server/cmd.Runnable	value
 server/cmd/builtin.setBlockMode	server/cmd.Enum	value
 server/cmd/builtin.setWorldSpawnCommand	server/cmd.Requirer	value
 server/cmd/builtin.setWorldSpawnCommand	server/cmd.Runnable	value
+server/cmd/builtin.soundSourceEnum	server/cmd.Enum	value
 server/cmd/builtin.spawnParticleCommand	server/cmd.Requirer	value
 server/cmd/builtin.spawnParticleCommand	server/cmd.Runnable	value
 server/cmd/builtin.spawnpointCommand	server/cmd.Requirer	value
@@ -3892,6 +3919,7 @@ server/cmd/builtin.timeSetPresetCommand	server/cmd.Requirer	value
 server/cmd/builtin.timeSetPresetCommand	server/cmd.Runnable	value
 server/cmd/builtin.timeSetValueCommand	server/cmd.Requirer	value
 server/cmd/builtin.timeSetValueCommand	server/cmd.Runnable	value
+server/cmd/builtin.titleActionEnum	server/cmd.Enum	value
 server/cmd/builtin.transferCmd	server/cmd.Requirer	value
 server/cmd/builtin.transferCmd	server/cmd.Runnable	value
 server/cmd/builtin.triggerEnable	server/cmd.Requirer	value
@@ -3901,6 +3929,7 @@ server/cmd/builtin.versionCmd	server/cmd.Requirer	value
 server/cmd/builtin.versionCmd	server/cmd.Runnable	value
 server/cmd/builtin.weatherCommand	server/cmd.Requirer	value
 server/cmd/builtin.weatherCommand	server/cmd.Runnable	value
+server/cmd/builtin.weatherModeEnum	server/cmd.Enum	value
 server/cmd/builtin.whitelistAddCommand	server/cmd.Requirer	value
 server/cmd/builtin.whitelistAddCommand	server/cmd.Runnable	value
 server/cmd/builtin.whitelistListCommand	server/cmd.Requirer	value
@@ -3914,6 +3943,7 @@ server/cmd/builtin.whitelistReloadCommand	server/cmd.Runnable	value
 server/cmd/builtin.whitelistRemoveCommand	server/cmd.Requirer	value
 server/cmd/builtin.whitelistRemoveCommand	server/cmd.Runnable	value
 server/cmd/builtin.worldAdminCommand	server/cmd.Requirer	value
+server/cmd/builtin.worldBorderActionEnum	server/cmd.Enum	value
 server/cmd/builtin.worldOpCommand	server/cmd.Requirer	value
 server/console.consoleSource	server/cmd.Leveled	*
 server/console.consoleSource	server/cmd.NamedTarget	*
@@ -9636,6 +9666,11 @@ server/entity.traderLlamaDefendTraderGoal	server/entity.Goal	*
 server/entity.traderLlamaDefendTraderGoal	server/entity.goalContinuer	*
 server/entity.traderLlamaDefendTraderGoal	server/entity.goalStarter	*
 server/entity.traderLlamaDefendTraderGoal	server/entity.goalStopper	*
+server/entity.traderShowTradesGoal	server/entity.Goal	*
+server/entity.traderShowTradesGoal	server/entity.goalEveryTick	*
+server/entity.traderShowTradesGoal	server/entity.goalStarter	*
+server/entity.traderShowTradesGoal	server/entity.goalStopper	*
+server/entity.traderShowTradesGoal	server/entity.goalTicker	*
 server/entity.traderUseItemGoal	server/entity.Goal	*
 server/entity.traderUseItemGoal	server/entity.goalContinuer	*
 server/entity.traderUseItemGoal	server/entity.goalStarter	*
@@ -11500,6 +11535,7 @@ server/world/particle.Flame	server/world.Particle	value
 server/world/particle.HugeExplosion	server/world.Particle	value
 server/world/particle.Lava	server/world.Particle	value
 server/world/particle.LavaDrip	server/world.Particle	value
+server/world/particle.MaceSmash	server/world.Particle	value
 server/world/particle.MobGrowth	server/world.Particle	value
 server/world/particle.Note	server/world.Particle	value
 server/world/particle.PointedDripstoneLand	server/world.Particle	value
