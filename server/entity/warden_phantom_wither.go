@@ -199,7 +199,7 @@ func (p *phantom) FinalizeSpawn(_ string, _ *vanilla.Random) {
 }
 func (s *phantomState) Tick(e *Ent, tx *world.Tx) *Movement { return s.aiTick(e, tx) }
 func (p *phantom) Hurt(d float64, src world.DamageSource) (float64, bool) {
-	if p.Dead() || d <= 0 {
+	if p.Dead() || d < 0 {
 		return 0, false
 	}
 	s := p.state()
@@ -373,7 +373,7 @@ func (w *wither) Dead() bool             { return w.state().dead || w.state().de
 // the blocks around it a second later and its idle heads restless.
 func (w *wither) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := w.state()
-	if w.Dead() || d <= 0 {
+	if w.Dead() || d < 0 {
 		return 0, false
 	}
 	if _, drown := src.(DrowningDamageSource); drown {

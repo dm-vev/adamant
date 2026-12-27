@@ -342,7 +342,7 @@ func (a *aquaticMob) MaxHealth() float64     { return a.behaviour().health.MaxHe
 func (a *aquaticMob) SetMaxHealth(h float64) { a.behaviour().health.SetMaxHealth(h) }
 func (a *aquaticMob) Dead() bool             { return a.behaviour().dead || a.Health() <= 0 }
 func (a *aquaticMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
-	if a.Dead() || d <= 0 {
+	if a.Dead() || d < 0 {
 		return 0, false
 	}
 	b := a.behaviour()

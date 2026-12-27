@@ -268,7 +268,7 @@ func (p *Pig) Dead() bool { return p.behaviour().dead || p.Health() <= 0 }
 // Panicking reports whether the pig runs from danger.
 func (p *Pig) Panicking() bool { return p.behaviour().panicking() }
 func (p *Pig) Hurt(v float64, s world.DamageSource) (float64, bool) {
-	if p.Dead() || v <= 0 {
+	if p.Dead() || v < 0 {
 		return 0, false
 	}
 	if bolt, ok := s.(LightningDamageSource); ok && p.tx.World().Difficulty() != world.DifficultyPeaceful {

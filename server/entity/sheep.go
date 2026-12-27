@@ -144,7 +144,7 @@ func (s *Sheep) Dead() bool { return s.behaviour().dead || s.Health() <= 0 }
 // Panicking reports whether the sheep runs from danger.
 func (s *Sheep) Panicking() bool { return s.behaviour().panicking() }
 func (s *Sheep) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if s.Dead() || v <= 0 {
+	if s.Dead() || v < 0 {
 		return 0, false
 	}
 	b := s.behaviour()

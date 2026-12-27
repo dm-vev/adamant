@@ -701,6 +701,12 @@ func (ai *MobAI) moveSelf(m *Mob, delta mgl64.Vec3) {
 		ai.collidedVertically = delta[1] != movement[1]
 		ai.collidedBelow = ai.collidedVertically && delta[1] < 0
 		ai.onGround = ai.collidedBelow
+	} else {
+		ai.collidedVertically = false
+		ai.collidedBelow = false
+		if ai.onGround && (delta[0] != 0 || delta[2] != 0) {
+			ai.onGround = ai.hasGroundSupport(m)
+		}
 	}
 	if movedVertically && ai.collidedVertically || ai.collidedHorizontally {
 		ai.restituteMovement(m, xCollision, zCollision, movement)
@@ -709,6 +715,27 @@ func (ai *MobAI) moveSelf(m *Mob, delta mgl64.Vec3) {
 	factor := blockSpeedFactor(m)
 	v[0], v[2] = v[0]*factor, v[2]*factor
 	m.data.Vel = v
+}
+
+// hasGroundSupport reports whether a collision box (or walkable fluid surface)
+// sits directly beneath the mob when it moves horizontally with zero Y delta.
+func (ai *MobAI) hasGroundSupport(m *Mob) bool {
+	box := m.BBox()
+	support := box.Extend(mgl64.Vec3{0, -0.01})
+	var stackBoxes [8]cube.BBox
+	colliders, ok := ai.pre.collisions.boxesAround(m.tx, support, stackBoxes[:0])
+	if !ok {
+		colliders = blockBBoxsAround(m.tx, support, stackBoxes[:0])
+	}
+	if ai.hasCap(m, mobCapFluidStander) {
+		colliders = fluidSurfaces(m, support, colliders)
+	}
+	for _, bb := range colliders {
+		if box.YOffset(bb, -0.01) > -0.01 {
+			return true
+		}
+	}
+	return false
 }
 
 // restituteMovement ports Entity.restituteMovementAfterCollisions: a mob

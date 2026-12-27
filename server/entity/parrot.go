@@ -211,7 +211,7 @@ func (p *Parrot) Heal(h float64, _ world.HealingSource) float64 {
 // Hurt ports Parrot.hurtServer: a hurt parrot is no longer ordered to sit.
 func (p *Parrot) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	b := p.b()
-	if p.Dead() || d <= 0 {
+	if p.Dead() || d < 0 {
 		return 0, false
 	}
 	b.orderedToSit = false

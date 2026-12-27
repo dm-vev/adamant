@@ -360,6 +360,101 @@ func TestTraderLlamasSpitAtTheirTradersAttacker(t *testing.T) {
 	}
 }
 
+func TestWanderingTraderShowsOfferedItemAndPrioritizesDrinking(t *testing.T) {
+	t.Parallel()
+	w := traderTestWorld(t)
+	w.SetTime(6000)
+	var trH, pH *world.EntityHandle
+	<-w.Exec(func(tx *world.Tx) {
+		tr := addTrader(tx, mgl64.Vec3{.5, 64, .5})
+		trH = tr.H()
+		pH = addSurvivalPlayer(tx, mgl64.Vec3{2.5, 64, .5}).H()
+	})
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		if held, _ := trader(tx, trH).HeldItems(); !held.Empty() {
+			t.Fatalf("trader holds %v when player holds nothing", held)
+		}
+		p, _ := pH.Entity(tx)
+		p.(*player.Player).SetHeldItems(item.NewStack(item.Emerald{}, 1), item.Stack{})
+	})
+	// GoalSelector checks non-running goals every other tick.
+	w.AdvanceTick()
+	w.AdvanceTick()
+	var emeraldOutputs []item.Stack
+	<-w.Exec(func(tx *world.Tx) {
+		tr := trader(tx, trH)
+		held, _ := tr.HeldItems()
+		if held.Empty() {
+			t.Fatal("trader did not hold an offered item when nearby player held an emerald")
+		}
+		offers, err := tr.MerchantOffers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched := false
+		for _, o := range offers {
+			if _, ok := o.CostA().Item().(item.Emerald); ok {
+				emeraldOutputs = append(emeraldOutputs, o.Output)
+				if held.Equal(o.Output) {
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			t.Fatalf("trader held %v which is not an output of any emerald offer (%v)", held, emeraldOutputs)
+		}
+		// Put the emerald away: trader clears its held item.
+		p, _ := pH.Entity(tx)
+		p.(*player.Player).SetHeldItems(item.Stack{}, item.Stack{})
+	})
+	w.AdvanceTick()
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		if held, _ := trader(tx, trH).HeldItems(); !held.Empty() {
+			t.Fatalf("trader still holds %v after player put emerald away", held)
+		}
+		// Hold emerald again and turn night: drinking invisibility takes priority.
+		p, _ := pH.Entity(tx)
+		p.(*player.Player).SetHeldItems(item.NewStack(item.Emerald{}, 1), item.Stack{})
+	})
+	w.SetTime(18000)
+	w.AdvanceTick()
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		tr := trader(tx, trH)
+		held, _ := tr.HeldItems()
+		if pot, ok := held.Item().(item.Potion); !ok || pot.Type != potion.Invisibility() || !tr.UsingItem() {
+			t.Fatalf("expected trader to prioritize drinking invisibility at night, got %v (using=%v)", held, tr.UsingItem())
+		}
+	})
+}
+
+func TestWanderingTraderAndVillagerMerchantMetadata(t *testing.T) {
+	t.Parallel()
+	w := traderTestWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		tr := addTrader(tx, mgl64.Vec3{.5, 64, .5})
+		if xp := tr.MerchantXP(); xp != 0 {
+			t.Fatalf("wandering trader MerchantXP() = %d, want 0", xp)
+		}
+		if tr.ShowTradeProgress() {
+			t.Fatal("wandering trader ShowTradeProgress() = true, want false")
+		}
+		if title := tr.MerchantTitle(); title != "Wandering Trader" {
+			t.Fatalf("wandering trader MerchantTitle() = %q, want %q", title, "Wandering Trader")
+		}
+
+		v := farmer(t, tx, 42)
+		if xp := v.MerchantXP(); xp != 42 {
+			t.Fatalf("villager MerchantXP() = %d, want 42", xp)
+		}
+		if !v.ShowTradeProgress() {
+			t.Fatal("villager ShowTradeProgress() = false, want true")
+		}
+	})
+}
+
 //go:linkname spawnWanderingTrader github.com/dm-vev/adamant/server/entity.spawnWanderingTrader
 func spawnWanderingTrader(tx *world.Tx, random *vanilla.Random) bool
 

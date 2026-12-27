@@ -132,6 +132,12 @@ func (m *EffectManager) restore(e effect.Effect) {
 // Tick ticks the EffectManager, applying all of its effects to the Living entity passed when applicable and
 // removing expired effects.
 func (m *EffectManager) Tick(entity Living, tx *world.Tx) {
+	m.TickWithExpire(entity, tx, nil)
+}
+
+// TickWithExpire ticks the EffectManager, applying all of its effects to the Living entity passed when
+// applicable, removing expired effects, and calling onExpire for each effect that expired naturally.
+func (m *EffectManager) TickWithExpire(entity Living, tx *world.Tx, onExpire func(effect.Type)) {
 	m.mu.Lock()
 	initialActions := m.collectInitialActionsLocked()
 	// Effects a mob spawned or was loaded with become visible now.
@@ -155,6 +161,9 @@ func (m *EffectManager) Tick(entity Living, tx *world.Tx) {
 	m.applyActions(entity, initialActions)
 	for _, eff := range toEnd {
 		eff.Type().(effect.LastingType).End(entity, eff.Level())
+		if onExpire != nil {
+			onExpire(eff.Type())
+		}
 	}
 	for _, eff := range toApply {
 		if eff.Type() == effect.Freezing {

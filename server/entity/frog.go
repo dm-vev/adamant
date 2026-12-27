@@ -540,7 +540,7 @@ func (f *frog) Dead() bool             { return f.behaviour().dead || f.Health()
 // Panicking reports whether the frog runs from danger.
 func (f *frog) Panicking() bool { return f.behaviour().panicking() }
 func (f *frog) Hurt(d float64, src world.DamageSource) (float64, bool) {
-	if f.Dead() || d <= 0 {
+	if f.Dead() || d < 0 {
 		return 0, false
 	}
 	b := f.behaviour()

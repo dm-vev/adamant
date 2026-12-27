@@ -215,7 +215,7 @@ func (b *bat) Heal(h float64, _ world.HealingSource) float64 {
 // Hurt ports Bat.hurtServer: a hurt bat stops resting.
 func (b *bat) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	st := b.state()
-	if b.Dead() || d <= 0 || (s.Fire() && b.hasEffect(effect.FireResistance)) {
+	if b.Dead() || d < 0 || (s.Fire() && b.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	st.setResting(b.Ent, false)

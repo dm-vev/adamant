@@ -480,10 +480,14 @@ func (v *Villager) Tick(tx *world.Tx, current int64) {
 // StartTrading claims the villager for a trading player.
 func (v *Villager) StartTrading(user *world.EntityHandle) bool {
 	b := v.behaviour()
-	if b.sleeping != nil || v.Dead() {
+	if b.sleeping != nil || v.Dead() || b.cannotTrade() || len(b.offers) == 0 {
 		return false
 	}
 	return b.trading.start(user)
+}
+
+func (b *villagerBehaviour) cannotTrade() bool {
+	return b.profession == "" || b.profession == "minecraft:none" || b.profession == "minecraft:nitwit"
 }
 
 // StopTrading ends a trade with user.
@@ -594,7 +598,7 @@ func (v *Villager) releasePOIs(tx *world.Tx) {
 // villager is hurt or killed, and think worse of the culprit.
 func (v *Villager) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := v.behaviour()
-	if v.Dead() || d <= 0 {
+	if v.Dead() || d < 0 {
 		return 0, false
 	}
 	if _, bolt := src.(LightningDamageSource); bolt && v.tx.World().Difficulty() != world.DifficultyPeaceful {
@@ -842,6 +846,12 @@ func (v *Villager) MerchantName() string {
 }
 func (v *Villager) MerchantProfession() string { return v.behaviour().profession }
 func (v *Villager) MerchantLevel() int         { return v.behaviour().level }
+
+// MerchantXP returns the villager's current trading experience.
+func (v *Villager) MerchantXP() int { return v.behaviour().xp }
+
+// ShowTradeProgress reports whether the trade screen shows a level progress bar.
+func (v *Villager) ShowTradeProgress() bool { return true }
 func (v *Villager) MerchantOffers() ([]MerchantOffer, error) {
 	if err := v.ensureVillagerOffers(); err != nil {
 		return nil, err
@@ -1084,12 +1094,16 @@ func (v *Villager) Interact(tx *world.Tx, user item.User, _ *item.UseContext) bo
 	if v.Dead() || b.sleeping != nil || b.trading.user != nil && b.trading.user != user.H() {
 		return false
 	}
-	if v.Baby() {
+	if v.Baby() || b.cannotTrade() {
 		// Villager.setUnhappy.
 		tx.PlaySound(v.Position(), sound.Custom{Name: "entity.villager.no", Volume: 1, Pitch: 1})
 		return true
 	}
 	v.bindTx(tx)
+	if err := v.ensureVillagerOffers(); err != nil || len(b.offers) == 0 {
+		tx.PlaySound(v.Position(), sound.Custom{Name: "entity.villager.no", Volume: 1, Pitch: 1})
+		return true
+	}
 	opener, ok := user.(interface {
 		OpenMerchant(world.Entity, Merchant, *world.Tx)
 	})

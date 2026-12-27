@@ -179,7 +179,7 @@ func (b *breeze) Dead() bool             { return b.state().dead || b.Health() <
 // Hurt ports Breeze.isInvulnerableTo: a breeze takes no damage from
 // breezes.
 func (b *breeze) Hurt(damage float64, src world.DamageSource) (float64, bool) {
-	if b.Dead() || damage <= 0 {
+	if b.Dead() || damage < 0 {
 		return 0, false
 	}
 	if killer := mobKiller(src); killer != nil && killer.H().Type() == entityBreezeType {

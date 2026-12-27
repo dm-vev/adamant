@@ -745,7 +745,7 @@ func (h *HappyGhast) Heal(v float64, _ world.HealingSource) float64 {
 }
 func (h *HappyGhast) Hurt(v float64, src world.DamageSource) (float64, bool) {
 	b := h.state()
-	if v <= 0 || h.Dead() {
+	if v < 0 || h.Dead() {
 		return 0, false
 	}
 	var ok bool

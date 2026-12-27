@@ -150,7 +150,7 @@ func (p *Panda) Panicking() bool { return p.b().panicking() }
 // Hurt ports Panda.hurtServer: a hurt panda stands up.
 func (p *Panda) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := p.b()
-	if p.Dead() || d <= 0 {
+	if p.Dead() || d < 0 {
 		return 0, false
 	}
 	s.sitting = false

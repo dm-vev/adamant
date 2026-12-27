@@ -173,7 +173,7 @@ func (s *strider) IsSensitiveToWater() bool { return true }
 // as it is immune to it.
 func (s *strider) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := s.b()
-	if s.Dead() || d <= 0 || src.Fire() {
+	if s.Dead() || d < 0 || src.Fire() {
 		return 0, false
 	}
 	d, ok := b.ai.DamageCooldown(s.tx, d)
