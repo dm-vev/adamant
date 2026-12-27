@@ -50,17 +50,17 @@ type cloneCommand struct {
 }
 type weatherCommand struct {
 	worldOpCommand
-	Mode     string            `cmd:"mode"`
+	Mode     weatherModeEnum   `cmd:"mode"`
 	Duration cmd.Optional[int] `cmd:"duration"`
 }
 type difficultyCommand struct {
 	worldOpCommand
-	Difficulty cmd.Optional[string] `cmd:"difficulty"`
+	Difficulty cmd.Optional[difficultyEnum] `cmd:"difficulty"`
 }
 type borderCommand struct {
 	worldOpCommand
-	Action string      `cmd:"action"`
-	Values cmd.Varargs `cmd:"values"`
+	Action worldBorderActionEnum `cmd:"action"`
+	Values cmd.Varargs           `cmd:"values"`
 }
 type gameruleCommand struct {
 	worldOpCommand
@@ -70,7 +70,7 @@ type gameruleCommand struct {
 type seedCommand struct{ worldOpCommand }
 type summonCommand struct {
 	worldOpCommand
-	Entity   string                   `cmd:"entity"`
+	Entity   entityTypeEnum           `cmd:"entity"`
 	Position cmd.Optional[mgl64.Vec3] `cmd:"pos"`
 }
 type setWorldSpawnCommand struct {
@@ -79,12 +79,12 @@ type setWorldSpawnCommand struct {
 }
 type defaultGameModeCommand struct {
 	worldOpCommand
-	Mode string `cmd:"mode"`
+	Mode gameModeValue `cmd:"mode"`
 }
 type locateCommand struct {
 	worldOpCommand
-	Kind   string `cmd:"kind"`
-	Target string `cmd:"target"`
+	Kind   locateKindEnum `cmd:"kind"`
+	Target string         `cmd:"target"`
 }
 
 func registerWorldCoreCommands(srv serverAdapter) {
@@ -393,7 +393,7 @@ func (w weatherCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		seconds = maxWeatherSeconds
 	}
 	dur := time.Duration(seconds) * time.Second
-	switch strings.ToLower(w.Mode) {
+	switch strings.ToLower(string(w.Mode)) {
 	case "clear":
 		tx.World().StopRaining()
 		tx.World().StopThundering()
@@ -406,7 +406,7 @@ func (w weatherCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("weather must be clear, rain, or thunder")
 		return
 	}
-	o.Printf("Set weather to %s.", w.Mode)
+	o.Printf("Set weather to %s.", string(w.Mode))
 }
 func (d difficultyCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if tx == nil || tx.World() == nil {
@@ -420,7 +420,7 @@ func (d difficultyCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		return
 	}
 	var v world.Difficulty
-	switch strings.ToLower(value) {
+	switch strings.ToLower(string(value)) {
 	case "peaceful", "0":
 		v = world.DifficultyPeaceful
 	case "easy", "1":
@@ -434,7 +434,7 @@ func (d difficultyCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		return
 	}
 	tx.World().SetDifficulty(v)
-	o.Printf("Set difficulty to %s.", value)
+	o.Printf("Set difficulty to %s.", string(value))
 }
 func (b borderCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if tx == nil || tx.World() == nil {
@@ -459,7 +459,7 @@ func (b borderCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		}
 		return seconds * 20, true
 	}
-	action := strings.ToLower(b.Action)
+	action := strings.ToLower(string(b.Action))
 	switch action {
 	case "get":
 		o.Printf("World border size is %.0f blocks wide.", old.Size)
@@ -590,7 +590,7 @@ func (s summonCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("world unavailable")
 		return
 	}
-	id := s.Entity
+	id := string(s.Entity)
 	if !strings.Contains(id, ":") {
 		id = "minecraft:" + id
 	}
@@ -657,7 +657,7 @@ func (g defaultGameModeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("world unavailable")
 		return
 	}
-	mode, label, ok := parseGameMode(g.Mode)
+	mode, label, ok := parseGameMode(string(g.Mode))
 	if !ok {
 		o.Error("unknown game mode")
 		return
@@ -675,7 +675,7 @@ func (l locateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if src != nil {
 		origin = cube.PosFromVec3(src.Position())
 	}
-	switch strings.ToLower(l.Kind) {
+	switch strings.ToLower(string(l.Kind)) {
 	case "structure":
 		location, found, err := w.FindNearestMapFeature(l.Target, origin, 100, false)
 		if err != nil {

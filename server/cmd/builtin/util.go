@@ -140,7 +140,7 @@ type timeSetPreset string
 
 func (timeSetPreset) Type() string { return "TimeSpec" }
 
-var timeSetPresets = []string{"day", "noon", "night", "midnight"}
+var timeSetPresets = []string{"day", "noon", "sunset", "night", "midnight", "sunrise"}
 
 func (timeSetPreset) Options(cmd.Source) []string {
 	return timeSetPresets

@@ -19,13 +19,13 @@ func registerPlayerSoundCommands(_ serverAdapter) {
 
 type playSoundCommand struct {
 	gameMaster
-	Sound     string                    `cmd:"sound"`
-	Source    cmd.Optional[string]      `cmd:"source"`
-	Targets   cmd.Optional[cmd.Players] `cmd:"targets"`
-	Position  cmd.Optional[mgl64.Vec3]  `cmd:"pos"`
-	Volume    cmd.Optional[float64]     `cmd:"volume"`
-	Pitch     cmd.Optional[float64]     `cmd:"pitch"`
-	MinVolume cmd.Optional[float64]     `cmd:"minVolume"`
+	Sound     string                        `cmd:"sound"`
+	Source    cmd.Optional[soundSourceEnum] `cmd:"source"`
+	Targets   cmd.Optional[cmd.Players]     `cmd:"targets"`
+	Position  cmd.Optional[mgl64.Vec3]      `cmd:"pos"`
+	Volume    cmd.Optional[float64]         `cmd:"volume"`
+	Pitch     cmd.Optional[float64]         `cmd:"pitch"`
+	MinVolume cmd.Optional[float64]         `cmd:"minVolume"`
 }
 
 func (p playSoundCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
@@ -81,9 +81,9 @@ func (p playSoundCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 
 type stopSoundCommand struct {
 	gameMaster
-	Targets cmd.Players          `cmd:"targets"`
-	Source  cmd.Optional[string] `cmd:"source"`
-	Sound   cmd.Optional[string] `cmd:"sound"`
+	Targets cmd.Players                   `cmd:"targets"`
+	Source  cmd.Optional[soundSourceEnum] `cmd:"source"`
+	Sound   cmd.Optional[string]          `cmd:"sound"`
 }
 
 func (s stopSoundCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
@@ -114,13 +114,13 @@ func (s stopSoundCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 
 type spawnParticleCommand struct {
 	gameMaster
-	Name     string                    `cmd:"name"`
-	Position cmd.Optional[mgl64.Vec3]  `cmd:"pos"`
-	Delta    cmd.Optional[mgl64.Vec3]  `cmd:"delta"`
-	Speed    cmd.Optional[float64]     `cmd:"speed"`
-	Count    cmd.Optional[int]         `cmd:"count"`
-	Mode     cmd.Optional[string]      `cmd:"mode"`
-	Viewers  cmd.Optional[cmd.Players] `cmd:"viewers"`
+	Name     particleNameEnum               `cmd:"name"`
+	Position cmd.Optional[mgl64.Vec3]       `cmd:"pos"`
+	Delta    cmd.Optional[mgl64.Vec3]       `cmd:"delta"`
+	Speed    cmd.Optional[float64]          `cmd:"speed"`
+	Count    cmd.Optional[int]              `cmd:"count"`
+	Mode     cmd.Optional[particleModeEnum] `cmd:"mode"`
+	Viewers  cmd.Optional[cmd.Players]      `cmd:"viewers"`
 }
 
 func (p spawnParticleCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
@@ -131,9 +131,9 @@ func (p spawnParticleCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if v, ok := p.Position.Load(); ok {
 		pos = v
 	}
-	name := particleName(p.Name)
+	name := particleName(string(p.Name))
 	if name == "" {
-		o.Errort(cmd.MessageParameterInvalid, p.Name)
+		o.Errort(cmd.MessageParameterInvalid, string(p.Name))
 		return
 	}
 	if viewers, ok := p.Viewers.Load(); ok {

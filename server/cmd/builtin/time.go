@@ -128,6 +128,8 @@ func (t timeQueryCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 var presetTimeTicks = map[timeSetPreset]int{
 	"day":      1000,
 	"noon":     6000,
+	"sunset":   12000,
 	"night":    13000,
 	"midnight": 18000,
+	"sunrise":  23000,
 }
