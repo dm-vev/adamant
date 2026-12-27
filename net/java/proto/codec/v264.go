@@ -354,6 +354,15 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 		w.VarInt(p.VillagerXP)
 		w.Bool(p.ShowProgress)
 		w.Bool(p.CanRestock)
+	case *v777.PlayS2CEntityPositionSyncPacket:
+		w.VarInt(p.EntityID)
+		v777.EncodePositionPath(w, p.Position)
+		w.Float32(p.YRot)
+		w.Float32(p.XRot)
+		w.Float32(p.YHeadRot)
+		w.Bool(p.OnGround)
+	case *v777.PlayS2CUpdateRecipesPacket:
+		p.EncodeWith(w, mapComponent778779)
 	default:
 		pk.Encode(w)
 	}

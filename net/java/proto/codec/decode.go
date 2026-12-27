@@ -32,6 +32,7 @@ var playC2SFactories = map[int32]func() v777.Packet{
 	v777.PlayC2SAcceptTeleportation:       func() v777.Packet { return &v777.PlayC2SAcceptTeleportationPacket{} },
 	v777.PlayC2SAttack:                    func() v777.Packet { return &v777.PlayC2SAttackPacket{} },
 	v777.PlayC2SBlockEntityTagQuery:       func() v777.Packet { return &v777.PlayC2SBlockEntityTagQueryPacket{} },
+	v777.PlayC2SBundleItemSelected:        func() v777.Packet { return &v777.PlayC2SBundleItemSelectedPacket{} },
 	v777.PlayC2SChangeDifficulty:          func() v777.Packet { return &v777.PlayC2SChangeDifficultyPacket{} },
 	v777.PlayC2SChangeGameMode:            func() v777.Packet { return &v777.PlayC2SChangeGameModePacket{} },
 	v777.PlayC2SChatAck:                   func() v777.Packet { return &v777.PlayC2SChatAckPacket{} },

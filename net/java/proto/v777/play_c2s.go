@@ -45,6 +45,25 @@ func (p *PlayC2SBlockEntityTagQueryPacket) Decode(r *java.Reader) {
 	p.Pos = r.Position()
 }
 
+// PlayC2SBundleItemSelectedPacket is Play C2S 0x03 (ServerboundSelectBundleItemPacket).
+type PlayC2SBundleItemSelectedPacket struct {
+	SlotIndex         int32
+	SelectedItemIndex int32
+}
+
+func (p *PlayC2SBundleItemSelectedPacket) ID() int32 { return PlayC2SBundleItemSelected }
+func (p *PlayC2SBundleItemSelectedPacket) Encode(w *java.Writer) {
+	w.VarInt(p.SlotIndex)
+	w.VarInt(p.SelectedItemIndex)
+}
+func (p *PlayC2SBundleItemSelectedPacket) Decode(r *java.Reader) {
+	p.SlotIndex = r.VarInt()
+	p.SelectedItemIndex = r.VarInt()
+	if p.SelectedItemIndex < 0 && p.SelectedItemIndex != -1 {
+		r.Failf("v777: invalid bundle selectedItemIndex %d", p.SelectedItemIndex)
+	}
+}
+
 // PlayC2SChangeDifficultyPacket is Play C2S 0x04.
 type PlayC2SChangeDifficultyPacket struct{ Difficulty uint8 }
 

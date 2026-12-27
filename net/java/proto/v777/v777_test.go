@@ -840,7 +840,7 @@ func TestHardeningV777(t *testing.T) {
 	var cw java.Writer
 	cw.ByteArray([]byte{0x04})
 	cr := java.NewReader(cw.B)
-	dc := decodeComponent(cr, ComponentDamage, true, nil)
+	dc := decodeComponent(cr, ComponentDamage, true, nil, 0)
 	if cr.Err() != nil || dc.Value != int32(4) || dc.Raw != nil {
 		t.Fatalf("decodeComponent got %+v err=%v, want Value=4 Raw=nil", dc, cr.Err())
 	}
@@ -856,5 +856,380 @@ func TestHardeningV777(t *testing.T) {
 	// DecodeChunkSections rejects negative count.
 	if _, err := DecodeChunkSections(nil, -1); err == nil {
 		t.Fatal("DecodeChunkSections accepted negative count")
+	}
+}
+
+func TestBundleContentsRoundTripAndLimits(t *testing.T) {
+	// Empty bundle contents.
+	empty := ItemStack{
+		Count:  1,
+		ItemID: 900,
+		Patch: DataComponentPatch{
+			Added: []DataComponent{{TypeID: ComponentBundleContents, Value: []ItemStack(nil)}},
+		},
+	}
+	for _, delimited := range []bool{false, true} {
+		var w java.Writer
+		EncodeItemStackWith(&w, empty, delimited, nil)
+		if w.Err() != nil {
+			t.Fatalf("encode empty bundle (delimited=%v): %v", delimited, w.Err())
+		}
+		r := java.NewReader(w.B)
+		got := DecodeItemStackWith(r, delimited, nil)
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("decode empty bundle (delimited=%v): err=%v rem=%d", delimited, r.Err(), r.Len())
+		}
+		if len(got.Patch.Added) != 1 || got.Patch.Added[0].TypeID != ComponentBundleContents {
+			t.Fatalf("unexpected empty bundle component: %+v", got)
+		}
+		if items, ok := got.Patch.Added[0].Value.([]ItemStack); !ok || len(items) != 0 {
+			t.Fatalf("empty bundle items = %#v, want empty []ItemStack", got.Patch.Added[0].Value)
+		}
+	}
+
+	// Nested bundle contents up to depth 4 (outer + 3 nested levels = 4 bundle_contents components).
+	makeBundle := func(inner []ItemStack) ItemStack {
+		return ItemStack{
+			Count:  1,
+			ItemID: 900,
+			Patch: DataComponentPatch{
+				Added: []DataComponent{{TypeID: ComponentBundleContents, Value: inner}},
+			},
+		}
+	}
+	leaf := ItemStack{
+		Count:  16,
+		ItemID: 42,
+		Patch: DataComponentPatch{
+			Added: []DataComponent{{TypeID: ComponentDamage, Value: int32(3)}},
+		},
+	}
+	level4 := makeBundle([]ItemStack{leaf})
+	level3 := makeBundle([]ItemStack{level4})
+	level2 := makeBundle([]ItemStack{level3})
+	level1 := makeBundle([]ItemStack{level2})
+	for _, delimited := range []bool{false, true} {
+		var w java.Writer
+		EncodeItemStackWith(&w, level1, delimited, nil)
+		if w.Err() != nil {
+			t.Fatalf("encode depth-4 bundle (delimited=%v): %v", delimited, w.Err())
+		}
+		r := java.NewReader(w.B)
+		got := DecodeItemStackWith(r, delimited, nil)
+		if r.Err() != nil || r.Len() != 0 || !reflect.DeepEqual(got, level1) {
+			t.Fatalf("round-trip depth-4 bundle (delimited=%v): err=%v rem=%d\n got: %#v\nwant: %#v", delimited, r.Err(), r.Len(), got, level1)
+		}
+	}
+
+	// Depth 5 exceeds maxBundleDepth (4) and must fail on decode for both non-delimited and delimited.
+	buildDeepRaw := func(levels int, delimited bool) []byte {
+		var inner java.Writer
+		inner.VarInt(0) // empty innermost bundle_contents
+		for i := 1; i < levels; i++ {
+			var cur java.Writer
+			cur.VarInt(1)             // 1 item in bundle
+			cur.VarInt(900)           // ItemID
+			cur.VarInt(1)             // Count
+			cur.VarInt(1)             // added count
+			cur.VarInt(0)             // removed count
+			cur.VarInt(ComponentBundleContents)
+			cur.Bytes(inner.B)
+			inner = cur
+		}
+		var out java.Writer
+		out.VarInt(1)   // outer stack count
+		out.VarInt(900) // outer stack itemID
+		out.VarInt(1)   // added count
+		out.VarInt(0)   // removed count
+		out.VarInt(ComponentBundleContents)
+		if delimited {
+			out.ByteArray(inner.B)
+		} else {
+			out.Bytes(inner.B)
+		}
+		return out.B
+	}
+	for _, delimited := range []bool{false, true} {
+		r := java.NewReader(buildDeepRaw(maxBundleDepth+1, delimited))
+		_ = DecodeItemStackWith(r, delimited, nil)
+		if r.Err() == nil {
+			t.Fatalf("expected depth-%d bundle (delimited=%v) to fail decode", maxBundleDepth+1, delimited)
+		}
+	}
+
+	// Bundle with empty (count=0) item template must fail both encode and decode.
+	bad := makeBundle([]ItemStack{{Count: 0, ItemID: 1}})
+	var bw java.Writer
+	EncodeItemStackWith(&bw, bad, false, nil)
+	if bw.Err() == nil {
+		t.Fatal("expected error encoding zero-count item inside bundle_contents")
+	}
+	var br java.Writer
+	br.VarInt(1)   // outer count
+	br.VarInt(900) // outer itemID
+	br.VarInt(1)   // added
+	br.VarInt(0)   // removed
+	br.VarInt(ComponentBundleContents)
+	br.VarInt(1) // 1 element
+	br.VarInt(1) // element ItemID
+	br.VarInt(0) // element Count (invalid)
+	rdr := java.NewReader(br.B)
+	_ = DecodeItemStackWith(rdr, false, nil)
+	if rdr.Err() == nil {
+		t.Fatal("expected error decoding zero-count item inside bundle_contents")
+	}
+
+	// Verify ItemStackTemplate wire order inside bundle_contents: ItemID first, Count second.
+	one := makeBundle([]ItemStack{{ItemID: 777, Count: 5}})
+	var tw java.Writer
+	EncodeItemStackWith(&tw, one, false, nil)
+	tr := java.NewReader(tw.B)
+	_ = tr.VarInt() // outer count = 1
+	_ = tr.VarInt() // outer itemID = 900
+	_ = tr.VarInt() // added = 1
+	_ = tr.VarInt() // removed = 0
+	if cid := tr.VarInt(); cid != ComponentBundleContents {
+		t.Fatalf("bundle component ID = %d, want %d", cid, ComponentBundleContents)
+	}
+	if n, iid, cnt := tr.VarInt(), tr.VarInt(), tr.VarInt(); n != 1 || iid != 777 || cnt != 5 {
+		t.Fatalf("bundle item template = (len=%d, itemID=%d, count=%d), want (1, 777, 5)", n, iid, cnt)
+	}
+}
+
+func TestBundleItemSelectedPacket(t *testing.T) {
+	assertPacketRT(t, &PlayC2SBundleItemSelectedPacket{SlotIndex: 36, SelectedItemIndex: 2})
+	assertPacketRT(t, &PlayC2SBundleItemSelectedPacket{SlotIndex: 40, SelectedItemIndex: -1})
+
+	var w java.Writer
+	(&PlayC2SBundleItemSelectedPacket{SlotIndex: 1, SelectedItemIndex: -2}).Encode(&w)
+	r := java.NewReader(w.B)
+	var got PlayC2SBundleItemSelectedPacket
+	got.Decode(r)
+	if r.Err() == nil {
+		t.Fatal("expected error on SelectedItemIndex < -1")
+	}
+}
+
+func TestUpdateRecipesPacketRoundTrip(t *testing.T) {
+	pk := &PlayS2CUpdateRecipesPacket{
+		PropertySets: []RecipePropertySet{
+			{Key: "minecraft:furnace_input", Items: []int32{1, 2, 3}},
+			{Key: "minecraft:smithing_base", Items: nil},
+		},
+		StonecutterRecipes: []StonecutterRecipeDisplay{
+			{
+				Input:  RecipeIngredient{Items: []int32{10, 11}},
+				Result: SlotDisplay{TypeID: SlotDisplayItem, ItemID: 20},
+			},
+			{
+				Input: RecipeIngredient{Tag: "minecraft:stone_bricks"},
+				Result: SlotDisplay{
+					TypeID: SlotDisplayItemStack,
+					Stack: ItemStack{
+						ItemID: 30,
+						Count:  2,
+						Patch: DataComponentPatch{
+							Added: []DataComponent{
+								{TypeID: ComponentDamage, Value: int32(4)},
+								{TypeID: ComponentBundleContents, Value: []ItemStack{{ItemID: 55, Count: 1}}},
+							},
+						},
+					},
+				},
+			},
+			{
+				Input:  RecipeIngredient{Items: []int32{99}},
+				Result: SlotDisplay{TypeID: SlotDisplayEmpty},
+			},
+		},
+	}
+	assertPacketRT(t, pk)
+
+	// Unsupported slot display type fails cleanly.
+	var bad java.Writer
+	bad.VarInt(0) // 0 property sets
+	bad.VarInt(1) // 1 stonecutter recipe
+	bad.VarInt(1) // empty holder set (0 items)
+	bad.VarInt(99)
+	r := java.NewReader(bad.B)
+	var got PlayS2CUpdateRecipesPacket
+	got.Decode(r)
+	if r.Err() == nil {
+		t.Fatal("expected error on unsupported SlotDisplay type")
+	}
+}
+
+func TestEntityPositionSyncV777OmitsYHeadRot(t *testing.T) {
+	pk := &PlayS2CEntityPositionSyncPacket{
+		EntityID: 77,
+		Position: PositionPath{Type: 0, EndPosition: Vec3{1, 2, 3}},
+		YRot:     90,
+		XRot:     -15,
+		YHeadRot: 123.5,
+		OnGround: true,
+	}
+	var w java.Writer
+	pk.Encode(&w)
+	r := java.NewReader(w.B)
+	var got PlayS2CEntityPositionSyncPacket
+	got.Decode(r)
+	if r.Err() != nil || r.Len() != 0 {
+		t.Fatalf("v777 EntityPositionSync decode err=%v rem=%d", r.Err(), r.Len())
+	}
+	if got.YHeadRot != 0 {
+		t.Fatalf("v777 EntityPositionSync should not encode YHeadRot, got %v", got.YHeadRot)
+	}
+	if got.EntityID != 77 || got.YRot != 90 || got.XRot != -15 || !got.OnGround {
+		t.Fatalf("v777 EntityPositionSync mismatch: %+v", got)
+	}
+}
+
+func TestChargedProjectilesRoundTripAndLimits(t *testing.T) {
+	if ComponentChargedProjectiles != 51 {
+		t.Fatalf("ComponentChargedProjectiles = %d, want 51", ComponentChargedProjectiles)
+	}
+
+	makeCrossbow := func(projectiles []ItemStack) ItemStack {
+		return ItemStack{
+			Count:  1,
+			ItemID: 1120,
+			Patch: DataComponentPatch{
+				Added: []DataComponent{{TypeID: ComponentChargedProjectiles, Value: projectiles}},
+			},
+		}
+	}
+
+	// Empty charged_projectiles (unloaded crossbow).
+	empty := makeCrossbow(nil)
+	for _, delimited := range []bool{false, true} {
+		var w java.Writer
+		EncodeItemStackWith(&w, empty, delimited, nil)
+		if w.Err() != nil {
+			t.Fatalf("encode empty charged_projectiles (delimited=%v): %v", delimited, w.Err())
+		}
+		r := java.NewReader(w.B)
+		got := DecodeItemStackWith(r, delimited, nil)
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("decode empty charged_projectiles (delimited=%v): err=%v rem=%d", delimited, r.Err(), r.Len())
+		}
+		if len(got.Patch.Added) != 1 || got.Patch.Added[0].TypeID != ComponentChargedProjectiles {
+			t.Fatalf("unexpected empty charged_projectiles component: %+v", got)
+		}
+		if items, ok := got.Patch.Added[0].Value.([]ItemStack); !ok || len(items) != 0 {
+			t.Fatalf("empty charged_projectiles items = %#v, want empty []ItemStack", got.Patch.Added[0].Value)
+		}
+	}
+
+	// Multishot crossbow carrying 3 projectiles including a tipped arrow with PotionContents.
+	loaded := makeCrossbow([]ItemStack{
+		{ItemID: 777, Count: 1},
+		{
+			ItemID: 1121,
+			Count:  1,
+			Patch: DataComponentPatch{
+				Added: []DataComponent{{
+					TypeID: ComponentPotionContents,
+					Value:  PotionContents{Potion: java.Some[int32](9)},
+				}},
+			},
+		},
+		{ItemID: 777, Count: 1},
+	})
+	for _, delimited := range []bool{false, true} {
+		var w java.Writer
+		EncodeItemStackWith(&w, loaded, delimited, nil)
+		if w.Err() != nil {
+			t.Fatalf("encode loaded crossbow (delimited=%v): %v", delimited, w.Err())
+		}
+		r := java.NewReader(w.B)
+		got := DecodeItemStackWith(r, delimited, nil)
+		if r.Err() != nil || r.Len() != 0 || !reflect.DeepEqual(got, loaded) {
+			t.Fatalf("round-trip loaded crossbow (delimited=%v): err=%v rem=%d\n got: %#v\nwant: %#v", delimited, r.Err(), r.Len(), got, loaded)
+		}
+	}
+
+	// Verify ItemStackTemplate wire order: len, ItemID, Count, patch.
+	one := makeCrossbow([]ItemStack{{ItemID: 777, Count: 1}})
+	var tw java.Writer
+	EncodeItemStackWith(&tw, one, false, nil)
+	tr := java.NewReader(tw.B)
+	_ = tr.VarInt() // outer count = 1
+	_ = tr.VarInt() // outer itemID = 1120
+	_ = tr.VarInt() // added = 1
+	_ = tr.VarInt() // removed = 0
+	if cid := tr.VarInt(); cid != ComponentChargedProjectiles {
+		t.Fatalf("charged_projectiles component ID = %d, want %d", cid, ComponentChargedProjectiles)
+	}
+	if n, iid, cnt := tr.VarInt(), tr.VarInt(), tr.VarInt(); n != 1 || iid != 777 || cnt != 1 {
+		t.Fatalf("charged_projectiles template = (len=%d, itemID=%d, count=%d), want (1, 777, 1)", n, iid, cnt)
+	}
+
+	// Zero-count projectile must fail both encode and decode.
+	bad := makeCrossbow([]ItemStack{{Count: 0, ItemID: 777}})
+	var bw java.Writer
+	EncodeItemStackWith(&bw, bad, false, nil)
+	if bw.Err() == nil {
+		t.Fatal("expected error encoding zero-count item inside charged_projectiles")
+	}
+	var br java.Writer
+	br.VarInt(1)
+	br.VarInt(1120)
+	br.VarInt(1)
+	br.VarInt(0)
+	br.VarInt(ComponentChargedProjectiles)
+	br.VarInt(1)
+	br.VarInt(777)
+	br.VarInt(0)
+	rdr := java.NewReader(br.B)
+	_ = DecodeItemStackWith(rdr, false, nil)
+	if rdr.Err() == nil {
+		t.Fatal("expected error decoding zero-count item inside charged_projectiles")
+	}
+
+	// Depth exceeding maxBundleDepth (4) must fail decode for both non-delimited and delimited.
+	var inner java.Writer
+	inner.VarInt(0)
+	for i := 1; i < maxBundleDepth+1; i++ {
+		var cur java.Writer
+		cur.VarInt(1)
+		cur.VarInt(1120)
+		cur.VarInt(1)
+		cur.VarInt(1)
+		cur.VarInt(0)
+		cur.VarInt(ComponentChargedProjectiles)
+		cur.Bytes(inner.B)
+		inner = cur
+	}
+	for _, delimited := range []bool{false, true} {
+		var out java.Writer
+		out.VarInt(1)
+		out.VarInt(1120)
+		out.VarInt(1)
+		out.VarInt(0)
+		out.VarInt(ComponentChargedProjectiles)
+		if delimited {
+			out.ByteArray(inner.B)
+		} else {
+			out.Bytes(inner.B)
+		}
+		r := java.NewReader(out.B)
+		_ = DecodeItemStackWith(r, delimited, nil)
+		if r.Err() == nil {
+			t.Fatalf("expected depth-%d charged_projectiles (delimited=%v) to fail decode", maxBundleDepth+1, delimited)
+		}
+	}
+
+	// Oversized projectile list (> maxBundleItems) must fail decode.
+	var ow java.Writer
+	ow.VarInt(1)
+	ow.VarInt(1120)
+	ow.VarInt(1)
+	ow.VarInt(0)
+	ow.VarInt(ComponentChargedProjectiles)
+	ow.VarInt(maxBundleItems + 1)
+	or := java.NewReader(ow.B)
+	_ = DecodeItemStackWith(or, false, nil)
+	if or.Err() == nil {
+		t.Fatalf("expected list len %d in charged_projectiles to fail decode", maxBundleItems+1)
 	}
 }

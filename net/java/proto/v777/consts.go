@@ -481,7 +481,24 @@ const (
 	ComponentStoredEnchantments int32 = 45
 	ComponentDyedColor          int32 = 47
 	ComponentMapID              int32 = 48
+	ComponentChargedProjectiles int32 = 51
+	ComponentBundleContents     int32 = 52
 	ComponentPotionContents     int32 = 53
+)
+
+// SlotDisplay registry IDs (minecraft:slot_display, identical in 26.1–26.4.1).
+const (
+	SlotDisplayEmpty             int32 = 0
+	SlotDisplayAnyFuel           int32 = 1
+	SlotDisplayWithAnyPotion     int32 = 2
+	SlotDisplayOnlyWithComponent int32 = 3
+	SlotDisplayItem              int32 = 4
+	SlotDisplayItemStack         int32 = 5
+	SlotDisplayTag               int32 = 6
+	SlotDisplayDyed              int32 = 7
+	SlotDisplaySmithingTrim      int32 = 8
+	SlotDisplayWithRemainder     int32 = 9
+	SlotDisplayComposite         int32 = 10
 )
 
 // PlayerAction C2S 0x29 actions.

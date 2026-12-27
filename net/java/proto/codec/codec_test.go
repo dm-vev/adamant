@@ -1223,3 +1223,187 @@ func BenchmarkCodecWritePacket(b *testing.B) {
 		})
 	}
 }
+
+func TestBundleAndRecipesAcrossCodecs(t *testing.T) {
+	// PlayC2SBundleItemSelectedPacket decodes on wire ID 0x03 across all 5 protocols (775–779).
+	var bw java.Writer
+	(&v777.PlayC2SBundleItemSelectedPacket{SlotIndex: 36, SelectedItemIndex: 1}).Encode(&bw)
+	for _, c := range All() {
+		got, err := c.DecodePacket(StatePlay, v777.PlayC2SBundleItemSelected, bw.B)
+		want := &v777.PlayC2SBundleItemSelectedPacket{SlotIndex: 36, SelectedItemIndex: 1}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("v%d BundleItemSelected decode = (%+v, %v), want %+v", c.Number, got, err, want)
+		}
+	}
+
+	// BundleContents component ID mapping on V775/V776 (50 -> 52) including delimited SetCreativeModeSlot
+	// and nested PotionContents (51 -> 53).
+	if got := mapComponent775776(50); got != v777.ComponentBundleContents {
+		t.Fatalf("mapComponent775776(50) = %d, want %d", got, v777.ComponentBundleContents)
+	}
+	bundle775 := v777.ItemStack{
+		ItemID: 900,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{{
+				TypeID: 50,
+				Value: []v777.ItemStack{{
+					ItemID: 100,
+					Count:  1,
+					Patch: v777.DataComponentPatch{
+						Added: []v777.DataComponent{{TypeID: 51, Value: v777.PotionContents{Potion: java.Some[int32](7)}}},
+					},
+				}},
+			}},
+		},
+	}
+	var cw java.Writer
+	cw.Int16(36)
+	v777.EncodeItemStackWith(&cw, bundle775, true, mapComponent775776)
+	for _, c := range []*Codec{V775, V776} {
+		got, err := c.DecodePacket(StatePlay, 0x38, cw.B)
+		if err != nil {
+			t.Fatalf("v%d creative bundle decode err=%v", c.Number, err)
+		}
+		cs := got.(*v777.PlayC2SSetCreativeModeSlotPacket)
+		if !reflect.DeepEqual(cs.Item, bundle775) {
+			t.Fatalf("v%d creative bundle mismatch:\n got: %#v\nwant: %#v", c.Number, cs.Item, bundle775)
+		}
+	}
+
+	// PlayS2CUpdateRecipesPacket wire ID and nested component translation on 775/776/777.
+	recipes := &v777.PlayS2CUpdateRecipesPacket{
+		PropertySets: []v777.RecipePropertySet{{Key: "minecraft:furnace_input", Items: []int32{1, 2}}},
+		StonecutterRecipes: []v777.StonecutterRecipeDisplay{{
+			Input: v777.RecipeIngredient{Items: []int32{10}},
+			Result: v777.SlotDisplay{
+				TypeID: v777.SlotDisplayItemStack,
+				Stack:  bundle775,
+			},
+		}},
+	}
+	for _, tc := range []struct {
+		c      *Codec
+		wantID int32
+		mapper func(int32) int32
+	}{
+		{V775, 0x85, mapComponent775776},
+		{V776, 0x85, mapComponent775776},
+	} {
+		id, body, send, err := tc.c.EncodePacket(StatePlay, recipes)
+		if err != nil || !send || id != tc.wantID {
+			t.Fatalf("v%d UpdateRecipes = (%#x, %v, %v), want %#x", tc.c.Number, id, send, err, tc.wantID)
+		}
+		r := java.NewReader(body)
+		var dec v777.PlayS2CUpdateRecipesPacket
+		dec.DecodeWith(r, tc.mapper)
+		if r.Err() != nil || r.Len() != 0 || !reflect.DeepEqual(&dec, recipes) {
+			t.Fatalf("v%d UpdateRecipes decode err=%v rem=%d\n got: %#v\nwant: %#v", tc.c.Number, r.Err(), r.Len(), &dec, recipes)
+		}
+	}
+	recipes777 := &v777.PlayS2CUpdateRecipesPacket{
+		PropertySets: recipes.PropertySets,
+		StonecutterRecipes: []v777.StonecutterRecipeDisplay{{
+			Input:  v777.RecipeIngredient{Tag: "minecraft:logs"},
+			Result: v777.SlotDisplay{TypeID: v777.SlotDisplayItem, ItemID: 42},
+		}},
+	}
+	id777, body777, send777, err777 := V777.EncodePacket(StatePlay, recipes777)
+	if err777 != nil || !send777 || id777 != v777.PlayS2CUpdateRecipes {
+		t.Fatalf("v777 UpdateRecipes = (%#x, %v, %v)", id777, send777, err777)
+	}
+	r777 := java.NewReader(body777)
+	var dec777 v777.PlayS2CUpdateRecipesPacket
+	dec777.Decode(r777)
+	if r777.Err() != nil || r777.Len() != 0 || !reflect.DeepEqual(&dec777, recipes777) {
+		t.Fatalf("v777 UpdateRecipes decode err=%v rem=%d", r777.Err(), r777.Len())
+	}
+}
+
+func TestChargedProjectilesAcross775To777(t *testing.T) {
+	if got := mapComponent775776(49); got != v777.ComponentChargedProjectiles {
+		t.Fatalf("mapComponent775776(49) = %d, want %d", got, v777.ComponentChargedProjectiles)
+	}
+
+	xbow775 := v777.ItemStack{
+		ItemID: 1120,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{{
+				TypeID: 49, // minecraft:charged_projectiles in 775/776
+				Value: []v777.ItemStack{{
+					ItemID: 1121,
+					Count:  1,
+					Patch: v777.DataComponentPatch{
+						Added: []v777.DataComponent{{TypeID: 51, Value: v777.PotionContents{Potion: java.Some[int32](7)}}},
+					},
+				}},
+			}},
+		},
+	}
+	xbow777 := v777.ItemStack{
+		ItemID: 1120,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{{
+				TypeID: v777.ComponentChargedProjectiles,
+				Value: []v777.ItemStack{{
+					ItemID: 1121,
+					Count:  1,
+					Patch: v777.DataComponentPatch{
+						Added: []v777.DataComponent{{TypeID: v777.ComponentPotionContents, Value: v777.PotionContents{Potion: java.Some[int32](7)}}},
+					},
+				}},
+			}},
+		},
+	}
+
+	var cw775 java.Writer
+	cw775.Int16(36)
+	v777.EncodeItemStackWith(&cw775, xbow775, true, mapComponent775776)
+	for _, c := range []*Codec{V775, V776} {
+		// Delimited creative slot decode.
+		got, err := c.DecodePacket(StatePlay, 0x38, cw775.B)
+		if err != nil {
+			t.Fatalf("v%d creative charged_projectiles decode err=%v", c.Number, err)
+		}
+		cs := got.(*v777.PlayC2SSetCreativeModeSlotPacket)
+		if !reflect.DeepEqual(cs.Item, xbow775) {
+			t.Fatalf("v%d creative charged_projectiles mismatch:\n got: %#v\nwant: %#v", c.Number, cs.Item, xbow775)
+		}
+
+		// Non-delimited ContainerSetSlot encode + decode.
+		_, b, send, err := c.EncodePacket(StatePlay, &v777.PlayS2CContainerSetSlotPacket{ContainerID: 0, StateID: 1, Slot: 36, Item: xbow775})
+		if err != nil || !send {
+			t.Fatalf("v%d slot charged_projectiles encode err=%v send=%v", c.Number, err, send)
+		}
+		r := java.NewReader(b)
+		_, _, _ = r.VarInt(), r.VarInt(), r.Int16()
+		dec := v777.DecodeItemStackWith(r, false, mapComponent775776)
+		if r.Err() != nil || r.Len() != 0 || !reflect.DeepEqual(dec, xbow775) {
+			t.Fatalf("v%d slot charged_projectiles decode err=%v rem=%d\n got: %#v\nwant: %#v", c.Number, r.Err(), r.Len(), dec, xbow775)
+		}
+	}
+
+	// Canonical v777 round-trip.
+	var cw777 java.Writer
+	cw777.Int16(36)
+	v777.EncodeItemStackWith(&cw777, xbow777, true, nil)
+	got777, err := V777.DecodePacket(StatePlay, v777.PlayC2SSetCreativeModeSlot, cw777.B)
+	if err != nil {
+		t.Fatalf("v777 creative charged_projectiles decode err=%v", err)
+	}
+	if !reflect.DeepEqual(got777.(*v777.PlayC2SSetCreativeModeSlotPacket).Item, xbow777) {
+		t.Fatalf("v777 creative charged_projectiles mismatch")
+	}
+	_, b777, send777, err777 := V777.EncodePacket(StatePlay, &v777.PlayS2CContainerSetSlotPacket{ContainerID: 0, StateID: 1, Slot: 36, Item: xbow777})
+	if err777 != nil || !send777 {
+		t.Fatalf("v777 slot charged_projectiles encode err=%v send=%v", err777, send777)
+	}
+	r777 := java.NewReader(b777)
+	_, _, _ = r777.VarInt(), r777.VarInt(), r777.Int16()
+	dec777 := v777.DecodeItemStackWith(r777, false, nil)
+	if r777.Err() != nil || r777.Len() != 0 || !reflect.DeepEqual(dec777, xbow777) {
+		t.Fatalf("v777 slot charged_projectiles decode err=%v rem=%d", r777.Err(), r777.Len())
+	}
+}
