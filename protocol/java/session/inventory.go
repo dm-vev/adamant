@@ -5,10 +5,13 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/menu"
@@ -25,32 +28,44 @@ type creativeSlotEntry struct {
 
 type sessionExtras struct {
 	mu                  sync.Mutex
-	inInventoryTx       atomic.Bool
-	changingHeldSlot    atomic.Bool
-	swingingArm         atomic.Bool
-	lastHealth          float64
-	lastAbsorption      float64
-	lastFood            int
-	lastSaturation      float64
-	lastXP              float32
-	lastLevel           int32
-	prevInputFlags      uint8
-	menuSlotCount       int
-	anvilName           string
-	anvilNameSet        bool
-	anvilNameUsed       bool
-	lecternBook         item.Stack
-	selectedTrade       int
-	selectedStonecutter int
-	selectedLoom        int
-	dragMode            int8
-	dragSlots           []int16
-	creativeMem         [46]creativeSlotEntry
-	hiddenHud           map[hud.Element]bool
-	hudUpdates          map[hud.Element]bool
-	debugShapes         map[debug.Shape]struct{}
-	inputLocks          map[input.Lock]bool
-	passengers          map[int32][]int32
+	inInventoryTx        atomic.Bool
+	changingHeldSlot     atomic.Bool
+	swingingArm          atomic.Bool
+	placingBlock         atomic.Bool
+	selfEquipping        atomic.Bool
+	lastSelfEquipNano    atomic.Int64
+	lastHealth           float64
+	lastAbsorption       float64
+	lastFood             int
+	lastSaturation       float64
+	foodSent             bool
+	lastXP               float32
+	lastLevel            int32
+	prevInputFlags       uint8
+	menuSlotCount        int
+	anvilName            string
+	anvilNameSet         bool
+	anvilNameUsed        bool
+	lecternBook          item.Stack
+	selectedTrade        int
+	merchantOffers       []entity.MerchantOffer
+	selectedStonecutter  int
+	selectedLoom         int
+	dragMode             int8
+	dragSlots            []int16
+	creativeMem          [46]creativeSlotEntry
+	hiddenHud            map[hud.Element]bool
+	hudUpdates           map[hud.Element]bool
+	debugShapes          map[debug.Shape]struct{}
+	inputLocks           map[input.Lock]bool
+	passengers           map[int32][]int32
+	dyingEntities        map[int32]int
+	dyingCount           atomic.Int32
+	animatingPistons     map[cube.Pos]*animatingPistonState
+	animatingPistonHeads map[cube.Pos]cube.Pos
+	itemFrames           map[cube.Pos]virtualItemFrame
+	itemFrameByID        map[int32]cube.Pos
+	itemFrameChunks      map[world.ChunkPos]map[cube.Pos]struct{}
 }
 
 func (s *Session) extras() *sessionExtras {
@@ -64,6 +79,12 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
 		s.extrasState.passengers = make(map[int32][]int32)
+		s.extrasState.dyingEntities = make(map[int32]int)
+		s.extrasState.animatingPistons = make(map[cube.Pos]*animatingPistonState)
+		s.extrasState.animatingPistonHeads = make(map[cube.Pos]cube.Pos)
+		s.extrasState.itemFrames = make(map[cube.Pos]virtualItemFrame)
+		s.extrasState.itemFrameByID = make(map[int32]cube.Pos)
+		s.extrasState.itemFrameChunks = make(map[world.ChunkPos]map[cube.Pos]struct{})
 	})
 	return &s.extrasState
 }
@@ -205,6 +226,50 @@ const (
 	maxCreativePatchComponents = 32
 )
 
+func fireworkFlightDuration(raw []byte) (int32, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	r := java.NewReader(raw)
+	flight := r.VarInt()
+	if r.Err() != nil {
+		return 0, false
+	}
+	return flight, true
+}
+
+func isForbiddenCreativeWireItem(data *javadata.Table, wire v777.ItemStack) bool {
+	if wire.Count <= 0 || wire.ItemID <= 0 {
+		return false
+	}
+	if data == nil {
+		data = javadata.Latest()
+	}
+	name, ok := data.ItemName(wire.ItemID)
+	if !ok {
+		return false
+	}
+	switch name {
+	case "minecraft:spectral_arrow":
+		return true
+	case "minecraft:painting":
+		for _, c := range wire.Patch.Added {
+			if cn, ok := data.DataComponentTypeName(c.TypeID); ok && cn == "minecraft:painting/variant" {
+				return true
+			}
+		}
+	case "minecraft:firework_rocket":
+		for _, c := range wire.Patch.Added {
+			if cn, ok := data.DataComponentTypeName(c.TypeID); ok && cn == "minecraft:fireworks" {
+				if flight, ok := fireworkFlightDuration(c.Raw); ok && flight > 1 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
 	if data == nil {
 		data = javadata.Latest()
@@ -215,8 +280,14 @@ func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPat
 		if len(kept) >= maxCreativePatchComponents {
 			break
 		}
-		if _, ok := data.DataComponentTypeName(c.TypeID); !ok {
+		compName, ok := data.DataComponentTypeName(c.TypeID)
+		if !ok || compName == "minecraft:painting/variant" {
 			continue
+		}
+		if compName == "minecraft:fireworks" {
+			if flight, ok := fireworkFlightDuration(c.Raw); ok && flight > 1 {
+				continue
+			}
 		}
 		if len(c.Raw) > maxCreativePatchBytes-rawTotal {
 			continue

@@ -3,6 +3,7 @@ package session
 import (
 	"math"
 	"math/bits"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	javatext "github.com/dm-vev/adamant/protocol/java/text"
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/text"
@@ -152,6 +154,7 @@ func (s *Session) unloadEvictedChunks() {
 	}
 	s.loadedChunksMu.Unlock()
 	for _, pos := range evicted {
+		s.removeVirtualItemFramesInChunk(pos)
 		s.writePacket(&v777.PlayS2CForgetLevelChunkPacket{
 			Pos: v777.ChunkPos{X: pos.X(), Z: pos.Z()},
 		})
@@ -224,11 +227,13 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 		state.sent++
 		state.mu.Unlock()
 		s.writePacket(&cachedChunkPacket{x: pos.X(), z: pos.Z(), payload: payload})
+		s.syncChunkItemFrames(pos, col)
 		return
 	}
 	s.writePacket(&v777.PlayS2CChunkBatchStartPacket{})
 	s.writePacket(&cachedChunkPacket{x: pos.X(), z: pos.Z(), payload: payload})
 	s.writePacket(&v777.PlayS2CChunkBatchFinishedPacket{BatchSize: 1})
+	s.syncChunkItemFrames(pos, col)
 	s.chunkBatchPending.Store(true)
 }
 
@@ -308,6 +313,13 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
 	var overrides map[cube.Pos]int32
 	for pos, b := range bes {
+		if p, ok := b.(block.Piston); ok {
+			if overrides == nil {
+				overrides = make(map[cube.Pos]int32, 4)
+			}
+			overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = mapPistonState(data, p)
+			continue
+		}
 		cs, ok := b.(interface{ CanonicalState() world.BlockState })
 		if !ok {
 			continue
@@ -763,8 +775,174 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		if levels, ok := raw["Levels"].(int32); ok {
 			out["Levels"] = levels
 		}
+	case "minecraft:piston":
+		translateMovingBlockNBT(raw, out)
+	case "minecraft:shelf":
+		out["Items"] = translateContainerItemsNBT(raw["Items"])
+	case "minecraft:chiseled_bookshelf":
+		if rawItems, ok := raw["Items"]; ok {
+			out["Items"] = translateContainerItemsNBT(rawItems)
+		}
+	case "minecraft:campfire":
+		translateCampfireNBT(raw, out)
 	}
 	return out
+}
+
+func translateCampfireNBT(raw, out map[string]any) {
+	items := make([]map[string]any, 0, 4)
+	times := make([]int32, 4)
+	totals := []int32{600, 600, 600, 600}
+	for i := range 4 {
+		idx := strconv.Itoa(i + 1)
+		times[i] = int32(toIntValue(raw["ItemTime"+idx]))
+		if rawItem, ok := raw["Item"+idx].(map[string]any); ok {
+			if entry := translateContainerItemEntry(rawItem, i); entry != nil {
+				entry["Slot"] = byte(i)
+				items = append(items, entry)
+			}
+		}
+	}
+	out["Items"] = items
+	out["CookingTimes"] = times
+	out["CookingTotalTimes"] = totals
+}
+
+func translateMovingBlockNBT(raw, out map[string]any) {
+	if exp, ok := raw["expanding"].(uint8); ok {
+		out["extending"] = exp
+	} else if exp, ok := raw["extending"].(uint8); ok {
+		out["extending"] = exp
+	}
+	if facing, ok := raw["facing"].(int32); ok {
+		out["facing"] = facing
+	} else if facing, ok := raw["facing"].(uint8); ok {
+		out["facing"] = int32(facing)
+	}
+	if progress, ok := raw["progress"].(float32); ok {
+		out["progress"] = progress
+	}
+	if source, ok := raw["source"].(uint8); ok {
+		out["source"] = source
+	}
+	if mb, ok := raw["movingBlock"].(map[string]any); ok {
+		if bs := translateMovingBlockStateNBT(mb); len(bs) > 0 {
+			out["blockState"] = bs
+		}
+	}
+}
+
+func translateMovingBlockStateNBT(mb map[string]any) map[string]any {
+	name, _ := mb["name"].(string)
+	if name == "" {
+		return nil
+	}
+	if canonical, ok := bedrockToJavaAlias[name]; ok {
+		name = canonical
+	}
+	bs := map[string]any{"Name": name}
+	if rawStates, ok := mb["states"].(map[string]any); ok && len(rawStates) > 0 {
+		props := make(map[string]any, len(rawStates))
+		for k, v := range rawStates {
+			props[k] = formatPropertyValue(v)
+		}
+		bs["Properties"] = props
+	}
+	return bs
+}
+
+func translateContainerItemsNBT(raw any) []map[string]any {
+	var maps []map[string]any
+	switch list := raw.(type) {
+	case []map[string]any:
+		maps = list
+	case []any:
+		maps = make([]map[string]any, 0, len(list))
+		for _, el := range list {
+			if m, ok := el.(map[string]any); ok {
+				maps = append(maps, m)
+			}
+		}
+	default:
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(maps))
+	for i, m := range maps {
+		entry := translateContainerItemEntry(m, i)
+		if entry != nil {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func translateContainerItemEntry(m map[string]any, defaultSlot int) map[string]any {
+	slot := defaultSlot
+	if rawSlot, hasSlot := m["Slot"]; hasSlot {
+		slot = toIntValue(rawSlot)
+	}
+	st := item.ReadNBT(m)
+	if !st.Empty() {
+		entry := map[string]any{
+			"Slot":  byte(slot),
+			"id":    javaItemName(st.Item()),
+			"count": int32(st.Count()),
+		}
+		if comps := itemNBTComponents(st); len(comps) > 0 {
+			entry["components"] = comps
+		}
+		return entry
+	}
+	name, _ := m["Name"].(string)
+	if name == "" {
+		name, _ = m["id"].(string)
+	}
+	if name == "" {
+		return nil
+	}
+	if canonical, ok := bedrockToJavaAlias[name]; ok {
+		name = canonical
+	}
+	count := toIntValue(m["Count"])
+	if count == 0 {
+		count = toIntValue(m["count"])
+	}
+	if count <= 0 {
+		return nil
+	}
+	return map[string]any{
+		"Slot":  byte(slot),
+		"id":    name,
+		"count": int32(count),
+	}
+}
+
+func itemNBTComponents(st item.Stack) map[string]any {
+	var comps map[string]any
+	if name := st.CustomName(); name != "" {
+		comps = map[string]any{
+			"minecraft:custom_name": javatext.NBT(text.ParseLegacy(name)),
+		}
+	}
+	if enchants := st.Enchantments(); len(enchants) > 0 {
+		levels := make(map[string]any, len(enchants))
+		for _, e := range enchants {
+			if id := item.CanonicalEnchantmentID(e.Type()); id != "" {
+				levels[id] = int32(e.Level())
+			}
+		}
+		if len(levels) > 0 {
+			if comps == nil {
+				comps = make(map[string]any, 1)
+			}
+			key := "minecraft:enchantments"
+			if _, isBook := st.Item().(item.EnchantedBook); isBook {
+				key = "minecraft:stored_enchantments"
+			}
+			comps[key] = levels
+		}
+	}
+	return comps
 }
 
 func translateSignSideNBT(side map[string]any) map[string]any {

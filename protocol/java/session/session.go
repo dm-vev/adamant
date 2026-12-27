@@ -720,6 +720,7 @@ func (s *Session) Control(tx *world.Tx, e world.Entity) {
 		s.closePlayerOnDisconnect(c)
 		return
 	}
+	s.tickDyingEntities()
 	if err := s.tickWorld(tx, c); err != nil {
 		s.closePlayerOnDisconnect(c)
 		return

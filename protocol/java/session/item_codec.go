@@ -62,7 +62,9 @@ func buildBedrockToJavaAliases() map[string]string {
 		"minecraft:small_dripleaf_block":     "minecraft:small_dripleaf",
 		"minecraft:snow":                     "minecraft:snow_block",
 		"minecraft:mob_spawner":              "minecraft:spawner",
+		"minecraft:stonecutter_block":        "minecraft:stonecutter",
 		"minecraft:normal_stone_slab":        "minecraft:stone_slab",
+		"minecraft:normal_stone_stairs":      "minecraft:stone_stairs",
 		"minecraft:hardened_clay":            "minecraft:terracotta",
 		"minecraft:waxed_copper":             "minecraft:waxed_copper_block",
 		"minecraft:zombie_pigman_spawn_egg":  "minecraft:zombified_piglin_spawn_egg",
@@ -210,7 +212,7 @@ func encodeItemPatch(data *javadata.Table, it item.Stack, itemName string, fallb
 		}
 	}
 	added = appendEnchantmentComponents(data, added, it)
-	added = appendItemSpecificComponents(data, added, it.Item())
+	added = appendItemSpecificComponents(data, added, it)
 	return v777.DataComponentPatch{Added: added}
 }
 
@@ -245,7 +247,36 @@ func appendEnchantmentComponents(data *javadata.Table, added []v777.DataComponen
 	return append(added, v777.DataComponent{TypeID: cid, Value: entries, Raw: raw})
 }
 
-func appendItemSpecificComponents(data *javadata.Table, added []v777.DataComponent, it world.Item) []v777.DataComponent {
+func appendItemSpecificComponents(data *javadata.Table, added []v777.DataComponent, st item.Stack) []v777.DataComponent {
+	it := st.Item()
+	if cb, ok := it.(item.Crossbow); ok && !cb.Item.Empty() {
+		if proj := encodeItemStack(data, cb.Item); proj.Count > 0 && proj.ItemID > 0 {
+			cid, exists := data.DataComponentTypeID("minecraft:charged_projectiles")
+			if !exists {
+				cid = v777.ComponentChargedProjectiles
+			}
+			added = append(added, v777.DataComponent{TypeID: cid, Value: []v777.ItemStack{proj}})
+		}
+	}
+	if b, ok := it.(item.Bundle); ok {
+		contents := b.Contents(st)
+		if len(contents.Items) > 0 {
+			if cid, exists := data.DataComponentTypeID("minecraft:bundle_contents"); exists {
+				wireItems := make([]v777.ItemStack, 0, len(contents.Items))
+				for _, entry := range contents.Items {
+					if entry.Empty() {
+						continue
+					}
+					if encoded := encodeItemStack(data, entry); encoded.Count > 0 {
+						wireItems = append(wireItems, encoded)
+					}
+				}
+				if len(wireItems) > 0 {
+					added = append(added, v777.DataComponent{TypeID: cid, Value: wireItems})
+				}
+			}
+		}
+	}
 	if rgb, ok := itemDyedColor(it); ok {
 		if cid, exists := data.DataComponentTypeID("minecraft:dyed_color"); exists {
 			var raw []byte
@@ -517,6 +548,27 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 				if trimmable, ok := s.Item().(item.Trimmable); ok {
 					s = s.WithItem(trimmable.WithTrim(trim))
 				}
+			}
+		}
+	case "minecraft:charged_projectiles":
+		if cb, ok := s.Item().(item.Crossbow); ok {
+			if wireItems, ok := c.Value.([]v777.ItemStack); ok && len(wireItems) > 0 {
+				if proj := decodeItemStack(data, wireItems[0]); !proj.Empty() {
+					cb.Item = proj
+					return s.WithItem(cb)
+				}
+			}
+		}
+	case "minecraft:bundle_contents":
+		if b, ok := s.Item().(item.Bundle); ok {
+			if wireItems, ok := c.Value.([]v777.ItemStack); ok {
+				decoded := make([]item.Stack, 0, len(wireItems))
+				for _, wireItem := range wireItems {
+					if entry := decodeItemStack(data, wireItem); !entry.Empty() {
+						decoded = append(decoded, entry)
+					}
+				}
+				return b.WithContents(s, item.BundleContents{Items: decoded, Selected: -1})
 			}
 		}
 	}

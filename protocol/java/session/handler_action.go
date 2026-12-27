@@ -119,6 +119,27 @@ func (s *Session) swapWithOffhand(c Controllable) {
 	c.SetHeldItems(offHand, mainHand)
 }
 
+func cannotBreakInCreative(it world.Item) bool {
+	switch it.(type) {
+	case item.Sword, item.Mace, item.Trident:
+		return true
+	}
+	return false
+}
+
+func (s *Session) withBreakingAt(pos cube.Pos, face cube.Face, fn func()) {
+	s.breaking = true
+	s.breakingPos = pos
+	s.breakingFace = face
+	ex := s.extras()
+	ex.swingingArm.Store(true)
+	defer func() {
+		ex.swingingArm.Store(false)
+		s.breaking = false
+	}()
+	fn()
+}
+
 func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *world.Tx, c Controllable) error {
 	if c == nil {
 		return nil
@@ -143,25 +164,27 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 			}
 		}
 		if c.GameMode().CreativeInventory() {
-			s.breaking = false
 			held, _ := c.HeldItems()
-			if _, isSword := held.Item().(item.Sword); isSword {
+			if cannotBreakInCreative(held.Item()) {
+				s.breaking = false
 				c.AbortBreaking()
 			} else {
-				c.DestroyBlock(pos)
+				s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
 			}
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
 		if isInstantBreakBlock(tx, c, pos) {
-			s.breaking = false
-			c.DestroyBlock(pos)
+			s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
 		s.breaking = true
 		s.breakingPos = pos
 		s.breakingFace = face
+		ex := s.extras()
+		ex.swingingArm.Store(true)
+		defer ex.swingingArm.Store(false)
 		c.StartBreaking(pos, face)
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionAbortDestroyBlock:
@@ -169,13 +192,13 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		c.AbortBreaking()
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionStopDestroyBlock:
-		s.breaking = false
 		if !c.CanReach(pos.Vec3Middle()) {
+			s.breaking = false
 			c.AbortBreaking()
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
-		c.FinishBreaking()
+		s.withBreakingAt(pos, face, func() { c.FinishBreaking() })
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionDropItem:
 		slot := s.currentHeldSlotIndex()
@@ -193,6 +216,11 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		}
 	case v777.ActionSwapItemWithOffhand:
 		s.swapWithOffhand(c)
+	case v777.ActionStab:
+		ex := s.extras()
+		ex.swingingArm.Store(true)
+		defer ex.swingingArm.Store(false)
+		c.PunchAir()
 	}
 	return nil
 }
@@ -213,6 +241,9 @@ func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, _ *world.Tx, 
 		}
 		face := cube.Face(max(0, min(pk.Hit.Direction, 5)))
 		clickPos := mgl64.Vec3{float64(pk.Hit.CursorX), float64(pk.Hit.CursorY), float64(pk.Hit.CursorZ)}
+		ex := s.extras()
+		ex.placingBlock.Store(true)
+		defer ex.placingBlock.Store(false)
 		c.UseItemOnBlock(pos, face, clickPos)
 	} else if pk.Hand == v777.HandOff && !c.Dead() && c.GameMode().AllowsInteraction() && !c.UsingItem() {
 		if _, offHand := c.HeldItems(); offHand.Item() != nil {
@@ -236,6 +267,10 @@ func (s *Session) handleUseItem(pk *v777.PlayC2SUseItemPacket, _ *world.Tx, c Co
 			if _, isShield := mainHand.Item().(item.Shield); isShield {
 				s.startShieldBlock(c, false)
 			} else {
+				ex := s.extras()
+				ex.selfEquipping.Store(true)
+				ex.lastSelfEquipNano.Store(time.Now().UnixNano())
+				defer ex.selfEquipping.Store(false)
 				c.UseItem()
 			}
 		case v777.HandOff:
@@ -265,6 +300,19 @@ func (s *Session) handleAttack(pk *v777.PlayC2SAttackPacket, tx *world.Tx, c Con
 	if c == nil || tx == nil || pk.EntityID == selfEntityID {
 		return nil
 	}
+	if pos, ok := s.lookupVirtualItemFrame(pk.EntityID); ok {
+		if c.CanReach(pos.Vec3Middle()) {
+			if frame, ok := tx.Block(pos).(block.ItemFrame); ok {
+				if !frame.Item.Empty() {
+					c.StartBreaking(pos, frame.Facing.Opposite())
+					c.AbortBreaking()
+				} else {
+					c.DestroyBlock(pos)
+				}
+			}
+		}
+		return nil
+	}
 	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok && ent.H() != c.H() {
 		c.AttackEntity(ent)
 	}
@@ -273,6 +321,12 @@ func (s *Session) handleAttack(pk *v777.PlayC2SAttackPacket, tx *world.Tx, c Con
 
 func (s *Session) handleInteract(pk *v777.PlayC2SInteractPacket, tx *world.Tx, c Controllable) error {
 	if c == nil || tx == nil || pk.Hand != v777.HandMain || pk.EntityID == selfEntityID {
+		return nil
+	}
+	if pos, ok := s.lookupVirtualItemFrame(pk.EntityID); ok {
+		if c.CanReach(pos.Vec3Middle()) {
+			c.UseItemOnBlock(pos, cube.FaceUp, mgl64.Vec3{0.5, 0.5, 0.5})
+		}
 		return nil
 	}
 	if ent, ok := s.resolveEntity(pk.EntityID, tx); ok && ent.H() != c.H() {
@@ -291,6 +345,10 @@ func (s *Session) handlePickItemFromBlock(pk *v777.PlayC2SPickItemFromBlockPacke
 
 func (s *Session) handlePickItemFromEntity(pk *v777.PlayC2SPickItemFromEntityPacket, tx *world.Tx, c Controllable) error {
 	if c == nil || tx == nil {
+		return nil
+	}
+	if pos, ok := s.lookupVirtualItemFrame(pk.EntityID); ok {
+		c.PickBlock(pos)
 		return nil
 	}
 	if _, ok := s.resolveEntity(pk.EntityID, tx); ok {

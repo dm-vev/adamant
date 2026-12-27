@@ -8,6 +8,7 @@ import (
 
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/item/recipe"
@@ -409,6 +410,52 @@ func matchLoomPreview(table *javadata.Table, ui *inventory.Inventory, selected i
 	return pat, bannerStack.Grow(1 - bannerStack.Count()).WithItem(b), true
 }
 
+func merchantPays(input, cost item.Stack) bool {
+	if cost.Empty() {
+		return true
+	}
+	return !input.Empty() && input.Comparable(cost) && input.Count() >= cost.Count()
+}
+
+func offerMatchesInputs(o entity.MerchantOffer, inA, inB item.Stack) bool {
+	if (o.MaxUses > 0 && o.Uses >= o.MaxUses) || o.Input.Empty() || o.Output.Empty() {
+		return false
+	}
+	return merchantPays(inA, o.CostA()) && merchantPays(inB, o.SecondaryInput)
+}
+
+func matchMerchantTradeOffers(offers []entity.MerchantOffer, ui *inventory.Inventory, selected int) (int, item.Stack, bool) {
+	if ui == nil || len(offers) == 0 {
+		return -1, item.Stack{}, false
+	}
+	inA := slotItemOrEmpty(ui, menu.UITradeInputA)
+	inB := slotItemOrEmpty(ui, menu.UITradeInputB)
+	if inA.Empty() && inB.Empty() {
+		return -1, item.Stack{}, false
+	}
+	if selected >= 0 && selected < len(offers) && offerMatchesInputs(offers[selected], inA, inB) {
+		return selected, offers[selected].Output, true
+	}
+	for i, o := range offers {
+		if offerMatchesInputs(o, inA, inB) {
+			return i, o.Output, true
+		}
+	}
+	return -1, item.Stack{}, false
+}
+
+func (s *Session) matchMerchantTrade(m *menu.Menu) (int, item.Stack, bool) {
+	if m == nil || m.Kind() != menu.Merchant || s.ui == nil {
+		return -1, item.Stack{}, false
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	offers := ex.merchantOffers
+	sel := ex.selectedTrade
+	ex.mu.Unlock()
+	return matchMerchantTradeOffers(offers, s.ui, sel)
+}
+
 func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 	if s.ui == nil {
 		return item.Stack{}, false
@@ -438,6 +485,9 @@ func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 		sel := ex.selectedLoom
 		ex.mu.Unlock()
 		_, preview, ok := matchLoomPreview(s.table(), s.ui, sel)
+		return preview, ok
+	case menu.Merchant:
+		_, preview, ok := s.matchMerchantTrade(m)
 		return preview, ok
 	}
 	return item.Stack{}, false
@@ -475,6 +525,10 @@ func (s *Session) sendCraftingPreviewForUISlot(m *menu.Menu, uiSlot int) {
 	case menu.Loom:
 		if uiSlot >= menu.UILoomBanner && uiSlot <= menu.UILoomPattern {
 			outSlot = 3
+		}
+	case menu.Merchant:
+		if uiSlot == menu.UITradeInputA || uiSlot == menu.UITradeInputB {
+			outSlot = 2
 		}
 	}
 	if outSlot >= 0 {
