@@ -6,6 +6,8 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -149,6 +151,47 @@ func TestMovementExhaustion(t *testing.T) {
 		p.Move(mgl64.Vec3{0.5, 0, 0}, 0, 0)
 		if got := p.hunger.snapshot().exhaustionLevel; !hungerApprox(got, 0.05) {
 			t.Fatalf("airborne sprinting exhaustion = %v, want 0.05", got)
+		}
+	})
+}
+
+// TestHungerEffectDrainsSaturationAndFood checks that applying effect.Hunger
+// in Survival drains saturation first, then food level, and notifies the
+// client via SendFood.
+func TestHungerEffectDrainsSaturationAndFood(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	w.SetDifficulty(world.DifficultyNormal)
+	rec := clienttest.New()
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(cube.Pos{8, 0, 8}, block.Stone{}, nil)
+		pos := mgl64.Vec3{8.5, 1, 8.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{
+			Position: pos,
+			GameMode: world.GameModeSurvival,
+			Client:   rec,
+		})).(*Player)
+		p.hunger.setState(20, 0, 0, 1)
+		rec.Reset()
+		// Hunger level 40 exhausts 0.2 per tick (4 exhaustion every 20 ticks).
+		p.AddEffect(effect.NewInfinite(effect.Hunger, 40))
+		// Tick 21 ticks: saturation drops from 1 to 0.
+		for i := int64(1); i <= 21; i++ {
+			p.Tick(tx, i)
+		}
+		if got := p.hunger.snapshot(); got.saturationLevel != 0 || got.foodLevel != 20 {
+			t.Fatalf("after 21 ticks: saturation %v, food %v; want 0, 20", got.saturationLevel, got.foodLevel)
+		}
+		// Tick another 25 ticks: food level drops from 20 to 19.
+		for i := int64(22); i <= 46; i++ {
+			p.Tick(tx, i)
+		}
+		if got := p.hunger.snapshot(); got.saturationLevel != 0 || got.foodLevel >= 20 {
+			t.Fatalf("after 46 ticks: saturation %v, food %v; want saturation 0 and food < 20", got.saturationLevel, got.foodLevel)
+		}
+		if calls := rec.CallsTo("SendFood"); len(calls) == 0 {
+			t.Fatal("expected SendFood to be called when hunger effect drains saturation/food")
 		}
 	})
 }

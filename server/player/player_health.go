@@ -11,6 +11,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -743,6 +744,20 @@ func (p *Player) maceHurtEnemy(e world.Entity, smash maceSmash) {
 	velocity[1] = float64(float32(.01))
 	p.SetVelocity(velocity)
 	entity.MaceSmashKnockback(p.tx, p, e, smash.fallDistance)
+	onGround := false
+	if g, ok := e.(interface{ OnGround() bool }); ok {
+		onGround = g.OnGround()
+	}
+	soundName := "item.mace.smash_air"
+	if onGround {
+		if smash.fallDistance > 5 {
+			soundName = "item.mace.smash_ground_heavy"
+		} else {
+			soundName = "item.mace.smash_ground"
+		}
+		p.tx.AddParticle(e.Position(), particle.MaceSmash{Power: 750})
+	}
+	p.tx.PlaySound(e.Position(), sound.Custom{Name: soundName, Volume: 1, Pitch: 1})
 	if smash.windLevel > 0 {
 		entity.WindBurst(p.tx, p, smash.windLevel)
 	}
@@ -780,11 +795,22 @@ func (p *Player) SwingArm() {
 }
 
 // PunchAir makes the player punch the air and plays the sound for attacking with no damage.
+// When holding a piercing weapon such as a spear, it performs the weapon's piercing stab instead.
 func (p *Player) PunchAir() {
 	if p.Dead() {
 		return
 	}
 	if !p.dispatchPunchAirEvent() {
+		return
+	}
+	held, _ := p.HeldItems()
+	if piercing, ok := held.Item().(item.PiercingWeapon); ok {
+		if p.Dead() || !p.GameMode().AllowsInteraction() {
+			return
+		}
+		// ServerGamePacketListenerImpl.handlePunch restarts the attack strength.
+		p.attackStrengthTicks = 0
+		p.attackPiercingWeapon(piercing.PiercingWeaponInfo())
 		return
 	}
 	p.SwingArm()

@@ -4,6 +4,7 @@ import (
 	"iter"
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/block/cube/trace"
@@ -16,7 +17,118 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-const kineticTicksPerSecond = 20
+const (
+	kineticTicksPerSecond = 20
+	spearHitboxMargin     = 0.125
+	spearMinReach         = 2.0 - spearHitboxMargin
+)
+
+// kineticVelocity returns the velocity used for kinetic weapon speed checks:
+// the ridden entity's velocity when mounted, the player's current velocity, or
+// the last non-zero move delta from within the past two ticks.
+func (p *Player) kineticVelocity() mgl64.Vec3 {
+	if ridden := p.Riding(); ridden != nil && p.tx != nil {
+		if e, ok := ridden.Entity(p.tx); ok {
+			if v, ok := e.(interface{ Velocity() mgl64.Vec3 }); ok {
+				return v.Velocity()
+			}
+		}
+	}
+	if vel := p.Velocity(); !vel.ApproxEqual(mgl64.Vec3{}) {
+		return vel
+	}
+	if p.tx != nil && !p.lastMoveVel.ApproxEqual(mgl64.Vec3{}) {
+		if diff := p.tx.CurrentTick() - p.lastMoveTick; diff >= 0 && diff <= 2 {
+			return p.lastMoveVel
+		}
+	}
+	return mgl64.Vec3{}
+}
+
+// noTraceEntities filters out all entities so trace.Perform resolves only blocks.
+func noTraceEntities(iter.Seq[world.Entity]) iter.Seq[world.Entity] {
+	return func(func(world.Entity) bool) {}
+}
+
+// rayBoxInterval returns the [tEnter, tExit] parameter interval where the ray
+// start + dir*t intersects box, and whether the ray hits the box.
+func rayBoxInterval(start, dir mgl64.Vec3, box cube.BBox) (tEnter, tExit float64, hit bool) {
+	bmin, bmax := box.Min(), box.Max()
+	tEnter, tExit = math.Inf(-1), math.Inf(1)
+	for axis := range 3 {
+		d := dir[axis]
+		if math.Abs(d) < 1e-12 {
+			if start[axis] < bmin[axis] || start[axis] > bmax[axis] {
+				return 0, 0, false
+			}
+			continue
+		}
+		t1 := (bmin[axis] - start[axis]) / d
+		t2 := (bmax[axis] - start[axis]) / d
+		if t1 > t2 {
+			t1, t2 = t2, t1
+		}
+		if t1 > tEnter {
+			tEnter = t1
+		}
+		if t2 < tExit {
+			tExit = t2
+		}
+		if tEnter > tExit {
+			return 0, 0, false
+		}
+	}
+	return tEnter, tExit, tExit >= math.Max(0, tEnter)
+}
+
+// spearTargets returns living entities along the spear ray ordered nearest first,
+// stopping at the first colliding block and using Java's 0.125 hitbox margin.
+func (p *Player) spearTargets(start, look mgl64.Vec3, maxReach float64, filter func(world.Entity) bool) []entity.Living {
+	maxDist := maxReach + spearHitboxMargin
+	if blockHit, ok := trace.Perform(start, start.Add(look.Mul(maxDist)), p.tx, cube.BBox{}, noTraceEntities, trace.CollisionShape); ok {
+		maxDist = min(maxDist, start.Sub(blockHit.Position()).Len())
+	}
+	end := start.Add(look.Mul(maxDist))
+	queryBox := cube.Box(
+		math.Min(start[0], end[0]), math.Min(start[1], end[1]), math.Min(start[2], end[2]),
+		math.Max(start[0], end[0]), math.Max(start[1], end[1]), math.Max(start[2], end[2]),
+	).Grow(8.0)
+
+	type targetHit struct {
+		living entity.Living
+		t      float64
+	}
+	var hits []targetHit
+	for candidate := range p.tx.EntitiesWithin(queryBox) {
+		if filter != nil && !filter(candidate) {
+			continue
+		}
+		living, isLiving := candidate.(entity.Living)
+		if !isLiving {
+			continue
+		}
+		bb := candidate.H().Type().BBox(candidate).Translate(candidate.Position()).Grow(spearHitboxMargin)
+		tEnter, tExit, ok := rayBoxInterval(start, look, bb)
+		if !ok || tEnter > maxDist || tExit < spearMinReach {
+			continue
+		}
+		hits = append(hits, targetHit{living: living, t: tEnter})
+	}
+	slices.SortFunc(hits, func(a, b targetHit) int {
+		if a.t < b.t {
+			return -1
+		}
+		if a.t > b.t {
+			return 1
+		}
+		return 0
+	})
+	targets := make([]entity.Living, len(hits))
+	for i, h := range hits {
+		targets[i] = h.living
+	}
+	return targets
+}
 
 // tryKineticWeapon advances the kinetic weapon's charged stab while it is held.
 // It resolves every eligible entity along the weapon's attack line, nearest first,
@@ -29,61 +141,27 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 	}
 	ticksUsed -= info.DelayTicks
 	look := p.Rotation().Vec3()
-	attackerSpeed := look.Dot(p.Velocity().Mul(kineticTicksPerSecond))
+	attackerSpeed := look.Dot(p.kineticVelocity().Mul(kineticTicksPerSecond))
 	start := p.Position().Add(mgl64.Vec3{0, p.EyeHeight(), 0})
 	maxReach := 4.5
 	if p.GameMode().CreativeInventory() {
 		maxReach = 6.5
 	}
-	end := start.Add(look.Mul(maxReach + 0.125))
-	box := cube.Box(-0.125, -0.125, -0.125, 0.125, 0.125, 0.125)
 	currentTick := p.tx.CurrentTick()
 	cooldown := int64(max(info.ContactCooldownTicks, 1))
 	pvp := p.tx.World().GameRuleBool("pvp")
-	seen := make(map[*world.EntityHandle]struct{})
-	for {
-		hit, ok := trace.Perform(start, end, p.tx, box, func(entities iter.Seq[world.Entity]) iter.Seq[world.Entity] {
-			return func(yield func(world.Entity) bool) {
-				for candidate := range entities {
-					if _, wasSeen := seen[candidate.H()]; wasSeen {
-						continue
-					}
-					if lastHit, wasHit := p.kineticRecent[candidate.H()]; wasHit && currentTick-lastHit < cooldown {
-						continue
-					}
-					if !pvp {
-						if _, isPlayer := candidate.(*Player); isPlayer {
-							continue
-						}
-					}
-					if !entity.CanBeHitByPiercingWeapon(candidate, p) {
-						continue
-					}
-					if _, isLiving := candidate.(entity.Living); !isLiving {
-						continue
-					}
-					if !yield(candidate) {
-						return
-					}
-				}
+	targets := p.spearTargets(start, look, maxReach, func(candidate world.Entity) bool {
+		if lastHit, wasHit := p.kineticRecent[candidate.H()]; wasHit && currentTick-lastHit < cooldown {
+			return false
+		}
+		if !pvp {
+			if _, isPlayer := candidate.(*Player); isPlayer {
+				return false
 			}
-		}, trace.CollisionShape)
-		if !ok {
-			return
 		}
-		hitEntity, isEntity := hit.(trace.EntityResult)
-		if !isEntity {
-			return
-		}
-		target := hitEntity.Entity()
-		if target == nil {
-			return
-		}
-		seen[target.H()] = struct{}{}
-		if start.Sub(hit.Position()).Len() < 1.875 {
-			continue
-		}
-		targetLiving := target.(entity.Living)
+		return entity.CanBeHitByPiercingWeapon(candidate, p)
+	})
+	for _, targetLiving := range targets {
 		if !p.applyKineticHit(weapon, info, targetLiving, ticksUsed, attackerSpeed, look, currentTick) {
 			return
 		}
@@ -91,7 +169,11 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 }
 
 func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWeaponInfo, targetLiving entity.Living, ticksUsed int, attackerSpeed float64, look mgl64.Vec3, currentTick int64) bool {
-	targetSpeed := look.Dot(targetLiving.Velocity().Mul(kineticTicksPerSecond))
+	targetVel := targetLiving.Velocity()
+	if tp, ok := targetLiving.(*Player); ok {
+		targetVel = tp.kineticVelocity()
+	}
+	targetSpeed := look.Dot(targetVel.Mul(kineticTicksPerSecond))
 	relativeSpeed := math.Max(0, attackerSpeed-targetSpeed)
 	dealsDismount := info.Dismount.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
 	dealsKnockback := info.Knockback.Matches(ticksUsed, attackerSpeed, relativeSpeed, 1)
@@ -113,8 +195,11 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 	if !targetLiving.H().Closed() {
 		if dealsKnockback {
 			targetLiving.KnockBack(p.Position(), force, height)
-			velocity := p.Velocity()
-			p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
+			if p.Riding() == nil {
+				if velocity := p.kineticVelocity(); !velocity.ApproxEqual(mgl64.Vec3{}) {
+					p.SetVelocity(mgl64.Vec3{velocity[0] * 0.6, velocity[1], velocity[2] * 0.6})
+				}
+			}
 			affected = true
 		}
 		if dealsDismount {
@@ -124,7 +209,7 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 	if affected {
 		p.SwingArm()
 		if spear, ok := weapon.(item.Spear); ok {
-			p.PlaySound(sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
+			p.tx.PlaySound(p.Position(), sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
 		}
 	}
 	useCtx := p.useContext()
@@ -164,56 +249,30 @@ func (p *Player) piercingWeaponDamage(held item.Stack) float64 {
 func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 	p.SwingArm()
 	held, _ := p.HeldItems()
+	spear, isSpear := held.Item().(item.Spear)
+	lunge, hasLunge := held.Enchantment(enchantment.Lunge)
 	start := p.Position().Add(mgl64.Vec3{0, p.EyeHeight(), 0})
 	maxReach := 4.5
 	if p.GameMode().CreativeInventory() {
 		maxReach = 6.5
 	}
-	end := start.Add(p.Rotation().Vec3().Mul(maxReach + 0.125))
-	box := cube.Box(-0.125, -0.125, -0.125, 0.125, 0.125, 0.125)
 	pvp := p.tx.World().GameRuleBool("pvp")
-	seen := make(map[*world.EntityHandle]struct{})
-	hitSomething := false
-	for {
-		hit, ok := trace.Perform(start, end, p.tx, box, func(entities iter.Seq[world.Entity]) iter.Seq[world.Entity] {
-			return func(yield func(world.Entity) bool) {
-				for candidate := range entities {
-					if _, wasHit := seen[candidate.H()]; wasHit || !entity.CanBeHitByPiercingWeapon(candidate, p) {
-						continue
-					}
-					if !pvp {
-						if _, isPlayer := candidate.(*Player); isPlayer {
-							continue
-						}
-					}
-					if _, isLiving := candidate.(entity.Living); !isLiving {
-						continue
-					}
-					if !yield(candidate) {
-						return
-					}
-				}
+	targets := p.spearTargets(start, p.Rotation().Vec3(), maxReach, func(candidate world.Entity) bool {
+		if !entity.CanBeHitByPiercingWeapon(candidate, p) {
+			return false
+		}
+		if !pvp {
+			if _, isPlayer := candidate.(*Player); isPlayer {
+				return false
 			}
-		}, trace.CollisionShape)
-		if !ok {
-			break
 		}
-		hitEntity, isEntity := hit.(trace.EntityResult)
-		if !isEntity {
-			break
-		}
-		target := hitEntity.Entity()
-		if target == nil {
-			break
-		}
-		seen[target.H()] = struct{}{}
-		if start.Sub(hit.Position()).Len() < 1.875 {
-			continue
-		}
-		living := target.(entity.Living)
+		return true
+	})
+	hitSomething := false
+	for _, living := range targets {
 		damage := p.piercingWeaponDamage(held)
 		force, height, critical := 0.4, 0.0, false
-		if !p.dispatchAttackEntityEvent(target, &force, &height, &critical) {
+		if !p.dispatchAttackEntityEvent(living, &force, &height, &critical) {
 			continue
 		}
 		_, affected := living.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
@@ -228,7 +287,7 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 				affected = true
 			}
 			if info.Dismount {
-				affected = entity.DismountRider(target, p.tx) || affected
+				affected = entity.DismountRider(living, p.tx) || affected
 			}
 		}
 		hitSomething = hitSomething || affected
@@ -241,13 +300,13 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 			}
 		}
 	}
-	if spear, ok := held.Item().(item.Spear); ok {
+	if isSpear {
 		p.tx.PlaySound(p.Position(), sound.Custom{Name: spearAttackSound(spear), Volume: 1, Pitch: 1})
 		if hitSomething {
 			p.tx.PlaySound(p.Position(), sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
 		}
 	}
-	if lunge, ok := held.Enchantment(enchantment.Lunge); ok {
+	if hasLunge {
 		p.applyLunge(lunge.Level())
 	}
 	p.Exhaust(0.1)

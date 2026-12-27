@@ -8,7 +8,9 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
 )
@@ -187,6 +189,53 @@ func TestChargeableCompletesFromTicks(t *testing.T) {
 			t.Fatal("stale use packet released completed crossbow")
 		}
 	})
+}
+
+func TestCrossbowChargeNoSlotSpam(t *testing.T) {
+	t.Parallel()
+	var invCalls, offHandCalls int
+	var usingAfter bool
+	inv := inventory.New(36, func(int, item.Stack, item.Stack) { invCalls++ })
+	off := inventory.New(1, func(int, item.Stack, item.Stack) { offHandCalls++ })
+	withItemUsePlayer(t, Config{Inventory: inv, OffHand: off}, func(_ *world.Tx, p *Player) {
+		p.SetHeldItems(item.NewStack(item.Crossbow{}, 1), item.Stack{})
+		_ = p.Inventory().SetItem(1, item.NewStack(item.Arrow{}, 2))
+		p.UseItem()
+		invCalls, offHandCalls = 0, 0
+		for tick := int64(1); tick <= 20; tick++ {
+			p.tickItemUse(tick)
+		}
+		usingAfter = p.UsingItem()
+	})
+	if invCalls != 0 || offHandCalls != 0 {
+		t.Fatalf("charging ticks emitted slot callbacks before completion: inv=%d offHand=%d", invCalls, offHandCalls)
+	}
+	if !usingAfter {
+		t.Fatal("crossbow finished charging before 20 ticks elapsed")
+	}
+}
+
+func TestArmourEquipUseBroadcastsSound(t *testing.T) {
+	t.Parallel()
+	w, near := clientTestWorld(t)
+	withClientPlayer(t, w, nil, func(_ *world.Tx, p *Player) {
+		near.Reset()
+		p.SetHeldItems(item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1), item.Stack{})
+		p.useContext().SwapHeldWithArmour(0)
+	})
+
+	calls := near.CallsTo("ViewSound")
+	var sawEquip bool
+	for _, call := range calls {
+		if len(call.Args) >= 2 {
+			if _, ok := call.Args[1].(sound.EquipItem); ok {
+				sawEquip = true
+			}
+		}
+	}
+	if !sawEquip {
+		t.Fatalf("SwapHeldWithArmour did not broadcast sound.EquipItem to viewers; got %d ViewSound calls", len(calls))
+	}
 }
 
 func TestReleasableRequiresActiveUseAndReleasesOnce(t *testing.T) {

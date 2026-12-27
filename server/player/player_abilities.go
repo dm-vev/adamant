@@ -81,6 +81,9 @@ func (p *Player) StartFlying() {
 		}
 		return
 	}
+	if p.gliding {
+		p.StopGliding()
+	}
 	if p.Flying() {
 		return
 	}

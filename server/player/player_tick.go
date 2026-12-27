@@ -63,7 +63,7 @@ func (p *Player) Tick(tx *world.Tx, current int64) {
 	p.tickFrostWalker()
 	p.checkEntitySteppers()
 
-	p.effects.Tick(p, p.tx)
+	p.effects.TickWithExpire(p, p.tx, p.client().SendEffectRemoval)
 
 	p.tickFood()
 	p.tickAirSupply()
@@ -166,6 +166,10 @@ func (p *Player) tickCrawling() {
 // it is about to break (LivingEntity.updateFallFlying).
 func (p *Player) tickFallFlying() {
 	if !p.Gliding() {
+		return
+	}
+	if p.onGround || p.insideOfWater() || p.Riding() != nil || p.Flying() {
+		p.StopGliding()
 		return
 	}
 	chest := p.Armour().Chestplate()
