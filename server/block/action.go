@@ -1,6 +1,10 @@
 package block
 
-import "time"
+import (
+	"time"
+
+	"github.com/dm-vev/adamant/server/block/cube"
+)
 
 // OpenAction is a world.BlockAction to open a block at a position. It is sent for blocks such as chests.
 type OpenAction struct{ action }
@@ -41,11 +45,22 @@ type MovingBlockUpdateAction struct {
 	MovingBlock MovingBlock
 }
 
-// BellRingAction retains the native redstone ring's repeated block/actor
-// notification. Its actor snapshot starts animation at Ticks zero.
+// PistonAction is a world.BlockAction emitted when a piston starts or finishes extending or retracting.
+type PistonAction struct {
+	action
+	Facing    cube.Face
+	Sticky    bool
+	Extending bool
+	Finished  bool
+}
+
+// BellRingAction is emitted when a bell rings. Redstone distinguishes the
+// native redstone ring's repeated block/actor notification, whose actor
+// snapshot starts animation at Ticks zero, from other rings.
 type BellRingAction struct {
 	action
-	Bell Bell
+	Bell     Bell
+	Redstone bool
 }
 
 // BellUseRejectedAction confirms an unchanged bell permutation to the player

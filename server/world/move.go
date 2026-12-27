@@ -159,6 +159,7 @@ func (t *MoveTracker) Move(pos mgl64.Vec3, rot cube.Rotation, headYaw float64, v
 	default:
 		changed = 0
 	}
+	landed := !first && onGround && !t.onGround
 	if changed != 0 {
 		if t.full {
 			changed |= MoveAll
@@ -166,7 +167,7 @@ func (t *MoveTracker) Move(pos mgl64.Vec3, rot cube.Rotation, headYaw float64, v
 		}
 		t.remember(pos, pitch, yaw, head, onGround)
 	}
-	if vel.Sub(t.vel).LenSqr() > moveVelocityChange {
+	if vel.Sub(t.vel).LenSqr() > moveVelocityChange || t.vel != vel && (landed || vel == (mgl64.Vec3{})) {
 		changed |= MoveVelocity
 		t.vel = vel
 	}

@@ -897,15 +897,15 @@ func leverDirection(properties map[string]any) (string, error) {
 	case "floor", "ceiling":
 		if facing == "north" || facing == "south" {
 			if face == "floor" {
-				return "down_north_south", nil
+				return "up_north_south", nil
 			}
-			return "up_north_south", nil
+			return "down_north_south", nil
 		}
 		if facing == "east" || facing == "west" {
 			if face == "floor" {
-				return "down_east_west", nil
+				return "up_east_west", nil
 			}
-			return "up_east_west", nil
+			return "down_east_west", nil
 		}
 	}
 	return "", fmt.Errorf("java state codec: unsupported lever face/facing %q/%q", face, facing)
@@ -918,13 +918,13 @@ func nativeLeverDirection(value any) (face, facing string, ok bool) {
 	}
 	switch text {
 	case "down_east_west":
-		return "floor", "east", true
-	case "down_north_south":
-		return "floor", "north", true
-	case "up_east_west":
 		return "ceiling", "east", true
-	case "up_north_south":
+	case "down_north_south":
 		return "ceiling", "north", true
+	case "up_east_west":
+		return "floor", "east", true
+	case "up_north_south":
+		return "floor", "north", true
 	case "north", "south", "east", "west":
 		return "wall", text, true
 	}

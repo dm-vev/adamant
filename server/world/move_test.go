@@ -201,3 +201,36 @@ func TestMoveTrackerShowsAllAfterNewViewer(t *testing.T) {
 		t.Fatalf("move after that: %+v, want x alone", move)
 	}
 }
+
+// TestMoveTrackerVelocityOnLandingAndZero verifies that landing sends
+// MoveVelocity even when the velocity delta squared is below moveVelocityChange
+// (e.g. -0.23 -> -0.078), and that zeroing velocity from non-zero also sends it.
+func TestMoveTrackerVelocityOnLandingAndZero(t *testing.T) {
+	t.Parallel()
+	var tr MoveTracker
+	pos := mgl64.Vec3{0.5, 70, 0.5}
+	_, _ = tr.Move(pos, cube.Rotation{}, 0, mgl64.Vec3{}, false, false, 0)
+	// Build up downward velocity past moveVelocityChange so t.vel = -0.23.
+	pos[1] -= 0.23
+	move, _ := tr.Move(pos, cube.Rotation{}, 0, mgl64.Vec3{0, -0.23, 0}, false, true, 0)
+	if move == nil || move.Changed&MoveVelocity == 0 {
+		t.Fatalf("falling move %+v did not show velocity -0.23", move)
+	}
+	// Landing reduces downward velocity to -0.078; delta^2 = 0.023104 < 0.04.
+	pos[1] = 64
+	move, _ = tr.Move(pos, cube.Rotation{}, 0, mgl64.Vec3{0, -0.078, 0}, true, true, 0)
+	if move == nil || move.Changed != MoveY|MoveGround|MoveVelocity || move.Vel != (mgl64.Vec3{0, -0.078, 0}) {
+		t.Fatalf("landing move %+v, want MoveY|MoveGround|MoveVelocity with -0.078", move)
+	}
+	// Zeroing a small non-zero velocity sends MoveVelocity.
+	move, _ = tr.Move(pos, cube.Rotation{}, 0, mgl64.Vec3{}, true, false, 0)
+	if move == nil || move.Changed != MoveVelocity || move.Vel != (mgl64.Vec3{}) {
+		t.Fatalf("zero velocity move %+v, want MoveVelocity with zero vel", move)
+	}
+	// First move on ground with small non-zero velocity must not falsely trigger landing velocity.
+	var fresh MoveTracker
+	move, _ = fresh.Move(mgl64.Vec3{1, 64, 1}, cube.Rotation{}, 0, mgl64.Vec3{0, -0.078, 0}, true, true, MoveInterval)
+	if move == nil || move.Changed != MoveAll {
+		t.Fatalf("first grounded move %+v, want MoveAll only", move)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"math"
 	"time"
 )
@@ -35,7 +36,11 @@ type BeaconSource interface {
 
 // BreakInfo ...
 func (b Beacon) BreakInfo() BreakInfo {
-	return newBreakInfo(3, alwaysHarvestable, nothingEffective, oneOf(Beacon{}))
+	return newBreakInfo(3, alwaysHarvestable, nothingEffective, oneOf(Beacon{})).withBreakHandler(func(pos cube.Pos, tx *world.Tx, _ item.User) {
+		if b.level > 0 {
+			tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.beacon.deactivate", Volume: 1, Pitch: 1})
+		}
+	})
 }
 
 // Activate manages the opening of a beacon by activating it.

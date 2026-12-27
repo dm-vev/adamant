@@ -66,6 +66,48 @@ func TestCanonicalTorchAttachmentDirections(t *testing.T) {
 	}
 }
 
+func TestCanonicalLeverFloorCeilingMapping(t *testing.T) {
+	t.Parallel()
+	registry := NewBlockRegistry()
+	registry.Finalize()
+	for _, tc := range []struct {
+		face   string
+		facing string
+		native string
+	}{
+		{"floor", "north", "up_north_south"},
+		{"floor", "south", "up_north_south"},
+		{"floor", "east", "up_east_west"},
+		{"floor", "west", "up_east_west"},
+		{"ceiling", "north", "down_north_south"},
+		{"ceiling", "south", "down_north_south"},
+		{"ceiling", "east", "down_east_west"},
+		{"ceiling", "west", "down_east_west"},
+		{"wall", "north", "north"},
+		{"wall", "south", "south"},
+		{"wall", "east", "east"},
+		{"wall", "west", "west"},
+	} {
+		source := BlockState{Name: "minecraft:lever", Properties: map[string]any{"face": tc.face, "facing": tc.facing, "powered": false}}
+		state, err := ResolveState(registry, source)
+		if err != nil {
+			t.Fatalf("%+v: %v", source, err)
+		}
+		nativeName, nativeProps, _ := registry.RuntimeIDToState(state.Block)
+		if nativeName != "minecraft:lever" || nativeProps["lever_direction"] != tc.native {
+			t.Fatalf("%+v: native state = %s %v, want lever_direction=%s", source, nativeName, nativeProps, tc.native)
+		}
+		// Decode from the native state alone so retained source metadata cannot mask an inverted mapping.
+		back, err := CanonicalState(registry, NativeState{Block: state.Block, Liquid: registry.AirRuntimeID()})
+		if err != nil {
+			t.Fatalf("native %s: %v", tc.native, err)
+		}
+		if back.Name != "minecraft:lever" || back.Properties["face"] != tc.face {
+			t.Fatalf("native lever_direction=%s: Java state = %+v, want face=%s", tc.native, back, tc.face)
+		}
+	}
+}
+
 func TestCanonicalDefaultsPreserveExplicitState(t *testing.T) {
 	t.Parallel()
 	registry := NewBlockRegistry()

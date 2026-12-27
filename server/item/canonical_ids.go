@@ -8,8 +8,7 @@ import (
 )
 
 // javaItemAliases maps Java item identifiers to the Bedrock item identifiers
-// of the same items where they differ. Bedrock has no spectral arrows, and its
-// loot tables give plain arrows in their place.
+// of the same items where they differ.
 var canonicalItemAliases = map[string]string{
 	"minecraft:bricks":                       "minecraft:brick_block",
 	"minecraft:cobblestone_stairs":           "minecraft:stone_stairs",
@@ -48,8 +47,8 @@ var canonicalItemAliases = map[string]string{
 	"minecraft:small_dripleaf":               "minecraft:small_dripleaf_block",
 	"minecraft:snow_block":                   "minecraft:snow",
 	"minecraft:spawner":                      "minecraft:mob_spawner",
-	"minecraft:spectral_arrow":               "minecraft:arrow",
 	"minecraft:stone_slab":                   "minecraft:normal_stone_slab",
+	"minecraft:stonecutter":                  "minecraft:stonecutter_block",
 	"minecraft:terracotta":                   "minecraft:hardened_clay",
 	"minecraft:tipped_arrow":                 "minecraft:arrow",
 	"minecraft:waxed_copper_block":           "minecraft:waxed_copper",

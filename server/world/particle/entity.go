@@ -53,3 +53,10 @@ type Effect struct {
 
 // EntityFlame is a particle shown when an entity is set on fire.
 type EntityFlame struct{ particle }
+
+// MaceSmash is a particle/event emitted when a mace lands a smash attack on a target.
+type MaceSmash struct {
+	particle
+	// Power is the Java LevelEvent 2013 particle count (derived from fall distance, capped at 750).
+	Power int
+}
