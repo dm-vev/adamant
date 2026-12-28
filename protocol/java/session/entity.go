@@ -238,7 +238,7 @@ func (s *Session) HideEntity(e world.Entity) {
 		return
 	}
 	s.deleteTrackedPos(id)
-	s.removeEntityPassengers(id)
+	s.removeEntityPassengers(id, e.H())
 	s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: []int32{id}})
 }
 
@@ -257,16 +257,25 @@ func (s *Session) viewEntityLinkType(ridden, rider *world.EntityHandle, linkType
 	if ridden == nil || rider == nil {
 		return false
 	}
+	if linkType == entity.LinkRemove {
+		mounted = false
+	}
+	if !mounted {
+		s.removePendingLink(ridden, rider)
+	}
 	riddenID, ok := s.lookupEntityID(ridden)
 	if !ok {
+		if mounted {
+			s.recordPendingLink(ridden, rider, linkType)
+		}
 		return false
 	}
 	riderID, ok := s.lookupEntityID(rider)
 	if !ok {
+		if mounted {
+			s.recordPendingLink(ridden, rider, linkType)
+		}
 		return false
-	}
-	if linkType == entity.LinkRemove {
-		mounted = false
 	}
 	ex := s.extras()
 	ex.mu.Lock()
@@ -318,22 +327,143 @@ func (s *Session) viewEntityLinkType(ridden, rider *world.EntityHandle, linkType
 	return true
 }
 
+const maxPendingLinks = 256
+
+func (s *Session) recordPendingLink(ridden, rider *world.EntityHandle, linkType entity.LinkType) {
+	if ridden == nil || rider == nil || ridden == rider || linkType == entity.LinkRemove {
+		return
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	if ex.pendingLinks == nil {
+		ex.pendingLinks = make(map[*world.EntityHandle][]pendingPassenger)
+	}
+	if _, exists := ex.pendingLinks[ridden]; !exists && len(ex.pendingLinks) >= maxPendingLinks {
+		return
+	}
+	list := ex.pendingLinks[ridden]
+	for i := range list {
+		if list[i].rider == rider {
+			if linkType == entity.LinkRider {
+				list[i].linkType = linkType
+			}
+			return
+		}
+	}
+	ex.pendingLinks[ridden] = append(list, pendingPassenger{rider: rider, linkType: linkType})
+}
+
+func (s *Session) removePendingLink(ridden, rider *world.EntityHandle) {
+	if ridden == nil || rider == nil {
+		return
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	list := ex.pendingLinks[ridden]
+	for i := range list {
+		if list[i].rider == rider {
+			list = slices.Delete(list, i, i+1)
+			if len(list) == 0 {
+				delete(ex.pendingLinks, ridden)
+			} else {
+				ex.pendingLinks[ridden] = list
+			}
+			break
+		}
+	}
+	ex.mu.Unlock()
+}
+
+func (s *Session) applySpawnSelfPassengers(id int32, selfLinks []entity.Link, pending []pendingPassenger) bool {
+	var drivers, passengers []int32
+	seen := make(map[int32]struct{}, len(selfLinks)+len(pending))
+	addResolved := func(rider *world.EntityHandle, lt entity.LinkType) {
+		if rider == nil || lt == entity.LinkRemove {
+			return
+		}
+		rid, ok := s.lookupEntityID(rider)
+		if !ok {
+			return
+		}
+		if _, dup := seen[rid]; dup {
+			if lt == entity.LinkRider && !slices.Contains(drivers, rid) {
+				if idx := slices.Index(passengers, rid); idx >= 0 {
+					passengers = slices.Delete(passengers, idx, idx+1)
+				}
+				drivers = append(drivers, rid)
+			}
+			return
+		}
+		seen[rid] = struct{}{}
+		if lt == entity.LinkRider {
+			drivers = append(drivers, rid)
+		} else {
+			passengers = append(passengers, rid)
+		}
+	}
+	for _, link := range selfLinks {
+		addResolved(link.Rider, link.Type)
+	}
+	for _, p := range pending {
+		addResolved(p.rider, p.linkType)
+	}
+	if len(drivers) == 0 && len(passengers) == 0 {
+		return false
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	if ex.passengers == nil {
+		ex.passengers = make(map[int32][]int32)
+	}
+	merged := make([]int32, 0, len(drivers)+len(passengers)+len(ex.passengers[id]))
+	merged = append(merged, drivers...)
+	merged = append(merged, passengers...)
+	for _, existing := range ex.passengers[id] {
+		if _, dup := seen[existing]; !dup {
+			merged = append(merged, existing)
+		}
+	}
+	changed := !slices.Equal(ex.passengers[id], merged)
+	ex.passengers[id] = merged
+	out := slices.Clone(merged)
+	ex.mu.Unlock()
+	if changed {
+		s.writePacket(&v777.PlayS2CSetPassengersPacket{
+			VehicleID:  id,
+			Passengers: out,
+		})
+	}
+	return true
+}
+
 func (s *Session) syncEntityPassengersOnSpawn(e world.Entity, id int32) {
-	sentForSelf := false
+	var selfLinks []entity.Link
 	if linker, ok := e.(entity.Linker); ok {
 		for _, link := range linker.Links() {
 			if link.Ridden == nil || link.Rider == nil || link.Type == entity.LinkRemove {
 				continue
 			}
-			if s.viewEntityLinkType(link.Ridden, link.Rider, link.Type, true) && link.Ridden == e.H() {
-				sentForSelf = true
+			if link.Ridden == e.H() {
+				selfLinks = append(selfLinks, link)
+				if _, ok := s.lookupEntityID(link.Rider); !ok {
+					s.recordPendingLink(link.Ridden, link.Rider, link.Type)
+				}
+				continue
 			}
+			s.viewEntityLinkType(link.Ridden, link.Rider, link.Type, true)
 		}
 	}
+	ex := s.extras()
+	ex.mu.Lock()
+	pending := ex.pendingLinks[e.H()]
+	delete(ex.pendingLinks, e.H())
+	ex.mu.Unlock()
+
+	sentForSelf := s.applySpawnSelfPassengers(id, selfLinks, pending)
 	if rider, ok := e.(entity.Rider); ok {
 		if riding := rider.Riding(); riding != nil {
 			if rid, ok := s.lookupEntityID(riding); ok {
-				ex := s.extras()
 				ex.mu.Lock()
 				cur := ex.passengers[rid]
 				already := slices.Contains(cur, id)
@@ -346,11 +476,12 @@ func (s *Session) syncEntityPassengersOnSpawn(e world.Entity, id int32) {
 					}
 					s.viewEntityLinkType(riding, e.H(), lt, true)
 				}
+			} else {
+				s.recordPendingLink(riding, e.H(), entity.LinkRider)
 			}
 		}
 	}
 	if !sentForSelf {
-		ex := s.extras()
 		ex.mu.Lock()
 		cur := slices.Clone(ex.passengers[id])
 		ex.mu.Unlock()
@@ -363,11 +494,14 @@ func (s *Session) syncEntityPassengersOnSpawn(e world.Entity, id int32) {
 	}
 }
 
-func (s *Session) removeEntityPassengers(id int32) {
+func (s *Session) removeEntityPassengers(id int32, h *world.EntityHandle) {
 	var updates []v777.PlayS2CSetPassengersPacket
 	ex := s.extras()
 	ex.mu.Lock()
 	delete(ex.passengers, id)
+	if h != nil {
+		delete(ex.pendingLinks, h)
+	}
 	for vid, list := range ex.passengers {
 		idx := slices.Index(list, id)
 		if idx < 0 {

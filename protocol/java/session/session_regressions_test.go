@@ -31,6 +31,7 @@ type respawnDummy struct {
 func (respawnDummy) Health() float64             { return 20 }
 func (respawnDummy) MaxHealth() float64          { return 20 }
 func (respawnDummy) Absorption() float64         { return 0 }
+func (respawnDummy) Food() int                   { return 20 }
 func (respawnDummy) ExperienceLevel() int        { return 0 }
 func (respawnDummy) ExperienceProgress() float64 { return 0 }
 func (respawnDummy) Effects() []effect.Effect    { return nil }

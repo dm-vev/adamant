@@ -109,10 +109,16 @@ func playWireID775776(id int32) (int32, bool) {
 }
 
 func canonicalPlayC2SID775776(wireID int32) int32 {
-	if wireID >= v777.PlayC2SPunch && wireID <= 0x3D {
+	switch {
+	case wireID >= v777.PlayC2SPunch && wireID <= 0x3D:
 		return wireID + 1
+	case wireID == 0x3E:
+		return v777.PlayC2SSpectatorAction
+	case wireID == 0x3F:
+		return v777.PlayC2SPunch
+	default:
+		return wireID
 	}
-	return wireID
 }
 
 func mapComponent775776(id int32) int32 {
@@ -128,6 +134,10 @@ func mapComponent775776(id int32) int32 {
 		return v777.ComponentMapID
 	case 51:
 		return v777.ComponentPotionContents
+	case 54:
+		return v777.ComponentWritableBookContent
+	case 55:
+		return v777.ComponentWrittenBookContent
 	default:
 		return -1
 	}

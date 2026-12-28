@@ -10,6 +10,7 @@ import (
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/menu"
@@ -18,6 +19,11 @@ import (
 	"github.com/dm-vev/adamant/server/player/input"
 	"github.com/dm-vev/adamant/server/world"
 )
+
+type pendingPassenger struct {
+	rider    *world.EntityHandle
+	linkType entity.LinkType
+}
 
 type creativeSlotEntry struct {
 	wire  v777.ItemStack
@@ -41,6 +47,7 @@ type sessionExtras struct {
 	anvilNameSet        bool
 	anvilNameUsed       bool
 	lecternBook         item.Stack
+	merchantOffers      []entity.MerchantOffer
 	selectedTrade       int
 	selectedStonecutter int
 	selectedLoom        int
@@ -52,6 +59,7 @@ type sessionExtras struct {
 	debugShapes         map[debug.Shape]struct{}
 	inputLocks          map[input.Lock]bool
 	passengers          map[int32][]int32
+	pendingLinks        map[*world.EntityHandle][]pendingPassenger
 }
 
 func (s *Session) extras() *sessionExtras {
@@ -65,6 +73,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
 		s.extrasState.passengers = make(map[int32][]int32)
+		s.extrasState.pendingLinks = make(map[*world.EntityHandle][]pendingPassenger)
 	})
 	return &s.extrasState
 }
@@ -284,6 +293,8 @@ func (s *Session) ViewSlotChange(slot int, newItem item.Stack) {
 	}
 	if m.Kind() == menu.BrewingStand {
 		slot = serverToJavaBrewingSlot(slot)
+	} else if isChestedMountMenu(m) {
+		slot += 2
 	}
 	s.sendOpenMenuSlot(int16(slot), newItem)
 	if m.Kind() == menu.Crafter && slot >= 0 && slot < 9 {

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -34,6 +35,8 @@ func validMoveRot(yaw, pitch float32) bool {
 		math.Abs(p) <= 90.001
 }
 
+var errMoveDeferred = errors.New("java: move deferred")
+
 func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationPacket, _ *world.Tx, c Controllable) error {
 	s.teleportMu.Lock()
 	if s.codec().Number >= 777 &&
@@ -43,6 +46,10 @@ func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationP
 	}
 	pos := s.teleportPos
 	rot := s.lastRot
+	prevPos := s.lastPos
+	prevRot := s.lastRot
+	prevHasRot := s.hasTeleportRot
+	prevTeleportID := s.teleportID
 	if s.hasTeleportRot {
 		rot = s.teleportRot
 	}
@@ -57,13 +64,27 @@ func (s *Session) handleAcceptTeleportation(pk *v777.PlayC2SAcceptTeleportationP
 	if matched && c != nil {
 		s.moving.Store(true)
 		defer s.moving.Store(false)
-		c.ClientMove(client.Move{
+		res := c.ClientMove(client.Move{
 			Position:     pos,
 			Rotation:     rot,
 			HeadYaw:      rot.Yaw(),
 			Arrived:      s.handlingArrived,
 			Acknowledged: true,
 		})
+		if res == client.MoveDeferred {
+			s.teleportMu.Lock()
+			if !s.awaitingTeleport {
+				s.awaitingTeleport = true
+				s.teleportID = prevTeleportID
+				s.teleportPos = pos
+				s.teleportRot = rot
+				s.hasTeleportRot = prevHasRot
+				s.lastPos = prevPos
+				s.lastRot = prevRot
+			}
+			s.teleportMu.Unlock()
+			return errMoveDeferred
+		}
 	}
 	return nil
 }
@@ -146,6 +167,9 @@ func (s *Session) applyPlayerMove(c Controllable, hasPos bool, newPos mgl64.Vec3
 			s.onGround = onGround
 		case client.MoveIgnored:
 			s.onGround = onGround
+		case client.MoveDeferred:
+			s.teleportMu.Unlock()
+			return errMoveDeferred
 		}
 	}
 	s.teleportMu.Unlock()

@@ -103,6 +103,8 @@ func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx
 	ex.anvilName = name
 	ex.anvilNameSet = true
 	ex.mu.Unlock()
+	preview, _ := s.previewMenuResult(m)
+	s.sendOpenMenuSlot(2, preview)
 	return nil
 }
 
@@ -115,6 +117,8 @@ func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, _ *world.
 	ex.mu.Lock()
 	ex.selectedTrade = int(pk.Item)
 	ex.mu.Unlock()
+	preview, _ := s.previewMenuResult(m)
+	s.sendOpenMenuSlot(2, preview)
 	return nil
 }
 
@@ -616,6 +620,24 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		ex.anvilNameUsed = true
 		ex.mu.Unlock()
 		return nil
+	case menu.Cartography:
+		r, _, ok := matchCartographyRecipe(s.ui)
+		if !ok {
+			return fmt.Errorf("no matching cartography recipe")
+		}
+		mc, err := b.BeginMultiCraft(r, 1)
+		if err != nil {
+			return err
+		}
+		for _, in := range mc.Inputs() {
+			if err := mc.Consume(in, 1); err != nil {
+				return err
+			}
+		}
+		if err := mc.Finish(nil); err != nil {
+			return err
+		}
+		return s.materializePrimaryResult(b)
 	case menu.Grindstone:
 		return b.Grind()
 	case menu.Stonecutter:
@@ -662,6 +684,22 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 		return p, true, func(b *menu.Tx) error { return b.Craft(r, 1) }
 	}
 	switch m.Kind() {
+	case menu.Cartography:
+		if r, p, ok := matchCartographyRecipe(s.ui); ok {
+			return p, true, func(b *menu.Tx) error {
+				mc, err := b.BeginMultiCraft(r, 1)
+				if err != nil {
+					return err
+				}
+				for _, in := range mc.Inputs() {
+					if err := mc.Consume(in, 1); err != nil {
+						return err
+					}
+				}
+				return mc.Finish(nil)
+			}
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching cartography recipe") }
 	case menu.Stonecutter:
 		ex := s.extras()
 		ex.mu.Lock()

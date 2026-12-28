@@ -38,8 +38,12 @@ func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
 
 	if w := tx.World(); w != nil && s.chunkLoader != nil {
 		if s.chunkLoader.World() != w {
-			s.respawnedChunkReset.Store(false)
-			s.switchWorldDimension(tx, w, c)
+			wasRespawn := s.respawnedChunkReset.Swap(false)
+			if wasRespawn && s.currentDim() == w.Dimension() {
+				s.completeRespawnWorldSwitch(tx, w, c)
+			} else {
+				s.switchWorldDimension(tx, w, c)
+			}
 		} else if s.respawnedChunkReset.Swap(false) {
 			s.chunkLoader.ChangeWorld(tx, w)
 			pos := c.Position()
@@ -53,6 +57,26 @@ func (s *Session) tickWorld(tx *world.Tx, c Controllable) error {
 	}
 	s.tickChunks(tx, c)
 	return nil
+}
+
+func (s *Session) completeRespawnWorldSwitch(tx *world.Tx, w *world.World, c Controllable) {
+	diffID, _ := world.DifficultyID(w.Difficulty())
+	s.dimMu.Lock()
+	s.dim = w.Dimension()
+	s.blockReg = w.BlockRegistry()
+	s.lastWorldSeed = w.Seed()
+	s.hasWorldSeed = true
+	s.dimMu.Unlock()
+
+	s.writePacket(&v777.PlayS2CChangeDifficultyPacket{Difficulty: uint8(diffID)})
+	s.chunkLoader.ChangeWorld(tx, w)
+	pos := c.Position()
+	cp := chunkPosFromVec(pos)
+	s.dimMu.Lock()
+	s.lastChunkPos = cp
+	s.dimMu.Unlock()
+	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
+	s.chunkLoader.Move(tx, pos)
 }
 
 func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controllable) {
@@ -84,13 +108,19 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	s.ViewEntityTeleport(c, pos)
 	if c != nil && c.H() != nil {
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.lastFood = c.Food()
+		ex.mu.Unlock()
 		s.SendAbilities(c)
 		s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
 		s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
+		s.SendSpeed(c.Speed())
 		for _, ef := range c.Effects() {
 			s.SendEffect(ef)
 		}
 		s.ViewEntityState(c)
+		s.writePacket(&v777.PlayS2CSetHeldSlotPacket{Slot: int32(s.currentHeldSlotIndex())})
 	}
 }
 

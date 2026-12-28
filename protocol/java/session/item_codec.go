@@ -291,7 +291,69 @@ func appendItemSpecificComponents(data *javadata.Table, added []v777.DataCompone
 			added = append(added, v777.DataComponent{TypeID: cid, Value: id, Raw: raw})
 		}
 	}
+	if bq, ok := it.(item.BookAndQuill); ok && len(bq.Pages) > 0 {
+		if comp, ok := encodeWritableBookComponent(data, bq); ok {
+			added = append(added, comp)
+		}
+	}
+	if wb, ok := it.(item.WrittenBook); ok && (wb.Title != "" || wb.Author != "" || len(wb.Pages) > 0 || wb.Generation.Uint8() != 0) {
+		if comp, ok := encodeWrittenBookComponent(data, wb); ok {
+			added = append(added, comp)
+		}
+	}
 	return added
+}
+
+func encodeWritableBookComponent(data *javadata.Table, bq item.BookAndQuill) (v777.DataComponent, bool) {
+	cid, exists := data.DataComponentTypeID("minecraft:writable_book_content")
+	if !exists {
+		return v777.DataComponent{}, false
+	}
+	n := min(len(bq.Pages), 100)
+	pages := make([]v777.FilterableString, n)
+	for i := range n {
+		pages[i] = v777.FilterableString{Raw: bq.Pages[i]}
+	}
+	bc := v777.WritableBookContent{Pages: pages}
+	var raw []byte
+	if cid != v777.ComponentWritableBookContent {
+		var w java.Writer
+		v777.EncodeDataComponentValueWith(&w, v777.DataComponent{TypeID: v777.ComponentWritableBookContent, Value: bc}, nil)
+		if w.Err() != nil {
+			return v777.DataComponent{}, false
+		}
+		raw = w.B
+	}
+	return v777.DataComponent{TypeID: cid, Value: bc, Raw: raw}, true
+}
+
+func encodeWrittenBookComponent(data *javadata.Table, wb item.WrittenBook) (v777.DataComponent, bool) {
+	cid, exists := data.DataComponentTypeID("minecraft:written_book_content")
+	if !exists {
+		return v777.DataComponent{}, false
+	}
+	n := min(len(wb.Pages), 100)
+	pages := make([]v777.FilterableNBT, n)
+	for i := range n {
+		pages[i] = v777.FilterableNBT{Raw: javatext.NBT(text.ParseLegacy(wb.Pages[i]))}
+	}
+	bc := v777.WrittenBookContent{
+		Title:      v777.FilterableString{Raw: wb.Title},
+		Author:     wb.Author,
+		Generation: int32(wb.Generation.Uint8()),
+		Pages:      pages,
+		Resolved:   true,
+	}
+	var raw []byte
+	if cid != v777.ComponentWrittenBookContent {
+		var w java.Writer
+		v777.EncodeDataComponentValueWith(&w, v777.DataComponent{TypeID: v777.ComponentWrittenBookContent, Value: bc}, nil)
+		if w.Err() != nil {
+			return v777.DataComponent{}, false
+		}
+		raw = w.B
+	}
+	return v777.DataComponent{TypeID: cid, Value: bc, Raw: raw}, true
 }
 
 func encodeEnchantmentsRaw(entries []v777.EnchantmentEntry) []byte {
@@ -519,8 +581,58 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 				}
 			}
 		}
+	case "minecraft:writable_book_content":
+		if bq, ok := s.Item().(item.BookAndQuill); ok {
+			if pages, ok := decodeWritableBookPages(c); ok {
+				bq.Pages = pages
+				s = s.WithItem(bq)
+			}
+		}
+	case "minecraft:written_book_content":
+		if wb, ok := s.Item().(item.WrittenBook); ok {
+			if decoded, ok := decodeWrittenBookComponent(c, wb); ok {
+				s = s.WithItem(decoded)
+			}
+		}
 	}
 	return s
+}
+
+func decodeWritableBookPages(c v777.DataComponent) ([]string, bool) {
+	bc, ok := c.Value.(v777.WritableBookContent)
+	if !ok {
+		return nil, false
+	}
+	n := min(len(bc.Pages), item.MaxBookPages)
+	pages := make([]string, 0, n)
+	for _, p := range bc.Pages[:n] {
+		pages = append(pages, truncateUTF8Bytes(p.Raw, item.MaxBookPageLength))
+	}
+	return pages, true
+}
+
+func decodeWrittenBookComponent(c v777.DataComponent, wb item.WrittenBook) (item.WrittenBook, bool) {
+	bc, ok := c.Value.(v777.WrittenBookContent)
+	if !ok {
+		return wb, false
+	}
+	wb.Title = truncateUTF8Bytes(bc.Title.Raw, item.MaxBookTitleLength)
+	wb.Author = truncateUTF8Bytes(bc.Author, 32)
+	switch bc.Generation {
+	case 1:
+		wb.Generation = item.CopyGeneration()
+	case 2:
+		wb.Generation = item.CopyOfCopyGeneration()
+	default:
+		wb.Generation = item.OriginalGeneration()
+	}
+	n := min(len(bc.Pages), item.MaxBookPages)
+	pages := make([]string, 0, n)
+	for _, p := range bc.Pages[:n] {
+		pages = append(pages, truncateUTF8Bytes(nbtComponentToLegacy(p.Raw), item.MaxBookPageLength))
+	}
+	wb.Pages = pages
+	return wb, true
 }
 
 func applyDecodedEnchantments(data *javadata.Table, s item.Stack, c v777.DataComponent) item.Stack {

@@ -452,7 +452,7 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 
 	s.dimMu.Lock()
 	dim := s.dim
-	if dim == nil {
+	if s.spawnDim != nil && s.spawnDim != dim {
 		dim = s.spawnDim
 	}
 	if dim == nil {
@@ -505,6 +505,7 @@ func (s *Session) resetClientWorldState() {
 	ex := s.extras()
 	ex.mu.Lock()
 	clear(ex.passengers)
+	clear(ex.pendingLinks)
 	ex.mu.Unlock()
 }
 
@@ -512,16 +513,23 @@ func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
 	if c == nil {
 		return
 	}
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.lastFood = c.Food()
+	ex.mu.Unlock()
+
 	rot := c.Rotation()
 	s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
 	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
+	s.SendSpeed(c.Speed())
 	s.SendAbilities(c)
 	for _, ef := range c.Effects() {
 		s.SendEffect(ef)
 	}
 	s.ViewEntityState(c)
 	s.ResyncInventory()
+	s.writePacket(&v777.PlayS2CSetHeldSlotPacket{Slot: int32(s.currentHeldSlotIndex())})
 }
 
 // SendPlayerSpawn sends the world spawn / compass target position.

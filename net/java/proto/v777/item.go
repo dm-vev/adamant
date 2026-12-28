@@ -115,6 +115,86 @@ func decodeTooltipDisplay(r *java.Reader) TooltipDisplay {
 	}
 }
 
+// FilterableString pairs a raw string with an optional filtered variant.
+type FilterableString struct {
+	Raw      string
+	Filtered java.Optional[string]
+}
+
+func (f FilterableString) encode(w *java.Writer) {
+	w.String(f.Raw)
+	java.WriteOptional(w, f.Filtered, (*java.Writer).String)
+}
+
+func decodeFilterableString(r *java.Reader, maxChars int) FilterableString {
+	return FilterableString{
+		Raw:      r.StringMax(maxChars),
+		Filtered: java.ReadOptional(r, func(r *java.Reader) string { return r.StringMax(maxChars) }),
+	}
+}
+
+// FilterableNBT pairs a raw NBT text component with an optional filtered variant.
+type FilterableNBT struct {
+	Raw      any
+	Filtered java.Optional[any]
+}
+
+func (f FilterableNBT) encode(w *java.Writer) {
+	_ = w.NetworkNBT(f.Raw)
+	java.WriteOptional(w, f.Filtered, func(w *java.Writer, v any) { _ = w.NetworkNBT(v) })
+}
+
+func decodeFilterableNBT(r *java.Reader) FilterableNBT {
+	return FilterableNBT{
+		Raw:      r.NetworkNBT(),
+		Filtered: java.ReadOptional(r, func(r *java.Reader) any { return r.NetworkNBT() }),
+	}
+}
+
+// WritableBookContent is the payload of DataComponents.WRITABLE_BOOK_CONTENT (56).
+type WritableBookContent struct {
+	Pages []FilterableString
+}
+
+func (b WritableBookContent) encode(w *java.Writer) {
+	java.WriteSlice(w, b.Pages, func(w *java.Writer, p FilterableString) { p.encode(w) })
+}
+
+func decodeWritableBookContent(r *java.Reader) WritableBookContent {
+	return WritableBookContent{
+		Pages: java.ReadSlice(r, 100, func(r *java.Reader) FilterableString {
+			return decodeFilterableString(r, 1024)
+		}),
+	}
+}
+
+// WrittenBookContent is the payload of DataComponents.WRITTEN_BOOK_CONTENT (57).
+type WrittenBookContent struct {
+	Title      FilterableString
+	Author     string
+	Generation int32
+	Pages      []FilterableNBT
+	Resolved   bool
+}
+
+func (b WrittenBookContent) encode(w *java.Writer) {
+	b.Title.encode(w)
+	w.String(b.Author)
+	w.VarInt(b.Generation)
+	java.WriteSlice(w, b.Pages, func(w *java.Writer, p FilterableNBT) { p.encode(w) })
+	w.Bool(b.Resolved)
+}
+
+func decodeWrittenBookContent(r *java.Reader) WrittenBookContent {
+	return WrittenBookContent{
+		Title:      decodeFilterableString(r, 32),
+		Author:     r.String(),
+		Generation: r.VarInt(),
+		Pages:      java.ReadSlice(r, 100, decodeFilterableNBT),
+		Resolved:   r.Bool(),
+	}
+}
+
 // DataComponent holds a single typed or delimited DataComponentPatch entry.
 type DataComponent struct {
 	TypeID int32
@@ -191,6 +271,14 @@ func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp
 		if pc, ok := asTyped[PotionContents](w, val, "PotionContents"); ok {
 			pc.encode(w)
 		}
+	case ComponentWritableBookContent:
+		if bc, ok := asTyped[WritableBookContent](w, val, "WritableBookContent"); ok {
+			bc.encode(w)
+		}
+	case ComponentWrittenBookContent:
+		if bc, ok := asTyped[WrittenBookContent](w, val, "WrittenBookContent"); ok {
+			bc.encode(w)
+		}
 	default:
 		if raw != nil {
 			w.Bytes(raw)
@@ -230,6 +318,10 @@ func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int
 		return r.Int32(), true
 	case ComponentPotionContents:
 		return decodePotionContents(r), true
+	case ComponentWritableBookContent:
+		return decodeWritableBookContent(r), true
+	case ComponentWrittenBookContent:
+		return decodeWrittenBookContent(r), true
 	default:
 		return nil, false
 	}

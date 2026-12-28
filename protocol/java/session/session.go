@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -774,6 +775,26 @@ func (s *Session) returnInboxSpare(spare []receivedPacket) {
 	s.inboxMu.Unlock()
 }
 
+func (s *Session) requeueInboxFront(tail []receivedPacket) {
+	if len(tail) == 0 {
+		return
+	}
+	s.inboxMu.Lock()
+	defer s.inboxMu.Unlock()
+	if s.inboxClosed {
+		return
+	}
+	tailBytes := 0
+	for _, p := range tail {
+		tailBytes += len(p.body)
+	}
+	merged := make([]receivedPacket, len(tail)+len(s.inbox))
+	copy(merged, tail)
+	copy(merged[len(tail):], s.inbox)
+	s.inbox = merged
+	s.inboxBytes += tailBytes
+}
+
 func (s *Session) drainInbox(packets []receivedPacket, tx *world.Tx, c Controllable) (failed, left bool) {
 	s.inDrain.Store(true)
 	defer func() {
@@ -782,12 +803,16 @@ func (s *Session) drainInbox(packets []receivedPacket, tx *world.Tx, c Controlla
 			s.flushResyncInventory()
 		}
 	}()
-	for _, pkt := range packets {
+	for i, pkt := range packets {
 		s.handlingInput.Store(true)
 		s.handlingArrived = pkt.at
 		err := s.handleRawPacket(pkt.id, pkt.body, tx, c)
 		s.handlingInput.Store(false)
 		if err != nil {
+			if errors.Is(err, errMoveDeferred) {
+				s.requeueInboxFront(packets[i:])
+				return false, false
+			}
 			s.conf.Log.Debug("handle packet failed", "id", pkt.id, "err", err)
 			return true, false
 		}

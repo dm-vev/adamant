@@ -13,6 +13,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/recipe"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/google/uuid"
 )
 
 const recipeCacheTTL = 5 * time.Second
@@ -409,6 +410,150 @@ func matchLoomPreview(table *javadata.Table, ui *inventory.Inventory, selected i
 	return pat, bannerStack.Grow(1 - bannerStack.Count()).WithItem(b), true
 }
 
+const (
+	cartographyMapCloneUUID  = "442d85ed-8272-4543-a6f1-418f90ded05d"
+	cartographyMapLockUUID   = "602234e4-cac1-4353-8bb7-b1ebff70024b"
+	cartographyMapExtendUUID = "8b36268c-1829-483c-a0f1-993b7156a8f2"
+)
+
+func findMultiRecipeByUUID(id string) (recipe.Multi, bool) {
+	for _, r := range recipesForBlock("crafting_table") {
+		if mr, ok := r.(recipe.Multi); ok && mr.UUID().String() == id {
+			return mr, true
+		}
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return recipe.Multi{}, false
+	}
+	return recipe.NewMulti(parsed), true
+}
+
+func matchCartographyRecipe(ui *inventory.Inventory) (recipe.Multi, item.Stack, bool) {
+	if ui == nil {
+		return recipe.Multi{}, item.Stack{}, false
+	}
+	in := slotItemOrEmpty(ui, menu.UICartographyInput)
+	add := slotItemOrEmpty(ui, menu.UICartographyAdditional)
+	if in.Empty() || add.Empty() {
+		return recipe.Multi{}, item.Stack{}, false
+	}
+	inName, _ := in.Item().EncodeItem()
+	addName, _ := add.Item().EncodeItem()
+	if inName != "minecraft:filled_map" {
+		return recipe.Multi{}, item.Stack{}, false
+	}
+	var id string
+	outCount := 1
+	switch addName {
+	case "minecraft:paper":
+		id = cartographyMapExtendUUID
+	case "minecraft:empty_map":
+		id = cartographyMapCloneUUID
+		outCount = 2
+	case "minecraft:glass_pane":
+		id = cartographyMapLockUUID
+	default:
+		return recipe.Multi{}, item.Stack{}, false
+	}
+	mr, ok := findMultiRecipeByUUID(id)
+	if !ok {
+		return recipe.Multi{}, item.Stack{}, false
+	}
+	return mr, in.Grow(outCount - in.Count()), true
+}
+
+func previewGrindstoneResult(ui *inventory.Inventory) (item.Stack, bool) {
+	if ui == nil {
+		return item.Stack{}, false
+	}
+	first := slotItemOrEmpty(ui, menu.UIGrindstoneFirst)
+	second := slotItemOrEmpty(ui, menu.UIGrindstoneSecond)
+	if first.Empty() && second.Empty() || first.Count() > 1 || second.Count() > 1 {
+		return item.Stack{}, false
+	}
+	res := first
+	if res.Empty() {
+		res = second
+	}
+	if !first.Empty() && !second.Empty() {
+		n1, m1 := first.Item().EncodeItem()
+		n2, m2 := second.Item().EncodeItem()
+		if n1 != n2 || m1 != m2 {
+			return item.Stack{}, false
+		}
+		if _, ok := first.Item().(item.Durable); !ok {
+			return item.Stack{}, false
+		}
+		res = first.WithEnchantments(second.Enchantments()...)
+		res = res.WithDurability(first.Durability() + second.Durability() + first.MaxDurability()*5/100)
+	}
+	for _, e := range res.Enchantments() {
+		if c, ok := e.Type().(interface{ Curse() bool }); ok && c.Curse() {
+			continue
+		}
+		res = res.WithoutEnchantments(e.Type())
+	}
+	return res, true
+}
+
+func previewAnvilResult(ui *inventory.Inventory, name string, nameSet bool) (item.Stack, bool) {
+	if ui == nil {
+		return item.Stack{}, false
+	}
+	in := slotItemOrEmpty(ui, menu.UIAnvilInput)
+	mat := slotItemOrEmpty(ui, menu.UIAnvilMaterial)
+	if in.Empty() {
+		return item.Stack{}, false
+	}
+	renamed := nameSet && name != in.CustomName()
+	if mat.Empty() {
+		if !renamed {
+			return item.Stack{}, false
+		}
+		return in.WithCustomName(name), true
+	}
+	n1, m1 := in.Item().EncodeItem()
+	n2, m2 := mat.Item().EncodeItem()
+	if n1 != n2 || m1 != m2 {
+		return item.Stack{}, false
+	}
+	if _, ok := in.Item().(item.Durable); !ok {
+		return item.Stack{}, false
+	}
+	out := in.WithDurability(in.Durability() + mat.Durability() + in.MaxDurability()*12/100)
+	if renamed {
+		out = out.WithCustomName(name)
+	}
+	return out, true
+}
+
+func previewMerchantResult(ex *sessionExtras, ui *inventory.Inventory) (item.Stack, bool) {
+	if ex == nil || ui == nil {
+		return item.Stack{}, false
+	}
+	ex.mu.Lock()
+	sel := ex.selectedTrade
+	if sel < 0 || sel >= len(ex.merchantOffers) {
+		ex.mu.Unlock()
+		return item.Stack{}, false
+	}
+	offer := ex.merchantOffers[sel]
+	ex.mu.Unlock()
+	if offer.MaxUses > 0 && offer.Uses >= offer.MaxUses || offer.Output.Empty() {
+		return item.Stack{}, false
+	}
+	inA := slotItemOrEmpty(ui, menu.UITradeInputA)
+	inB := slotItemOrEmpty(ui, menu.UITradeInputB)
+	if offer.Input.Empty() || inA.Empty() || !inA.Comparable(offer.Input) || inA.Count() < offer.Input.Count() {
+		return item.Stack{}, false
+	}
+	if !offer.SecondaryInput.Empty() && (inB.Empty() || !inB.Comparable(offer.SecondaryInput) || inB.Count() < offer.SecondaryInput.Count()) {
+		return item.Stack{}, false
+	}
+	return offer.Output, true
+}
+
 func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 	if s.ui == nil {
 		return item.Stack{}, false
@@ -422,6 +567,19 @@ func (s *Session) previewMenuResult(m *menu.Menu) (item.Stack, bool) {
 		return preview, ok
 	}
 	switch m.Kind() {
+	case menu.Cartography:
+		_, preview, ok := matchCartographyRecipe(s.ui)
+		return preview, ok
+	case menu.Grindstone:
+		return previewGrindstoneResult(s.ui)
+	case menu.Anvil:
+		ex := s.extras()
+		ex.mu.Lock()
+		name, nameSet := ex.anvilName, ex.anvilNameSet
+		ex.mu.Unlock()
+		return previewAnvilResult(s.ui, name, nameSet)
+	case menu.Merchant:
+		return previewMerchantResult(s.extras(), s.ui)
 	case menu.Stonecutter:
 		ex := s.extras()
 		ex.mu.Lock()
@@ -463,6 +621,22 @@ func (s *Session) sendCraftingPreviewForUISlot(m *menu.Menu, uiSlot int) {
 	case menu.Crafting:
 		if uiSlot >= menu.UICraftingLarge && uiSlot < menu.UICraftingLarge+9 {
 			outSlot = 0
+		}
+	case menu.Cartography:
+		if uiSlot == menu.UICartographyInput || uiSlot == menu.UICartographyAdditional {
+			outSlot = 2
+		}
+	case menu.Grindstone:
+		if uiSlot == menu.UIGrindstoneFirst || uiSlot == menu.UIGrindstoneSecond {
+			outSlot = 2
+		}
+	case menu.Anvil:
+		if uiSlot == menu.UIAnvilInput || uiSlot == menu.UIAnvilMaterial {
+			outSlot = 2
+		}
+	case menu.Merchant:
+		if uiSlot == menu.UITradeInputA || uiSlot == menu.UITradeInputB {
+			outSlot = 2
 		}
 	case menu.Stonecutter:
 		if uiSlot == menu.UIStonecutterInput {
