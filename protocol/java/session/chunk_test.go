@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/protocol/java/internal/versions"
@@ -349,6 +350,162 @@ func TestChunkCacheIsolatedPerProtocol(t *testing.T) {
 	cached777, ok777 := col.Cache(slotKeyFor(p777)).CachedFullChunkPayload()
 	if !ok775 || ok776 || !ok777 || len(cached775) == 0 || len(cached777) == 0 {
 		t.Fatalf("cache states: 775=%v(%d) 776=%v 777=%v(%d)", ok775, len(cached775), ok776, ok777, len(cached777))
+	}
+}
+
+func TestChunkBiomes264PerBlockVs263NoiseAndCacheIsolation(t *testing.T) {
+	p777, _ := versions.ByNumber(777)
+	p778, _ := versions.ByNumber(778)
+	p779, _ := versions.ByNumber(779)
+
+	world.DefaultBlockRegistry.Finalize()
+	reg := world.DefaultBlockRegistry
+	c := chunk.New(reg, world.Overworld.Range())
+	c.SetBlock(0, 64, 0, 0, reg.BlockRuntimeID(block.Stone{}))
+	// Populate >8 distinct biomes across section Y=64..79 so v777 uses direct 64-entry
+	// noise biomes while v778/v779 use 4-bit indirect 4096-entry per-block biomes.
+	for i := range 10 {
+		x := uint8((i * 3) & 15)
+		z := uint8((i * 5) & 15)
+		y := int16(64 + i)
+		c.SetBiome(x, y, z, uint32(i+1))
+	}
+	col := &world.Column{Chunk: c, BlockEntities: map[cube.Pos]world.Block{}}
+
+	for _, tc := range []struct {
+		proto    *versions.Protocol
+		perBlock bool
+		entries  int
+	}{
+		{p777, false, 64},
+		{p778, true, 4096},
+		{p779, true, 4096},
+	} {
+		srvConn, cliConn := testTCPJavaPair(t)
+		s := New(srvConn, Config{BlockRegistry: reg}, Options{Protocol: tc.proto})
+		s.ViewChunk(world.ChunkPos{2, -3}, world.Overworld, col)
+		_, _ = readClientPlayPacket(t, cliConn)
+		id, body := readClientPlayPacket(t, cliConn)
+		_, _ = readClientPlayPacket(t, cliConn)
+		s.CloseConnection()
+		wantID := v777.PlayS2CLevelChunkWithLight
+		if tc.proto.Wire != nil {
+			wantID, _ = tc.proto.Wire.WireID(codec.StatePlay, v777.PlayS2CLevelChunkWithLight)
+		}
+		if id != wantID {
+			t.Fatalf("v%d packet id = %#x, want %#x (LevelChunkWithLight)", tc.proto.Number, id, wantID)
+		}
+		var pk v777.PlayS2CLevelChunkWithLightPacket
+		r := java.NewReader(body)
+		pk.DecodeWith(r, tc.proto.Number >= 777)
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d decode chunk packet: err=%v rem=%d", tc.proto.Number, r.Err(), r.Len())
+		}
+		secs, err := v777.DecodeChunkSectionsWith(pk.ChunkData.Data, 24, tc.perBlock)
+		if err != nil {
+			t.Fatalf("v%d DecodeChunkSectionsWith(perBlock=%v): %v", tc.proto.Number, tc.perBlock, err)
+		}
+		sec8 := secs[8] // Y=64..79 ((-64) + 8*16 = 64)
+		if sec8.Biomes.BitsPerEntry == 0 {
+			t.Fatalf("v%d expected multi-biome container in section 8, got bpe=0", tc.proto.Number)
+		}
+		if tc.perBlock {
+			if sec8.Biomes.BitsPerEntry > 8 || len(sec8.Biomes.Palette) == 0 {
+				t.Fatalf("v%d expected indirect biome palette (bpe<=8) for 10 biomes, got bpe=%d pal=%d",
+					tc.proto.Number, sec8.Biomes.BitsPerEntry, len(sec8.Biomes.Palette))
+			}
+			unpacked := v777.UnpackPalettedIndices(sec8.Biomes.Data, int(sec8.Biomes.BitsPerEntry), tc.entries)
+			if len(unpacked) != 4096 {
+				t.Fatalf("v%d unpacked len = %d, want 4096", tc.proto.Number, len(unpacked))
+			}
+		}
+	}
+}
+
+func TestEncodeMultiBiomeChunk264PerBlockVs263Noise(t *testing.T) {
+	p777, _ := versions.ByNumber(777)
+	p778, _ := versions.ByNumber(778)
+	p779, _ := versions.ByNumber(779)
+
+	world.DefaultBlockRegistry.Finalize()
+	reg := world.DefaultBlockRegistry
+	c := chunk.New(reg, world.Overworld.Range())
+	plains, ok1 := world.BiomeByName("plains")
+	desert, ok2 := world.BiomeByName("desert")
+	forest, ok3 := world.BiomeByName("forest")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("missing test biomes: plains=%v desert=%v forest=%v", ok1, ok2, ok3)
+	}
+	c.SetBiome(0, 64, 0, uint32(plains.EncodeBiome()))
+	c.SetBiome(1, 64, 0, uint32(desert.EncodeBiome()))
+	c.SetBiome(4, 65, 4, uint32(forest.EncodeBiome()))
+	col := &world.Column{Chunk: c, BlockEntities: map[cube.Pos]world.Block{}}
+
+	bm777 := blockMapForProtocol(p777.Table(), reg)
+	bm778 := blockMapForProtocol(p778.Table(), reg)
+	bm779 := blockMapForProtocol(p779.Table(), reg)
+
+	raw777, err := encodeChunkPayload(world.Overworld, col, bm777)
+	if err != nil {
+		t.Fatalf("encodeChunkPayload(777): %v", err)
+	}
+	raw778, err := encodeChunkPayload(world.Overworld, col, bm778)
+	if err != nil {
+		t.Fatalf("encodeChunkPayload(778): %v", err)
+	}
+	raw779, err := encodeChunkPayload(world.Overworld, col, bm779)
+	if err != nil {
+		t.Fatalf("encodeChunkPayload(779): %v", err)
+	}
+
+	decodeSecs := func(payload []byte, perBlock bool) []v777.LevelChunkSection {
+		var w java.Writer
+		w.Int32(0)
+		w.Int32(0)
+		w.Bytes(payload)
+		var pk v777.PlayS2CLevelChunkWithLightPacket
+		r := java.NewReader(w.B)
+		pk.DecodeWith(r, true)
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("decode chunk packet (perBlock=%v): err=%v rem=%d", perBlock, r.Err(), r.Len())
+		}
+		secs, err := v777.DecodeChunkSectionsWith(pk.ChunkData.Data, 24, perBlock)
+		if err != nil {
+			t.Fatalf("DecodeChunkSectionsWith(perBlock=%v): %v", perBlock, err)
+		}
+		return secs
+	}
+
+	secs777 := decodeSecs(raw777, false)
+	secs778 := decodeSecs(raw778, true)
+	secs779 := decodeSecs(raw779, true)
+
+	secIdx := (64 - (-64)) >> 4
+	if secs777[secIdx].Biomes.BitsPerEntry == 0 {
+		t.Fatal("expected 777 multi-biome section to use non-zero bpe")
+	}
+	for label, pair := range map[string]struct {
+		bm  *blockMap
+		sec v777.LevelChunkSection
+	}{
+		"778": {bm778, secs778[secIdx]},
+		"779": {bm779, secs779[secIdx]},
+	} {
+		b := pair.sec.Biomes
+		if b.BitsPerEntry == 0 {
+			t.Fatalf("%s multi-biome section unexpectedly uniform", label)
+		}
+		unpacked := v777.UnpackPalettedIndices(b.Data, int(b.BitsPerEntry), 4096)
+		gotDesert := b.Palette[unpacked[(0<<8)|(0<<4)|1]]
+		wantDesert := pair.bm.meta.mapBiomeID(uint32(desert.EncodeBiome()))
+		if gotDesert != wantDesert {
+			t.Fatalf("%s per-block biome at (1,64,0) = %d, want %d (desert)", label, gotDesert, wantDesert)
+		}
+		gotForest := b.Palette[unpacked[(1<<8)|(4<<4)|4]]
+		wantForest := pair.bm.meta.mapBiomeID(uint32(forest.EncodeBiome()))
+		if gotForest != wantForest {
+			t.Fatalf("%s per-block biome at (4,65,4) = %d, want %d (forest)", label, gotForest, wantForest)
+		}
 	}
 }
 

@@ -90,6 +90,8 @@ var (
 		775: world.NewSlotKey("java:v775"),
 		776: world.NewSlotKey("java:v776"),
 		777: world.NewSlotKey("java:v777"),
+		778: world.NewSlotKey("java:v778"),
+		779: world.NewSlotKey("java:v779"),
 	}
 )
 

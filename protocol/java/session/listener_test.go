@@ -203,8 +203,8 @@ func TestListenerOfflineLoginConfigAndStartPlay(t *testing.T) {
 		v777.PlayS2CPlayerAbilities,
 		v777.PlayS2CSetHeldSlot,
 		v777.PlayS2CUpdateRecipes,
-		v777.PlayS2CGameEvent,
 		v777.PlayS2CSetChunkCacheCenter,
+		v777.PlayS2CGameEvent,
 	}
 	if !slices.Equal(gotPlayIDs, wantPlay) {
 		t.Fatalf("initial play packets = %#x, want %#x", gotPlayIDs, wantPlay)

@@ -281,7 +281,7 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 		sections[i] = encodeChunkSection(c, sub, secBaseY, minY, bm, overrides, hmWorld, hmMotion, hmMotionNoLeaves)
 	}
 
-	sectionBytes, err := v777.EncodeChunkSections(sections)
+	sectionBytes, err := v777.EncodeChunkSectionsWith(sections, bm.meta.data.Protocol() >= 778)
 	if err != nil {
 		return nil, err
 	}
@@ -509,6 +509,21 @@ func encodeSectionBiomes(meta *protoMeta, c *chunk.Chunk, secBaseY int) v777.Pal
 	r := c.Range()
 	minY, maxY := r.Min(), r.Max()
 
+	sampleBaseY := min(max(secBaseY, minY), maxY)
+	subIdx := int((int16(sampleBaseY) - int16(minY)) >> 4)
+	var st *chunk.PalettedStorage
+	if storages := c.BiomeStorages(); subIdx >= 0 && subIdx < len(storages) {
+		st = storages[subIdx]
+		if st != nil {
+			if _, bpi := st.Indices(); bpi == 0 {
+				return v777.NewSinglePalettedContainer(meta.mapBiomeID(st.At(0, 0, 0)))
+			}
+		}
+	}
+	if meta.data.Protocol() >= 778 {
+		return encodeSectionBiomesPerBlock(meta, c, st, secBaseY, minY, maxY)
+	}
+
 	var cells [biomeSectionCells]int32
 	var palette [8]int32
 	pLen := 0
@@ -561,6 +576,77 @@ func encodeSectionBiomes(meta *protoMeta, c *chunk.Chunk, secBaseY int) v777.Pal
 	return v777.PalettedContainer{
 		BitsPerEntry: uint8(meta.directBiomeBits),
 		Data:         v777.PackPalettedIndices(cells[:], meta.directBiomeBits),
+	}
+}
+
+// encodeSectionBiomesPerBlock encodes a 16x16x16 (4096-entry) biome PalettedContainer
+// matching Java Edition 26.4+ Strategy.createForBiomes (bitsPerAxis=4, maxIndirectBits=8).
+func encodeSectionBiomesPerBlock(meta *protoMeta, c *chunk.Chunk, st *chunk.PalettedStorage, secBaseY, minY, maxY int) v777.PalettedContainer {
+	var cells [chunkSectionCells]int32
+	inBounds := st != nil && secBaseY >= minY && secBaseY+15 <= maxY
+	var lastRaw uint32
+	var lastMapped int32
+	haveLast := false
+
+	for y := range 16 {
+		sampleY := int16(min(max(secBaseY+y, minY), maxY))
+		yOff := y << 8
+		for z := range 16 {
+			yzOff := yOff | (z << 4)
+			for x := range 16 {
+				var raw uint32
+				if inBounds {
+					raw = st.At(byte(x), byte(y), byte(z))
+				} else {
+					raw = c.Biome(uint8(x), sampleY, uint8(z))
+				}
+				if !haveLast || raw != lastRaw {
+					lastRaw = raw
+					lastMapped = meta.mapBiomeID(raw)
+					haveLast = true
+				}
+				cells[yzOff|x] = lastMapped
+			}
+		}
+	}
+	return buildBiomePalettedContainer264(meta.directBiomeBits, &cells)
+}
+
+func buildBiomePalettedContainer264(directBits int, cells *[chunkSectionCells]int32) v777.PalettedContainer {
+	first := cells[0]
+	uniform := true
+	for i := 1; i < chunkSectionCells; i++ {
+		if cells[i] != first {
+			uniform = false
+			break
+		}
+	}
+	if uniform {
+		return v777.NewSinglePalettedContainer(first)
+	}
+
+	var palette [256]int32
+	var indices [chunkSectionCells]int32
+	palette[0] = first
+	pLen := 1
+	var indexByID map[int32]int32
+
+	for i, bid := range cells {
+		idx := findOrAddPalette(&palette, &pLen, &indexByID, bid)
+		if idx < 0 {
+			gb := max(9, directBits)
+			return v777.PalettedContainer{
+				BitsPerEntry: uint8(gb),
+				Data:         v777.PackPalettedIndices(cells[:], gb),
+			}
+		}
+		indices[i] = idx
+	}
+	bpe := max(1, bits.Len(uint(pLen-1)))
+	return v777.PalettedContainer{
+		BitsPerEntry: uint8(bpe),
+		Palette:      append([]int32(nil), palette[:pLen]...),
+		Data:         v777.PackPalettedIndices(indices[:], bpe),
 	}
 }
 

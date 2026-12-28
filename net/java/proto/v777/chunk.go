@@ -139,33 +139,63 @@ type LevelChunkSection struct {
 }
 
 func (s LevelChunkSection) encode(w *java.Writer) {
+	s.encodeWith(w, false)
+}
+
+func (s LevelChunkSection) encodeWith(w *java.Writer, perBlockBiomes bool) {
 	w.Int16(s.BlockCount)
 	w.Int16(s.FluidCount)
 	s.States.encode(w, 8, chunkSectionEntries)
+	if perBlockBiomes {
+		s.Biomes.encode(w, 8, chunkSectionEntries)
+		return
+	}
 	s.Biomes.encode(w, 3, biomeSectionEntries)
 }
 
 func decodeLevelChunkSection(r *java.Reader) LevelChunkSection {
+	return decodeLevelChunkSectionWith(r, false)
+}
+
+func decodeLevelChunkSectionWith(r *java.Reader, perBlockBiomes bool) LevelChunkSection {
+	maxBiomeBits, biomeEntries := 3, biomeSectionEntries
+	if perBlockBiomes {
+		maxBiomeBits, biomeEntries = 8, chunkSectionEntries
+	}
 	return LevelChunkSection{
 		BlockCount: r.Int16(),
 		FluidCount: r.Int16(),
 		States:     decodePalettedContainer(r, 8, chunkSectionEntries),
-		Biomes:     decodePalettedContainer(r, 3, biomeSectionEntries),
+		Biomes:     decodePalettedContainer(r, maxBiomeBits, biomeEntries),
 	}
 }
 
 // EncodeChunkSections encodes a slice of LevelChunkSection payloads into raw section bytes
-// suitable for ChunkData.Data.
+// suitable for ChunkData.Data using 26.1–26.3 (4x4x4 noise-biome) biome containers.
 func EncodeChunkSections(sections []LevelChunkSection) ([]byte, error) {
+	return EncodeChunkSectionsWith(sections, false)
+}
+
+// EncodeChunkSectionsWith encodes a slice of LevelChunkSection payloads into raw section bytes.
+// When perBlockBiomes is true (Java Edition 26.4+, protocol >= 778), section biomes are
+// encoded as 16x16x16 (4096-entry, maxIndirectBits=8) PalettedContainers.
+func EncodeChunkSectionsWith(sections []LevelChunkSection, perBlockBiomes bool) ([]byte, error) {
 	w := java.Writer{B: make([]byte, 0, len(sections)*32)}
 	for _, s := range sections {
-		s.encode(&w)
+		s.encodeWith(&w, perBlockBiomes)
 	}
 	return w.B, w.Err()
 }
 
-// DecodeChunkSections decodes sectionCount LevelChunkSections from raw ChunkData.Data.
+// DecodeChunkSections decodes sectionCount LevelChunkSections from raw ChunkData.Data
+// using 26.1–26.3 (4x4x4 noise-biome) biome containers.
 func DecodeChunkSections(data []byte, sectionCount int) ([]LevelChunkSection, error) {
+	return DecodeChunkSectionsWith(data, sectionCount, false)
+}
+
+// DecodeChunkSectionsWith decodes sectionCount LevelChunkSections from raw ChunkData.Data.
+// Set perBlockBiomes true for Java Edition 26.4+ (protocol >= 778).
+func DecodeChunkSectionsWith(data []byte, sectionCount int, perBlockBiomes bool) ([]LevelChunkSection, error) {
 	if sectionCount < 0 {
 		return nil, fmt.Errorf("v777: negative chunk section count %d", sectionCount)
 	}
@@ -175,7 +205,7 @@ func DecodeChunkSections(data []byte, sectionCount int) ([]LevelChunkSection, er
 	r := java.NewReader(data)
 	out := make([]LevelChunkSection, sectionCount)
 	for i := range out {
-		out[i] = decodeLevelChunkSection(r)
+		out[i] = decodeLevelChunkSectionWith(r, perBlockBiomes)
 		if err := r.Err(); err != nil {
 			return nil, err
 		}

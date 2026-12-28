@@ -118,6 +118,13 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 			}()
 			s.readPackets()
 		}()
+		if tx != nil && s.chunkLoader != nil && !s.chunkBatchPending.Load() {
+			perTick := int(s.chunksPerTick.Load())
+			if perTick <= 0 {
+				perTick = 10
+			}
+			s.loadChunkBatch(tx, perTick)
+		}
 	}
 }
 
