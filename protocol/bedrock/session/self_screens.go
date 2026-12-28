@@ -194,7 +194,9 @@ func (s *Session) SendForm(f form.Form) {
 		oldest := h.order[0]
 		h.order = h.order[1:]
 		if _, exists := h.forms[oldest]; exists {
-			s.conf.Log.Debug("SendForm: more than 10 active forms: dropping oldest one", "id", oldest)
+			if s.conf.Log != nil {
+				s.conf.Log.Debug("SendForm: more than 10 active forms: dropping oldest one", "id", oldest)
+			}
 			delete(h.forms, oldest)
 		}
 	}

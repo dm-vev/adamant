@@ -32,7 +32,7 @@ func (b BlockActorDataHandler) Handle(p proto.Packet, s *Session, tx *world.Tx, 
 		}
 		return fmt.Errorf("unhandled block actor data ID %v", id)
 	}
-	return fmt.Errorf("block actor data without 'id' tag: %v", pk.NBTData)
+	return fmt.Errorf("block actor data without 'id' tag")
 }
 
 // handleJigsaw ports ServerGamePacketListenerImpl.handleSetJigsawBlock: the

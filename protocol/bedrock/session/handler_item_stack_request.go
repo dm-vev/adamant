@@ -869,6 +869,9 @@ func (h *ItemStackRequestHandler) recordChange(container, slot byte, inv *invent
 	}
 	slotMap[slot] = changeInfo{after: respSlot}
 
+	if h.currentRequest >= 0 {
+		return
+	}
 	if h.responseChanges == nil {
 		h.responseChanges = map[int32]map[*inventory.Inventory]map[byte]responseChange{}
 	}
@@ -1055,8 +1058,16 @@ func (h *ItemStackRequestHandler) reject(id int32, s *Session, status uint8) {
 			h.removeResponseSlot(u.reqID, u.inv, u.slot)
 			continue
 		}
+		if h.responseChanges == nil || h.current.Sub(u.prev.timestamp) > time.Second*5 {
+			h.untrackPendingSlot(u.reqID, u.inv, u.slot)
+			continue
+		}
 		byInv := h.responseChanges[u.reqID]
 		if byInv == nil {
+			if len(h.responseChanges) >= maxResponseChanges {
+				h.untrackPendingSlot(u.reqID, u.inv, u.slot)
+				continue
+			}
 			byInv = respInvMapPool.Get().(map[*inventory.Inventory]map[byte]responseChange)
 			h.responseChanges[u.reqID] = byInv
 		}

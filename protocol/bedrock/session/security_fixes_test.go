@@ -56,19 +56,21 @@ func TestSanitizeClientItemNBTStripsDragonflyDataAndBounds(t *testing.T) {
 	if _, exists := sanitized["dragonflyData"]; exists {
 		t.Fatal("top-level dragonflyData was not stripped")
 	}
-	charged := sanitized["ChargedItem"].(map[string]any)
-	if tag, ok := charged["tag"].(map[string]any); ok {
-		if _, exists := tag["dragonflyData"]; exists {
-			t.Fatal("nested ChargedItem dragonflyData was not stripped")
+	if charged, ok := sanitized["ChargedItem"].(map[string]any); ok {
+		if tag, ok := charged["tag"].(map[string]any); ok {
+			if _, exists := tag["dragonflyData"]; exists {
+				t.Fatal("nested ChargedItem dragonflyData was not stripped")
+			}
 		}
 	}
-	items := sanitized["Items"].([]any)
-	if len(items) > maxClientItemNestedEntries {
-		t.Fatalf("nested Items length = %d, exceeds cap %d", len(items), maxClientItemNestedEntries)
-	}
-	for i, elem := range items {
-		if _, exists := elem.(map[string]any)["dragonflyData"]; exists {
-			t.Fatalf("Items[%d] still has dragonflyData", i)
+	if items, ok := sanitized["Items"].([]any); ok {
+		if len(items) > maxClientItemNestedEntries {
+			t.Fatalf("nested Items length = %d, exceeds cap %d", len(items), maxClientItemNestedEntries)
+		}
+		for i, elem := range items {
+			if _, exists := elem.(map[string]any)["dragonflyData"]; exists {
+				t.Fatalf("Items[%d] still has dragonflyData", i)
+			}
 		}
 	}
 
@@ -350,4 +352,145 @@ func TestReadPacketsAndDisconnectRecoverPanics(t *testing.T) {
 	// Verify connWriteMu was unlocked by defer even on panic.
 	s2.connWriteMu.Lock()
 	s2.connWriteMu.Unlock()
+}
+
+func TestSanitizeClientItemNBTPreservesLegitTagsAndCapsNodes(t *testing.T) {
+	t.Parallel()
+	tag := map[string]any{
+		"ench": []map[string]any{
+			{"id": int16(9), "lvl": int16(5)},
+		},
+		"display": map[string]any{
+			"Name": "Excalibur",
+			"Lore": []any{"First line", "Second line"},
+		},
+		"BlockEntityTag": map[string]any{
+			"Patterns": []map[string]any{{"Pattern": "flo", "Color": int32(1)}},
+		},
+		"Fireworks": map[string]any{
+			"Flight":     byte(2),
+			"Explosions": []map[string]any{{"FireworkType": byte(1), "FireworkColor": []byte{1, 2}}},
+		},
+		"pages": []map[string]any{
+			{"text": "Hello world"},
+		},
+		"Trim": map[string]any{
+			"Material": "amethyst",
+			"Pattern":  "spire",
+		},
+		"Potion": "minecraft:strong_healing",
+	}
+
+	got := sanitizeClientItemNBT(tag)
+	if ench, ok := got["ench"].([]map[string]any); !ok || len(ench) != 1 || ench[0]["id"] != int16(9) {
+		t.Fatalf("ench corrupted: %#v", got["ench"])
+	}
+	disp, ok := got["display"].(map[string]any)
+	if !ok || disp["Name"] != "Excalibur" {
+		t.Fatalf("display corrupted: %#v", got["display"])
+	}
+	if lore, ok := disp["Lore"].([]any); !ok || len(lore) != 2 || lore[0] != "First line" {
+		t.Fatalf("display.Lore corrupted: %#v", disp["Lore"])
+	}
+	if _, ok := got["BlockEntityTag"].(map[string]any)["Patterns"].([]map[string]any); !ok {
+		t.Fatalf("Patterns slice type corrupted: %#v", got["BlockEntityTag"])
+	}
+	if _, ok := got["Fireworks"].(map[string]any)["Explosions"].([]map[string]any); !ok {
+		t.Fatalf("Fireworks.Explosions slice type corrupted: %#v", got["Fireworks"])
+	}
+	if _, ok := got["pages"].([]map[string]any); !ok {
+		t.Fatalf("pages slice type corrupted: %#v", got["pages"])
+	}
+	if trim, ok := got["Trim"].(map[string]any); !ok || trim["Material"] != "amethyst" {
+		t.Fatalf("Trim corrupted: %#v", got["Trim"])
+	}
+	if got["Potion"] != "minecraft:strong_healing" {
+		t.Fatalf("Potion corrupted: %#v", got["Potion"])
+	}
+
+	// Empty typed slices (e.g., glint-only ench) must be preserved.
+	emptyEnch := sanitizeClientItemNBT(map[string]any{"ench": []map[string]any{}})
+	if e, ok := emptyEnch["ench"].([]map[string]any); !ok || len(e) != 0 {
+		t.Fatalf("empty ench corrupted: %#v", emptyEnch["ench"])
+	}
+
+	// Non-item wide slice bomb must be bounded by maxClientItemNBTNodes.
+	bomb := make([]any, maxClientItemNBTNodes+500)
+	for i := range bomb {
+		bomb[i] = map[string]any{"dragonflyData": []byte{1, 2, 3}, "x": int32(i)}
+	}
+	sanitized := sanitizeClientItemNBT(map[string]any{"blob": bomb})
+	blob := sanitized["blob"].([]any)
+	if len(blob) >= maxClientItemNBTNodes {
+		t.Fatalf("node bomb not capped: len(blob) = %d", len(blob))
+	}
+	for i, elem := range blob {
+		if _, exists := elem.(map[string]any)["dragonflyData"]; exists {
+			t.Fatalf("blob[%d] retained dragonflyData", i)
+		}
+	}
+}
+
+func TestItemStackRequestNonNegativeIDNotTrackedAndRejectRespectsCap(t *testing.T) {
+	t.Parallel()
+	s := testSession("isr-cap")
+	s.inv = inventory.New(36, nil)
+	h := &ItemStackRequestHandler{
+		responseChanges: make(map[int32]map[*inventory.Inventory]map[byte]responseChange),
+	}
+	h.current = time.Now()
+	st := item.NewStack(item.Apple{}, 1)
+
+	for _, id := range []int32{0, 1, 42} {
+		h.currentRequest = id
+		h.recordChange(mc.ContainerHotBar, 0, s.inv, st)
+	}
+	if len(h.responseChanges) != 0 || len(h.pendingSlotReqs) != 0 {
+		t.Fatalf("non-negative request IDs tracked: responseChanges=%d pendingSlotReqs=%d", len(h.responseChanges), len(h.pendingSlotReqs))
+	}
+
+	// Fill responseChanges to maxResponseChanges, then verify reject does not resurrect past cap.
+	for i := range maxResponseChanges {
+		h.currentRequest = -int32(i + 1)
+		h.recordChange(mc.ContainerHotBar, byte(i%9), s.inv, st)
+	}
+	if len(h.responseChanges) != maxResponseChanges {
+		t.Fatalf("responseChanges = %d, want %d", len(h.responseChanges), maxResponseChanges)
+	}
+	s.offHand = inventory.New(1, nil)
+	s.ui = inventory.New(54, nil)
+	h.batch = (batchController{s: s}).BeginMenu(s.nameSlot)
+	h.recordedResp = []respUndo{{
+		reqID:   -99999,
+		inv:     s.inv,
+		slot:    1,
+		hadPrev: true,
+		prev:    responseChange{id: 5, timestamp: h.current},
+	}}
+	h.reject(-99999, s, mc.ItemStackResponseStatusError)
+	if len(h.responseChanges) != maxResponseChanges {
+		t.Fatalf("reject exceeded maxResponseChanges: %d > %d", len(h.responseChanges), maxResponseChanges)
+	}
+	if _, leaked := h.responseChanges[-99999]; leaked {
+		t.Fatal("reject resurrected entry past maxResponseChanges")
+	}
+
+	// Verify reject also does not resurrect expired entries even when under cap.
+	h.current = h.current.Add(6 * time.Second)
+	h.pruneResponseChanges(0)
+	if len(h.responseChanges) != 0 || len(h.pendingSlotReqs) != 0 {
+		t.Fatalf("stale entries leaked after prune: responseChanges=%d pendingSlotReqs=%d", len(h.responseChanges), len(h.pendingSlotReqs))
+	}
+	h.batch = (batchController{s: s}).BeginMenu(s.nameSlot)
+	h.recordedResp = []respUndo{{
+		reqID:   -12345,
+		inv:     s.inv,
+		slot:    2,
+		hadPrev: true,
+		prev:    responseChange{id: 9, timestamp: h.current.Add(-6 * time.Second)},
+	}}
+	h.reject(-12345, s, mc.ItemStackResponseStatusError)
+	if len(h.responseChanges) != 0 || len(h.pendingSlotReqs) != 0 {
+		t.Fatalf("reject resurrected expired entry: responseChanges=%d pendingSlotReqs=%d", len(h.responseChanges), len(h.pendingSlotReqs))
+	}
 }

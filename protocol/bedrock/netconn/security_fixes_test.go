@@ -3,8 +3,11 @@ package netconn
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/dm-vev/adamant/net/bedrock/resource"
 	"github.com/dm-vev/adamant/net/bedrock/wire"
 	"github.com/dm-vev/adamant/protocol/bedrock/internal/versions"
+	"github.com/google/uuid"
 )
 
 func TestPacketLimitsIncludeEquipmentAndStackRequest(t *testing.T) {
@@ -187,4 +191,99 @@ func TestStartGameIgnoresDuplicateChunkRadius(t *testing.T) {
 		t.Fatalf("ChunkRadius = %d, want 6 (first request)", got)
 	}
 	var _ net.Addr = c.RemoteAddr()
+}
+
+func testResourcePack(t *testing.T) *resource.Pack {
+	t.Helper()
+	dir := t.TempDir()
+	manifest, err := json.Marshal(resource.Manifest{
+		FormatVersion: 2,
+		Header: resource.Header{
+			Name:               "cached-test-pack",
+			Description:        "test pack",
+			UUID:               resource.UUID(uuid.New()),
+			Version:            [3]int{1, 0, 0},
+			MinimumGameVersion: [3]int{1, 20, 0},
+		},
+		Modules: []resource.Module{{
+			UUID:        uuid.NewString(),
+			Description: "test module",
+			Type:        "resources",
+			Version:     [3]int{1, 0, 0},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pack, err := resource.ReadPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
+}
+
+func TestSendPacksCachedRequiredPack(t *testing.T) {
+	pack := testResourcePack(t)
+	l := listen(t, Config{
+		ResourcePacks:        []*resource.Pack{pack},
+		TexturePacksRequired: true,
+	})
+	link := proxyLink(t, l)
+	b := openProxiedFrom(t, link, "CachedPack", "203.0.113.10:4242")
+
+	rawInfo := readUntil(t, b, v2193.IDResourcePacksInfo)
+	info, ok := rawInfo.(*v2193.ResourcePacksInfoPacket)
+	if !ok {
+		t.Fatalf("got %T, want *v2193.ResourcePacksInfoPacket", rawInfo)
+	}
+	if !info.TexturePackRequired || len(info.TexturePacks) != 1 {
+		t.Fatalf("ResourcePacksInfo = (required=%v, packs=%d), want (true, 1)", info.TexturePackRequired, len(info.TexturePacks))
+	}
+
+	// Client already has the required pack cached: respond directly with AllPacksDownloaded.
+	writeRaw(t, b, &v2193.ResourcePackClientResponsePacket{Response: v2193.PackResponseAllPacksDownloaded})
+	readUntil(t, b, v2193.IDResourcePackStack)
+	writeRaw(t, b, &v2193.ResourcePackClientResponsePacket{Response: v2193.PackResponseCompleted})
+
+	c, err := l.Accept()
+	if err != nil {
+		t.Fatalf("cached required pack client rejected: %v", err)
+	}
+	defer c.Close()
+
+	// Verify packTransfer rejects replay of SendPacks/AllPacksDownloaded and empty SendPacks.
+	tr := &packTransfer{c: newConn(l, discard{}, nil)}
+	tr.c.proto = versions.Model()
+	if _, err := tr.handleResponse(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseSendPacks}); err == nil {
+		t.Fatal("accepted empty PackResponseSendPacks")
+	}
+	if done, err := tr.handleResponse(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseAllPacksDownloaded}); err != nil || done {
+		t.Fatalf("AllPacksDownloaded on required pack = (%v, %v), want (false, nil)", done, err)
+	}
+	if _, err := tr.handleResponse(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseSendPacks, PacksToDownload: []string{pack.UUID().String()}}); err == nil {
+		t.Fatal("accepted SendPacks replay after AllPacksDownloaded")
+	}
+	if _, err := tr.handleResponse(&mc.ResourcePackClientResponsePacket{Response: mc.PackResponseAllPacksDownloaded}); err == nil {
+		t.Fatal("accepted AllPacksDownloaded replay")
+	}
+}
+
+func TestSendPacksRejectsChunkPastEOF(t *testing.T) {
+	t.Parallel()
+	pack := testResourcePack(t)
+	c := newConn(&Listener{}, discard{}, nil)
+	c.proto = versions.Model()
+	tr := &packTransfer{
+		c:       c,
+		stage:   packStageSendingChunks,
+		current: pack,
+		offset:  uint64(pack.Len()),
+	}
+	nextIdx := int32((uint64(pack.Len()) + packChunkSize - 1) / packChunkSize)
+	if err := tr.handleChunk(&mc.ResourcePackChunkRequestPacket{UUID: pack.UUID().String(), ChunkIndex: nextIdx}); err == nil {
+		t.Fatal("accepted chunk request at/past EOF")
+	}
 }

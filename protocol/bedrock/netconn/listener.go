@@ -834,6 +834,9 @@ func (p *packTransfer) handleResponse(pk *mc.ResourcePackClientResponsePacket) (
 		if p.queue, err = p.c.l.packs(pk.PacksToDownload); err != nil {
 			return false, err
 		}
+		if len(p.queue) == 0 {
+			return false, errors.New("netconn: no resource pack left to send")
+		}
 		p.stage = packStageSendingChunks
 		return false, p.next()
 	case mc.PackResponseAllPacksDownloaded:
@@ -858,7 +861,7 @@ func (p *packTransfer) handleResponse(pk *mc.ResourcePackClientResponsePacket) (
 
 func (p *packTransfer) handleChunk(pk *mc.ResourcePackChunkRequestPacket) error {
 	id, _, _ := strings.Cut(pk.UUID, "_")
-	if p.stage != packStageSendingChunks || pk.ChunkIndex < 0 || p.current == nil || p.current.UUID().String() != id || uint64(pk.ChunkIndex)*packChunkSize != p.offset {
+	if p.stage != packStageSendingChunks || pk.ChunkIndex < 0 || p.current == nil || p.current.UUID().String() != id || p.offset >= uint64(p.current.Len()) || uint64(pk.ChunkIndex)*packChunkSize != p.offset {
 		return fmt.Errorf("netconn: unexpected request for chunk %d of resource pack %s", pk.ChunkIndex, pk.UUID)
 	}
 	if p.buf == nil {
