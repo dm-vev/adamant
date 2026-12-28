@@ -546,4 +546,7 @@ func TestInvalidPeerAddressNoPanic(t *testing.T) {
 	if got := xorAddress(netip.AddrPort{}, [12]byte{}); got != nil {
 		t.Fatalf("xorAddress(invalid) = %x, want nil", got)
 	}
+	if err := c.Send(peerAddr, make([]byte, 0xffff)); err == nil {
+		t.Fatal("Send with oversized payload succeeded")
+	}
 }

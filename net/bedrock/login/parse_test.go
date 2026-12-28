@@ -494,6 +494,16 @@ func TestHardeningLoginJWSObjectsAndClientData(t *testing.T) {
 		},
 		"too many persona pieces": func(d *ClientData) { d.PersonaPieces = make([]PersonaPiece, maxPersonaPieces+1) },
 		"too many piece tints":    func(d *ClientData) { d.PieceTintColours = make([]PieceTintColour, maxPieceTints+1) },
+		"data for zero dims":      func(d *ClientData) { d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 0, 0, "AAAA" },
+		"oversized b64 for dims":  func(d *ClientData) { d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 1, 1, strings.Repeat("A", 128) },
+		"total image bytes exceeded": func(d *ClientData) {
+			img := strings.Repeat("A", (512*512*4*4)/3)
+			d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 512, 512, img
+			d.AnimatedImageData = make([]SkinAnimation, 5)
+			for i := range d.AnimatedImageData {
+				d.AnimatedImageData[i] = SkinAnimation{ImageWidth: 512, ImageHeight: 512, Image: img}
+			}
+		},
 	}
 	for name, mutate := range cases {
 		data := DefaultClientData("127.0.0.1:19132", "Bot", "1.26.50")

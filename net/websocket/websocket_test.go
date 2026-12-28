@@ -367,4 +367,16 @@ func TestReadMessageFragmentControlAndDeadlineLimits(t *testing.T) {
 			t.Fatalf("ReadMessage took %v, expected message-wide timeout", elapsed)
 		}
 	})
+
+	t.Run("failed ping decrements pendingPongs", func(t *testing.T) {
+		c, peer := pipeConn(t, true)
+		_ = peer.Close()
+		_ = c.conn.Close()
+		if err := c.Ping([]byte("x")); err == nil {
+			t.Fatal("Ping on closed conn succeeded")
+		}
+		if got := c.pendingPongs.Load(); got != 0 {
+			t.Fatalf("pendingPongs = %d after failed Ping, want 0", got)
+		}
+	})
 }

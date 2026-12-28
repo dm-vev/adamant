@@ -189,6 +189,9 @@ func (m *Manager) obtain(ctx context.Context) (*tls.Certificate, error) {
 		Certificate    string   `json:"certificate"`
 	}
 	dir := m.getDir()
+	if dir == nil {
+		return nil, errors.New("acme: directory not loaded")
+	}
 	orderURL, err := m.post(ctx, dir.NewOrder, map[string]any{
 		"identifiers": []map[string]string{{"type": "dns", "value": m.Domain}},
 	}, &order)
@@ -253,6 +256,9 @@ func (m *Manager) authorize(ctx context.Context, url string) error {
 		return fmt.Errorf("acme: authorization %s", authz.Status)
 	}
 	accountKey := m.getAccountKey()
+	if accountKey == nil {
+		return errors.New("acme: account key not loaded")
+	}
 	for _, ch := range authz.Challenges {
 		if ch.Type != "http-01" {
 			continue
@@ -346,6 +352,8 @@ func (m *Manager) ensureAccount(ctx context.Context) error {
 		m.mu.Lock()
 		if m.accountKey == nil {
 			m.accountKey = accountKey
+		} else {
+			accountKey = m.accountKey
 		}
 		m.mu.Unlock()
 	}
@@ -437,6 +445,9 @@ func (m *Manager) takeNonce(ctx context.Context) (string, error) {
 	if n != "" {
 		return n, nil
 	}
+	if dir == nil {
+		return "", errors.New("acme: directory not loaded")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, dir.NewNonce, nil)
 	if err != nil {
 		return "", err
@@ -461,6 +472,9 @@ func (m *Manager) jws(url, nonce string, payload any) ([]byte, error) {
 	account := m.account
 	accountKey := m.accountKey
 	m.mu.Unlock()
+	if accountKey == nil {
+		return nil, errors.New("acme: account key not loaded")
+	}
 	header := map[string]any{"alg": "ES256", "nonce": nonce, "url": url}
 	if account == "" {
 		header["jwk"] = jwk(&accountKey.PublicKey)

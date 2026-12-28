@@ -247,6 +247,11 @@ func (c *Client) Send(peer netip.AddrPort, data []byte) error {
 	if !peer.Addr().IsValid() {
 		return errors.New("turn: invalid peer address")
 	}
+	// STUN message length is uint16; reserve room for XOR-PEER-ADDRESS (<=24B)
+	// and the DATA attribute header (4B) plus 4-byte padding.
+	if len(data) > 0xffff-32 {
+		return errors.New("turn: data too large")
+	}
 	var tx [12]byte
 	_, _ = rand.Read(tx[:])
 	b := stun.NewBuilder(nil, msgType(methodSend, classIndication), tx)

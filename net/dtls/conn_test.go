@@ -740,3 +740,44 @@ func TestPartialFragmentRangeCapAndMinMTU(t *testing.T) {
 		t.Fatalf("handshake with tiny configured MTU failed: client=%v server=%v", n.ends[0].err, n.ends[1].err)
 	}
 }
+
+func TestMaxMTUAndMemoryCaps(t *testing.T) {
+	_, server := pairConfigs(t)
+	server.MTU = 100000
+	s := Server(server, func([]byte) {})
+	if s.mtu != maxMTU {
+		t.Fatalf("MTU = %d, want clamped %d", s.mtu, maxMTU)
+	}
+	// Epoch-1 records before ClientHello must not be queued.
+	rec := appendRecordHeader(nil, contentApplicationData, 1, 1, 64)
+	rec = append(rec, make([]byte, 64)...)
+	if err := s.HandleDatagram(rec, time.Unix(1, 0), func([]byte) {}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.queued) != 0 {
+		t.Fatalf("queued %d epoch-1 records in stateWaitClientHello", len(s.queued))
+	}
+	// Even in stateWaitClientFinished, total queued bytes are capped at maxQueuedBytes.
+	s.state = stateWaitClientFinished
+	big := appendRecordHeader(nil, contentApplicationData, 1, 1, maxPlaintextLen)
+	big = append(big, make([]byte, maxPlaintextLen)...)
+	for i := range 10 {
+		copy(big[5:], []byte{0, 0, 0, 0, 0, byte(i + 1)})
+		_ = s.HandleDatagram(big, time.Unix(1, 0), func([]byte) {})
+	}
+	if s.queuedBytes > maxQueuedBytes {
+		t.Fatalf("queuedBytes = %d > %d", s.queuedBytes, maxQueuedBytes)
+	}
+	// Partial handshake message allocation is capped at maxPartialBytes.
+	for i := range reorderWindow {
+		h := handshakeHeader{typ: typeClientHello, length: maxHandshakeMessage, messageSeq: uint16(i), fragmentOffset: 0, fragmentLength: 1}
+		_ = s.handleFragment(0, h, []byte{0}, time.Unix(1, 0))
+	}
+	total := 0
+	for _, p := range s.partials {
+		total += p.length
+	}
+	if total > maxPartialBytes {
+		t.Fatalf("partial bytes = %d > %d", total, maxPartialBytes)
+	}
+}

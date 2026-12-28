@@ -277,13 +277,22 @@ func (c *Conn) Ping(data []byte) error {
 	if len(data) > 125 {
 		return errors.New("websocket: ping payload over 125 bytes")
 	}
+	incremented := false
 	for {
 		cur := c.pendingPongs.Load()
-		if cur >= 8 || c.pendingPongs.CompareAndSwap(cur, cur+1) {
+		if cur >= 8 {
+			break
+		}
+		if c.pendingPongs.CompareAndSwap(cur, cur+1) {
+			incremented = true
 			break
 		}
 	}
-	return c.writeFrame(opPing, data)
+	err := c.writeFrame(opPing, data)
+	if err != nil && incremented {
+		c.consumePendingPong()
+	}
+	return err
 }
 
 func (c *Conn) consumePendingPong() bool {

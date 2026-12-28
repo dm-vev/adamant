@@ -163,3 +163,27 @@ func TestRoleConflictAnswered(t *testing.T) {
 		t.Fatal("validated a peer in conflict")
 	}
 }
+
+func TestInvalidCandidatesAndFromIgnored(t *testing.T) {
+	sent := 0
+	a := New(Config{
+		Controlling: true,
+		Local:       Credentials{Ufrag: "l", Pwd: "lp"},
+		Remote:      Credentials{Ufrag: "r", Pwd: "rp"},
+		RemoteCandidates: []netip.AddrPort{
+			{},
+			netip.MustParseAddrPort("192.0.2.1:0"),
+			netip.MustParseAddrPort("192.0.2.2:1234"),
+		},
+	}, func([]byte, netip.AddrPort) { sent++ })
+	a.Start(time.Unix(1, 0))
+	if len(a.pairs) != 1 || sent != 1 {
+		t.Fatalf("pairs=%d sent=%d, want 1 and 1", len(a.pairs), sent)
+	}
+	if a.HandleSTUN([]byte("bad"), netip.AddrPort{}, time.Unix(1, 0)) {
+		t.Fatal("accepted invalid from AddrPort")
+	}
+	if a.pair(netip.MustParseAddrPort("192.0.2.3:0")) != nil {
+		t.Fatal("added port-0 pair")
+	}
+}

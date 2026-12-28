@@ -1239,14 +1239,14 @@ func (a *Association) getInStreamFor(stream uint16, allowEvictTouched bool) *inS
 	}
 	if len(a.streams) >= maxInStreams {
 		for id, existing := range a.streams {
-			if existing.held.len() == 0 && existing.nextSSN == 0 {
+			if existing.held.len() == 0 && len(existing.ready) == 0 && !existing.touched && existing.nextSSN == 0 {
 				delete(a.streams, id)
 				break
 			}
 		}
 		if len(a.streams) >= maxInStreams {
 			for id, existing := range a.streams {
-				if existing.held.len() == 0 && !existing.touched {
+				if existing.held.len() == 0 && len(existing.ready) == 0 && !existing.touched {
 					delete(a.streams, id)
 					break
 				}
@@ -1254,7 +1254,7 @@ func (a *Association) getInStreamFor(stream uint16, allowEvictTouched bool) *inS
 		}
 		if len(a.streams) >= maxInStreams && allowEvictTouched {
 			for id, existing := range a.streams {
-				if existing.held.len() == 0 {
+				if existing.held.len() == 0 && len(existing.ready) == 0 {
 					delete(a.streams, id)
 					break
 				}

@@ -477,3 +477,13 @@ func TestOversizedInitAckCookieAndForwardTSNStreamPinning(t *testing.T) {
 		t.Fatal("unordered fragment on unrelated stream 99 was dropped")
 	}
 }
+
+func TestGetInStreamDoesNotEvictReadyEntries(t *testing.T) {
+	a := New(Config{}, func([]byte) {})
+	for i := range maxInStreams {
+		a.streams[uint16(i)] = &inStream{ready: map[uint16]uint32{1: 100}}
+	}
+	if s := a.getInStream(uint16(maxInStreams)); s != nil {
+		t.Fatal("evicted a stream with non-empty ready map")
+	}
+}

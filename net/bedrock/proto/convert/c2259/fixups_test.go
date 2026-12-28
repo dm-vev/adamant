@@ -158,6 +158,22 @@ func TestDownClientMovementPredictionSyncBitset(t *testing.T) {
 	}
 }
 
+func TestTypedNilUnionNoPanic(t *testing.T) {
+	if got := downItemDescriptor((*v2259.DefaultItemDescriptor)(nil)); got != nil {
+		t.Fatalf("downItemDescriptor(typed-nil) = %v, want nil", got)
+	}
+	if got := upItemDescriptor((*v2225.DefaultItemDescriptor)(nil)); got != nil {
+		t.Fatalf("upItemDescriptor(typed-nil) = %v, want nil", got)
+	}
+	if got := downStackRequestAction(nil); got != nil {
+		t.Fatalf("downStackRequestAction(nil) = %v, want nil", got)
+	}
+	var a v2259.StackRequestAction = (*v2259.CraftDiscPressStackRequestAction)(nil)
+	if got := downStackRequestAction(&a); got != nil {
+		t.Fatalf("downStackRequestAction(typed-nil) = %v, want nil", got)
+	}
+}
+
 func TestCoverage(t *testing.T) {
 	for _, id := range changed {
 		if reviewed[id] == "" {

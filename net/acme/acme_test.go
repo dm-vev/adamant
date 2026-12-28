@@ -316,3 +316,13 @@ func TestHardeningACMEPollCapTerminalStatusAndCurve(t *testing.T) {
 		})
 	}
 }
+
+func TestNilStateNoPanic(t *testing.T) {
+	m := &Manager{Domain: "example.org"}
+	if _, err := m.takeNonce(context.Background()); err == nil {
+		t.Fatal("takeNonce with nil dir succeeded")
+	}
+	if _, err := m.jws("https://example.org", "n", nil); err == nil {
+		t.Fatal("jws with nil accountKey succeeded")
+	}
+}
