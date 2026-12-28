@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
@@ -132,20 +131,26 @@ func Listen(addr string, conf ListenConfig) (*Listener, error) {
 	}
 	l.wg.Add(1)
 	go l.acceptLoop()
+	if conf.AuthEnabled && conf.SessionHTTPClient == nil && (conf.SessionServerURL == "" || conf.SessionServerURL == java.DefaultSessionServerURL) {
+		l.wg.Add(1)
+		go func() {
+			defer l.wg.Done()
+			l.sessions.Warm(l.ctx)
+		}()
+	}
 	conf.Log.Info("Clients of Java Edition see the server.", "addr", jl.Addr())
 	return l, nil
 }
 
 func buildSessionClient(conf ListenConfig) *java.SessionClient {
-	base := conf.SessionServerURL
-	if base == "" {
-		base = java.DefaultSessionServerURL
+	sc := java.NewSessionClient()
+	if conf.SessionServerURL != "" {
+		sc.BaseURL = conf.SessionServerURL
 	}
-	hc := conf.SessionHTTPClient
-	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+	if conf.SessionHTTPClient != nil {
+		sc.HTTPClient = conf.SessionHTTPClient
 	}
-	return &java.SessionClient{BaseURL: base, HTTPClient: hc}
+	return sc
 }
 
 // Accept blocks until the next configured Java client is ready to join, or the listener closes.
@@ -359,6 +364,7 @@ func (l *Listener) handleLogin(login *java.Login) {
 	defer login.Release()
 	conn := login.Conn
 	conn.SetMaxUncompressedPacket(maxLoginConfigPacket)
+	_ = conn.SetDeadline(time.Now().Add(loginConfigTimeout))
 	loginCtx, loginCancel := context.WithTimeout(l.ctx, loginConfigTimeout)
 	var handedOff bool
 	stopClose := context.AfterFunc(loginCtx, func() {
@@ -413,6 +419,7 @@ func (l *Listener) handleLogin(login *java.Login) {
 		j.Reject(text.Literal("Timed out joining server."))
 		return
 	}
+	_ = conn.SetDeadline(time.Time{})
 	select {
 	case l.ready <- j:
 		handedOff = true

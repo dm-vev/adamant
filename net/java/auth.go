@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -202,11 +203,36 @@ type SessionClient struct {
 }
 
 // NewSessionClient returns a SessionClient configured for Mojang's production
-// session server with a 10-second HTTP timeout.
+// session server using a pure-Go DNS resolver and tuned HTTP/2 transport so
+// cold first-login lookups never stall on cgo getaddrinfo single-socket timeouts.
 func NewSessionClient() *SessionClient {
 	return &SessionClient{
 		BaseURL:    DefaultSessionServerURL,
-		HTTPClient: &http.Client{Timeout: 10 * time.Second},
+		HTTPClient: newDefaultSessionHTTPClient(),
+	}
+}
+
+func newDefaultSessionHTTPClient() *http.Client {
+	dialer := &net.Dialer{
+		Timeout:       4 * time.Second,
+		KeepAlive:     30 * time.Second,
+		FallbackDelay: 150 * time.Millisecond,
+		Resolver:      &net.Resolver{PreferGo: true},
+	}
+	tr := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   4 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+	}
+	return &http.Client{
+		Transport: tr,
+		Timeout:   10 * time.Second,
 	}
 }
 
@@ -216,52 +242,92 @@ type hasJoinedResponse struct {
 	Properties []ProfileProperty `json:"properties"`
 }
 
+// Warm pre-resolves DNS and establishes an idle keep-alive TLS connection to
+// the configured session server so the very first online-mode player login does
+// not pay cold DNS/TLS handshake latency during "Encrypting...".
+func (c *SessionClient) Warm(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqURL, err := c.buildHasJoinedURL("_", "0", "")
+	if err != nil {
+		return
+	}
+	warmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(warmCtx, http.MethodGet, reqURL, nil)
+	if err != nil {
+		return
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+}
+
 // HasJoined verifies an online-mode player login against the session server.
 // Pass clientIP empty to omit the optional "ip" query parameter.
 func (c *SessionClient) HasJoined(ctx context.Context, username, serverHash, clientIP string) (*GameProfile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	reqURL, err := c.buildHasJoinedURL(username, serverHash, clientIP)
 	if err != nil {
 		return nil, err
 	}
+	attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	gp, retryable, err := c.doHasJoined(attemptCtx, reqURL)
+	cancel()
+	if err == nil || !retryable || ctx.Err() != nil {
+		return gp, err
+	}
+	gp, _, err = c.doHasJoined(ctx, reqURL)
+	return gp, err
+}
+
+func (c *SessionClient) doHasJoined(ctx context.Context, reqURL string) (*GameProfile, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("java: build session request: %w", err)
+		return nil, false, fmt.Errorf("java: build session request: %w", err)
 	}
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("java: session request: %w", err)
+		return nil, true, fmt.Errorf("java: session request: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNoContent {
-		return nil, ErrNotAuthenticated
+		return nil, false, ErrNotAuthenticated
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("java: session server returned %s", resp.Status)
+		retry := resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout
+		return nil, retry, fmt.Errorf("java: session server returned %s", resp.Status)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, fmt.Errorf("java: read session response: %w", err)
+		return nil, true, fmt.Errorf("java: read session response: %w", err)
 	}
 	var parsed hasJoinedResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("java: decode session response: %w", err)
+		return nil, false, fmt.Errorf("java: decode session response: %w", err)
 	}
 	id, err := ParseUUID(parsed.ID)
 	if err != nil {
-		return nil, fmt.Errorf("java: invalid session uuid %q: %w", parsed.ID, err)
+		return nil, false, fmt.Errorf("java: invalid session uuid %q: %w", parsed.ID, err)
 	}
 	if parsed.Name == "" {
-		return nil, errors.New("java: session response missing player name")
+		return nil, false, errors.New("java: session response missing player name")
 	}
 	return &GameProfile{
 		UUID:       id,
 		Name:       parsed.Name,
 		Properties: parsed.Properties,
-	}, nil
+	}, false, nil
 }
 
-var defaultSessionHTTPClient = &http.Client{Timeout: 10 * time.Second}
+var defaultSessionHTTPClient = newDefaultSessionHTTPClient()
 
 func (c *SessionClient) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
