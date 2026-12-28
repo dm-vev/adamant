@@ -494,12 +494,20 @@ func decodePositionPath(r *java.Reader) PositionPath {
 	return PositionPath{Type: 0, EndPosition: decodeVec3(r)}
 }
 
+// EncodePositionPath writes a PositionPath.
+func EncodePositionPath(w *java.Writer, p PositionPath) { p.encode(w) }
+
+// DecodePositionPath reads a PositionPath.
+func DecodePositionPath(r *java.Reader) PositionPath { return decodePositionPath(r) }
+
 // PlayS2CEntityPositionSyncPacket is Play S2C 0x23 (26.3 PositionPath variant).
+// YHeadRot is only encoded on protocol 778+ (Java 26.4+).
 type PlayS2CEntityPositionSyncPacket struct {
 	EntityID int32
 	Position PositionPath
 	YRot     float32
 	XRot     float32
+	YHeadRot float32
 	OnGround bool
 }
 

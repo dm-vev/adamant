@@ -167,15 +167,15 @@ func (b *Bee) Dead() bool             { return b.state().dead || b.Health() <= 0
 // Hurt ports Bee.hurtServer: a hurt bee stops pollinating.
 func (b *Bee) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := b.state()
-	if b.Dead() || d <= 0 {
+	if b.Dead() || d < 0 {
 		return 0, false
-	}
-	if s.pollinate != nil {
-		s.pollinate.pollinating = false
 	}
 	d, ok := s.ai.DamageCooldown(b.tx, d)
 	if !ok {
 		return 0, false
+	}
+	if s.pollinate != nil {
+		s.pollinate.pollinating = false
 	}
 	if r, ok := s.effects.Effect(effect.Resistance); ok {
 		d *= effect.Resistance.Multiplier(src, r.Level())

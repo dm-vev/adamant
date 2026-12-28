@@ -401,7 +401,7 @@ func (m *speciesMob) Dead() bool             { return m.s().dead || m.Health() <
 func (m *speciesMob) IsSensitiveToWater() bool { return m.s().kind == endermanSpecies }
 func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := m.s()
-	if m.Dead() || d <= 0 {
+	if m.Dead() || d < 0 {
 		return 0, false
 	}
 	if _, ok := src.(LightningDamageSource); ok && s.kind == creeperSpecies {

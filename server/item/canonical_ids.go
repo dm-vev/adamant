@@ -50,6 +50,7 @@ var canonicalItemAliases = map[string]string{
 	"minecraft:spawner":                      "minecraft:mob_spawner",
 	"minecraft:spectral_arrow":               "minecraft:arrow",
 	"minecraft:stone_slab":                   "minecraft:normal_stone_slab",
+	"minecraft:stonecutter":                  "minecraft:stonecutter_block",
 	"minecraft:terracotta":                   "minecraft:hardened_clay",
 	"minecraft:tipped_arrow":                 "minecraft:arrow",
 	"minecraft:waxed_copper_block":           "minecraft:waxed_copper",

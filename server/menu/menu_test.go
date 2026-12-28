@@ -217,7 +217,23 @@ func TestOpenEntity(t *testing.T) {
 func TestOpenMerchant(t *testing.T) {
 	w, _ := newWorld(t)
 	<-w.Exec(func(tx *world.Tx) {
-		villager := tx.AddEntity(entity.NewVillager(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 64, 3.5}}))
+		h, err := entity.NewFromStructureNBT(map[string]any{
+			"id":           "minecraft:villager",
+			"NoAI":         byte(1),
+			"VillagerData": map[string]any{"type": "minecraft:plains", "profession": "minecraft:farmer", "level": int32(1)},
+			"Offers": map[string]any{"Recipes": []any{
+				map[string]any{
+					"buy":  item.WriteNBT(item.NewStack(item.Emerald{}, 1)),
+					"sell": item.WriteNBT(item.NewStack(item.Bread{}, 6)),
+					"uses": int32(0), "maxUses": int32(16), "xp": int32(0), "rewardExp": byte(0),
+					"demand": int32(0), "priceMultiplier": float32(0.05),
+				},
+			}},
+		}, world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 64, 3.5}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		villager := tx.AddEntity(h)
 		merchant := villager.(entity.Merchant)
 		alex, steve := entity.NewVillager(world.EntitySpawnOpts{}), entity.NewVillager(world.EntitySpawnOpts{})
 

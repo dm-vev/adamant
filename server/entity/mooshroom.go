@@ -126,7 +126,7 @@ func (b *mooshroomBehaviour) walkTargetValue(m *Mob, pos cube.Pos) float64 {
 // Panicking reports whether the mooshroom runs from danger.
 func (m *Mooshroom) Panicking() bool { return m.behaviour().panicking() }
 func (m *Mooshroom) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if m.Dead() || v <= 0 {
+	if m.Dead() || v < 0 {
 		return 0, false
 	}
 	if bolt, ok := src.(LightningDamageSource); ok {

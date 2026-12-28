@@ -168,7 +168,7 @@ func (c *Chicken) Dead() bool             { return c.behaviour().dead || c.Healt
 // Panicking reports whether the chicken runs from danger.
 func (c *Chicken) Panicking() bool { return c.behaviour().panicking() }
 func (c *Chicken) Hurt(damage float64, src world.DamageSource) (float64, bool) {
-	if c.Dead() || damage <= 0 || (src.Fire() && c.hasEffect(effect.FireResistance)) {
+	if c.Dead() || damage < 0 || (src.Fire() && c.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	b := c.behaviour()

@@ -107,7 +107,7 @@ func (c SulfurCubeBehaviourConfig) newBehaviour() *sulfurCubeBehaviour {
 		// A cube nobody primed has no fuse.
 		fuse = -1
 	}
-	b := &sulfurCubeBehaviour{health: NewHealthManager(health, maxHealth), effects: NewEffectManager(), size: size, age: c.Age, pickupTimer: c.PickupTimer, fuse: fuse, fromBucket: c.FromBucket, bodyItem: c.BodyItem}
+	b := &sulfurCubeBehaviour{health: NewHealthManager(health, maxHealth), effects: NewEffectManager(), size: size, age: c.Age, pickupTimer: c.PickupTimer, fuse: fuse, maxFuse: fuse, fromBucket: c.FromBucket, bodyItem: c.BodyItem}
 	b.archetype = sulfurCubeArchetypeOf(b.bodyItem)
 	return b
 }
@@ -122,7 +122,7 @@ type sulfurCubeBehaviour struct {
 	effects *EffectManager
 	ai      MobAI
 	cubeAI
-	size, age, pickupTimer, pushSoundCooldown, fuse int
+	size, age, pickupTimer, pushSoundCooldown, fuse, maxFuse int
 	fromBucket, dead                                bool
 	bodyItem                                        item.Stack
 	archetype                                       *sulfurCubeArchetype
@@ -159,6 +159,19 @@ func (s *SulfurCube) Archetype() string {
 // Primed reports if the fuse of the cube burns.
 func (s *SulfurCube) Primed() bool { return s.b().fuse >= 0 }
 
+// MaxFuse returns the starting fuse of the currently burning cube, or -1 when
+// it is not primed.
+func (s *SulfurCube) MaxFuse() int {
+	b := s.b()
+	if b.fuse < 0 {
+		return -1
+	}
+	if b.maxFuse >= 0 {
+		return b.maxFuse
+	}
+	return b.fuse
+}
+
 // sulfurCubeImmuneTo reports if a cube holding a block shrugs off the damage,
 // as #sulfur_cube_with_block_immune_to lists: blows, projectiles, falls,
 // explosions and the like only push it.
@@ -177,7 +190,7 @@ func sulfurCubeImmuneTo(src world.DamageSource) bool {
 // a block takes no damage from what it is immune to, only the push.
 func (s *SulfurCube) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := s.b()
-	if s.Dead() || d <= 0 || src.Fire() && s.hasEffect(effect.FireResistance) || b.fuse >= 0 && b.archetype != nil && b.archetype.explosion != nil {
+	if s.Dead() || d < 0 || src.Fire() && s.hasEffect(effect.FireResistance) || b.fuse >= 0 && b.archetype != nil && b.archetype.explosion != nil {
 		// A primed cube is invulnerable, as setPermanentlyInvulnerable.
 		return 0, false
 	}
@@ -401,6 +414,7 @@ func (s *SulfurCube) primeTime(imminent bool) bool {
 		fuse = int(b.ai.Mob(s.Ent, s).Random().NextInt(int32(fuse/4))) + fuse/8
 	}
 	b.fuse = fuse
+	b.maxFuse = fuse
 	r := b.ai.Mob(s.Ent, s).Random()
 	s.tx.PlaySound(s.Position(), sound.Custom{Name: "entity.tnt.primed", Volume: 1, Pitch: float64((r.NextFloat()-r.NextFloat())*.2 + 1)})
 	s.tx.EmitGameEvent(world.GameEventPrimeFuse, s.Position(), world.GameEventContext{Source: s})

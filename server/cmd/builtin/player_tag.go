@@ -120,58 +120,58 @@ func commandTargetName(target cmd.Target) string {
 type attributeGetCommand struct {
 	gameMaster
 	Target    cmd.OneEntity         `cmd:"target"`
-	Attribute string                `cmd:"attribute"`
+	Attribute attributeNameEnum     `cmd:"attribute"`
 	Get       cmd.SubCommand        `cmd:"get"`
 	Scale     cmd.Optional[float64] `cmd:"scale"`
 }
 type attributeBaseGetCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Base      cmd.SubCommand `cmd:"base"`
-	Get       cmd.SubCommand `cmd:"get"`
+	Target    cmd.OneEntity     `cmd:"target"`
+	Attribute attributeNameEnum `cmd:"attribute"`
+	Base      cmd.SubCommand    `cmd:"base"`
+	Get       cmd.SubCommand    `cmd:"get"`
 }
 type attributeBaseSetCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Base      cmd.SubCommand `cmd:"base"`
-	Set       cmd.SubCommand `cmd:"set"`
-	Value     float64        `cmd:"value"`
+	Target    cmd.OneEntity     `cmd:"target"`
+	Attribute attributeNameEnum `cmd:"attribute"`
+	Base      cmd.SubCommand    `cmd:"base"`
+	Set       cmd.SubCommand    `cmd:"set"`
+	Value     float64           `cmd:"value"`
 }
 type attributeBaseResetCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Base      cmd.SubCommand `cmd:"base"`
-	Reset     cmd.SubCommand `cmd:"reset"`
+	Target    cmd.OneEntity     `cmd:"target"`
+	Attribute attributeNameEnum `cmd:"attribute"`
+	Base      cmd.SubCommand    `cmd:"base"`
+	Reset     cmd.SubCommand    `cmd:"reset"`
 }
 type attributeModifierAddCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Modifier  cmd.SubCommand `cmd:"modifier"`
-	Add       cmd.SubCommand `cmd:"add"`
-	ID        string         `cmd:"id"`
-	Amount    float64        `cmd:"amount"`
-	Operation string         `cmd:"operation"`
+	Target    cmd.OneEntity          `cmd:"target"`
+	Attribute attributeNameEnum      `cmd:"attribute"`
+	Modifier  cmd.SubCommand         `cmd:"modifier"`
+	Add       cmd.SubCommand         `cmd:"add"`
+	ID        string                 `cmd:"id"`
+	Amount    float64                `cmd:"amount"`
+	Operation attributeOperationEnum `cmd:"operation"`
 }
 type attributeModifierRemoveCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Modifier  cmd.SubCommand `cmd:"modifier"`
-	Remove    cmd.SubCommand `cmd:"remove"`
-	ID        string         `cmd:"id"`
+	Target    cmd.OneEntity     `cmd:"target"`
+	Attribute attributeNameEnum `cmd:"attribute"`
+	Modifier  cmd.SubCommand    `cmd:"modifier"`
+	Remove    cmd.SubCommand    `cmd:"remove"`
+	ID        string            `cmd:"id"`
 }
 type attributeModifierValueCommand struct {
 	gameMaster
-	Target    cmd.OneEntity  `cmd:"target"`
-	Attribute string         `cmd:"attribute"`
-	Modifier  cmd.SubCommand `cmd:"modifier"`
-	Value     cmd.SubCommand `cmd:"value"`
-	Get       cmd.SubCommand `cmd:"get"`
-	ID        string         `cmd:"id"`
+	Target    cmd.OneEntity     `cmd:"target"`
+	Attribute attributeNameEnum `cmd:"attribute"`
+	Modifier  cmd.SubCommand    `cmd:"modifier"`
+	Value     cmd.SubCommand    `cmd:"value"`
+	Get       cmd.SubCommand    `cmd:"get"`
+	ID        string            `cmd:"id"`
 }
 
 type attrValueRes struct {
@@ -185,7 +185,7 @@ func (c attributeGetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if !loaded {
 		scale = 1
 	}
-	attr := c.Attribute
+	attr := string(c.Attribute)
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) attrValueRes {
 			v, ok := attributeValue(target, attr)
@@ -207,7 +207,7 @@ func (c attributeGetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	)
 }
 func (c attributeBaseGetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr := c.Attribute
+	attr := string(c.Attribute)
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) attrValueRes {
 			v, ok := attributeBase(target, attr)
@@ -228,7 +228,7 @@ func (c attributeBaseGetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx
 	)
 }
 func (c attributeBaseSetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr, val := c.Attribute, c.Value
+	attr, val := string(c.Attribute), c.Value
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) bool {
 			return setAttributeBase(target, attr, val)
@@ -248,7 +248,7 @@ func (c attributeBaseSetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx
 	)
 }
 func (c attributeBaseResetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr := c.Attribute
+	attr := string(c.Attribute)
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) bool {
 			v, ok := defaultAttributeBase(target, attr)
@@ -269,7 +269,7 @@ func (c attributeBaseResetCommand) Run(src cmd.Source, o *cmd.Output, tx *world.
 	)
 }
 func (c attributeModifierAddCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr, id, amount, op := c.Attribute, c.ID, c.Amount, c.Operation
+	attr, id, amount, op := string(c.Attribute), c.ID, c.Amount, string(c.Operation)
 	if id == "" || !slices.Contains([]string{"add_value", "add_multiplied_base", "add_multiplied_total"}, op) {
 		o.Errort(cmd.MessageParameterInvalid, attr)
 		return
@@ -293,7 +293,7 @@ func (c attributeModifierAddCommand) Run(src cmd.Source, o *cmd.Output, tx *worl
 	)
 }
 func (c attributeModifierRemoveCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr, id := c.Attribute, c.ID
+	attr, id := string(c.Attribute), c.ID
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) bool {
 			return setModifier(target, attr, id, 0, "", true)
@@ -313,7 +313,7 @@ func (c attributeModifierRemoveCommand) Run(src cmd.Source, o *cmd.Output, tx *w
 	)
 }
 func (c attributeModifierValueCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	attr, id := c.Attribute, c.ID
+	attr, id := string(c.Attribute), c.ID
 	cmd.ForEach(src, o, tx, c.Target,
 		func(_ *world.Tx, target cmd.Target) attrValueRes {
 			v, ok := modifierValue(target, attr, id)

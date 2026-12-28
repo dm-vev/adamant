@@ -1218,7 +1218,7 @@ func (m *Mount) Dead() bool             { return m.Health() <= 0 }
 // Hurt damages the mount. A hurt camel stands up and a hurt horse rears up
 // one time in three.
 func (m *Mount) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if v <= 0 || m.Dead() {
+	if v < 0 || m.Dead() {
 		return 0, false
 	}
 	b := m.b()

@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/recipe"
+	"github.com/dm-vev/adamant/server/world/sound"
 )
 
 // Smith takes the result of a smithing transform or trim recipe at the
@@ -106,5 +107,12 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingInput}, RoleSmithingInput), input.Grow(-1))
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingMaterial}, RoleSmithingMaterial), material.Grow(-1))
 	_ = t.set(t.named(Slot{Inv: t.o.Inv.UI, Index: UISmithingTemplate}, RoleSmithingTemplate), template.Grow(-1))
-	return t.createResults(output)
+	if err := t.createResults(output); err != nil {
+		return err
+	}
+	pos := m.Pos()
+	t.deferCommit(func() {
+		t.o.Tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.smithing_table.use", Volume: 1, Pitch: 1})
+	})
+	return nil
 }

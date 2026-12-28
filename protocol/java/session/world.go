@@ -67,6 +67,7 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.lastWorldSeed = w.Seed()
 	s.hasWorldSeed = true
 	s.resetClientWorldState()
+	s.clearSessionWorldExtras()
 	s.writePacket(&v777.PlayS2CRespawnPacket{
 		CommonPlayerSpawnInfo: spawnInfo,
 		DataToKeep:            0x03,
@@ -140,6 +141,156 @@ func hashedWorldSeed(seed int64) int64 {
 	return int64(binary.LittleEndian.Uint64(sum[:8]))
 }
 
+type animatingPistonState struct {
+	headPos   cube.Pos
+	extending bool
+	hasBase   bool
+	baseSID   int32
+	hasHead   bool
+	headSID   int32
+}
+
+func javaFaceOrdinal(f cube.Face) uint8 {
+	switch f {
+	case cube.FaceDown:
+		return 0
+	case cube.FaceUp:
+		return 1
+	case cube.FaceNorth:
+		return 2
+	case cube.FaceSouth:
+		return 3
+	case cube.FaceWest:
+		return 4
+	case cube.FaceEast:
+		return 5
+	default:
+		return 0
+	}
+}
+
+func (s *Session) clearAnimatingPistonsInChunk(cp world.ChunkPos) {
+	ex := s.extras()
+	ex.mu.Lock()
+	for pos, st := range ex.animatingPistons {
+		if (world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}) == cp {
+			delete(ex.animatingPistons, pos)
+			if st != nil {
+				if owner, ok := ex.animatingPistonHeads[st.headPos]; ok && owner == pos {
+					delete(ex.animatingPistonHeads, st.headPos)
+				}
+			}
+		}
+	}
+	for headPos, ownerPos := range ex.animatingPistonHeads {
+		if (world.ChunkPos{int32(headPos[0] >> 4), int32(headPos[2] >> 4)}) == cp ||
+			(world.ChunkPos{int32(ownerPos[0] >> 4), int32(ownerPos[2] >> 4)}) == cp {
+			delete(ex.animatingPistonHeads, headPos)
+		}
+	}
+	ex.mu.Unlock()
+}
+
+func (s *Session) clearSessionWorldExtras() {
+	ex := s.extras()
+	ex.mu.Lock()
+	clear(ex.animatingPistons)
+	clear(ex.animatingPistonHeads)
+	ex.mu.Unlock()
+	s.clearVirtualItemFrames()
+}
+
+func (s *Session) deferAnimatingPistonUpdate(pos cube.Pos, b world.Block, sid int32) bool {
+	ex := s.extras()
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	if mb, isMoving := b.(block.MovingBlock); isMoving {
+		if _, animating := ex.animatingPistons[mb.PistonPos]; animating {
+			return true
+		}
+	}
+	if st, ok := ex.animatingPistons[pos]; ok {
+		if _, isPiston := b.(block.Piston); isPiston {
+			st.hasBase, st.baseSID = true, sid
+			return true
+		}
+		delete(ex.animatingPistons, pos)
+		delete(ex.animatingPistonHeads, st.headPos)
+		return false
+	}
+	if pistonPos, ok := ex.animatingPistonHeads[pos]; ok {
+		if st := ex.animatingPistons[pistonPos]; st != nil {
+			if st.extending {
+				if _, isHead := b.(block.PistonHead); isHead {
+					st.hasHead, st.headSID = true, sid
+					return true
+				}
+			} else {
+				_, isAir := b.(block.Air)
+				if b == nil || isAir {
+					st.hasHead, st.headSID = true, sid
+					return true
+				}
+			}
+		}
+		delete(ex.animatingPistonHeads, pos)
+	}
+	return false
+}
+
+func (s *Session) handlePistonAction(pos cube.Pos, jPos java.Position, t block.PistonAction) {
+	headPos := pos.Side(t.Facing)
+	ex := s.extras()
+	if !t.Finished {
+		blockName := "minecraft:piston"
+		if t.Sticky {
+			blockName = "minecraft:sticky_piston"
+		}
+		blockID, _, _, _ := s.table().ResolveBlock(blockName)
+		b0 := uint8(1)
+		if t.Extending {
+			b0 = 0
+		}
+		b1 := javaFaceOrdinal(t.Facing)
+		ex.mu.Lock()
+		if prev, ok := ex.animatingPistons[pos]; ok && prev != nil && prev.headPos != headPos {
+			if owner, ok := ex.animatingPistonHeads[prev.headPos]; ok && owner == pos {
+				delete(ex.animatingPistonHeads, prev.headPos)
+			}
+		}
+		ex.animatingPistons[pos] = &animatingPistonState{headPos: headPos, extending: t.Extending}
+		ex.animatingPistonHeads[headPos] = pos
+		ex.mu.Unlock()
+		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: b0, B1: b1, BlockID: blockID})
+		return
+	}
+	ex.mu.Lock()
+	st := ex.animatingPistons[pos]
+	delete(ex.animatingPistons, pos)
+	if owner, ok := ex.animatingPistonHeads[headPos]; ok && owner == pos {
+		delete(ex.animatingPistonHeads, headPos)
+	}
+	if st != nil && st.headPos != headPos {
+		if owner, ok := ex.animatingPistonHeads[st.headPos]; ok && owner == pos {
+			delete(ex.animatingPistonHeads, st.headPos)
+		}
+	}
+	ex.mu.Unlock()
+	if st == nil {
+		return
+	}
+	if st.hasBase {
+		s.writePacket(&v777.PlayS2CBlockUpdatePacket{Pos: jPos, BlockState: st.baseSID})
+	}
+	if st.hasHead {
+		hp := st.headPos
+		s.writePacket(&v777.PlayS2CBlockUpdatePacket{
+			Pos:        java.Position{X: int32(hp[0]), Y: int32(hp[1]), Z: int32(hp[2])},
+			BlockState: st.headSID,
+		})
+	}
+}
+
 // ViewBlockUpdate enqueues or sends a single-block state update.
 func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 	if s == nil || s.closing.Load() {
@@ -147,17 +298,24 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 	}
 	bm := blockMapForProtocol(s.table(), s.blockRegistry())
 	sid := s.resolveLayeredBlockState(bm, pos, b, layer)
+	if layer == 0 && s.deferAnimatingPistonUpdate(pos, b, sid) {
+		return
+	}
 
 	if s.isBatching() {
 		s.blockUpdatesMu.Lock()
 		if s.blockUpdates == nil {
 			s.blockUpdates = make(map[cube.Pos]int32)
 		}
+		if s.blockUpdatesLayer0 == nil {
+			s.blockUpdatesLayer0 = make(map[cube.Pos]struct{})
+		}
 		if s.blockEntityUpdates == nil {
 			s.blockEntityUpdates = make(map[cube.Pos]world.Block)
 		}
 		s.blockUpdates[pos] = sid
 		if layer == 0 {
+			s.blockUpdatesLayer0[pos] = struct{}{}
 			if _, ok := b.(world.NBTer); ok {
 				s.blockEntityUpdates[pos] = b
 			} else {
@@ -172,8 +330,17 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 		BlockState: sid,
 	})
 	if layer == 0 {
-		s.sendBlockEntityIfPresent(pos, b)
+		s.syncBlockUpdateExtras(pos, b)
 	}
+}
+
+func (s *Session) syncBlockUpdateExtras(pos cube.Pos, b world.Block) {
+	if frame, ok := b.(block.ItemFrame); ok {
+		s.syncVirtualItemFrame(pos, frame)
+		return
+	}
+	s.removeVirtualItemFrame(pos)
+	s.sendBlockEntityIfPresent(pos, b)
 }
 
 func (s *Session) resolveLayeredBlockState(bm *blockMap, pos cube.Pos, b world.Block, layer int) int32 {
@@ -215,10 +382,22 @@ func (s *Session) ViewBlockUpdates(u *world.BlockUpdates) {
 		return
 	}
 	bm := blockMapForProtocol(s.table(), s.blockRegistry())
-	packets := s.buildBlockUpdatePackets(bm, u.Updates)
+	packets, frameUpdates := s.buildBlockUpdatePackets(bm, u.Updates)
 	for _, pk := range packets {
 		s.writePacket(pk)
 	}
+	for pos, upd := range frameUpdates {
+		if upd.isFrame {
+			s.syncVirtualItemFrame(pos, upd.frame)
+		} else {
+			s.removeVirtualItemFrame(pos)
+		}
+	}
+}
+
+type itemFrameSyncUpdate struct {
+	isFrame bool
+	frame   block.ItemFrame
 }
 
 func (s *Session) chunkLayerBlockRIDCached(pos cube.Pos, layer uint8, fallback uint32, lastCP *world.ChunkPos, lastCol **world.Column, hasLast *bool) uint32 {
@@ -265,16 +444,39 @@ func (s *Session) resolveLayeredBlockStateCached(bm *blockMap, pos cube.Pos, b w
 	return bm.mapBlock(b)
 }
 
-func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpdate) []v777.Packet {
+func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpdate) ([]v777.Packet, map[cube.Pos]itemFrameSyncUpdate) {
 	states := make(map[cube.Pos]int32, len(updates))
 	beByPos := make(map[cube.Pos]world.Block)
+	var frameUpdates map[cube.Pos]itemFrameSyncUpdate
+	var deferred []cube.Pos
 	var lastCP world.ChunkPos
 	var lastCol *world.Column
 	var hasLast bool
 
 	for _, u := range updates {
-		states[u.Pos] = s.resolveLayeredBlockStateCached(bm, u.Pos, u.Block, u.Layer, &lastCP, &lastCol, &hasLast)
+		sid := s.resolveLayeredBlockStateCached(bm, u.Pos, u.Block, u.Layer, &lastCP, &lastCol, &hasLast)
+		if u.Layer == 0 && s.deferAnimatingPistonUpdate(u.Pos, u.Block, sid) {
+			delete(states, u.Pos)
+			delete(beByPos, u.Pos)
+			deferred = append(deferred, u.Pos)
+			continue
+		}
+		states[u.Pos] = sid
 		if u.Layer == 0 {
+			if frame, ok := u.Block.(block.ItemFrame); ok {
+				if frameUpdates == nil {
+					frameUpdates = make(map[cube.Pos]itemFrameSyncUpdate)
+				}
+				frameUpdates[u.Pos] = itemFrameSyncUpdate{isFrame: true, frame: frame}
+				delete(beByPos, u.Pos)
+				continue
+			}
+			if s.hasVirtualItemFrame(u.Pos) {
+				if frameUpdates == nil {
+					frameUpdates = make(map[cube.Pos]itemFrameSyncUpdate)
+				}
+				frameUpdates[u.Pos] = itemFrameSyncUpdate{}
+			}
 			if _, ok := u.Block.(world.NBTer); ok {
 				beByPos[u.Pos] = u.Block
 			} else {
@@ -286,6 +488,12 @@ func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpd
 	s.blockUpdatesMu.Lock()
 	for pos := range states {
 		delete(s.blockUpdates, pos)
+		delete(s.blockUpdatesLayer0, pos)
+		delete(s.blockEntityUpdates, pos)
+	}
+	for _, pos := range deferred {
+		delete(s.blockUpdates, pos)
+		delete(s.blockUpdatesLayer0, pos)
 		delete(s.blockEntityUpdates, pos)
 	}
 	s.blockUpdatesMu.Unlock()
@@ -296,7 +504,7 @@ func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpd
 			packets = append(packets, blockEntityDataPacket(pos, info))
 		}
 	}
-	return packets
+	return packets, frameUpdates
 }
 
 func (s *Session) flushBlockUpdates() {
@@ -305,9 +513,13 @@ func (s *Session) flushBlockUpdates() {
 	}
 	s.blockUpdatesMu.Lock()
 	pending := s.blockUpdates
+	pendingLayer0 := s.blockUpdatesLayer0
 	pendingBE := s.blockEntityUpdates
 	if len(pending) > 0 {
 		s.blockUpdates = make(map[cube.Pos]int32)
+	}
+	if len(pendingLayer0) > 0 {
+		s.blockUpdatesLayer0 = make(map[cube.Pos]struct{})
 	}
 	if len(pendingBE) > 0 {
 		s.blockEntityUpdates = make(map[cube.Pos]world.Block)
@@ -319,7 +531,17 @@ func (s *Session) flushBlockUpdates() {
 			s.writePacket(pk)
 		}
 	}
+	for pos := range pendingLayer0 {
+		if frame, ok := pendingBE[pos].(block.ItemFrame); ok {
+			s.syncVirtualItemFrame(pos, frame)
+		} else {
+			s.removeVirtualItemFrame(pos)
+		}
+	}
 	for pos, b := range pendingBE {
+		if _, isFrame := b.(block.ItemFrame); isFrame {
+			continue
+		}
 		s.sendBlockEntityIfPresent(pos, b)
 	}
 	if seq := s.blockAckSeq.Swap(0); seq > 0 {
@@ -398,7 +620,7 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: 0, BlockID: s.javaBlockTypeAt(pos, "minecraft:chest")})
 	case block.BellRingAction:
 		id, _, _, _ := s.table().ResolveBlock("minecraft:bell")
-		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: 2, BlockID: id})
+		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: javaFaceOrdinal(t.Bell.RingDirection()), BlockID: id})
 	case block.DecoratedPotWobbleAction:
 		id, _, _, _ := s.table().ResolveBlock("minecraft:decorated_pot")
 		var b1 uint8
@@ -406,6 +628,8 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 			b1 = 1
 		}
 		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: b1, BlockID: id})
+	case block.PistonAction:
+		s.handlePistonAction(pos, jPos, t)
 	case block.StartCrackAction:
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 0})
@@ -514,9 +738,45 @@ func (s *Session) ViewParticle(pos mgl64.Vec3, p world.Particle) {
 	if s == nil || s.closing.Load() || p == nil {
 		return
 	}
+	if s.emitParticleLevelEvent(pos, p) {
+		return
+	}
 	if pk, ok := s.particlePacket(pos, p); ok {
 		s.writePacket(pk)
 	}
+}
+
+func (s *Session) emitParticleLevelEvent(pos mgl64.Vec3, p world.Particle) bool {
+	bp := cube.PosFromVec3(pos)
+	switch pa := p.(type) {
+	case particle.MaceSmash:
+		power := pa.Power
+		if power <= 0 {
+			power = 750
+		}
+		s.writePacket(&v777.PlayS2CLevelEventPacket{
+			Type: 2013, // LevelEvent.PARTICLES_SMASH_ATTACK
+			Pos:  java.Position{X: int32(bp[0]), Y: int32(bp[1]), Z: int32(bp[2])},
+			Data: int32(power),
+		})
+		return true
+	case particle.BlockBreak:
+		sid := blockMapForProtocol(s.table(), s.blockRegistry()).mapBlock(pa.Block)
+		if sid <= 0 {
+			return true
+		}
+		if bpos, ok := s.breakingAt(); ok && bp == bpos {
+			// Suppress self-echo: the Java client already played LevelEvent 2001 locally.
+			return true
+		}
+		s.writePacket(&v777.PlayS2CLevelEventPacket{
+			Type: 2001, // LevelEvent.PARTICLES_DESTROY_BLOCK
+			Pos:  java.Position{X: int32(bp[0]), Y: int32(bp[1]), Z: int32(bp[2])},
+			Data: sid,
+		})
+		return true
+	}
+	return false
 }
 
 // ViewNamedParticle renders a named particle identifier at pos.
@@ -683,14 +943,43 @@ func (s *Session) PlaySound(t world.Sound, pos mgl64.Vec3) {
 	s.emitSoundPacket(t, pos)
 }
 
+func (s *Session) isNearSelf(pos mgl64.Vec3, maxDist float64) bool {
+	s.teleportMu.Lock()
+	selfPos := s.lastPos
+	s.teleportMu.Unlock()
+	return selfPos.Sub(pos).LenSqr() <= maxDist*maxDist
+}
+
 func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 	if _, ok := t.(sound.MusicDiscEnd); ok {
 		s.writePacket(&v777.PlayS2CStopSoundPacket{Source: java.Some(v777.SoundSourceRecords)})
 		return
 	}
-	if _, ok := t.(sound.BlockBreaking); ok && s.breaking && cube.PosFromVec3(pos) == s.breakingPos {
-		// Suppress self-echo: the Java client already plays block hit audio locally while mining.
+	if _, ok := t.(sound.BlockBreaking); ok {
+		if bpos, brk := s.breakingAt(); brk && cube.PosFromVec3(pos) == bpos {
+			// Suppress self-echo: the Java client already plays block hit audio locally while mining.
+			return
+		}
+	}
+	if atk, ok := t.(sound.Attack); ok && !atk.Damage && (s.extras().swingingArm.Load() || s.isBreaking()) {
 		return
+	}
+	if _, ok := t.(sound.EquipItem); ok {
+		ex := s.extras()
+		if ex.selfEquipping.Load() {
+			return
+		}
+		if last := ex.lastSelfEquipNano.Load(); last != 0 &&
+			time.Now().UnixNano()-last < int64(250*time.Millisecond) &&
+			s.isNearSelf(pos, 4.0) {
+			return
+		}
+	}
+	if bp, ok := t.(sound.BlockPlace); ok && s.extras().placingBlock.Load() {
+		if _, isFrame := bp.Block.(block.ItemFrame); !isFrame {
+			// Suppress self-echo: the Java client already plays the placed block's sound locally.
+			return
+		}
 	}
 	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
@@ -820,71 +1109,131 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 	case sound.Fizz, sound.FireExtinguish:
 		return "minecraft:block.fire.extinguish", v777.SoundSourceBlocks
 	case sound.BlockPlace:
-		return "minecraft:block.stone.place", v777.SoundSourceBlocks
+		if frame, ok := so.Block.(block.ItemFrame); ok {
+			if frame.Glowing {
+				return "minecraft:entity.glow_item_frame.place", v777.SoundSourceBlocks
+			}
+			return "minecraft:entity.item_frame.place", v777.SoundSourceBlocks
+		}
+		return blockPlaceSoundName(so.Block), v777.SoundSourceBlocks
+	case sound.ItemAdd:
+		return "minecraft:entity.item_frame.add_item", v777.SoundSourceBlocks
+	case sound.ItemFrameRotate:
+		return "minecraft:entity.item_frame.rotate_item", v777.SoundSourceBlocks
+	case sound.ItemFrameRemove:
+		return "minecraft:entity.item_frame.remove_item", v777.SoundSourceBlocks
+	case sound.HangingPlace:
+		return "minecraft:entity.painting.place", v777.SoundSourceBlocks
+	case sound.HangingBreak:
+		return "minecraft:entity.painting.break", v777.SoundSourceBlocks
+	case sound.RespawnAnchorCharge:
+		return "minecraft:block.respawn_anchor.charge", v777.SoundSourceBlocks
+	case sound.RespawnAnchorDeplete:
+		return "minecraft:block.respawn_anchor.deplete", v777.SoundSourceBlocks
+	case sound.RespawnAnchorAmbient:
+		return "minecraft:block.respawn_anchor.ambient", v777.SoundSourceBlocks
+	case sound.CampfireCrackle:
+		return "minecraft:block.campfire.crackle", v777.SoundSourceBlocks
 	case sound.BlockBreaking:
 		return blockHitSoundName(so.Block), v777.SoundSourceBlocks
 	}
 	return "", 0
 }
 
+func blockPlaceSoundName(b world.Block) string {
+	return "minecraft:block." + blockSoundMaterial(b) + ".place"
+}
+
 func blockHitSoundName(b world.Block) string {
+	return "minecraft:block." + blockSoundMaterial(b) + ".hit"
+}
+
+func blockSoundMaterial(b world.Block) string {
 	if b == nil {
-		return "minecraft:block.stone.hit"
+		return "stone"
 	}
 	name, _ := b.EncodeBlock()
 	name = strings.TrimPrefix(name, "minecraft:")
 	switch {
-	case strings.Contains(name, "leaves"):
-		return "minecraft:block.grass.hit"
+	case strings.Contains(name, "leaves"), strings.Contains(name, "leaf_litter"):
+		return "grass"
 	case strings.Contains(name, "glass") || strings.Contains(name, "lantern") || strings.Contains(name, "ice"):
-		return "minecraft:block.glass.hit"
+		return "glass"
 	case strings.Contains(name, "wool") || strings.Contains(name, "carpet") || strings.HasSuffix(name, "_bed") || name == "bed":
-		return "minecraft:block.wool.hit"
+		return "wool"
 	case strings.Contains(name, "snow"):
-		return "minecraft:block.snow.hit"
+		return "snow"
+	case strings.Contains(name, "soul_soil"):
+		return "soul_soil"
 	case strings.Contains(name, "sand") && !strings.Contains(name, "sandstone"):
 		if strings.Contains(name, "soul") {
-			return "minecraft:block.soul_sand.hit"
+			return "soul_sand"
 		}
-		return "minecraft:block.sand.hit"
-	case strings.Contains(name, "gravel") || strings.Contains(name, "clay"):
-		return "minecraft:block.gravel.hit"
-	case strings.Contains(name, "dirt") || strings.Contains(name, "podzol") || strings.Contains(name, "mycelium") || strings.Contains(name, "farmland") || strings.Contains(name, "roots"):
-		return "minecraft:block.gravel.hit"
-	case strings.Contains(name, "grass") || strings.Contains(name, "moss") || strings.Contains(name, "fern") || strings.Contains(name, "flower") || strings.Contains(name, "sapling") || strings.Contains(name, "vine"):
-		return "minecraft:block.grass.hit"
+		return "sand"
+	case strings.Contains(name, "gravel") || strings.Contains(name, "clay") ||
+		strings.Contains(name, "dirt") || strings.Contains(name, "podzol") ||
+		strings.Contains(name, "mycelium") || strings.Contains(name, "farmland") ||
+		strings.Contains(name, "roots"):
+		return "gravel"
+	case strings.Contains(name, "moss"):
+		return "moss"
+	case strings.Contains(name, "grass") || strings.Contains(name, "fern") ||
+		strings.Contains(name, "flower") || strings.Contains(name, "sapling") ||
+		strings.Contains(name, "vine"):
+		return "grass"
+	case strings.Contains(name, "netherite"):
+		return "netherite_block"
 	case strings.Contains(name, "copper"):
-		return "minecraft:block.copper.hit"
-	case strings.Contains(name, "iron") || strings.Contains(name, "gold") || strings.Contains(name, "chain") || strings.Contains(name, "anvil"):
-		return "minecraft:block.metal.hit"
+		return "copper"
+	case strings.Contains(name, "chain"):
+		return "chain"
+	case strings.Contains(name, "iron") || strings.Contains(name, "gold") || strings.Contains(name, "anvil"):
+		return "metal"
 	case strings.Contains(name, "nether_brick"):
-		return "minecraft:block.nether_bricks.hit"
-	case strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") || strings.Contains(name, "stem") || strings.Contains(name, "hyphae") || strings.Contains(name, "chest") || strings.Contains(name, "barrel") || strings.Contains(name, "fence") || strings.Contains(name, "door") || strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") || strings.Contains(name, "crafting_table"):
-		return "minecraft:block.wood.hit"
+		return "nether_bricks"
+	case strings.Contains(name, "cherry") &&
+		(strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") ||
+			strings.Contains(name, "door") || strings.Contains(name, "trapdoor") || strings.Contains(name, "fence") ||
+			strings.Contains(name, "slab") || strings.Contains(name, "stairs") || strings.Contains(name, "sign")):
+		return "cherry_wood"
+	case strings.Contains(name, "planks") || strings.Contains(name, "log") || strings.Contains(name, "wood") ||
+		strings.Contains(name, "stem") || strings.Contains(name, "hyphae") || strings.Contains(name, "chest") ||
+		strings.Contains(name, "barrel") || strings.Contains(name, "fence") || strings.Contains(name, "door") ||
+		strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") ||
+		strings.Contains(name, "shelf") || strings.Contains(name, "crafting_table"):
+		return "wood"
 	case strings.Contains(name, "deepslate"):
-		return "minecraft:block.deepslate.hit"
+		return "deepslate"
 	case strings.Contains(name, "netherrack"):
-		return "minecraft:block.netherrack.hit"
+		return "netherrack"
 	case strings.Contains(name, "basalt"):
-		return "minecraft:block.basalt.hit"
+		return "basalt"
 	case strings.Contains(name, "amethyst"):
-		return "minecraft:block.amethyst_block.hit"
+		return "amethyst_block"
 	case strings.Contains(name, "tuff"):
-		return "minecraft:block.tuff.hit"
+		return "tuff"
 	case strings.Contains(name, "mud"):
-		return "minecraft:block.mud.hit"
+		return "mud"
+	case strings.Contains(name, "bone_block"):
+		return "bone_block"
 	case strings.Contains(name, "bamboo"):
-		return "minecraft:block.bamboo.hit"
+		return "bamboo"
+	case strings.Contains(name, "sculk"):
+		return "sculk"
+	case strings.Contains(name, "froglight"):
+		return "froglight"
+	case strings.Contains(name, "decorated_pot"):
+		return "decorated_pot"
 	case strings.Contains(name, "coral"):
-		return "minecraft:block.coral_block.hit"
+		return "coral_block"
 	case strings.Contains(name, "slime"):
-		return "minecraft:block.slime_block.hit"
+		return "slime_block"
 	case strings.Contains(name, "honey"):
-		return "minecraft:block.honey_block.hit"
+		return "honey_block"
 	case strings.Contains(name, "scaffolding"):
-		return "minecraft:block.scaffolding.hit"
+		return "scaffolding"
 	default:
-		return "minecraft:block.stone.hit"
+		return "stone"
 	}
 }
 
@@ -912,6 +1261,18 @@ func mapTypedEventSoundName(t world.Sound) (string, int32) {
 		return "minecraft:entity.arrow.shoot", v777.SoundSourcePlayers
 	case sound.ArrowHit:
 		return "minecraft:entity.arrow.hit", v777.SoundSourceNeutral
+	case sound.CrossbowLoad:
+		switch so.Stage {
+		case sound.CrossbowLoadingStart:
+			if so.QuickCharge {
+				return "minecraft:item.crossbow.quick_charge_1", v777.SoundSourcePlayers
+			}
+			return "minecraft:item.crossbow.loading_start", v777.SoundSourcePlayers
+		case sound.CrossbowLoadingMiddle:
+			return "minecraft:item.crossbow.loading_middle", v777.SoundSourcePlayers
+		case sound.CrossbowLoadingEnd:
+			return "minecraft:item.crossbow.loading_end", v777.SoundSourcePlayers
+		}
 	case sound.CrossbowShoot:
 		return "minecraft:item.crossbow.shoot", v777.SoundSourcePlayers
 	case sound.ShieldBlock:
@@ -942,8 +1303,47 @@ func mapTypedEventSoundName(t world.Sound) (string, int32) {
 		return "minecraft:entity.firework_rocket.large_blast", v777.SoundSourceAmbient
 	case sound.FireworkTwinkle:
 		return "minecraft:entity.firework_rocket.twinkle", v777.SoundSourceAmbient
+	case sound.Attack:
+		if so.Damage {
+			return "minecraft:entity.player.attack.strong", v777.SoundSourcePlayers
+		}
+		return "minecraft:entity.player.attack.nodamage", v777.SoundSourcePlayers
+	case sound.EquipItem:
+		return equipItemSoundName(so.Item), v777.SoundSourcePlayers
+	case sound.WindChargeImpact:
+		return "minecraft:entity.wind_charge.wind_burst", v777.SoundSourceNeutral
 	}
 	return "", 0
+}
+
+func equipItemSoundName(it world.Item) string {
+	if it == nil {
+		return "minecraft:item.armor.equip_generic"
+	}
+	name, _ := it.EncodeItem()
+	name = strings.TrimPrefix(name, "minecraft:")
+	switch {
+	case name == "elytra":
+		return "minecraft:item.armor.equip_elytra"
+	case name == "turtle_helmet":
+		return "minecraft:item.armor.equip_turtle"
+	case strings.HasPrefix(name, "leather_"):
+		return "minecraft:item.armor.equip_leather"
+	case strings.HasPrefix(name, "chainmail_"):
+		return "minecraft:item.armor.equip_chain"
+	case strings.HasPrefix(name, "iron_"):
+		return "minecraft:item.armor.equip_iron"
+	case strings.HasPrefix(name, "golden_"):
+		return "minecraft:item.armor.equip_gold"
+	case strings.HasPrefix(name, "diamond_"):
+		return "minecraft:item.armor.equip_diamond"
+	case strings.HasPrefix(name, "netherite_"):
+		return "minecraft:item.armor.equip_netherite"
+	case strings.HasPrefix(name, "copper_"):
+		return "minecraft:item.armor.equip_copper"
+	default:
+		return "minecraft:item.armor.equip_generic"
+	}
 }
 
 func noteInstrumentSoundName(inst sound.Instrument) string {

@@ -242,7 +242,7 @@ func (c *Cat) Dead() bool             { return c.b().dead || c.Health() <= 0 }
 func (c *Cat) Panicking() bool { return c.b().panicking() }
 func (c *Cat) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	b := c.b()
-	if c.Dead() || d <= 0 || (s.Fire() && c.hasEffect(effect.FireResistance)) {
+	if c.Dead() || d < 0 || (s.Fire() && c.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	d, ok := b.ai.DamageCooldown(c.tx, d)

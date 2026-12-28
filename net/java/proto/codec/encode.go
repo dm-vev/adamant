@@ -171,6 +171,8 @@ func encodeLegacyDataCarriers(w *java.Writer, pk v777.Packet, mapParticle func(i
 		w.VarInt(p.VillagerXP)
 		w.Bool(p.ShowProgress)
 		w.Bool(p.CanRestock)
+	case *v777.PlayS2CUpdateRecipesPacket:
+		p.EncodeWith(w, mapComponent775776)
 	default:
 		pk.Encode(w)
 	}

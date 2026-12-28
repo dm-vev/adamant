@@ -118,7 +118,7 @@ func (p *PolarBear) Dead() bool             { return p.b().dead || p.Health() <=
 // Panicking reports whether the polar bear runs from danger.
 func (p *PolarBear) Panicking() bool { s := p.b(); return s.panic != nil && s.panic.running }
 func (p *PolarBear) Hurt(d float64, src world.DamageSource) (float64, bool) {
-	if p.Dead() || d <= 0 {
+	if p.Dead() || d < 0 {
 		return 0, false
 	}
 	s := p.b()

@@ -106,6 +106,11 @@ func (i ItemFrame) BreakInfo() BreakInfo {
 		if !i.Item.Empty() {
 			dropItem(tx, i.Item, pos.Vec3Centre())
 		}
+		name := "entity.item_frame.break"
+		if i.Glowing {
+			name = "entity.glow_item_frame.break"
+		}
+		tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: name, Volume: 1, Pitch: 1})
 	})
 }
 

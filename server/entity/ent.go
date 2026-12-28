@@ -147,11 +147,14 @@ func (e *Ent) SetVelocity(v mgl64.Vec3) {
 func (e *Ent) Teleport(pos mgl64.Vec3) {
 	viewers := e.tx.Viewers(e.data.Pos)
 	e.data.Pos = pos
+	if ai, _ := e.mobAI(); ai != nil {
+		ai.prevPos = pos
+	}
 	for _, v := range viewers {
 		v.ViewEntityTeleport(e, pos)
 	}
 	e.tx.ReleaseViewers(viewers)
-	e.movesShown(pos, e.data.Rot, e.data.Rot.Yaw())
+	e.movesShown(pos, e.data.Rot, e.HeadYaw())
 }
 
 // TeleportThroughGateway preserves ordinary entities' motion and rotation.

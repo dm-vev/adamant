@@ -122,8 +122,14 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		entries = appendArrowMetadata(entries, beh)
 	case "minecraft:area_effect_cloud":
 		entries = appendCloudMetadata(data, entries, beh)
+	case "minecraft:fireworks_rocket":
+		entries = s.appendFireworkMetadata(data, entries, beh)
 	case "minecraft:painting":
 		entries = appendPaintingMetadata(data, entries, e)
+	case "minecraft:eye_of_ender_signal":
+		entries = append(entries, v777.EntityDataEntry{
+			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, item.NewStack(item.EnderEye{}, 1)),
+		})
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)
@@ -429,6 +435,15 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 		}
 		entries = append(entries, v777.EntityDataEntry{Index: 18, Serializer: v777.SerByte, Value: wool})
 	}
+	if sc, ok := e.(*entity.SulfurCube); ok && wireID == "minecraft:sulfur_cube" {
+		entries = append(entries,
+			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: sc.Baby()},
+			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
+			v777.EntityDataEntry{Index: 18, Serializer: v777.SerInt, Value: int32(sc.Size())},
+			v777.EntityDataEntry{Index: 19, Serializer: v777.SerInt, Value: int32(sc.MaxFuse())},
+			v777.EntityDataEntry{Index: 20, Serializer: v777.SerBoolean, Value: sc.FromBucket()},
+		)
+	}
 	return entries
 }
 
@@ -513,6 +528,28 @@ func appendCloudMetadata(data *javadata.Table, entries []v777.EntityDataEntry, b
 		v777.EntityDataEntry{Index: 8, Serializer: v777.SerFloat, Value: radius},
 		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: false},
 		v777.EntityDataEntry{Index: 10, Serializer: v777.SerParticle, Value: particle},
+	)
+}
+
+func (s *Session) appendFireworkMetadata(data *javadata.Table, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var fw item.Firework
+	attachedID := java.None[int32]()
+	if fb, ok := beh.(interface {
+		Firework() item.Firework
+		Attached() bool
+		Owner() *world.EntityHandle
+	}); ok {
+		fw = fb.Firework()
+		if fb.Attached() && fb.Owner() != nil {
+			if id, ok := s.lookupEntityID(fb.Owner()); ok {
+				attachedID = java.Some(id)
+			}
+		}
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, item.NewStack(fw, 1))},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerOptionalUnsignedInt, Value: attachedID},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerBoolean, Value: false},
 	)
 }
 

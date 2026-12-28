@@ -40,6 +40,11 @@ func (s *Session) clearTrackedPositions() {
 	s.trackedPosMu.Lock()
 	clear(s.trackedPos)
 	s.trackedPosMu.Unlock()
+	ex := s.extras()
+	ex.mu.Lock()
+	clear(ex.dyingEntities)
+	ex.dyingCount.Store(0)
+	ex.mu.Unlock()
 }
 
 func (s *Session) setTrackedPos(id int32, st trackedEntityState) {
@@ -155,6 +160,14 @@ func (s *Session) ViewEntity(e world.Entity) {
 	if id == 0 {
 		return
 	}
+	if ex := s.extras(); ex.dyingCount.Load() > 0 {
+		ex.mu.Lock()
+		if _, dying := ex.dyingEntities[id]; dying {
+			delete(ex.dyingEntities, id)
+			ex.dyingCount.Store(int32(len(ex.dyingEntities)))
+		}
+		ex.mu.Unlock()
+	}
 	pos := e.Position()
 	rot := e.Rotation()
 	headYaw := entityHeadYawVal(e, rot.Yaw())
@@ -239,7 +252,73 @@ func (s *Session) HideEntity(e world.Entity) {
 	}
 	s.deleteTrackedPos(id)
 	s.removeEntityPassengers(id)
+	if ex := s.extras(); ex.dyingCount.Load() > 0 {
+		ex.mu.Lock()
+		_, dying := ex.dyingEntities[id]
+		ex.mu.Unlock()
+		if dying {
+			return
+		}
+	}
 	s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: []int32{id}})
+}
+
+func (s *Session) sendEntityDeath(e world.Entity, id int32) {
+	s.writePacket(&v777.PlayS2CSetEntityDataPacket{
+		EntityID: id,
+		Items: []v777.EntityDataEntry{
+			{Index: 6, Serializer: v777.SerPose, Value: v777.PoseDying},
+			{Index: 9, Serializer: v777.SerFloat, Value: float32(0)},
+		},
+	})
+	s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 3})
+	if shouldAnimateDeath(e) {
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.dyingEntities[id] = 20
+		ex.dyingCount.Store(int32(len(ex.dyingEntities)))
+		ex.mu.Unlock()
+	}
+}
+
+func shouldAnimateDeath(e world.Entity) bool {
+	if e == nil || e.H() == nil {
+		return false
+	}
+	if _, ok := e.(entity.Living); !ok {
+		return false
+	}
+	if _, isPlayer := e.(Controllable); isPlayer {
+		return false
+	}
+	return world.CanonicalEntityTypeID(e.H().Type().EncodeEntity()) != "minecraft:ender_dragon"
+}
+
+func (s *Session) tickDyingEntities() {
+	ex := s.extras()
+	if ex.dyingCount.Load() == 0 {
+		return
+	}
+	var expired []int32
+	ex.mu.Lock()
+	for id, rem := range ex.dyingEntities {
+		rem--
+		if rem <= 0 {
+			delete(ex.dyingEntities, id)
+			expired = append(expired, id)
+		} else {
+			ex.dyingEntities[id] = rem
+		}
+	}
+	ex.dyingCount.Store(int32(len(ex.dyingEntities)))
+	ex.mu.Unlock()
+	if len(expired) == 0 {
+		return
+	}
+	for _, id := range expired {
+		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 60})
+	}
+	s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: expired})
 }
 
 // ViewEntityLink sends a passenger list update for ridden when rider mounts or dismounts.
@@ -462,6 +541,7 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 			Position: v777.PositionPath{Type: 0, EndPosition: v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]}},
 			YRot:     yaw,
 			XRot:     pitch,
+			YHeadRot: hy,
 			OnGround: onGround,
 		})
 		s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: hy})
@@ -471,9 +551,12 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 	dy := int16(ry)
 	dz := int16(rz)
 	posChanged := dx != 0 || dy != 0 || dz != 0
-	rotChanged := rot != prev.rot
-	if !posChanged && !rotChanged {
-		if headYaw != prev.headYaw {
+	rotChanged := java.PackAngle(yaw) != java.PackAngle(float32(prev.rot.Yaw())) ||
+		java.PackAngle(pitch) != java.PackAngle(float32(prev.rot.Pitch()))
+	headChanged := java.PackAngle(hy) != java.PackAngle(float32(prev.headYaw))
+	groundChanged := onGround != prev.onGround
+	if !posChanged && !rotChanged && !groundChanged {
+		if headChanged {
 			prev.headYaw = headYaw
 			s.setTrackedPos(id, prev)
 			s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: hy})
@@ -505,7 +588,7 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 			XRot:     pitch,
 		})
 	}
-	if headYaw != prev.headYaw || rotChanged {
+	if headChanged || rotChanged {
 		s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: hy})
 	}
 }
@@ -696,7 +779,7 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 	case entity.EnchantedHitAction:
 		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 2})
 	case entity.DeathAction:
-		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 3})
+		s.sendEntityDeath(e, id)
 	case entity.PickedUpAction:
 		if act.Collector != nil {
 			collectorID, ok := s.lookupEntityID(act.Collector.H())

@@ -62,8 +62,8 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	}
 
 	held, _ := p.HeldItems()
-	if _, ok := held.Item().(item.Sword); ok && p.GameMode().CreativeInventory() {
-		// Can't break blocks with a sword in creative mode.
+	if cannotBreakInCreative(held.Item()) && p.GameMode().CreativeInventory() {
+		// Can't break blocks with a sword, mace or trident in creative mode.
 		return
 	}
 	// Note: We intentionally store this regardless of whether the breaking proceeds, so that we
@@ -91,6 +91,17 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 		viewer.ViewBlockAction(pos, block.StartCrackAction{BreakTime: p.lastBreakDuration})
 	}
 	releaseBorrowedViewers(p.tx, viewers, release)
+}
+
+// cannotBreakInCreative reports whether i prevents breaking blocks in creative mode,
+// matching vanilla Java (sword, mace, trident).
+func cannotBreakInCreative(i world.Item) bool {
+	switch i.(type) {
+	case item.Sword, item.Mace, item.Trident:
+		return true
+	default:
+		return false
+	}
 }
 
 // breakTime returns the time needed to break a block at the position passed, taking into account the item
@@ -278,6 +289,10 @@ func (p *Player) BreakBlock(pos cube.Pos) {
 		return
 	}
 	held, _ := p.HeldItems()
+	if cannotBreakInCreative(held.Item()) && p.GameMode().CreativeInventory() {
+		p.resendNearbyBlocks(pos)
+		return
+	}
 	drops := p.drops(pos, held, b)
 	tileDrops := p.tx.World().GameRuleBool("block_drops")
 	if !tileDrops {

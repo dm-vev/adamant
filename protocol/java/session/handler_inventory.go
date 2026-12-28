@@ -3,16 +3,50 @@ package session
 import (
 	"fmt"
 	"slices"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
 )
+
+func (s *Session) handleBundleItemSelected(pk *v777.PlayC2SBundleItemSelectedPacket, _ *world.Tx, c Controllable) error {
+	if c == nil || s.ui == nil || s.inv == nil {
+		return nil
+	}
+	m := s.menu.Load()
+	slot, ok := s.resolveClickSlot(m, int(pk.SlotIndex))
+	if !ok || slot.Inv == nil {
+		return nil
+	}
+	ex := s.extras()
+	ex.inInventoryTx.Store(true)
+	defer ex.inInventoryTx.Store(false)
+
+	b := c.BeginMenu(s.nameMenuSlot)
+	cur, err := b.Item(slot)
+	if err != nil {
+		b.Rollback()
+		return nil
+	}
+	if _, isBundle := cur.Item().(item.Bundle); !isBundle {
+		b.Rollback()
+		return nil
+	}
+	ref := menu.Ref{Slot: slot, Name: s.nameMenuSlot(slot, 0)}
+	if err := b.SelectBundleItem(ref, int(pk.SelectedItemIndex)); err != nil {
+		b.Rollback()
+		return nil
+	}
+	b.Commit()
+	return nil
+}
 
 func (s *Session) handleSetCarriedItem(pk *v777.PlayC2SSetCarriedItemPacket, _ *world.Tx, c Controllable) error {
 	if c == nil || pk.Slot < 0 || pk.Slot > 8 {
@@ -70,7 +104,7 @@ func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotS
 	if m == nil || m.Kind() != menu.Crafter || pk.ContainerID <= 0 || pk.ContainerID != s.currentMenuContainerID() {
 		return nil
 	}
-	_ = c.SetCrafterSlotDisabled(m.Pos(), int(pk.SlotID), pk.NewState)
+	_ = c.SetCrafterSlotDisabled(m.Pos(), int(pk.SlotID), !pk.NewState)
 	return nil
 }
 
@@ -92,16 +126,110 @@ func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx
 	return nil
 }
 
-func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, _ *world.Tx, _ Controllable) error {
+func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, tx *world.Tx, c Controllable) error {
 	m := s.menu.Load()
 	if m == nil || m.Kind() != menu.Merchant || pk.Item < 0 {
 		return nil
 	}
+	selected := int(pk.Item)
 	ex := s.extras()
 	ex.mu.Lock()
-	ex.selectedTrade = int(pk.Item)
+	ex.selectedTrade = selected
+	offers := ex.merchantOffers
 	ex.mu.Unlock()
+	if c == nil || s.ui == nil || s.inv == nil {
+		return nil
+	}
+	if tx != nil && c.H() != nil {
+		if _, merchant, err := m.Merchant(tx); err == nil {
+			if live, err := merchant.MerchantOffersFor(c); err == nil {
+				offers = live
+				ex.mu.Lock()
+				ex.merchantOffers = slices.Clone(live)
+				ex.mu.Unlock()
+			}
+		}
+	}
+	ex.inInventoryTx.Store(true)
+	defer ex.inInventoryTx.Store(false)
+
+	b := c.BeginMenu(s.nameMenuSlot)
+	s.tryMoveTradeItems(b, offers, selected)
+	b.Commit()
+	s.ResyncInventory()
 	return nil
+}
+
+func (s *Session) tryMoveTradeItems(b *menu.Tx, offers []entity.MerchantOffer, selected int) {
+	invTargets := make([]menu.Slot, 36)
+	for i := range 36 {
+		invTargets[i] = menu.Slot{Inv: s.inv, Index: i}
+	}
+	for _, uiSlot := range [2]int{menu.UITradeInputA, menu.UITradeInputB} {
+		srcSlot := menu.Slot{Inv: s.ui, Index: uiSlot}
+		st, err := b.Item(srcSlot)
+		if err != nil || st.Empty() {
+			continue
+		}
+		_ = s.moveStackToTargets(b, menu.Ref{Slot: srcSlot, Name: s.nameMenuSlot(srcSlot, 0)}, st, invTargets)
+	}
+	if selected < 0 || selected >= len(offers) {
+		return
+	}
+	o := offers[selected]
+	if (o.MaxUses > 0 && o.Uses >= o.MaxUses) || o.Input.Empty() || o.Output.Empty() {
+		return
+	}
+	s.fillTradeInputSlot(b, menu.UITradeInputA, o.CostA())
+	if !o.SecondaryInput.Empty() {
+		s.fillTradeInputSlot(b, menu.UITradeInputB, o.SecondaryInput)
+	} else {
+		// If returning UITradeInputB failed because the inventory was full,
+		// retry once after filling UITradeInputA may have freed a slot.
+		bSlot := menu.Slot{Inv: s.ui, Index: menu.UITradeInputB}
+		if leftover, err := b.Item(bSlot); err == nil && !leftover.Empty() {
+			_ = s.moveStackToTargets(b, menu.Ref{Slot: bSlot, Name: s.nameMenuSlot(bSlot, 0)}, leftover, invTargets)
+		}
+	}
+}
+
+func (s *Session) fillTradeInputSlot(b *menu.Tx, uiSlot int, cost item.Stack) {
+	if cost.Empty() || s.ui == nil || s.inv == nil {
+		return
+	}
+	dstSlot := menu.Slot{Inv: s.ui, Index: uiSlot}
+	dstRef := menu.Ref{Slot: dstSlot, Name: s.nameMenuSlot(dstSlot, 0)}
+	cur, err := b.Item(dstSlot)
+	if err != nil {
+		return
+	}
+	if !cur.Empty() && !cur.Comparable(cost) {
+		return
+	}
+	maxFill := cost.MaxCount()
+	filled := cur.Count()
+	for i := range 36 {
+		if filled >= maxFill {
+			break
+		}
+		srcSlot := menu.Slot{Inv: s.inv, Index: i}
+		st, err := b.Item(srcSlot)
+		if err != nil || st.Empty() || !st.Comparable(cost) {
+			continue
+		}
+		if !cur.Empty() && !st.Comparable(cur) {
+			continue
+		}
+		take := min(st.Count(), maxFill-filled)
+		if take <= 0 {
+			continue
+		}
+		srcRef := menu.Ref{Slot: srcSlot, Name: s.nameMenuSlot(srcSlot, 0)}
+		if err := b.Move(srcRef, dstRef, take); err == nil {
+			filled += take
+			cur, _ = b.Item(dstSlot)
+		}
+	}
 }
 
 func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, c Controllable) error {
@@ -260,6 +388,15 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 	if c == nil || !c.GameMode().CreativeInventory() {
 		return nil
 	}
+	if isForbiddenCreativeWireItem(s.table(), pk.Item) {
+		if pk.SlotNum >= 0 && pk.SlotNum < 46 {
+			if dst, ok := s.playerContainerToMenuSlot(int(pk.SlotNum)); ok && dst.Inv != nil {
+				s.sendPlayerSlot(pk.SlotNum, slotItemOrEmpty(dst.Inv, dst.Index))
+			}
+		}
+		s.writePacket(&v777.PlayS2CSetCursorItemPacket{Contents: v777.ItemStack{}})
+		return nil
+	}
 	wanted := decodeItemStack(s.table(), pk.Item)
 	if pk.SlotNum < 0 {
 		if !wanted.Empty() {
@@ -285,14 +422,23 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 		s.ResyncInventory()
 		return nil
 	}
+	if pk.SlotNum >= 5 && pk.SlotNum <= 8 {
+		ex.lastSelfEquipNano.Store(time.Now().UnixNano())
+	}
 	b.Commit()
-	s.ResyncInventory()
+	if !wanted.Empty() {
+		s.sendPlayerSlot(pk.SlotNum, slotItemOrEmpty(dst.Inv, dst.Index))
+	}
 	return nil
 }
 
 func (s *Session) applyCreativeSlot(b *menu.Tx, slotNum int16, dst menu.Slot, wire v777.ItemStack, wanted item.Stack) error {
 	dstRef := menu.Ref{Slot: dst, Name: s.nameMenuSlot(dst, 0)}
 	if cur, err := b.Item(dst); err == nil && !cur.Empty() {
+		if !wanted.Empty() && cur.Equal(wanted) {
+			s.rememberCreativeSlot(slotNum, wire, wanted)
+			return nil
+		}
 		if err := b.Destroy(dstRef, cur.Count()); err != nil {
 			return err
 		}
@@ -368,6 +514,9 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 		ex.mu.Unlock()
 		s.ResyncInventory()
 		return nil
+	}
+	if m == nil && isArmorOrOffhandClick(pk) {
+		ex.lastSelfEquipNano.Store(time.Now().UnixNano())
 	}
 	b.Commit()
 	ex.mu.Lock()
@@ -467,6 +616,9 @@ func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Control
 	if err != nil {
 		return err
 	}
+	if handled, err := s.applyBundlePickupClick(b, btn, targetStack, cursorStack, targetRef, cursorRef); handled {
+		return err
+	}
 	if btn == 1 {
 		if cursorStack.Empty() && !targetStack.Empty() {
 			return b.Move(targetRef, cursorRef, (targetStack.Count()+1)/2)
@@ -496,6 +648,56 @@ func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Control
 		return nil
 	}
 	return b.Swap(cursorRef, targetRef)
+}
+
+func isArmorOrOffhandClick(pk *v777.PlayC2SContainerClickPacket) bool {
+	if (pk.SlotNum >= 5 && pk.SlotNum <= 8) || pk.SlotNum == 45 {
+		return true
+	}
+	if pk.ContainerIn == v777.ContainerInputSwap && pk.ButtonNum == 40 {
+		return true
+	}
+	return pk.ContainerIn == v777.ContainerInputQuickMove && pk.SlotNum >= 9 && pk.SlotNum <= 44
+}
+
+func (s *Session) applyBundlePickupClick(b *menu.Tx, btn int8, targetStack, cursorStack item.Stack, targetRef, cursorRef menu.Ref) (bool, error) {
+	targetBundle, targetIsBundle := targetStack.Item().(item.Bundle)
+	cursorBundle, cursorIsBundle := cursorStack.Item().(item.Bundle)
+	if !targetIsBundle && !cursorIsBundle {
+		return false, nil
+	}
+	targetHasItems := targetIsBundle && len(targetBundle.Contents(targetStack).Items) > 0
+	cursorHasItems := cursorIsBundle && len(cursorBundle.Contents(cursorStack).Items) > 0
+	if btn == 1 {
+		if cursorStack.Empty() && targetIsBundle {
+			if targetHasItems {
+				return true, b.ExtractFromBundle(targetRef, cursorRef)
+			}
+			return true, b.Move(targetRef, cursorRef, 1)
+		}
+		if cursorIsBundle && targetStack.Empty() {
+			if cursorHasItems {
+				return true, b.ExtractFromBundle(cursorRef, targetRef)
+			}
+			return true, b.Move(cursorRef, targetRef, 1)
+		}
+		if cursorIsBundle && !targetStack.Empty() {
+			if cursorHasItems {
+				return true, b.ExtractFromBundle(cursorRef, targetRef)
+			}
+			return true, nil
+		}
+		// Vanilla BundleItem.overrideOtherStackedOnMe returns false for right-click
+		// with a non-empty non-bundle cursor, letting applyPickupClick swap slots.
+		return false, nil
+	}
+	if !cursorStack.Empty() && targetIsBundle {
+		return true, b.Move(cursorRef, targetRef, cursorStack.Count())
+	}
+	if cursorIsBundle && !targetStack.Empty() {
+		return true, b.Move(targetRef, cursorRef, targetStack.Count())
+	}
+	return false, nil
 }
 
 func (s *Session) applyResultPickup(b *menu.Tx, m *menu.Menu, c Controllable, targetRef, cursorRef menu.Ref) error {
@@ -630,6 +832,12 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		ex.mu.Lock()
 		sel := ex.selectedTrade
 		ex.mu.Unlock()
+		if matched, _, ok := s.matchMerchantTrade(m); ok {
+			ex.mu.Lock()
+			ex.selectedTrade = matched
+			ex.mu.Unlock()
+			sel = matched
+		}
 		return b.Trade(sel, 1)
 	}
 	return nil
@@ -671,6 +879,11 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 			return p, true, func(b *menu.Tx) error { return b.Weave(pat, 1) }
 		}
 		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching loom pattern") }
+	case menu.Merchant:
+		if idx, p, ok := s.matchMerchantTrade(m); ok {
+			return p, true, func(b *menu.Tx) error { return b.Trade(idx, 1) }
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching merchant trade") }
 	default:
 		return item.Stack{}, false, func(b *menu.Tx) error { return s.prepareMenuResult(b, m, c) }
 	}

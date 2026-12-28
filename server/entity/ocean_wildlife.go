@@ -188,7 +188,7 @@ func (m *oceanWildlife) SetMaxHealth(h float64) { m.b().health.SetMaxHealth(h) }
 func (m *oceanWildlife) Dead() bool             { return m.b().dead || m.Health() <= 0 }
 func (m *oceanWildlife) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := m.b()
-	if m.Dead() || d <= 0 {
+	if m.Dead() || d < 0 {
 		return 0, false
 	}
 	var ok bool

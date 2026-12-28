@@ -260,7 +260,7 @@ func (s *netherState) jumpInLiquid(m *Mob, lava bool) bool {
 	return true
 }
 func (s *netherState) Hurt(e *Ent, self world.Entity, d float64, src world.DamageSource) (float64, bool) {
-	if s.dead || d <= 0 {
+	if s.dead || d < 0 {
 		return 0, false
 	}
 	if src.Fire() && (s.kind == blazeKind || s.kind == magmaKind) {

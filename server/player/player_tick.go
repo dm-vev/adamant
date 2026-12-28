@@ -63,7 +63,7 @@ func (p *Player) Tick(tx *world.Tx, current int64) {
 	p.tickFrostWalker()
 	p.checkEntitySteppers()
 
-	p.effects.Tick(p, p.tx)
+	p.effects.TickWithExpire(p, p.tx, p.client().SendEffectRemoval)
 
 	p.tickFood()
 	p.tickAirSupply()
@@ -168,6 +168,11 @@ func (p *Player) tickFallFlying() {
 	if !p.Gliding() {
 		return
 	}
+	sameTickStart := p.hasGlideStartTick && p.tx != nil && p.tx.CurrentTick() == p.glideStartTick
+	if (p.onGround && !sameTickStart) || p.insideOfWater() || p.Riding() != nil || p.Flying() {
+		p.StopGliding()
+		return
+	}
 	chest := p.Armour().Chestplate()
 	if _, ok := chest.Item().(item.Elytra); !ok || chest.Durability() < 2 {
 		p.StopGliding()
@@ -249,6 +254,9 @@ func (p *Player) tickChangedWorld(tx *world.Tx) {
 // entity stays with it, as ServerPlayer.tick moves it to its camera, and does not fall.
 func (p *Player) travel() {
 	if p.simulated() && !p.Immobile() && p.spectating == nil {
+		if !p.movementChunkAreaReady(p.Position(), p.Velocity()) {
+			return
+		}
 		m := p.mc.TickMovement(p, p.Position(), p.Velocity(), p.Rotation(), p.Rotation(), p.tx)
 		m.Send()
 

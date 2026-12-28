@@ -818,16 +818,24 @@ func sendRegistriesAndTags(conn *java.Conn, proto *versions.Protocol, knownPacks
 		}
 	}
 
-	vanillaTags := proto.Table().VanillaTags()
+	return writeWirePacket(proto.Wire, conn, codec.StateConfig, buildUpdateTagsPacket(proto.Table()))
+}
+
+func buildUpdateTagsPacket(data *javadata.Table) *v777.ConfigUpdateTagsPacket {
+	vanillaTags := data.VanillaTags()
 	wireTags := make([]v777.RegistryTags, len(vanillaTags))
 	for i, tr := range vanillaTags {
 		entries := make([]v777.TagEntry, len(tr.Tags))
 		for j, tag := range tr.Tags {
-			entries[j] = v777.TagEntry{Name: tag.Name, IDs: tag.IDs}
+			ids := tag.IDs
+			if tr.Registry == "minecraft:painting_variant" && tag.Name == "minecraft:placeable" {
+				ids = nil
+			}
+			entries[j] = v777.TagEntry{Name: tag.Name, IDs: ids}
 		}
 		wireTags[i] = v777.RegistryTags{Registry: tr.Registry, Tags: entries}
 	}
-	return writeWirePacket(proto.Wire, conn, codec.StateConfig, &v777.ConfigUpdateTagsPacket{Registries: wireTags})
+	return &v777.ConfigUpdateTagsPacket{Registries: wireTags}
 }
 
 func disconnectLogin(conn *java.Conn, wire *codec.Codec, msg string) {
@@ -1044,6 +1052,7 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 			WalkingSpeed: 0.1,
 		},
 		&v777.PlayS2CSetHeldSlotPacket{Slot: 0},
+		stonecutterUpdateRecipesPacket(s.table()),
 		&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart},
 		&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()},
 	}

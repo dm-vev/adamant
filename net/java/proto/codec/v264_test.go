@@ -358,3 +358,153 @@ func TestAddEntityMotionGuardedOnPre264(t *testing.T) {
 		}
 	}
 }
+
+func TestV264EntityPositionSyncYHeadRot(t *testing.T) {
+	pk := &v777.PlayS2CEntityPositionSyncPacket{
+		EntityID: 55,
+		Position: v777.PositionPath{
+			Type:        1,
+			EndPosition: v777.Vec3{X: 3, Y: 64, Z: 5},
+			Steps:       []v777.PositionStep{{Pos: v777.Vec3{X: 3, Y: 64, Z: 5}, TickOffset: 2}},
+		},
+		YRot:     90,
+		XRot:     -12.5,
+		YHeadRot: 145.25,
+		OnGround: true,
+	}
+	for _, c := range []*Codec{V778, V779} {
+		id, body, send, err := c.EncodePacket(StatePlay, pk)
+		if err != nil || !send || id != v777.PlayS2CEntityPositionSync+1 {
+			t.Fatalf("v%d EntityPositionSync = (%#x, %v, %v), want %#x", c.Number, id, send, err, v777.PlayS2CEntityPositionSync+1)
+		}
+		r := java.NewReader(body)
+		eid := r.VarInt()
+		pos := v777.DecodePositionPath(r)
+		yRot := r.Float32()
+		xRot := r.Float32()
+		yHeadRot := r.Float32()
+		onGround := r.Bool()
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d EntityPositionSync decode err=%v rem=%d", c.Number, r.Err(), r.Len())
+		}
+		if eid != 55 || len(pos.Steps) != 1 || yRot != 90 || xRot != -12.5 || yHeadRot != 145.25 || !onGround {
+			t.Fatalf("v%d EntityPositionSync mismatch: eid=%d yRot=%v xRot=%v yHeadRot=%v onGround=%v", c.Number, eid, yRot, xRot, yHeadRot, onGround)
+		}
+	}
+}
+
+func TestV264BundleContentsAndUpdateRecipes(t *testing.T) {
+	if got := mapComponent778779(53); got != v777.ComponentBundleContents {
+		t.Fatalf("mapComponent778779(53) = %d, want %d", got, v777.ComponentBundleContents)
+	}
+	bundle264 := v777.ItemStack{
+		ItemID: 900,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{{
+				TypeID: 53, // minecraft:bundle_contents in 26.4/26.4.1
+				Value: []v777.ItemStack{{
+					ItemID: 100,
+					Count:  2,
+					Patch: v777.DataComponentPatch{
+						Added: []v777.DataComponent{{TypeID: 54, Value: v777.PotionContents{Potion: java.Some[int32](9)}}},
+					},
+				}},
+			}},
+		},
+	}
+	var cw java.Writer
+	cw.Int16(36)
+	v777.EncodeItemStackWith(&cw, bundle264, true, mapComponent778779)
+	recipes := &v777.PlayS2CUpdateRecipesPacket{
+		PropertySets: []v777.RecipePropertySet{{Key: "minecraft:smoker_input", Items: []int32{5, 6}}},
+		StonecutterRecipes: []v777.StonecutterRecipeDisplay{{
+			Input:  v777.RecipeIngredient{Tag: "minecraft:planks"},
+			Result: v777.SlotDisplay{TypeID: v777.SlotDisplayItemStack, Stack: bundle264},
+		}},
+	}
+	for _, c := range []*Codec{V778, V779} {
+		got, err := c.DecodePacket(StatePlay, v777.PlayC2SSetCreativeModeSlot, cw.B)
+		if err != nil {
+			t.Fatalf("v%d creative bundle decode err=%v", c.Number, err)
+		}
+		cs := got.(*v777.PlayC2SSetCreativeModeSlotPacket)
+		if cs.SlotNum != 36 || len(cs.Item.Patch.Added) != 1 || cs.Item.Patch.Added[0].TypeID != 53 {
+			t.Fatalf("v%d creative bundle mismatch: %+v", c.Number, cs)
+		}
+		items := cs.Item.Patch.Added[0].Value.([]v777.ItemStack)
+		if len(items) != 1 || items[0].Patch.Added[0].Value.(v777.PotionContents).Potion.Val != 9 {
+			t.Fatalf("v%d creative bundle nested potion mismatch: %+v", c.Number, items)
+		}
+
+		id, body, send, err := c.EncodePacket(StatePlay, recipes)
+		if err != nil || !send || id != v777.PlayS2CUpdateRecipes+1 {
+			t.Fatalf("v%d UpdateRecipes = (%#x, %v, %v), want %#x", c.Number, id, send, err, v777.PlayS2CUpdateRecipes+1)
+		}
+		r := java.NewReader(body)
+		var dec v777.PlayS2CUpdateRecipesPacket
+		dec.DecodeWith(r, mapComponent778779)
+		if r.Err() != nil || r.Len() != 0 {
+			t.Fatalf("v%d UpdateRecipes decode err=%v rem=%d", c.Number, r.Err(), r.Len())
+		}
+		if len(dec.StonecutterRecipes) != 1 || dec.StonecutterRecipes[0].Input.Tag != "minecraft:planks" {
+			t.Fatalf("v%d UpdateRecipes mismatch: %+v", c.Number, dec)
+		}
+	}
+}
+
+func TestV264ChargedProjectiles(t *testing.T) {
+	if got := mapComponent778779(52); got != v777.ComponentChargedProjectiles {
+		t.Fatalf("mapComponent778779(52) = %d, want %d", got, v777.ComponentChargedProjectiles)
+	}
+	xbow264 := v777.ItemStack{
+		ItemID: 1120,
+		Count:  1,
+		Patch: v777.DataComponentPatch{
+			Added: []v777.DataComponent{{
+				TypeID: 52, // minecraft:charged_projectiles in 26.4/26.4.1 (778/779)
+				Value: []v777.ItemStack{{
+					ItemID: 1121,
+					Count:  1,
+					Patch: v777.DataComponentPatch{
+						Added: []v777.DataComponent{{TypeID: 54, Value: v777.PotionContents{Potion: java.Some[int32](9)}}},
+					},
+				}},
+			}},
+		},
+	}
+	var cw java.Writer
+	cw.Int16(36)
+	v777.EncodeItemStackWith(&cw, xbow264, true, mapComponent778779)
+	for _, c := range []*Codec{V778, V779} {
+		// Delimited creative slot decode.
+		got, err := c.DecodePacket(StatePlay, v777.PlayC2SSetCreativeModeSlot, cw.B)
+		if err != nil {
+			t.Fatalf("v%d creative charged_projectiles decode err=%v", c.Number, err)
+		}
+		cs := got.(*v777.PlayC2SSetCreativeModeSlotPacket)
+		if cs.SlotNum != 36 || len(cs.Item.Patch.Added) != 1 || cs.Item.Patch.Added[0].TypeID != 52 {
+			t.Fatalf("v%d creative charged_projectiles mismatch: %+v", c.Number, cs)
+		}
+		items := cs.Item.Patch.Added[0].Value.([]v777.ItemStack)
+		if len(items) != 1 || items[0].Patch.Added[0].Value.(v777.PotionContents).Potion.Val != 9 {
+			t.Fatalf("v%d creative charged_projectiles nested potion mismatch: %+v", c.Number, items)
+		}
+
+		// Non-delimited ContainerSetSlot encode + decode.
+		id, body, send, err := c.EncodePacket(StatePlay, &v777.PlayS2CContainerSetSlotPacket{ContainerID: 0, StateID: 1, Slot: 36, Item: xbow264})
+		if err != nil || !send || id != v777.PlayS2CContainerSetSlot+1 {
+			t.Fatalf("v%d slot charged_projectiles encode = (%#x, %v, %v)", c.Number, id, send, err)
+		}
+		r := java.NewReader(body)
+		_, _, _ = r.VarInt(), r.VarInt(), r.Int16()
+		dec := v777.DecodeItemStackWith(r, false, mapComponent778779)
+		if r.Err() != nil || r.Len() != 0 || len(dec.Patch.Added) != 1 || dec.Patch.Added[0].TypeID != 52 {
+			t.Fatalf("v%d slot charged_projectiles decode err=%v rem=%d item=%+v", c.Number, r.Err(), r.Len(), dec)
+		}
+		decItems := dec.Patch.Added[0].Value.([]v777.ItemStack)
+		if len(decItems) != 1 || decItems[0].Patch.Added[0].Value.(v777.PotionContents).Potion.Val != 9 {
+			t.Fatalf("v%d slot charged_projectiles nested potion mismatch: %+v", c.Number, decItems)
+		}
+	}
+}

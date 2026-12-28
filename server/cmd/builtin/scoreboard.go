@@ -20,9 +20,9 @@ type scoreboardObjectiveAdd struct {
 }
 type scoreboardObjectiveRemove struct {
 	gameMaster
-	Objectives cmd.SubCommand `cmd:"objectives"`
-	Remove     cmd.SubCommand `cmd:"remove"`
-	Name       string         `cmd:"objective"`
+	Objectives cmd.SubCommand    `cmd:"objectives"`
+	Remove     cmd.SubCommand    `cmd:"remove"`
+	Name       objectiveNameEnum `cmd:"objective"`
 }
 type scoreboardObjectiveList struct {
 	gameMaster
@@ -128,12 +128,12 @@ func (c scoreboardObjectiveRemove) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx
 		o.Error("world unavailable")
 		return
 	}
-	if !m.RemoveObjective(c.Name) {
+	if !m.RemoveObjective(string(c.Name)) {
 		o.Error("objective not found")
 		return
 	}
 	refreshScoreboard(tx, m)
-	o.Printf("Removed objective %s.", c.Name)
+	o.Printf("Removed objective %s.", string(c.Name))
 }
 func (scoreboardObjectiveList) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	m := scoreboardModel(tx)

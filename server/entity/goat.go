@@ -510,7 +510,7 @@ func (g *Goat) Dead() bool { return g.behaviour().dead || g.Health() <= 0 }
 // Panicking reports whether the goat runs from danger.
 func (g *Goat) Panicking() bool { return g.behaviour().panicking() }
 func (g *Goat) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if g.Dead() || v <= 0 {
+	if g.Dead() || v < 0 {
 		return 0, false
 	}
 	b := g.behaviour()

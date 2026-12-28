@@ -131,6 +131,95 @@ func (t *Tx) moveOutOfBundle(from, to Ref, count int, bundleStack, destination i
 	if !destination.Empty() && destination.Count()+extracted.Count() > destination.MaxCount() {
 		return fmt.Errorf("bundle content exceeds destination stack limit")
 	}
+	return t.placeExtractedBundleItem(from, to, updated, extracted, destination)
+}
+
+// ExtractFromBundle removes the currently selected stack (or the first stack
+// if none is selected) from the bundle at from and places it into to, which
+// may be empty or hold a comparable stack with space.
+func (t *Tx) ExtractFromBundle(from, to Ref) error {
+	if err := t.refused(); err != nil {
+		return err
+	}
+	if t.sameSlot(from.Slot, to.Slot) {
+		return fmt.Errorf("extract from bundle: %w", ErrSameSlot)
+	}
+	bundleStack, err := t.Item(from.Slot)
+	if err != nil {
+		return err
+	}
+	bundle, ok := bundleStack.Item().(item.Bundle)
+	if !ok {
+		return fmt.Errorf("source slot does not hold a bundle")
+	}
+	contents := bundle.Contents(bundleStack)
+	if len(contents.Items) == 0 {
+		return fmt.Errorf("bundle is empty")
+	}
+	destination, err := t.Item(to.Slot)
+	if err != nil {
+		return err
+	}
+	if err := t.ensureUnlockedForInventoryMove(bundleStack, from.Slot, to.Slot); err != nil {
+		return err
+	}
+	selIdx := contents.Selected
+	useSelected := selIdx >= 0 && selIdx < len(contents.Items)
+	if !useSelected {
+		selIdx = 0
+	}
+	target := contents.Items[selIdx]
+	extractCount := target.Count()
+	if !destination.Empty() {
+		if !destination.Comparable(target) {
+			return fmt.Errorf("bundle content is incomparable with destination stack")
+		}
+		space := destination.MaxCount() - destination.Count()
+		if space <= 0 {
+			return fmt.Errorf("bundle content exceeds destination stack limit")
+		}
+		extractCount = min(extractCount, space)
+	}
+	var (
+		updated   item.Stack
+		extracted item.Stack
+	)
+	if useSelected {
+		updated, extracted, ok = bundle.RemoveSelectedCount(bundleStack, extractCount)
+	} else {
+		updated, extracted, ok = bundle.RemoveFirstCount(bundleStack, extractCount)
+	}
+	if !ok {
+		return fmt.Errorf("bundle is empty")
+	}
+	return t.placeExtractedBundleItem(from, to, updated, extracted, destination)
+}
+
+// SelectBundleItem updates the selected item index inside the bundle at slot.
+func (t *Tx) SelectBundleItem(slot Ref, index int) error {
+	if err := t.refused(); err != nil {
+		return err
+	}
+	st, err := t.Item(slot.Slot)
+	if err != nil {
+		return err
+	}
+	bundle, ok := st.Item().(item.Bundle)
+	if !ok {
+		return fmt.Errorf("slot does not hold a bundle")
+	}
+	contents := bundle.Contents(st)
+	if index < -1 || index >= len(contents.Items) {
+		index = -1
+	}
+	updated := bundle.WithContents(st, item.BundleContents{
+		Items:    contents.Items,
+		Selected: index,
+	})
+	return t.set(slot, updated)
+}
+
+func (t *Tx) placeExtractedBundleItem(from, to Ref, updated, extracted, destination item.Stack) error {
 	placed := extracted
 	if !destination.Empty() {
 		placed = destination.Grow(extracted.Count())

@@ -86,13 +86,12 @@ func (b Bell) ring(pos cube.Pos, tx *world.Tx, face cube.Face, redstone bool) {
 		tx.PlaySound(pos.Vec3(), sound.BellRing{})
 	}
 	tx.SetBlock(pos, b, &world.SetOpts{DisableBlockUpdates: true, DisableLiquidDisplacement: true})
-	if redstone {
-		viewers := tx.Viewers(pos.Vec3())
-		for _, viewer := range viewers {
-			viewer.ViewBlockAction(pos, BellRingAction{Bell: b})
-		}
-		tx.ReleaseViewers(viewers)
-	} else {
+	viewers := tx.Viewers(pos.Vec3())
+	for _, viewer := range viewers {
+		viewer.ViewBlockAction(pos, BellRingAction{Bell: b, Redstone: redstone})
+	}
+	tx.ReleaseViewers(viewers)
+	if !redstone {
 		// Native player use sends the changed state and one actor snapshot
 		// before its sound, unlike the actor-pass redstone notification pair.
 		tx.PlaySound(pos.Vec3(), sound.BellRing{AfterBlock: true})
@@ -296,6 +295,15 @@ func (b Bell) canRing(face cube.Face) bool {
 		return face.Axis() != b.Facing.Face().Axis()
 	}
 	return false
+}
+
+// RingDirection returns the horizontal direction the bell last swung towards,
+// or the bell's facing direction if no horizontal ring direction is set.
+func (b Bell) RingDirection() cube.Face {
+	if b.ringDirection >= cube.FaceNorth && b.ringDirection <= cube.FaceEast {
+		return b.ringDirection
+	}
+	return b.Facing.Face()
 }
 
 // ringDirectionID returns the Direction the bell last swung towards as the

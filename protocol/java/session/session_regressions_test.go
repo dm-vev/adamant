@@ -128,7 +128,6 @@ func TestMobMetadataByEntityClass(t *testing.T) {
 		}{
 			{"skeleton", skeleton},
 			{"cod", cod},
-			{"sulfur_cube", cubeMob},
 		} {
 			meta := s.buildEntityMetadata(tc.ent)
 			if _, ok := metaEntryByIndex(meta, 15); !ok {
@@ -140,6 +139,15 @@ func TestMobMetadataByEntityClass(t *testing.T) {
 					err = fmt.Errorf("%s unexpectedly emitted index %d: %+v", tc.name, bad, meta)
 					return
 				}
+			}
+		}
+
+		// SulfurCube: index 15 mobFlags, 16 baby, 17 ageLocked, 18 size, 19 maxFuse, 20 fromBucket.
+		scMeta := s.buildEntityMetadata(cubeMob)
+		for _, idx := range []uint8{15, 16, 17, 18, 19, 20} {
+			if _, ok := metaEntryByIndex(scMeta, idx); !ok {
+				err = fmt.Errorf("sulfur_cube missing index %d: %+v", idx, scMeta)
+				return
 			}
 		}
 	})

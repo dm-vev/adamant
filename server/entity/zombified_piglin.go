@@ -117,7 +117,7 @@ func (z *ZombifiedPiglin) viewAction(a world.EntityAction) {
 }
 func (z *ZombifiedPiglin) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := z.z()
-	if d <= 0 || z.Dead() || src.Fire() {
+	if d < 0 || z.Dead() || src.Fire() {
 		return 0, false
 	}
 	d, ok := s.ai.DamageCooldown(z.tx, d)

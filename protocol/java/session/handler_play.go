@@ -96,6 +96,8 @@ var playHandlers = map[int32]rawPacketHandler{
 		(*Session).handleEditBook),
 
 	// Inventory & menus.
+	v777.PlayC2SBundleItemSelected: decodePlay(func() *v777.PlayC2SBundleItemSelectedPacket { return new(v777.PlayC2SBundleItemSelectedPacket) },
+		(*Session).handleBundleItemSelected),
 	v777.PlayC2SSetCarriedItem: decodePlay(func() *v777.PlayC2SSetCarriedItemPacket { return new(v777.PlayC2SSetCarriedItemPacket) },
 		(*Session).handleSetCarriedItem),
 	v777.PlayC2SContainerClick: decodePlay(func() *v777.PlayC2SContainerClickPacket { return new(v777.PlayC2SContainerClickPacket) },
@@ -216,6 +218,8 @@ func (s *Session) dispatchPlayWorldAndMenuPacket(pk v777.Packet, tx *world.Tx, c
 		return s.handleSignUpdate(p, tx, c)
 	case *v777.PlayC2SEditBookPacket:
 		return s.handleEditBook(p, tx, c)
+	case *v777.PlayC2SBundleItemSelectedPacket:
+		return s.handleBundleItemSelected(p, tx, c)
 	case *v777.PlayC2SSetCarriedItemPacket:
 		return s.handleSetCarriedItem(p, tx, c)
 	case *v777.PlayC2SContainerClickPacket:

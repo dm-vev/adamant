@@ -80,15 +80,15 @@ type forceLoadQueryCommand struct {
 
 type fillBiomeCommand struct {
 	worldOpCommand
-	From  mgl64.Vec3 `cmd:"from"`
-	To    mgl64.Vec3 `cmd:"to"`
-	Biome string     `cmd:"biome"`
+	From  mgl64.Vec3    `cmd:"from"`
+	To    mgl64.Vec3    `cmd:"to"`
+	Biome biomeNameEnum `cmd:"biome"`
 }
 type fillBiomeReplaceCommand struct {
 	gameMaster
 	fillBiomeCommand
 	Replace cmd.SubCommand `cmd:"replace"`
-	Filter  string         `cmd:"filter"`
+	Filter  biomeNameEnum  `cmd:"filter"`
 }
 
 func registerWorldTickCommands(srv serverAdapter) {
@@ -317,16 +317,16 @@ func (c fillBiomeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	fillBiome(c, "", false, o, tx)
 }
 func (c fillBiomeReplaceCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
-	fillBiome(c.fillBiomeCommand, c.Filter, true, o, tx)
+	fillBiome(c.fillBiomeCommand, string(c.Filter), true, o, tx)
 }
 func fillBiome(c fillBiomeCommand, filter string, hasFilter bool, o *cmd.Output, tx *world.Tx) {
 	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")
 		return
 	}
-	biome, ok := commandBiome(c.Biome)
+	biome, ok := commandBiome(string(c.Biome))
 	if !ok {
-		o.Errorf("unknown biome %q", c.Biome)
+		o.Errorf("unknown biome %q", string(c.Biome))
 		return
 	}
 	var replace world.Biome

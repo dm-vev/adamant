@@ -174,6 +174,10 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 	ex.prevInputFlags = pk.Flags
 	ex.mu.Unlock()
 
+	if shift && prev&v777.InputShift == 0 && c.Gliding() {
+		c.StopGliding()
+	}
+
 	sprint := pk.Flags&v777.InputSprint != 0
 	if prevSprint := prev&v777.InputSprint != 0; sprint != prevSprint {
 		if sprint && !c.Sprinting() {
@@ -221,11 +225,7 @@ func (s *Session) handlePlayerCommand(pk *v777.PlayC2SPlayerCommandPacket, _ *wo
 	case v777.CmdStartRidingJump:
 		c.RideJump()
 	case v777.CmdStartFallFlying:
-		if !c.Gliding() {
-			c.StartGliding()
-		} else {
-			c.StopGliding()
-		}
+		c.StartGliding()
 	}
 	return nil
 }

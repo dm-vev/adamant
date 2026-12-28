@@ -62,7 +62,9 @@ func TestPlayerMoveDoesNotWaitForGeneratingCollisionChunk(t *testing.T) {
 	}
 	defer func() {
 		release()
-		<-w.Exec(func(tx *world.Tx) { loader.Close(tx) })
+		if loader != nil {
+			<-w.Exec(func(tx *world.Tx) { loader.Close(tx) })
+		}
 		_ = w.Close()
 	}()
 	select {

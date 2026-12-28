@@ -7,6 +7,8 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -114,7 +116,10 @@ func WindBurst(tx *world.Tx, attacker world.Entity, level int) {
 	if level <= len(knockback) {
 		multiplier = knockback[level-1]
 	}
-	windGust(tx, nil, attacker.Position(), 3.5, multiplier, true)
+	pos := attacker.Position()
+	tx.AddParticle(pos, particle.WindBurst{})
+	tx.PlaySound(pos, sound.Custom{Name: "entity.wind_charge.wind_burst", Volume: 1, Pitch: 1})
+	windGust(tx, nil, pos, 3.5, multiplier, true)
 }
 
 // MaceSmashKnockback ports MaceItem.knockback: the living entities around

@@ -65,3 +65,94 @@ func TestSnowballHurtsBlazes(t *testing.T) {
 		}
 	})
 }
+
+type entityActionRecorderViewer struct {
+	world.NopViewer
+	actions []world.EntityAction
+}
+
+func (v *entityActionRecorderViewer) ViewEntityAction(_ world.Entity, a world.EntityAction) {
+	v.actions = append(v.actions, a)
+}
+
+func (v *entityActionRecorderViewer) hasHurtAction() bool {
+	for _, a := range v.actions {
+		if _, ok := a.(HurtAction); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func TestSnowballAndEggAffectMobs(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	viewer := &entityActionRecorderViewer{}
+	loader := world.NewLoader(2, w, viewer)
+	pos := mgl64.Vec3{0.5, 70, 0.5}
+	<-w.Exec(func(tx *world.Tx) {
+		loader.Move(tx, pos)
+		loader.Load(tx, 1)
+	})
+
+	<-w.Exec(func(tx *world.Tx) {
+		defer loader.Close(tx)
+
+		// Negative damage must still be rejected.
+		cow := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: pos})).(*Cow)
+		if dmg, ok := cow.Hurt(-1, ProjectileDamageSource{}); ok || dmg != 0 {
+			t.Fatalf("cow.Hurt(-1) = (%v, %v), want (0, false)", dmg, ok)
+		}
+
+		// Snowball hitting a cow triggers hurt flash, knockback, and 0 HP loss.
+		snowball := tx.AddEntity(NewSnowball(world.EntitySpawnOpts{Position: pos}, nil)).(*Ent)
+		cowHP := cow.Health()
+		viewer.actions = nil
+		snowball.Behaviour().(*ProjectileBehaviour).hitEntity(cow, snowball, mgl64.Vec3{1, 0, 0}, "", tx)
+		if cow.Health() != cowHP {
+			t.Fatalf("cow health changed on snowball hit: got %v, want %v", cow.Health(), cowHP)
+		}
+		if !viewer.hasHurtAction() {
+			t.Fatal("snowball hit on cow did not emit HurtAction")
+		}
+		if cow.Velocity().Len() == 0 {
+			t.Fatal("snowball hit on cow did not apply knockback")
+		}
+		// Second 0-damage hit during the 10-tick immunity window is rejected.
+		if dmg, ok := cow.Hurt(0, ProjectileDamageSource{Projectile: snowball}); ok || dmg != 0 {
+			t.Fatalf("cow.Hurt(0) during cooldown = (%v, %v), want (0, false)", dmg, ok)
+		}
+
+		// Egg hitting a cow triggers hurt flash, knockback, and 0 HP loss.
+		cow2 := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: pos})).(*Cow)
+		egg := tx.AddEntity(NewEgg(world.EntitySpawnOpts{Position: pos}, nil)).(*Ent)
+		cow2HP := cow2.Health()
+		viewer.actions = nil
+		egg.Behaviour().(*eggBehaviour).projectile.hitEntity(cow2, egg, mgl64.Vec3{1, 0, 0}, "", tx)
+		if cow2.Health() != cow2HP {
+			t.Fatalf("cow health changed on egg hit: got %v, want %v", cow2.Health(), cow2HP)
+		}
+		if !viewer.hasHurtAction() {
+			t.Fatal("egg hit on cow did not emit HurtAction")
+		}
+		if cow2.Velocity().Len() == 0 {
+			t.Fatal("egg hit on cow did not apply knockback")
+		}
+
+		// Snowball hitting a blaze deals 3 damage, hurt flash, and knockback.
+		blaze := tx.AddEntity(NewBlaze(world.EntitySpawnOpts{Position: pos})).(*blaze)
+		blazeHP := blaze.Health()
+		viewer.actions = nil
+		snowball.Behaviour().(*ProjectileBehaviour).hitEntity(blaze, snowball, mgl64.Vec3{1, 0, 0}, "", tx)
+		if blaze.Health() != blazeHP-3 {
+			t.Fatalf("blaze health after snowball = %v, want %v", blaze.Health(), blazeHP-3)
+		}
+		if !viewer.hasHurtAction() {
+			t.Fatal("snowball hit on blaze did not emit HurtAction")
+		}
+		if blaze.Velocity().Len() == 0 {
+			t.Fatal("snowball hit on blaze did not apply knockback")
+		}
+	})
+}
