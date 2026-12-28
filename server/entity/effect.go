@@ -104,8 +104,12 @@ func (m *EffectManager) Effects() []effect.Effect {
 	defer m.mu.Unlock()
 
 	effects := m.orderedLocked()
-	initial := append([]effect.Effect(nil), m.initialEffects...)
-	return append(effects, initial...)
+	for _, eff := range m.initialEffects {
+		if _, lasting := eff.Type().(effect.LastingType); lasting {
+			effects = append(effects, eff)
+		}
+	}
+	return effects
 }
 
 // orderedLocked returns the lasting effects in the order of their IDs, so that

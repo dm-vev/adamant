@@ -390,10 +390,11 @@ func (a *Armadillo) Panicking() bool { return a.behaviour().panicking() }
 // it sense danger and roll up, while fire and the like make it unroll.
 func (a *Armadillo) Hurt(v float64, src world.DamageSource) (float64, bool) {
 	b := a.behaviour()
-	if a.Dead() || v < 0 || (src.Fire() && a.hasEffect(effect.FireResistance)) {
+	bypass := bypassesInvulnerability(src)
+	if a.Dead() || v < 0 || (!bypass && src.Fire() && a.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
-	if b.scared() {
+	if b.scared() && !bypass {
 		v = max(0, (v-1)/2)
 		if v <= 0 && !panicEnvironmentalCause(src) {
 			return 0, false

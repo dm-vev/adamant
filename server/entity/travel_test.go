@@ -458,13 +458,17 @@ func TestEntPortalTravelWithoutDestinationPortal(t *testing.T) {
 		(block.Portal{Axis: cube.Z}).EntityInside(cube.PosFromVec3(sourcePos), tx, e)
 	})
 
-	// The cooldown is stamped once the travel attempt finishes, after the entity was returned to the source world.
+	// Wait until the transfer finishes after returning the entity to the source world.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		tc.mu.Lock()
-		done := !tc.cooldownUntil.IsZero()
+		done := !tc.travelling
+		cooldown := tc.cooldownUntil
 		tc.mu.Unlock()
 		if done {
+			if !cooldown.IsZero() {
+				t.Fatalf("failed portal transfer armed cooldownUntil=%v, want zero", cooldown)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -490,6 +494,39 @@ func TestEntPortalTravelWithoutDestinationPortal(t *testing.T) {
 			t.Fatal("a portal was created in the destination world by a non-player entity")
 		}
 	})
+}
+
+func TestPortalTravelFailedTransferDoesNotArmCooldown(t *testing.T) {
+	t.Parallel()
+	source := world.Config{Synchronous: true}.New()
+	destination := world.Config{Dim: world.Nether, Synchronous: true}.New()
+	t.Cleanup(func() {
+		_ = source.Close()
+		_ = destination.Close()
+	})
+
+	origin := mgl64.Vec3{80.5, 64, 80.5}
+	handle := world.EntitySpawnOpts{Position: origin}.New(EnderPearlType, enderPearlConf)
+	var tc *PortalTravelComputer
+	mustDo(t, source, func(tx *world.Tx) {
+		e := tx.AddEntity(handle).(*Ent)
+		tc = e.Behaviour().(*ProjectileBehaviour).PortalTravelComputer()
+		tc.Cooldown = 15 * time.Second
+		tc.beginTravel()
+		tx.RemoveEntity(e)
+	})
+
+	tc.completeTransfer(handle, source, destination, portalTravelOrigin{position: origin}, cube.Pos{10, 64, 10}, world.Overworld, world.Nether)
+
+	tc.mu.Lock()
+	travelling, timedOut, cooldown := tc.travelling, tc.timedOut, tc.cooldownUntil
+	tc.mu.Unlock()
+	if travelling || timedOut {
+		t.Fatalf("failed completeTransfer left travelling=%t timedOut=%t, want false, false", travelling, timedOut)
+	}
+	if !cooldown.IsZero() {
+		t.Fatalf("failed completeTransfer armed cooldownUntil=%v, want zero", cooldown)
+	}
 }
 
 func TestPortalTravelClosesHandleWhenBothWorldsClose(t *testing.T) {

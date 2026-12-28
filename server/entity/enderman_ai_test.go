@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"math"
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block"
@@ -103,4 +104,75 @@ func TestEndermanLeavesBlocks(t *testing.T) {
 			t.Fatalf("%d melons placed beside the enderman", placed)
 		}
 	})
+}
+
+func TestEndermanWalkingSteppedEndStoneNeverSinks(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	solidFloorY := func(tx *world.Tx, x, z int, belowY float64) (float64, bool) {
+		top := int(belowY)
+		for y := top; y >= 55; y-- {
+			if _, ok := tx.Block(cube.Pos{x, y, z}).(block.EndStone); ok {
+				return float64(y + 1), true
+			}
+		}
+		return 0, false
+	}
+	var endermanH *world.EntityHandle
+	<-w.Exec(func(tx *world.Tx) {
+		for x := -16; x <= 16; x++ {
+			for z := -16; z <= 16; z++ {
+				h := 63
+				switch {
+				case x >= 3 && x <= 6:
+					h = 64 // 1-block step up
+				case x >= 7 && x <= 10:
+					h = 65 // another 1-block step up
+				case x >= 11:
+					h = 63 // 2-block drop
+				case x <= -4 && x >= -6:
+					h = 61 // 2-block drop
+				}
+				for y := 60; y <= h; y++ {
+					tx.SetBlock(cube.Pos{x, y, z}, block.EndStone{}, nil)
+				}
+			}
+		}
+		// Add a couple of walls along the side.
+		for z := -4; z <= 4; z++ {
+			for y := 64; y <= 67; y++ {
+				tx.SetBlock(cube.Pos{1, y, z}, block.EndStone{}, nil)
+			}
+		}
+		e := tx.AddEntity(NewEnderman(world.EntitySpawnOpts{Position: mgl64.Vec3{-1.5, 64, .5}})).(*Enderman)
+		endermanH = e.H()
+		target := addTickableDragonTestPlayer(tx, mgl64.Vec3{12.5, 64, .5})
+		e.s().ai.target = target.H()
+		// Verify Teleport resets velocity and ground flags.
+		e.SetVelocity(mgl64.Vec3{1, -2, 3})
+		e.data.OnGround = true
+		e.s().ai.onGround = true
+		e.Teleport(mgl64.Vec3{-1.5, 64, .5})
+		if e.Velocity() != (mgl64.Vec3{}) || e.data.OnGround || e.s().ai.onGround {
+			t.Fatalf("Teleport did not reset vel/onGround: vel=%v data.OnGround=%v ai.onGround=%v", e.Velocity(), e.data.OnGround, e.s().ai.onGround)
+		}
+	})
+	for tick := range 200 {
+		w.AdvanceTick()
+		<-w.Exec(func(tx *world.Tx) {
+			ent, ok := endermanH.Entity(tx)
+			if !ok {
+				t.Fatalf("tick %d: enderman disappeared", tick)
+			}
+			pos := ent.Position()
+			box := ent.H().Type().BBox(ent).Translate(pos)
+			if boxCollides(tx, box) {
+				t.Fatalf("tick %d: enderman bbox %v collides with solid block at pos %v", tick, box, pos)
+			}
+			if floorY, ok := solidFloorY(tx, int(math.Floor(pos[0])), int(math.Floor(pos[2])), math.Floor(pos[1])); ok && pos[1] < floorY-1e-6 {
+				t.Fatalf("tick %d: enderman pos %v sank below floorY %v", tick, pos, floorY)
+			}
+		})
+	}
 }

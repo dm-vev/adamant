@@ -383,7 +383,7 @@ func (w *wither) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if killer != nil && (killer.H().Type() == entityWitherType || witherFriend(killer)) {
 		return 0, false
 	}
-	if _, void := src.(VoidDamageSource); s.invulnerable > 0 && !void {
+	if s.invulnerable > 0 && !bypassesInvulnerability(src) {
 		return 0, false
 	}
 	if w.Powered() {

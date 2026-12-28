@@ -30,6 +30,9 @@ func (e *Enderman) DropCarriedBlock() (world.Block, bool) {
 // shake, as Enderman.isCreepy.
 func (e *Enderman) Angry() bool { return e.s().creepy }
 
+// StaredAt reports if the enderman is being stared at by a player, as Enderman.hasBeenStaredAt.
+func (e *Enderman) StaredAt() bool { return e.s().staredAt }
+
 // decodeCarriedBlock reads a carried block from a block state compound with
 // the name and properties under the keys passed.
 func decodeCarriedBlock(v any, nameKey, propertiesKey string) world.Block {

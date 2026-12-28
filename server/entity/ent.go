@@ -147,8 +147,11 @@ func (e *Ent) SetVelocity(v mgl64.Vec3) {
 func (e *Ent) Teleport(pos mgl64.Vec3) {
 	viewers := e.tx.Viewers(e.data.Pos)
 	e.data.Pos = pos
+	e.data.Vel = mgl64.Vec3{}
+	e.data.OnGround = false
 	if ai, _ := e.mobAI(); ai != nil {
 		ai.prevPos = pos
+		ai.onGround = false
 	}
 	for _, v := range viewers {
 		v.ViewEntityTeleport(e, pos)

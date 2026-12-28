@@ -4,10 +4,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/mcdb"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -218,6 +220,138 @@ func TestShulkerBulletCanHitOwnerAfterLeaving(t *testing.T) {
 		bullet.Tick(tx, 5)
 		if _, loaded := handle.Entity(tx); loaded {
 			t.Error("returning bullet remained in world after its hit")
+		}
+	})
+}
+
+type shulkerTestViewer struct {
+	world.NopViewer
+	sounds []string
+	states []struct {
+		face cube.Face
+		peek uint8
+	}
+}
+
+func (v *shulkerTestViewer) ViewSound(_ mgl64.Vec3, s world.Sound) {
+	if c, ok := s.(sound.Custom); ok {
+		v.sounds = append(v.sounds, c.Name)
+	}
+}
+
+func (v *shulkerTestViewer) ViewEntityState(e world.Entity) {
+	if s, ok := e.(*Shulker); ok {
+		v.states = append(v.states, struct {
+			face cube.Face
+			peek uint8
+		}{face: s.AttachFace(), peek: s.Peek()})
+	}
+}
+
+func TestShulkerOpenOnWallDoesNotSuffocate(t *testing.T) {
+	t.Parallel()
+	faces := []cube.Face{cube.FaceDown, cube.FaceUp, cube.FaceNorth, cube.FaceSouth, cube.FaceWest, cube.FaceEast}
+	for _, face := range faces {
+		t.Run(face.String(), func(t *testing.T) {
+			t.Parallel()
+			w := world.Config{Entities: DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+			defer w.Close()
+			<-w.Exec(func(tx *world.Tx) {
+				pos := cube.Pos{8, 70, 8}
+				tx.SetBlock(pos.Side(face), block.Stone{}, nil)
+				shulker := tx.AddEntity(NewShulker(world.EntitySpawnOpts{
+					Position: pos.Vec3Middle(),
+				}, ShulkerBehaviourConfig{
+					AttachFace: face,
+					Peek:       100,
+				})).(*Shulker)
+				for tick := range 40 {
+					shulker.Tick(tx, int64(tick))
+				}
+				if shulker.Health() != 30 {
+					t.Fatalf("open shulker on %s suffocated: health=%v, want 30", face, shulker.Health())
+				}
+				if shulker.AttachFace() != face {
+					t.Fatalf("open shulker moved off %s to %s", face, shulker.AttachFace())
+				}
+				m := shulker.behaviour().ai.Mob(shulker.Ent, shulker)
+				if mobInWall(m) {
+					t.Fatalf("mobInWall returned true for open shulker on %s", face)
+				}
+			})
+		})
+	}
+}
+
+func TestShulkerSetRawPeekNoDuplicateCloseSound(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Entities: DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	viewer := &shulkerTestViewer{}
+	<-w.Exec(func(tx *world.Tx) {
+		loader := world.NewLoader(2, w, viewer)
+		loader.Move(tx, mgl64.Vec3{8.5, 70, 8.5})
+		loader.Load(tx, 9)
+		shulker := tx.AddEntity(NewShulker(world.EntitySpawnOpts{
+			Position: mgl64.Vec3{8.5, 70, 8.5},
+		}, ShulkerBehaviourConfig{Peek: 100})).(*Shulker)
+		b := shulker.behaviour()
+		m := b.ai.Mob(shulker.Ent, shulker)
+		b.setRawPeek(m, 0)
+		b.setRawPeek(m, 0)
+		if len(viewer.sounds) != 1 || viewer.sounds[0] != "entity.shulker.close" {
+			t.Fatalf("sounds after closing twice = %v, want [entity.shulker.close]", viewer.sounds)
+		}
+		b.setRawPeek(m, 100)
+		b.setRawPeek(m, 100)
+		if len(viewer.sounds) != 2 || viewer.sounds[1] != "entity.shulker.open" {
+			t.Fatalf("sounds after opening twice = %v, want [entity.shulker.close entity.shulker.open]", viewer.sounds)
+		}
+	})
+}
+
+func TestShulkerTeleportBroadcastsState(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Entities: DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	viewer := &shulkerTestViewer{}
+	<-w.Exec(func(tx *world.Tx) {
+		loader := world.NewLoader(2, w, viewer)
+		loader.Move(tx, mgl64.Vec3{8.5, 70, 8.5})
+		loader.Load(tx, 9)
+		// Build a sturdy stone floor so any horizontal teleport spot in range
+		// is valid with FaceDown.
+		for x := 0; x <= 16; x++ {
+			for z := 0; z <= 16; z++ {
+				tx.SetBlock(cube.Pos{x, 69, z}, block.Stone{}, nil)
+			}
+		}
+		shulker := tx.AddEntity(NewShulker(world.EntitySpawnOpts{
+			Position: mgl64.Vec3{8.5, 70, 8.5},
+		}, ShulkerBehaviourConfig{Peek: 100})).(*Shulker)
+		shulker.Tick(tx, 0)
+		viewer.states = nil
+		b := shulker.behaviour()
+		m := b.ai.Mob(shulker.Ent, shulker)
+		teleported := false
+		for range 50 {
+			if b.teleportSomewhere(m) {
+				teleported = true
+				break
+			}
+		}
+		if !teleported {
+			t.Fatal("shulker failed to teleport onto sturdy floor")
+		}
+		if shulker.Peek() != 0 {
+			t.Fatalf("peek after teleport = %d, want 0", shulker.Peek())
+		}
+		if len(viewer.states) == 0 {
+			t.Fatal("teleportSomewhere did not broadcast entity state to viewers")
+		}
+		last := viewer.states[len(viewer.states)-1]
+		if last.face != shulker.AttachFace() || last.peek != 0 {
+			t.Fatalf("broadcast state = %+v, want face=%v peek=0", last, shulker.AttachFace())
 		}
 	})
 }

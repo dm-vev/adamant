@@ -44,18 +44,32 @@ func (b *enderDragonBehaviour) ensureDragonNodes(tx *world.Tx) {
 		switch {
 		case i < 12:
 			angle := float32(2) * (float32(-math.Pi) + float32(math.Pi/12)*float32(multiplier))
-			x, z = int(math.Floor(float64(float32(60)*vanilla.Cos(float64(angle))))), int(math.Floor(float64(float32(60)*vanilla.Sin(float64(angle)))))
+			x, z = int(math.Trunc(float64(float32(60)*vanilla.Cos(float64(angle))))), int(math.Trunc(float64(float32(60)*vanilla.Sin(float64(angle)))))
 		case i < 20:
 			multiplier -= 12
 			angle := float32(2) * (float32(-math.Pi) + float32(math.Pi/8)*float32(multiplier))
-			x, z = int(math.Floor(float64(float32(40)*vanilla.Cos(float64(angle))))), int(math.Floor(float64(float32(40)*vanilla.Sin(float64(angle)))))
+			x, z = int(math.Trunc(float64(float32(40)*vanilla.Cos(float64(angle))))), int(math.Trunc(float64(float32(40)*vanilla.Sin(float64(angle)))))
 			yAdjustment += 10
 		default:
 			multiplier -= 20
 			angle := float32(2) * (float32(-math.Pi) + float32(math.Pi/4)*float32(multiplier))
-			x, z = int(math.Floor(float64(float32(20)*vanilla.Cos(float64(angle))))), int(math.Floor(float64(float32(20)*vanilla.Sin(float64(angle)))))
+			x, z = int(math.Trunc(float64(float32(20)*vanilla.Cos(float64(angle))))), int(math.Trunc(float64(float32(20)*vanilla.Sin(float64(angle)))))
 		}
 		y := max(73, tx.MotionBlockingHeight(x, z, true)+yAdjustment)
+		if tx.World().Dimension() == world.End {
+			for _, spike := range vanilla.EndSpikes(tx.World().Seed()) {
+				dx, dz := float64(x-spike.X), float64(z-spike.Z)
+				clearance := float64(spike.Radius + 5)
+				if dx*dx+dz*dz <= clearance*clearance {
+					top := spike.Height + 6
+					if spike.Guarded {
+						top = spike.Height + 9
+					}
+					y = max(y, top)
+				}
+			}
+		}
+		y = min(y, 128)
 		b.nodes[i] = cube.Pos{x, y, z}
 	}
 	b.nodesInitialized = true

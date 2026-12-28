@@ -399,8 +399,9 @@ func (t *PortalTravelComputer) completeTransfer(handle *world.EntityHandle, sour
 
 	t.mu.Lock()
 	t.travelling = false
-	t.cooldownUntil = time.Now().Add(t.Cooldown)
-	if !travelled {
+	if travelled {
+		t.cooldownUntil = time.Now().Add(t.Cooldown)
+	} else {
 		t.timedOut = false
 	}
 	t.mu.Unlock()

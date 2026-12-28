@@ -686,6 +686,16 @@ func (ai *MobAI) SetLastHurtBy(e world.Entity) {
 	ai.lastHurtBy, ai.lastHurtByTime = e.H(), ai.tickCount
 }
 
+// bypassesInvulnerability reports whether src is a void or generic-kill source
+// that ignores invulnerability states and damage-reduction shields.
+func bypassesInvulnerability(src world.DamageSource) bool {
+	if _, ok := src.(VoidDamageSource); ok {
+		return true
+	}
+	b, ok := src.(interface{ BypassesInvulnerability() bool })
+	return ok && b.BypassesInvulnerability()
+}
+
 // DamageCooldown ports the damage cooldown of LivingEntity.hurtServer: for
 // 10 ticks after a hit a mob takes only the damage by which a stronger hit
 // exceeds it. It returns the damage the mob takes, and false if it takes
