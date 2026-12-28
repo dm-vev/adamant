@@ -165,6 +165,153 @@ func TestDragonflyDataRoundTripAndGobBombRejection(t *testing.T) {
 	}
 }
 
+type testGobCustomInner struct {
+	S string
+}
+
+type testGobCustomStruct struct {
+	Label string
+	Count int
+	Items []testGobCustomInner
+	Raw   []byte
+	Tags  []string
+}
+
+func TestDragonflyDataAllStandardAndCustomTypes(t *testing.T) {
+	gob.Register(testGobCustomStruct{})
+	gob.Register(map[string]string{})
+	gob.Register([]any{})
+	cases := []struct {
+		name string
+		val  any
+	}{
+		{"bool", true},
+		{"bool_false", false},
+		{"int", int(-7)},
+		{"int_zero", int(0)},
+		{"int8", int8(-8)},
+		{"int16", int16(-16)},
+		{"int32", int32(-32)},
+		{"int64", int64(-64)},
+		{"uint", uint(7)},
+		{"uint8", uint8(8)},
+		{"uint16", uint16(16)},
+		{"uint32", uint32(32)},
+		{"uint64", uint64(64)},
+		{"float32", float32(1.5)},
+		{"float64", float64(2.5)},
+		{"string", "hello"},
+		{"empty_string", ""},
+		{"bytes", []byte{1, 2, 3}},
+		{"empty_bytes", []byte{}},
+		{"strings", []string{"a", "b"}},
+		{"empty_strings", []string{}},
+		{"ints", []int{1, 2, 3}},
+		{"map_str_str", map[string]string{"k": "v"}},
+		{"empty_map_str_str", map[string]string{}},
+		{"custom_struct", testGobCustomStruct{Label: "x", Count: 3, Items: []testGobCustomInner{{S: "hi"}}, Raw: []byte{1, 2}, Tags: []string{"t"}}},
+		{"custom_struct_zero", testGobCustomStruct{}},
+		{"slice_any", []any{"a", 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := NewStack(Stick{}, 1).WithValue(tc.name, tc.val)
+			raw := WriteNBT(orig)
+			tag, ok := raw["tag"].(map[string]any)
+			if !ok {
+				t.Fatalf("missing tag for %s (%T)", tc.name, tc.val)
+			}
+			if _, ok := tag["dragonflyData"]; !ok {
+				t.Fatalf("missing dragonflyData for %s (%T)", tc.name, tc.val)
+			}
+			got := ReadNBT(raw)
+			if _, ok := got.Value(tc.name); !ok {
+				t.Fatalf("ReadNBT dropped valid value for %s (%T)", tc.name, tc.val)
+			}
+		})
+	}
+	// Combined multi-type stack (tests split messages and reused inline type IDs).
+	combined := NewStack(Stick{}, 1).
+		WithValue("a", true).
+		WithValue("b", int(1)).
+		WithValue("c", int8(2)).
+		WithValue("d", int16(3)).
+		WithValue("e", int32(4)).
+		WithValue("f", int64(5)).
+		WithValue("g", uint8(6)).
+		WithValue("h", float32(7.5)).
+		WithValue("i", float64(8.5)).
+		WithValue("j", "str").
+		WithValue("k", []byte{9, 10}).
+		WithValue("l", []string{"x", "y"}).
+		WithValue("l2", []string{"z"}).
+		WithValue("m", testGobCustomStruct{Label: "z", Count: 11, Items: []testGobCustomInner{{S: "ok"}}}).
+		WithValue("n", map[string]string{"mk": "mv"})
+	got := ReadNBT(WriteNBT(combined))
+	for _, k := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "l2", "m", "n"} {
+		if _, ok := got.Value(k); !ok {
+			t.Errorf("combined roundtrip dropped key %q", k)
+		}
+	}
+
+	// Reject ArrayType wireType bomb even if framed properly.
+	var valid bytes.Buffer
+	if err := gob.NewEncoder(&valid).Encode([]mapValue{{K: "k", V: "v"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Prepend a framed ArrayType message: len=11, typeID=-66 (ff 83), field 1 (ArrayT), ...
+	arrayTypeMsg := []byte{0x0b, 0xff, 0x83, 0x01, 0x01, 0x01, 0x01, 'A', 0x01, 0x0a, 0x01, 0x02}
+	if validLegacyGobStream(append(arrayTypeMsg, valid.Bytes()...)) {
+		t.Fatal("validLegacyGobStream accepted an ArrayType definition")
+	}
+
+	// Reject oversized slice inside a registered struct's field.
+	var structBuf bytes.Buffer
+	if err := gob.NewEncoder(&structBuf).Encode([]mapValue{{K: "s", V: testGobCustomStruct{Label: "ok"}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Replace the trailing val message with a payload claiming Items len=10_000_000 (field 3 delta=3).
+	sRaw := structBuf.Bytes()
+	// Find last message (positive concrete type ID for testGobCustomStruct).
+	var prefix []byte
+	rem := sRaw
+	for len(rem) > 0 {
+		ml, rest, _ := gobReadUint(rem)
+		next := rest[ml:]
+		if len(next) == 0 {
+			prefix = sRaw[:len(sRaw)-len(rem)]
+			break
+		}
+		rem = next
+	}
+	if len(prefix) == 0 {
+		t.Fatal("could not locate struct value message")
+	}
+	// Locate the concrete type ID in the last message.
+	ml, rest, _ := gobReadUint(sRaw[len(prefix):])
+	_ = ml
+	tid, _, _ := gobReadInt(rest)
+	var encTID []byte
+	u := uint64(tid << 1)
+	if u <= 0x7f {
+		encTID = []byte{byte(u)}
+	} else {
+		encTID = []byte{0xfe, byte(u >> 8), byte(u)}
+	}
+	// valBytes: delta=3 (Items []testGobCustomInner), count=10_000_000 (fc 00 98 96 80), end=0, outer end=0
+	val := []byte{0x03, 0xfc, 0x00, 0x98, 0x96, 0x80, 0x00}
+	var badMsg []byte
+	badMsg = append(badMsg, encTID...)
+	badMsg = append(badMsg, byte(len(val)))
+	badMsg = append(badMsg, val...)
+	badMsg = append(badMsg, 0x00)
+	structBomb := append(append([]byte(nil), prefix...), byte(len(badMsg)))
+	structBomb = append(structBomb, badMsg...)
+	if validLegacyGobStream(structBomb) {
+		t.Fatal("validLegacyGobStream accepted oversized slice inside registered struct")
+	}
+}
+
 func TestReadEnchantmentsClampsLevel(t *testing.T) {
 	st := ReadNBT(map[string]any{
 		"Name":  "minecraft:diamond_pickaxe",

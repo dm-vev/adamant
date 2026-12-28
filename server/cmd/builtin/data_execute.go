@@ -285,6 +285,31 @@ func (s *storeSource) SendCommandOutput(o *cmd.Output) {
 	s.Source.SendCommandOutput(o)
 }
 
+// storeWorldRef tracks whether the synchronous world.Tx of an execute store
+// step is still open. Refreshing on that Tx avoids deadlocking inside w.Do on
+// Synchronous worlds while falling back to w.Do for deferred cmd.Later calls.
+type storeWorldRef struct {
+	mu sync.Mutex
+	tx *world.Tx
+}
+
+func (r *storeWorldRef) run(w *world.World, fn func(*world.Tx)) {
+	r.mu.Lock()
+	if r.tx != nil && r.tx.World() == w {
+		defer r.mu.Unlock()
+		fn(r.tx)
+		return
+	}
+	r.mu.Unlock()
+	w.Do(fn)
+}
+
+func (r *storeWorldRef) clear() {
+	r.mu.Lock()
+	r.tx = nil
+	r.mu.Unlock()
+}
+
 // resolveExecuteStoreSink parses `store (result|success) <destination>` for
 // score, bossbar and storage destinations, resolving score selectors across
 // worlds when needed.
@@ -321,12 +346,14 @@ func resolveExecuteStoreSink(
 				return
 			}
 			holders = slices.Clone(holders)
+			ref := &storeWorldRef{tx: nTx}
+			defer ref.clear()
 			sink := func(success bool, result int) {
 				v := value(success, result)
 				for _, holder := range holders {
 					_ = m.SetScore(objective, holder, v)
 				}
-				storeWorld.Do(func(rtx *world.Tx) { refreshScoreboard(rtx, m) })
+				ref.run(storeWorld, func(rtx *world.Tx) { refreshScoreboard(rtx, m) })
 			}
 			then(sink, 4, nil, unwrapContextSource(nSrc), nTx)
 		})
@@ -337,9 +364,11 @@ func resolveExecuteStoreSink(
 		}
 		m := storeWorld.Scoreboard()
 		id, property := words[2], words[3]
+		ref := &storeWorldRef{tx: tx}
+		defer ref.clear()
 		sink := func(success bool, result int) {
 			if m.ModifyBossBar(id, property, strconv.Itoa(value(success, result))) == nil {
-				storeWorld.Do(func(rtx *world.Tx) { refreshBossBar(rtx, m, id) })
+				ref.run(storeWorld, func(rtx *world.Tx) { refreshBossBar(rtx, m, id) })
 			}
 		}
 		then(sink, 4, nil, src, tx)

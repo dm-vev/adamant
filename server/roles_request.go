@@ -93,12 +93,12 @@ var (
 // from the list of players of its client, off the goroutine of the client,
 // whose world never waits for the lists.
 func (srv *Server) requestRole(from, target uuid.UUID, r client.RoleRequest) {
-	now := time.Now()
-	if !srv.roleLimiter.allow(from, now) {
-		return
-	}
 	by, ok := srv.players.player(from)
 	if !ok {
+		return
+	}
+	now := time.Now()
+	if !srv.roleLimiter.allow(from, now) {
 		return
 	}
 	if srv.levelOf(by.id) < srv.permissionConfig().RoleLevel {

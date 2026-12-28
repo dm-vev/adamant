@@ -448,15 +448,7 @@ func readDragonflyData(m map[string]any, s *Stack) {
 		if len(d) == 0 || len(d) > maxDragonflyDataBytes {
 			return
 		}
-		var (
-			values  []mapValue
-			decoded bool
-		)
-		if bytes.HasPrefix(d, dragonflyDataMagic) {
-			values, decoded = decodeSafeDragonflyData(d)
-		} else {
-			values, decoded = decodeLegacyGobDragonflyData(d)
-		}
+		values, decoded := decodeLegacyGobDragonflyData(d)
 		if !decoded {
 			return
 		}

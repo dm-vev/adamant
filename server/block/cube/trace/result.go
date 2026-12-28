@@ -34,7 +34,7 @@ func PerformProjectile(start, end mgl64.Vec3, tx *world.Tx, box cube.BBox, filte
 }
 
 func perform(start, end mgl64.Vec3, tx *world.Tx, box cube.BBox, filter EntityFilter, shape Shape, projectile world.Entity) (hit Result, ok bool) {
-	if nonFiniteVec3(start) || nonFiniteVec3(end) {
+	if nonFiniteVec3(start) || nonFiniteVec3(end) || nonFiniteVec3(box.Min()) || nonFiniteVec3(box.Max()) {
 		return nil, false
 	}
 	// Check if there's any blocks that we may collide with.

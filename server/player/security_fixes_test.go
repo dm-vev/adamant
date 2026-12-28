@@ -61,5 +61,9 @@ func TestMovementAndInputRejectNaNAndOutOfWorld(t *testing.T) {
 		}
 		p.UseItemOnBlock(cube.Pos{0, 100, 1}, cube.Face(99), mgl64.Vec3{0.5, 0.5, 0.5})
 		p.UseItemOnBlock(cube.Pos{0, 100, 1}, cube.FaceUp, mgl64.Vec3{math.NaN(), 0.5, 0.5})
+		nanPt := mgl64.Vec3{math.NaN(), 100, 0}
+		if p.canReachEntity(p.anticheat(), p, &nanPt) {
+			t.Fatal("canReachEntity accepted NaN point")
+		}
 	})
 }

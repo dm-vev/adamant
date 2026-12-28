@@ -158,8 +158,14 @@ func boxVolumeWithin(lo, hi cube.Pos, limit int) (int, bool) {
 // chunksLoaded reports whether every chunk overlapping the inclusive block box
 // [lo, hi] is currently loaded in tx, preventing synchronous chunk generation.
 func chunksLoaded(tx *world.Tx, lo, hi cube.Pos) bool {
+	if lo[0] > hi[0] || lo[2] > hi[2] {
+		return false
+	}
 	minCX, maxCX := lo[0]>>4, hi[0]>>4
 	minCZ, maxCZ := lo[2]>>4, hi[2]>>4
+	if minCX < math.MinInt32 || maxCX > math.MaxInt32 || minCZ < math.MinInt32 || maxCZ > math.MaxInt32 {
+		return false
+	}
 	for cx := minCX; cx <= maxCX; cx++ {
 		for cz := minCZ; cz <= maxCZ; cz++ {
 			if !tx.ChunkLoaded(world.ChunkPos{int32(cx), int32(cz)}) {
@@ -168,6 +174,15 @@ func chunksLoaded(tx *world.Tx, lo, hi cube.Pos) bool {
 		}
 	}
 	return true
+}
+
+// posAddNoOverflow adds size (non-negative) to base and returns false if any
+// axis would overflow int.
+func posAddNoOverflow(base, size cube.Pos) (cube.Pos, bool) {
+	if base[0] > math.MaxInt-size[0] || base[1] > math.MaxInt-size[1] || base[2] > math.MaxInt-size[2] {
+		return cube.Pos{}, false
+	}
+	return cube.Pos{base[0] + size[0], base[1] + size[1], base[2] + size[2]}, true
 }
 
 // commandBox returns the inclusive block box and rejects volumes over Java's limit.
@@ -342,8 +357,8 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	dest := cube.PosFromVec3(c.Destination)
 	size := hi.Sub(lo)
-	destHi := dest.Add(size)
-	if dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
+	destHi, fits := posAddNoOverflow(dest, size)
+	if !fits || dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
 		o.Error("Cannot clone blocks outside of the world")
 		return
 	}

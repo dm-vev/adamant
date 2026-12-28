@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -106,5 +107,26 @@ func TestCommandNumberAndCoordinateBounds(t *testing.T) {
 	if _, err := cmd.ResolveCoordinates([]string{"40000000", "64", "0"}, nil); err == nil {
 		t.Fatal("ResolveCoordinates accepted coordinate > 30_000_000")
 	}
-	_ = cube.Pos{}
+	if _, ok := posAddNoOverflow(cube.Pos{math.MaxInt - 1, 64, 0}, cube.Pos{5, 0, 0}); ok {
+		t.Fatal("posAddNoOverflow accepted overflowing int addition")
+	}
+	if got, ok := posAddNoOverflow(cube.Pos{-17, 64, -1}, cube.Pos{2, 0, 2}); !ok || got != (cube.Pos{-15, 64, 1}) {
+		t.Fatalf("posAddNoOverflow negative = %v/%v, want (-15,64,1)/true", got, ok)
+	}
+
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		// Negative coordinate chunk math: -1 >> 4 == -1, -17 >> 4 == -2.
+		if chunksLoaded(tx, cube.Pos{-8000, 64, -8000}, cube.Pos{-7999, 64, -7999}) {
+			t.Fatal("chunksLoaded returned true for unloaded negative chunk")
+		}
+		// Out-of-int32 chunk coordinates must be rejected instead of wrapping.
+		if chunksLoaded(tx, cube.Pos{1 << 36, 64, 0}, cube.Pos{1 << 36, 64, 0}) {
+			t.Fatal("chunksLoaded wrapped out-of-int32 chunk coordinate")
+		}
+		if chunksLoaded(tx, cube.Pos{10, 64, 0}, cube.Pos{-10, 64, 0}) {
+			t.Fatal("chunksLoaded accepted inverted X range")
+		}
+	})
 }

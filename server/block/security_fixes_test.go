@@ -85,3 +85,35 @@ func TestCommandBlockChainStopsAtUnloadedChunk(t *testing.T) {
 		}
 	})
 }
+
+func TestMobSpawnerResetDelayOverflowAndXPExtremeRange(t *testing.T) {
+	spawner := NewMobSpawner()
+	spawner.minDelay = 1
+	spawner.maxDelay = math.MaxInt32
+	for range 16 {
+		spawner.resetDelay()
+		if got := spawner.delay.Load(); got < 1 {
+			t.Fatalf("resetDelay produced %d < 1", got)
+		}
+	}
+	r := XPDropRange{math.MinInt, math.MaxInt}
+	_ = r.RandomValue()
+	if got := (XPDropRange{5, 5}).RandomValue(); got != 5 {
+		t.Fatalf("XPDropRange{5,5} = %d, want 5", got)
+	}
+}
+
+func TestMobSpawnerCanSpawnAtUnloadedChunk(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		spawner := NewMobSpawner()
+		far := mgl64.Vec3{8000.5, 64, 8000.5}
+		if spawner.canSpawnAt(tx, far) {
+			t.Fatal("canSpawnAt returned true for unloaded chunk")
+		}
+		if tx.ChunkLoaded(world.ChunkPos{500, 500}) {
+			t.Fatal("canSpawnAt synchronously loaded unloaded chunk (500, 500)")
+		}
+	})
+}

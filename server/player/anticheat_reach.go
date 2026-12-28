@@ -91,7 +91,7 @@ func (p *Player) canReachUnchecked(pos cube.Pos) bool {
 		return false
 	}
 	dist := eyes.Sub(pos.Vec3Centre()).Len()
-	if math.IsNaN(dist) || dist > maxExemptBlockReach {
+	if math.IsNaN(dist) || math.IsInf(dist, 0) || dist > maxExemptBlockReach {
 		return false
 	}
 	_, loaded := p.tx.ChunkState(world.ChunkPosition(pos))
@@ -139,10 +139,16 @@ func (p *Player) canReachEntity(ac *acState, e world.Entity, point *mgl64.Vec3) 
 		return false
 	}
 	eyes := entity.EyePosition(p)
+	if !finiteVec3(eyes) || !finiteVec3(target) {
+		return false
+	}
 	s := ac.conf.EntityReach
 	dist := eyes.Sub(target).Len()
 	if s.Measure == "box" && point == nil {
 		dist = distanceToBox(eyes, e.H().Type().BBox(e).Translate(e.Position()))
+	}
+	if math.IsNaN(dist) || math.IsInf(dist, 0) {
+		return false
 	}
 	reach := p.reachOf(s)
 	if dist <= reach {

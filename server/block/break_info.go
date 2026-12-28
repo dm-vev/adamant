@@ -195,13 +195,16 @@ type XPDropRange [2]int
 // RandomValue returns a random XP value that falls within the drop range.
 func (r XPDropRange) RandomValue() int {
 	minDrop, maxDrop := r[0], r[1]
-	if maxDrop < minDrop {
+	if maxDrop <= minDrop {
 		// Guard against invalid ranges so we do not panic on rand.IntN.
 		return minDrop
 	}
-	diff := maxDrop - minDrop
+	span := uint64(maxDrop) - uint64(minDrop)
+	if span == math.MaxUint64 {
+		return minDrop + int(rand.Uint64())
+	}
 	// Add one because it's a [r[0], r[1]] interval.
-	return rand.IntN(diff+1) + minDrop
+	return minDrop + int(rand.Uint64N(span+1))
 }
 
 // pickaxeEffective is a convenience function for blocks that are effectively mined with a pickaxe.

@@ -2,265 +2,55 @@ package item
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/gob"
-	"math"
 	"strings"
 )
 
 const (
 	maxDragonflyDataEntries = 256
 	maxGobTypeNameBytes     = 256
+	maxGobTypeDefs          = 64
+	maxGobDepth             = 16
 )
-
-// dragonflyDataMagic prefixes the safe non-gob binary encoding of Stack custom
-// values. A valid gob stream never starts with a zero-length message (0x00).
-var dragonflyDataMagic = []byte{0x00, 'A', 'D', 'F', 1}
 
 const (
-	dfValBool byte = iota + 1
-	dfValInt
-	dfValInt8
-	dfValInt16
-	dfValInt32
-	dfValInt64
-	dfValUint
-	dfValUint8
-	dfValUint16
-	dfValUint32
-	dfValUint64
-	dfValFloat32
-	dfValFloat64
-	dfValString
-	dfValBytes
+	gobBuiltinBool      int64 = 1
+	gobBuiltinInt       int64 = 2
+	gobBuiltinUint      int64 = 3
+	gobBuiltinFloat     int64 = 4
+	gobBuiltinBytes     int64 = 5
+	gobBuiltinString    int64 = 6
+	gobBuiltinComplex   int64 = 7
+	gobBuiltinInterface int64 = 8
 )
 
-// encodeSafeDragonflyData encodes values using a bounded, non-gob binary
-// format. It returns (nil, false) if any value has an unsupported dynamic type
-// or if the encoded output would exceed maxDragonflyDataBytes.
-func encodeSafeDragonflyData(values []mapValue) ([]byte, bool) {
-	if len(values) > maxDragonflyDataEntries {
-		return nil, false
-	}
-	var buf bytes.Buffer
-	buf.Write(dragonflyDataMagic)
-	_ = binary.Write(&buf, binary.BigEndian, uint16(len(values)))
-	for _, entry := range values {
-		if len(entry.K) > math.MaxUint16 {
-			return nil, false
-		}
-		_ = binary.Write(&buf, binary.BigEndian, uint16(len(entry.K)))
-		buf.WriteString(entry.K)
-		if !writeSafeDragonflyValue(&buf, entry.V) || buf.Len() > maxDragonflyDataBytes {
-			return nil, false
-		}
-	}
-	return buf.Bytes(), true
+type gobKind uint8
+
+const (
+	gobKindInvalid gobKind = iota
+	gobKindSlice
+	gobKindStruct
+	gobKindMap
+	gobKindEncoder
+)
+
+type gobTypeInfo struct {
+	kind   gobKind
+	keyID  int64
+	elemID int64
+	fields []int64
 }
 
-func writeSafeDragonflyValue(buf *bytes.Buffer, v any) bool {
-	switch x := v.(type) {
-	case bool:
-		buf.WriteByte(dfValBool)
-		if x {
-			buf.WriteByte(1)
-		} else {
-			buf.WriteByte(0)
-		}
-	case int:
-		buf.WriteByte(dfValInt)
-		_ = binary.Write(buf, binary.BigEndian, int64(x))
-	case int8:
-		buf.WriteByte(dfValInt8)
-		buf.WriteByte(byte(x))
-	case int16:
-		buf.WriteByte(dfValInt16)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case int32:
-		buf.WriteByte(dfValInt32)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case int64:
-		buf.WriteByte(dfValInt64)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case uint:
-		buf.WriteByte(dfValUint)
-		_ = binary.Write(buf, binary.BigEndian, uint64(x))
-	case uint8:
-		buf.WriteByte(dfValUint8)
-		buf.WriteByte(x)
-	case uint16:
-		buf.WriteByte(dfValUint16)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case uint32:
-		buf.WriteByte(dfValUint32)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case uint64:
-		buf.WriteByte(dfValUint64)
-		_ = binary.Write(buf, binary.BigEndian, x)
-	case float32:
-		buf.WriteByte(dfValFloat32)
-		_ = binary.Write(buf, binary.BigEndian, math.Float32bits(x))
-	case float64:
-		buf.WriteByte(dfValFloat64)
-		_ = binary.Write(buf, binary.BigEndian, math.Float64bits(x))
-	case string:
-		if len(x) > math.MaxUint16 {
-			return false
-		}
-		buf.WriteByte(dfValString)
-		_ = binary.Write(buf, binary.BigEndian, uint16(len(x)))
-		buf.WriteString(x)
-	case []byte:
-		if len(x) > math.MaxUint16 {
-			return false
-		}
-		buf.WriteByte(dfValBytes)
-		_ = binary.Write(buf, binary.BigEndian, uint16(len(x)))
-		buf.Write(x)
-	default:
-		return false
-	}
-	return true
+type gobValidator struct {
+	rem       []byte
+	cur       []byte
+	defs      map[int64]gobTypeInfo
+	defCount  int
+	sliceType int64
 }
 
-// decodeSafeDragonflyData decodes the bounded binary format written by
-// encodeSafeDragonflyData, verifying every length against remaining bytes.
-func decodeSafeDragonflyData(d []byte) ([]mapValue, bool) {
-	if len(d) < len(dragonflyDataMagic)+2 || !bytes.Equal(d[:len(dragonflyDataMagic)], dragonflyDataMagic) {
-		return nil, false
-	}
-	r := d[len(dragonflyDataMagic):]
-	count := int(binary.BigEndian.Uint16(r[:2]))
-	r = r[2:]
-	if count > maxDragonflyDataEntries || count > len(r) {
-		return nil, false
-	}
-	out := make([]mapValue, 0, count)
-	for range count {
-		if len(r) < 2 {
-			return nil, false
-		}
-		kLen := int(binary.BigEndian.Uint16(r[:2]))
-		r = r[2:]
-		if kLen > len(r) {
-			return nil, false
-		}
-		key := string(r[:kLen])
-		r = r[kLen:]
-		val, rest, ok := readSafeDragonflyValue(r)
-		if !ok {
-			return nil, false
-		}
-		r = rest
-		out = append(out, mapValue{K: key, V: val})
-	}
-	if len(r) != 0 {
-		return nil, false
-	}
-	return out, true
-}
-
-func readSafeDragonflyValue(r []byte) (any, []byte, bool) {
-	if len(r) < 1 {
-		return nil, nil, false
-	}
-	tag := r[0]
-	r = r[1:]
-	switch tag {
-	case dfValBool:
-		if len(r) < 1 {
-			return nil, nil, false
-		}
-		return r[0] != 0, r[1:], true
-	case dfValInt:
-		if len(r) < 8 {
-			return nil, nil, false
-		}
-		return int(int64(binary.BigEndian.Uint64(r[:8]))), r[8:], true
-	case dfValInt8:
-		if len(r) < 1 {
-			return nil, nil, false
-		}
-		return int8(r[0]), r[1:], true
-	case dfValInt16:
-		if len(r) < 2 {
-			return nil, nil, false
-		}
-		return int16(binary.BigEndian.Uint16(r[:2])), r[2:], true
-	case dfValInt32:
-		if len(r) < 4 {
-			return nil, nil, false
-		}
-		return int32(binary.BigEndian.Uint32(r[:4])), r[4:], true
-	case dfValInt64:
-		if len(r) < 8 {
-			return nil, nil, false
-		}
-		return int64(binary.BigEndian.Uint64(r[:8])), r[8:], true
-	case dfValUint:
-		if len(r) < 8 {
-			return nil, nil, false
-		}
-		return uint(binary.BigEndian.Uint64(r[:8])), r[8:], true
-	case dfValUint8:
-		if len(r) < 1 {
-			return nil, nil, false
-		}
-		return r[0], r[1:], true
-	case dfValUint16:
-		if len(r) < 2 {
-			return nil, nil, false
-		}
-		return binary.BigEndian.Uint16(r[:2]), r[2:], true
-	case dfValUint32:
-		if len(r) < 4 {
-			return nil, nil, false
-		}
-		return binary.BigEndian.Uint32(r[:4]), r[4:], true
-	case dfValUint64:
-		if len(r) < 8 {
-			return nil, nil, false
-		}
-		return binary.BigEndian.Uint64(r[:8]), r[8:], true
-	case dfValFloat32:
-		if len(r) < 4 {
-			return nil, nil, false
-		}
-		return math.Float32frombits(binary.BigEndian.Uint32(r[:4])), r[4:], true
-	case dfValFloat64:
-		if len(r) < 8 {
-			return nil, nil, false
-		}
-		return math.Float64frombits(binary.BigEndian.Uint64(r[:8])), r[8:], true
-	case dfValString:
-		if len(r) < 2 {
-			return nil, nil, false
-		}
-		n := int(binary.BigEndian.Uint16(r[:2]))
-		r = r[2:]
-		if n > len(r) {
-			return nil, nil, false
-		}
-		return string(r[:n]), r[n:], true
-	case dfValBytes:
-		if len(r) < 2 {
-			return nil, nil, false
-		}
-		n := int(binary.BigEndian.Uint16(r[:2]))
-		r = r[2:]
-		if n > len(r) {
-			return nil, nil, false
-		}
-		out := make([]byte, n)
-		copy(out, r[:n])
-		return out, r[n:], true
-	default:
-		return nil, nil, false
-	}
-}
-
-// decodeLegacyGobDragonflyData validates a legacy gob-encoded []mapValue
-// stream before handing it to encoding/gob so crafted slice or array lengths
+// decodeLegacyGobDragonflyData validates a gob-encoded []mapValue stream before
+// handing it to encoding/gob so crafted slice, map, string, or array lengths
 // cannot trigger multi-megabyte saferio pre-allocations.
 func decodeLegacyGobDragonflyData(d []byte) ([]mapValue, bool) {
 	if !validLegacyGobStream(d) {
@@ -277,122 +67,544 @@ func decodeLegacyGobDragonflyData(d []byte) ([]mapValue, bool) {
 }
 
 func validLegacyGobStream(d []byte) bool {
-	rem := d
-	seenValue := false
-	for len(rem) > 0 {
-		msgLen, rest, ok := gobReadUint(rem)
-		if !ok || msgLen == 0 || msgLen > uint64(len(rest)) {
-			return false
-		}
-		msg := rest[:msgLen]
-		rem = rest[msgLen:]
-		typeID, payload, ok := gobReadInt(msg)
+	v := gobValidator{rem: d, defs: make(map[int64]gobTypeInfo)}
+	if !v.nextMsg() {
+		return false
+	}
+	var id int64
+	for {
+		var ok bool
+		id, ok = v.readInt()
 		if !ok {
 			return false
 		}
-		if typeID < 0 {
-			if !validGobTypeDef(payload) {
-				return false
-			}
-			continue
+		if id >= 0 {
+			break
 		}
-		if seenValue || !validGobMapValueSlice(payload) {
+		if !v.parseTypeDef(id, &v.cur) || len(v.cur) != 0 || !v.nextMsg() {
 			return false
 		}
-		seenValue = true
 	}
-	return seenValue
+	if id == 0 {
+		return false
+	}
+	v.sliceType = id
+	if !v.validateMapValueSlice() {
+		return false
+	}
+	return len(v.cur) == 0 && len(v.rem) == 0
 }
 
-// validGobTypeDef rejects type definitions that carry huge lengths (e.g.
-// ArrayType with millions of elements).
-func validGobTypeDef(payload []byte) bool {
-	// Reject any WireType containing an ArrayType (field 1 of wireType is ArrayT).
-	if len(payload) == 0 || payload[0] == 1 {
+func (v *gobValidator) nextMsg() bool {
+	msgLen, rest, ok := gobReadUint(v.rem)
+	if !ok || msgLen == 0 || msgLen > uint64(len(rest)) {
 		return false
+	}
+	v.cur = rest[:msgLen]
+	v.rem = rest[msgLen:]
+	return true
+}
+
+func (v *gobValidator) readUint() (uint64, bool) {
+	u, rest, ok := gobReadUint(v.cur)
+	if ok {
+		v.cur = rest
+	}
+	return u, ok
+}
+
+func (v *gobValidator) readInt() (int64, bool) {
+	i, rest, ok := gobReadInt(v.cur)
+	if ok {
+		v.cur = rest
+	}
+	return i, ok
+}
+
+// parseTypeDef parses a gob wireType payload, rejecting ArrayType definitions
+// and oversized field lists, and records the type structure under -negID.
+func (v *gobValidator) parseTypeDef(negID int64, buf *[]byte) bool {
+	if v.defCount >= maxGobTypeDefs {
+		return false
+	}
+	v.defCount++
+	typeID := -negID
+	if typeID <= 0 {
+		return false
+	}
+	var info gobTypeInfo
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return false
+		}
+		*buf = rest
+		if delta == 0 {
+			break
+		}
+		fieldNum += delta
+		if info.kind != gobKindInvalid {
+			return false
+		}
+		switch fieldNum {
+		case 1: // ArrayT — always reject to block huge fixed-size array allocations.
+			return false
+		case 2: // SliceT
+			elemID, ok := parseGobSliceType(buf)
+			if !ok {
+				return false
+			}
+			info = gobTypeInfo{kind: gobKindSlice, elemID: elemID}
+		case 3: // StructT
+			fields, ok := parseGobStructType(buf)
+			if !ok {
+				return false
+			}
+			info = gobTypeInfo{kind: gobKindStruct, fields: fields}
+		case 4: // MapT
+			keyID, elemID, ok := parseGobMapType(buf)
+			if !ok {
+				return false
+			}
+			info = gobTypeInfo{kind: gobKindMap, keyID: keyID, elemID: elemID}
+		case 5, 6, 7: // GobEncoderT, BinaryMarshalerT, TextMarshalerT
+			if !skipGobCommonType(buf) {
+				return false
+			}
+			info = gobTypeInfo{kind: gobKindEncoder}
+		default:
+			return false
+		}
+	}
+	if info.kind == gobKindInvalid {
+		return false
+	}
+	v.defs[typeID] = info
+	return true
+}
+
+func skipGobCommonType(buf *[]byte) bool {
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return false
+		}
+		*buf = rest
+		if delta == 0 {
+			return true
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1: // Name string
+			n, r, ok := gobReadUint(*buf)
+			if !ok || n > maxGobTypeNameBytes || n > uint64(len(r)) {
+				return false
+			}
+			*buf = r[n:]
+		case 2: // Id typeId (int)
+			_, r, ok := gobReadInt(*buf)
+			if !ok {
+				return false
+			}
+			*buf = r
+		default:
+			return false
+		}
+	}
+}
+
+func parseGobSliceType(buf *[]byte) (int64, bool) {
+	var elemID int64
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return 0, false
+		}
+		*buf = rest
+		if delta == 0 {
+			return elemID, elemID > 0
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1:
+			if !skipGobCommonType(buf) {
+				return 0, false
+			}
+		case 2:
+			id, r, ok := gobReadInt(*buf)
+			if !ok {
+				return 0, false
+			}
+			elemID = id
+			*buf = r
+		default:
+			return 0, false
+		}
+	}
+}
+
+func parseGobMapType(buf *[]byte) (int64, int64, bool) {
+	var keyID, elemID int64
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return 0, 0, false
+		}
+		*buf = rest
+		if delta == 0 {
+			return keyID, elemID, keyID > 0 && elemID > 0
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1:
+			if !skipGobCommonType(buf) {
+				return 0, 0, false
+			}
+		case 2:
+			id, r, ok := gobReadInt(*buf)
+			if !ok {
+				return 0, 0, false
+			}
+			keyID = id
+			*buf = r
+		case 3:
+			id, r, ok := gobReadInt(*buf)
+			if !ok {
+				return 0, 0, false
+			}
+			elemID = id
+			*buf = r
+		default:
+			return 0, 0, false
+		}
+	}
+}
+
+func parseGobStructType(buf *[]byte) ([]int64, bool) {
+	var fields []int64
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return nil, false
+		}
+		*buf = rest
+		if delta == 0 {
+			return fields, true
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1:
+			if !skipGobCommonType(buf) {
+				return nil, false
+			}
+		case 2:
+			n, r, ok := gobReadUint(*buf)
+			if !ok || n > maxDragonflyDataEntries || n > uint64(len(r)) {
+				return nil, false
+			}
+			*buf = r
+			fields = make([]int64, 0, n)
+			for range n {
+				fid, ok := parseGobFieldType(buf)
+				if !ok {
+					return nil, false
+				}
+				fields = append(fields, fid)
+			}
+		default:
+			return nil, false
+		}
+	}
+}
+
+func parseGobFieldType(buf *[]byte) (int64, bool) {
+	var typeID int64
+	fieldNum := uint64(0)
+	for {
+		delta, rest, ok := gobReadUint(*buf)
+		if !ok {
+			return 0, false
+		}
+		*buf = rest
+		if delta == 0 {
+			return typeID, typeID > 0
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1:
+			n, r, ok := gobReadUint(*buf)
+			if !ok || n > maxGobTypeNameBytes || n > uint64(len(r)) {
+				return 0, false
+			}
+			*buf = r[n:]
+		case 2:
+			id, r, ok := gobReadInt(*buf)
+			if !ok {
+				return 0, false
+			}
+			typeID = id
+			*buf = r
+		default:
+			return 0, false
+		}
+	}
+}
+
+// validateMapValueSlice checks that a gob-encoded []mapValue stream has a
+// bounded element count and validates every key and interface value, handling
+// inline/split type-definition messages emitted by encoding/gob for non-builtin
+// types such as []string, []int, maps, and registered structs.
+func (v *gobValidator) validateMapValueSlice() bool {
+	if def, ok := v.defs[v.sliceType]; !ok || def.kind != gobKindSlice {
+		return false
+	}
+	if len(v.cur) == 0 || v.cur[0] != 0 {
+		return false
+	}
+	v.cur = v.cur[1:]
+	count, ok := v.readUint()
+	if !ok || count > maxDragonflyDataEntries || count > uint64(len(v.cur)+len(v.rem)) {
+		return false
+	}
+	for range count {
+		if !v.validateMapValueElement() {
+			return false
+		}
 	}
 	return true
 }
 
-// validGobMapValueSlice checks that a gob-encoded []mapValue payload has a
-// bounded element count and that every string/interface value fits within the
-// remaining bytes, preventing gob's saferio from pre-allocating 10 MiB on a
-// short crafted payload.
-func validGobMapValueSlice(payload []byte) bool {
-	if len(payload) == 0 || payload[0] != 0 {
-		return false
-	}
-	count, rem, ok := gobReadUint(payload[1:])
-	if !ok || count > maxDragonflyDataEntries || count > uint64(len(rem)) {
-		return false
-	}
-	for range count {
-		fieldNum := uint64(0)
-		for {
-			delta, rest, ok := gobReadUint(rem)
-			if !ok {
+func (v *gobValidator) validateMapValueElement() bool {
+	fieldNum := uint64(0)
+	for {
+		delta, ok := v.readUint()
+		if !ok {
+			return false
+		}
+		if delta == 0 {
+			return true
+		}
+		fieldNum += delta
+		switch fieldNum {
+		case 1: // K string
+			n, ok := v.readUint()
+			if !ok || n > uint64(len(v.cur)) {
 				return false
 			}
-			rem = rest
-			if delta == 0 {
-				break
-			}
-			fieldNum += delta
-			switch fieldNum {
-			case 1: // K string
-				n, rest2, ok := gobReadUint(rem)
-				if !ok || n > uint64(len(rest2)) {
-					return false
-				}
-				rem = rest2[n:]
-			case 2: // V any (interface)
-				rest2, ok := validateGobInterfaceValue(rem)
-				if !ok {
-					return false
-				}
-				rem = rest2
-			default:
+			v.cur = v.cur[n:]
+		case 2: // V any (interface)
+			if !v.validateInterfaceField() {
 				return false
 			}
+		default:
+			return false
 		}
 	}
-	return len(rem) == 0
 }
 
-func validateGobInterfaceValue(rem []byte) ([]byte, bool) {
-	nameLen, rest, ok := gobReadUint(rem)
-	if !ok || nameLen > maxGobTypeNameBytes || nameLen > uint64(len(rest)) {
-		return nil, false
+func (v *gobValidator) validateInterfaceField() bool {
+	nameLen, ok := v.readUint()
+	if !ok || nameLen > maxGobTypeNameBytes || nameLen > uint64(len(v.cur)) {
+		return false
 	}
 	if nameLen == 0 {
-		return rest, true
+		return true
 	}
-	typeName := string(rest[:nameLen])
-	rest = rest[nameLen:]
+	typeName := string(v.cur[:nameLen])
+	v.cur = v.cur[nameLen:]
 	if strings.HasPrefix(typeName, "[") && !strings.HasPrefix(typeName, "[]") {
-		return nil, false
+		return false
 	}
-	// Interface concrete value is preceded by a positive concrete type ID
-	// (no inline type definitions are expected for standard built-in types).
-	concreteID, rest, ok := gobReadInt(rest)
-	if !ok || concreteID <= 0 {
-		return nil, false
+	// encoding/gob emits one or more negative type-definition messages
+	// (the first inline, splitting the outer message) before the positive
+	// concrete type ID when an interface value holds a non-builtin type.
+	id, ok := v.readInt()
+	if !ok {
+		return false
 	}
-	valLen, rest, ok := gobReadUint(rest)
-	if !ok || valLen > uint64(len(rest)) {
-		return nil, false
-	}
-	valBytes := rest[:valLen]
-	rest = rest[valLen:]
-	if typeName == "string" || strings.HasPrefix(typeName, "[]") {
-		if len(valBytes) == 0 || valBytes[0] != 0 {
-			return nil, false
+	for id < 0 {
+		if !v.parseTypeDef(id, &v.cur) || len(v.cur) != 0 || !v.nextMsg() {
+			return false
 		}
-		if elemCount, valRest, ok := gobReadUint(valBytes[1:]); !ok || elemCount > uint64(len(valRest)) {
-			return nil, false
+		id, ok = v.readInt()
+		if !ok {
+			return false
 		}
 	}
-	return rest, true
+	if id <= 0 {
+		return false
+	}
+	valLen, ok := v.readUint()
+	if !ok || valLen > uint64(len(v.cur)) {
+		return false
+	}
+	valBytes := v.cur[:valLen]
+	v.cur = v.cur[valLen:]
+	return v.validateTopValue(id, valBytes, 0)
+}
+
+func (v *gobValidator) validateTopValue(id int64, valBytes []byte, depth int) bool {
+	if id >= 1 && id <= 8 {
+		if len(valBytes) < 2 {
+			return false
+		}
+		rest := valBytes[1:]
+		if !v.validateValueBody(id, &rest, depth) {
+			return false
+		}
+		return len(rest) == 0
+	}
+	def, ok := v.defs[id]
+	if !ok {
+		return false
+	}
+	if def.kind == gobKindStruct {
+		rest := valBytes
+		return v.validateStructBody(def.fields, &rest, depth+1) && len(rest) == 0
+	}
+	if len(valBytes) < 2 {
+		return false
+	}
+	rest := valBytes[1:]
+	return v.validateValueBody(id, &rest, depth) && len(rest) == 0
+}
+
+func (v *gobValidator) validateValueBody(id int64, buf *[]byte, depth int) bool {
+	if depth > maxGobDepth {
+		return false
+	}
+	switch id {
+	case gobBuiltinBool, gobBuiltinInt, gobBuiltinUint, gobBuiltinFloat:
+		_, r, ok := gobReadUint(*buf)
+		if !ok {
+			return false
+		}
+		*buf = r
+		return true
+	case gobBuiltinComplex:
+		_, r, ok := gobReadUint(*buf)
+		if !ok {
+			return false
+		}
+		_, r, ok = gobReadUint(r)
+		if !ok {
+			return false
+		}
+		*buf = r
+		return true
+	case gobBuiltinString, gobBuiltinBytes:
+		n, r, ok := gobReadUint(*buf)
+		if !ok || n > uint64(len(r)) {
+			return false
+		}
+		*buf = r[n:]
+		return true
+	case gobBuiltinInterface:
+		return v.validateNestedInterface(buf, depth+1)
+	}
+	def, ok := v.defs[id]
+	if !ok {
+		return false
+	}
+	switch def.kind {
+	case gobKindEncoder:
+		n, r, ok := gobReadUint(*buf)
+		if !ok || n > uint64(len(r)) {
+			return false
+		}
+		*buf = r[n:]
+		return true
+	case gobKindSlice:
+		n, r, ok := gobReadUint(*buf)
+		if !ok || n > uint64(len(r)) {
+			return false
+		}
+		*buf = r
+		for range n {
+			if !v.validateValueBody(def.elemID, buf, depth+1) {
+				return false
+			}
+		}
+		return true
+	case gobKindMap:
+		n, r, ok := gobReadUint(*buf)
+		if !ok || n > uint64(len(r)) {
+			return false
+		}
+		*buf = r
+		for range n {
+			if !v.validateValueBody(def.keyID, buf, depth+1) || !v.validateValueBody(def.elemID, buf, depth+1) {
+				return false
+			}
+		}
+		return true
+	case gobKindStruct:
+		return v.validateStructBody(def.fields, buf, depth+1)
+	default:
+		return false
+	}
+}
+
+func (v *gobValidator) validateStructBody(fields []int64, buf *[]byte, depth int) bool {
+	if depth > maxGobDepth {
+		return false
+	}
+	fieldIdx := -1
+	for {
+		delta, r, ok := gobReadUint(*buf)
+		if !ok {
+			return false
+		}
+		*buf = r
+		if delta == 0 {
+			return true
+		}
+		if delta > uint64(len(fields)) {
+			return false
+		}
+		fieldIdx += int(delta)
+		if fieldIdx < 0 || fieldIdx >= len(fields) {
+			return false
+		}
+		if !v.validateValueBody(fields[fieldIdx], buf, depth) {
+			return false
+		}
+	}
+}
+
+func (v *gobValidator) validateNestedInterface(buf *[]byte, depth int) bool {
+	if depth > maxGobDepth {
+		return false
+	}
+	nameLen, r, ok := gobReadUint(*buf)
+	if !ok || nameLen > maxGobTypeNameBytes || nameLen > uint64(len(r)) {
+		return false
+	}
+	if nameLen == 0 {
+		*buf = r
+		return true
+	}
+	typeName := string(r[:nameLen])
+	r = r[nameLen:]
+	if strings.HasPrefix(typeName, "[") && !strings.HasPrefix(typeName, "[]") {
+		return false
+	}
+	id, r, ok := gobReadInt(r)
+	if !ok || id <= 0 {
+		return false
+	}
+	valLen, r, ok := gobReadUint(r)
+	if !ok || valLen > uint64(len(r)) {
+		return false
+	}
+	valBytes := r[:valLen]
+	*buf = r[valLen:]
+	return v.validateTopValue(id, valBytes, depth)
 }
 
 func gobReadUint(b []byte) (uint64, []byte, bool) {
