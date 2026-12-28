@@ -40,7 +40,7 @@ func TestBrewingStandContainerSetDataBounds(t *testing.T) {
 	waitForMatchingPackets(t, cap, func(pk v777.Packet) bool {
 		_, ok := pk.(*v777.PlayS2CContainerSetDataPacket)
 		return ok
-	}, 2)
+	}, 4)
 
 	var seenIDs []int16
 	cap.mu.Lock()
