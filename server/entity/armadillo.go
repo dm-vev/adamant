@@ -395,6 +395,9 @@ func (a *Armadillo) Hurt(v float64, src world.DamageSource) (float64, bool) {
 	}
 	if b.scared() {
 		v = max(0, (v-1)/2)
+		if v <= 0 && !panicEnvironmentalCause(src) {
+			return 0, false
+		}
 	}
 	v, ok := b.ai.DamageCooldown(a.tx, v)
 	if !ok {
