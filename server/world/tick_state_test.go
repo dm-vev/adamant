@@ -32,14 +32,16 @@ func TestTickStateOfAStuckOwner(t *testing.T) {
 	<-held
 	var stuck world.TickState
 	var observedAt time.Time
+waitStuck:
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		s := w.TickState()
-		if !s.Running {
+		switch {
+		case !s.Running:
 			stuck = world.TickState{}
-		} else if !stuck.Running || !s.Started.Equal(stuck.Started) {
+		case !stuck.Running || !s.Started.Equal(stuck.Started):
 			stuck, observedAt = s, time.Now()
-		} else if time.Since(observedAt) >= 200*time.Millisecond {
-			break
+		case time.Since(observedAt) >= 200*time.Millisecond:
+			break waitStuck
 		}
 		if time.Now().After(deadline) {
 			close(release)
