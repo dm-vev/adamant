@@ -403,9 +403,9 @@ func TestAttackNodamageSuppressedDuringSwingOrBreak(t *testing.T) {
 	s.extras().swingingArm.Store(false)
 
 	// Suppressed during breaking.
-	s.breaking = true
+	s.setBreaking(cube.Pos{}, cube.FaceUp)
 	s.emitSoundPacket(sound.Attack{Damage: false}, pos)
-	s.breaking = false
+	s.clearBreaking()
 
 	// Non-swinging, non-breaking nodamage attack plays.
 	s.emitSoundPacket(sound.Attack{Damage: false}, pos)

@@ -539,6 +539,7 @@ func (s *Session) resetClientWorldState() {
 	ex := s.extras()
 	ex.mu.Lock()
 	clear(ex.passengers)
+	ex.foodSent = false
 	ex.mu.Unlock()
 }
 

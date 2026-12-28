@@ -103,12 +103,14 @@ type honeyTestEntityType struct{}
 func (honeyTestEntityType) Open(_ *world.Tx, h *world.EntityHandle, _ *world.EntityData) world.Entity {
 	return &honeyTestEntity{handle: h}
 }
-func (honeyTestEntityType) EncodeEntity() string                   { return "test:honey_entity" }
-func (honeyTestEntityType) BBox(world.Entity) cube.BBox            { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (honeyTestEntityType) EncodeEntity() string { return "test:honey_entity" }
+func (honeyTestEntityType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
 func (honeyTestEntityType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (honeyTestEntityType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
-func (honeyTestEntityType) NetworkOffset() float64                 { return 0 }
-func (honeyTestEntityType) CollisionWidth() float64                { return 0.6 }
+func (honeyTestEntityType) NetworkOffset() float64                      { return 0 }
+func (honeyTestEntityType) CollisionWidth() float64                     { return 0.6 }
 
 type honeyTestEntity struct {
 	handle        *world.EntityHandle

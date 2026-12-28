@@ -130,6 +130,12 @@ func (p *Player) spearTargets(start, look mgl64.Vec3, maxReach float64, filter f
 	return targets
 }
 
+// sameWeaponStack reports whether a and b are both non-empty and represent the
+// same weapon stack ignoring durability loss.
+func sameWeaponStack(a, b item.Stack) bool {
+	return !a.Empty() && !b.Empty() && a.Comparable(b)
+}
+
 // tryKineticWeapon advances the kinetic weapon's charged stab while it is held.
 // It resolves every eligible entity along the weapon's attack line, nearest first,
 // stopping at the first colliding block.
@@ -162,6 +168,9 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 		return entity.CanBeHitByPiercingWeapon(candidate, p)
 	})
 	for _, targetLiving := range targets {
+		if p.Dead() || p.H().Closed() {
+			break
+		}
 		if !p.applyKineticHit(weapon, info, targetLiving, ticksUsed, attackerSpeed, look, currentTick) {
 			return
 		}
@@ -169,6 +178,7 @@ func (p *Player) tryKineticWeapon(weapon item.KineticWeapon) {
 }
 
 func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWeaponInfo, targetLiving entity.Living, ticksUsed int, attackerSpeed float64, look mgl64.Vec3, currentTick int64) bool {
+	initialHeld, _ := p.HeldItems()
 	targetVel := targetLiving.Velocity()
 	if tp, ok := targetLiving.(*Player); ok {
 		targetVel = tp.kineticVelocity()
@@ -189,8 +199,11 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 	p.kineticRecent[targetLiving.H()] = currentTick
 	damage := 1 + math.Floor(relativeSpeed*info.DamageMultiplier)
 	affected := false
-	if dealsDamage {
+	if dealsDamage && damage > 0 {
 		_, affected = targetLiving.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
+	}
+	if p.Dead() || p.H().Closed() {
+		return false
 	}
 	if !targetLiving.H().Closed() {
 		if dealsKnockback {
@@ -212,15 +225,16 @@ func (p *Player) applyKineticHit(weapon item.KineticWeapon, info item.KineticWea
 			p.tx.PlaySound(p.Position(), sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
 		}
 	}
+	current, _ := p.HeldItems()
+	if !sameWeaponStack(current, initialHeld) {
+		p.cancelItemUse()
+		return false
+	}
 	useCtx := p.useContext()
 	useCtx.DamageItem(1)
 	p.handleUseContext(useCtx)
 	held, _ := p.HeldItems()
-	if held.Empty() || !p.usingItem {
-		p.cancelItemUse()
-		return false
-	}
-	if _, stillKinetic := held.Item().(item.KineticWeapon); !stillKinetic {
+	if held.Empty() || !p.usingItem || !sameWeaponStack(held, initialHeld) {
 		p.cancelItemUse()
 		return false
 	}
@@ -249,6 +263,7 @@ func (p *Player) piercingWeaponDamage(held item.Stack) float64 {
 func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 	p.SwingArm()
 	held, _ := p.HeldItems()
+	initialHeld := held
 	spear, isSpear := held.Item().(item.Spear)
 	lunge, hasLunge := held.Enchantment(enchantment.Lunge)
 	start := p.Position().Add(mgl64.Vec3{0, p.EyeHeight(), 0})
@@ -270,13 +285,22 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 	})
 	hitSomething := false
 	for _, living := range targets {
+		if p.Dead() || p.H().Closed() {
+			break
+		}
 		damage := p.piercingWeaponDamage(held)
 		force, height, critical := 0.4, 0.0, false
 		if !p.dispatchAttackEntityEvent(living, &force, &height, &critical) {
 			continue
 		}
-		_, affected := living.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
-		if !living.H().Closed() {
+		affected := false
+		if damage > 0 {
+			_, affected = living.Hurt(damage, world.DamageSource(entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: p}}))
+		}
+		if p.Dead() || p.H().Closed() {
+			break
+		}
+		if damage > 0 && !living.H().Closed() {
 			if info.DealsKnockback {
 				if knockback, ok := held.Enchantment(enchantment.Knockback); ok {
 					force += enchantment.Knockback.Force(knockback.Level())
@@ -292,11 +316,16 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 		}
 		hitSomething = hitSomething || affected
 		current, left := p.HeldItems()
-		if durable, ok := current.Item().(item.Durable); ok {
-			p.SetHeldItems(p.damageItem(current, durable.DurabilityInfo().AttackDurability), left)
-			held, _ = p.HeldItems()
-			if held.Empty() {
-				break
+		if !sameWeaponStack(current, initialHeld) {
+			break
+		}
+		if damage > 0 {
+			if durable, ok := current.Item().(item.Durable); ok {
+				p.SetHeldItems(p.damageItem(current, durable.DurabilityInfo().AttackDurability), left)
+				held, _ = p.HeldItems()
+				if held.Empty() {
+					break
+				}
 			}
 		}
 	}
@@ -306,10 +335,14 @@ func (p *Player) attackPiercingWeapon(info item.PiercingWeaponInfo) bool {
 			p.tx.PlaySound(p.Position(), sound.Custom{Name: spearHitSound(spear), Volume: 1, Pitch: 1})
 		}
 	}
-	if hasLunge {
-		p.applyLunge(lunge.Level())
+	if hasLunge && !p.Dead() && !p.H().Closed() {
+		if current, _ := p.HeldItems(); sameWeaponStack(current, initialHeld) {
+			p.applyLunge(lunge.Level())
+		}
 	}
-	p.Exhaust(0.1)
+	if !p.Dead() && !p.H().Closed() {
+		p.Exhaust(0.1)
+	}
 	return true
 }
 

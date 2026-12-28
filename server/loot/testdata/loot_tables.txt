@@ -1000,7 +1000,7 @@
 "minecraft:blocks/stone_pressure_plate" 32 636d97e0afdbad1066acc14b
 "minecraft:blocks/stone_slab" 32 697ec6c3ee4e760b9795230e
 "minecraft:blocks/stone_stairs" 32 c6fc279e79cf0566a14664a3
-"minecraft:blocks/stonecutter" 32 57afc10c9d4c22cb65fefa2c
+"minecraft:blocks/stonecutter" 32 718d8129d2cbc56817d33739
 "minecraft:blocks/straw_bed" 0 9408d4a4be053b90560fb83d
 "minecraft:blocks/stripped_acacia_log" 32 b2a1eddf16165403e53ad92f
 "minecraft:blocks/stripped_acacia_wood" 32 e606c3f51c4e69f8e7ec1c2c

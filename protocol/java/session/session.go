@@ -213,6 +213,7 @@ type Session struct {
 	chunkBatchPending     atomic.Bool
 	blockUpdatesMu        sync.Mutex
 	blockUpdates          map[cube.Pos]int32
+	blockUpdatesLayer0    map[cube.Pos]struct{}
 	blockEntityUpdates    map[cube.Pos]world.Block
 	blockAckSeq           atomic.Int32
 	keepAliveMu           sync.Mutex
@@ -285,9 +286,7 @@ type Session struct {
 	titleStay    int32
 	titleFadeOut int32
 
-	breakingPos       cube.Pos
-	breakingFace      cube.Face
-	breaking          bool
+	breaking          atomic.Pointer[breakingState]
 	blockingShield    atomic.Bool
 	blockingOffhand   atomic.Bool
 	shieldForcedSneak atomic.Bool
@@ -295,6 +294,31 @@ type Session struct {
 	lastPos  mgl64.Vec3
 	lastRot  cube.Rotation
 	onGround bool
+}
+
+type breakingState struct {
+	pos  cube.Pos
+	face cube.Face
+}
+
+func (s *Session) setBreaking(pos cube.Pos, face cube.Face) {
+	s.breaking.Store(&breakingState{pos: pos, face: face})
+}
+
+func (s *Session) clearBreaking() {
+	s.breaking.Store(nil)
+}
+
+func (s *Session) isBreaking() bool {
+	return s.breaking.Load() != nil
+}
+
+func (s *Session) breakingAt() (cube.Pos, bool) {
+	st := s.breaking.Load()
+	if st == nil {
+		return cube.Pos{}, false
+	}
+	return st.pos, true
 }
 
 // New constructs a Session for conn once Configuration completes.
@@ -349,6 +373,7 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 		maxChunkRadius:     maxR,
 		loadedChunks:       make(map[world.ChunkPos]struct{}),
 		blockUpdates:       make(map[cube.Pos]int32),
+		blockUpdatesLayer0: make(map[cube.Pos]struct{}),
 		blockEntityUpdates: make(map[cube.Pos]world.Block),
 		entityRuntimeIDs:   make(map[*world.EntityHandle]int32),
 		entities:           make(map[int32]*world.EntityHandle),

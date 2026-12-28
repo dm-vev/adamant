@@ -31,6 +31,8 @@ type movementState struct {
 	// server moved, whose own client is shown the move too.
 	moved, movedByServer                     bool
 	glideTicks                               int64
+	glideStartTick                           int64
+	hasGlideStartTick                        bool
 	moveEventDistance, nextMoveEventStep     float32
 	movementSupport                          cube.Pos
 	hasMovementSupport, onGroundNoBlocks     bool
@@ -176,6 +178,11 @@ func (p *Player) StartGliding() {
 		return
 	}
 	p.gliding = true
+	if p.tx != nil {
+		p.glideStartTick, p.hasGlideStartTick = p.tx.CurrentTick(), true
+	} else {
+		p.hasGlideStartTick = false
+	}
 	p.updateState()
 }
 
@@ -191,6 +198,7 @@ func (p *Player) StopGliding() {
 	}
 	p.gliding = false
 	p.glideTicks = 0
+	p.hasGlideStartTick = false
 	p.updateState()
 }
 
@@ -302,6 +310,7 @@ func (p *Player) teleport(pos mgl64.Vec3) {
 	releaseBorrowedViewers(p.tx, viewers, release)
 	p.setPosition(pos)
 	p.data.Vel = mgl64.Vec3{}
+	p.lastMoveVel, p.lastMoveTick = mgl64.Vec3{}, 0
 	p.hasCollisionsTick, p.hasOnGroundTick = false, false
 	p.ResetFallDistance()
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
@@ -630,6 +639,9 @@ func (p *Player) clipMoveAgainstSource(source world.BlockSource, pos, delta mgl6
 	if source == nil {
 		return delta
 	}
+	if !finiteVec3(pos) || !finiteVec3(delta) || math.Abs(delta[0]) > 16 || math.Abs(delta[1]) > 16 || math.Abs(delta[2]) > 16 {
+		return mgl64.Vec3{}
+	}
 	const epsilon = 0.001
 	entityBBox := Type.BBox(p).Translate(pos)
 	if !finiteVec3(entityBBox.Min()) || !finiteVec3(entityBBox.Max()) {
@@ -860,6 +872,34 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 func (p *Player) movementChunkReady(pos cube.Pos) bool {
 	_, ready := p.tx.ChunkState(world.ChunkPosition(pos))
 	return ready
+}
+
+// movementChunkAreaReady reports whether none of the tracked chunks overlapping
+// the player's collision probe area are still generating.
+func (p *Player) movementChunkAreaReady(pos, vel mgl64.Vec3) bool {
+	if p.tx == nil || !finiteVec3(pos) || !finiteVec3(vel) {
+		return false
+	}
+	if math.Abs(pos[0]) > 3e7 || math.Abs(pos[2]) > 3e7 {
+		return false
+	}
+	probeVel := mgl64.Vec3{
+		max(-16, min(16, vel[0])),
+		max(-16, min(16, vel[1])),
+		max(-16, min(16, vel[2])),
+	}
+	box := Type.BBox(p).Translate(pos).Extend(probeVel).Grow(1)
+	lo, hi := box.Min(), box.Max()
+	minCX, maxCX := int32(math.Floor(lo[0]))>>4, int32(math.Floor(hi[0]))>>4
+	minCZ, maxCZ := int32(math.Floor(lo[2]))>>4, int32(math.Floor(hi[2]))>>4
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			if loaded, ready := p.tx.ChunkState(world.ChunkPos{cx, cz}); loaded && !ready {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // checkEntitySteppers checks if the player is standing on any EntityStepper blocks.

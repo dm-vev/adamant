@@ -169,6 +169,28 @@ func javaFaceOrdinal(f cube.Face) uint8 {
 	}
 }
 
+func (s *Session) clearAnimatingPistonsInChunk(cp world.ChunkPos) {
+	ex := s.extras()
+	ex.mu.Lock()
+	for pos, st := range ex.animatingPistons {
+		if (world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}) == cp {
+			delete(ex.animatingPistons, pos)
+			if st != nil {
+				if owner, ok := ex.animatingPistonHeads[st.headPos]; ok && owner == pos {
+					delete(ex.animatingPistonHeads, st.headPos)
+				}
+			}
+		}
+	}
+	for headPos, ownerPos := range ex.animatingPistonHeads {
+		if (world.ChunkPos{int32(headPos[0] >> 4), int32(headPos[2] >> 4)}) == cp ||
+			(world.ChunkPos{int32(ownerPos[0] >> 4), int32(ownerPos[2] >> 4)}) == cp {
+			delete(ex.animatingPistonHeads, headPos)
+		}
+	}
+	ex.mu.Unlock()
+}
+
 func (s *Session) clearSessionWorldExtras() {
 	ex := s.extras()
 	ex.mu.Lock()
@@ -231,6 +253,11 @@ func (s *Session) handlePistonAction(pos cube.Pos, jPos java.Position, t block.P
 		}
 		b1 := javaFaceOrdinal(t.Facing)
 		ex.mu.Lock()
+		if prev, ok := ex.animatingPistons[pos]; ok && prev != nil && prev.headPos != headPos {
+			if owner, ok := ex.animatingPistonHeads[prev.headPos]; ok && owner == pos {
+				delete(ex.animatingPistonHeads, prev.headPos)
+			}
+		}
 		ex.animatingPistons[pos] = &animatingPistonState{headPos: headPos, extending: t.Extending}
 		ex.animatingPistonHeads[headPos] = pos
 		ex.mu.Unlock()
@@ -240,9 +267,13 @@ func (s *Session) handlePistonAction(pos cube.Pos, jPos java.Position, t block.P
 	ex.mu.Lock()
 	st := ex.animatingPistons[pos]
 	delete(ex.animatingPistons, pos)
-	delete(ex.animatingPistonHeads, headPos)
+	if owner, ok := ex.animatingPistonHeads[headPos]; ok && owner == pos {
+		delete(ex.animatingPistonHeads, headPos)
+	}
 	if st != nil && st.headPos != headPos {
-		delete(ex.animatingPistonHeads, st.headPos)
+		if owner, ok := ex.animatingPistonHeads[st.headPos]; ok && owner == pos {
+			delete(ex.animatingPistonHeads, st.headPos)
+		}
 	}
 	ex.mu.Unlock()
 	if st == nil {
@@ -276,11 +307,15 @@ func (s *Session) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
 		if s.blockUpdates == nil {
 			s.blockUpdates = make(map[cube.Pos]int32)
 		}
+		if s.blockUpdatesLayer0 == nil {
+			s.blockUpdatesLayer0 = make(map[cube.Pos]struct{})
+		}
 		if s.blockEntityUpdates == nil {
 			s.blockEntityUpdates = make(map[cube.Pos]world.Block)
 		}
 		s.blockUpdates[pos] = sid
 		if layer == 0 {
+			s.blockUpdatesLayer0[pos] = struct{}{}
 			if _, ok := b.(world.NBTer); ok {
 				s.blockEntityUpdates[pos] = b
 			} else {
@@ -453,10 +488,12 @@ func (s *Session) buildBlockUpdatePackets(bm *blockMap, updates []world.BlockUpd
 	s.blockUpdatesMu.Lock()
 	for pos := range states {
 		delete(s.blockUpdates, pos)
+		delete(s.blockUpdatesLayer0, pos)
 		delete(s.blockEntityUpdates, pos)
 	}
 	for _, pos := range deferred {
 		delete(s.blockUpdates, pos)
+		delete(s.blockUpdatesLayer0, pos)
 		delete(s.blockEntityUpdates, pos)
 	}
 	s.blockUpdatesMu.Unlock()
@@ -476,9 +513,13 @@ func (s *Session) flushBlockUpdates() {
 	}
 	s.blockUpdatesMu.Lock()
 	pending := s.blockUpdates
+	pendingLayer0 := s.blockUpdatesLayer0
 	pendingBE := s.blockEntityUpdates
 	if len(pending) > 0 {
 		s.blockUpdates = make(map[cube.Pos]int32)
+	}
+	if len(pendingLayer0) > 0 {
+		s.blockUpdatesLayer0 = make(map[cube.Pos]struct{})
 	}
 	if len(pendingBE) > 0 {
 		s.blockEntityUpdates = make(map[cube.Pos]world.Block)
@@ -490,7 +531,7 @@ func (s *Session) flushBlockUpdates() {
 			s.writePacket(pk)
 		}
 	}
-	for pos := range pending {
+	for pos := range pendingLayer0 {
 		if frame, ok := pendingBE[pos].(block.ItemFrame); ok {
 			s.syncVirtualItemFrame(pos, frame)
 		} else {
@@ -724,7 +765,7 @@ func (s *Session) emitParticleLevelEvent(pos mgl64.Vec3, p world.Particle) bool 
 		if sid <= 0 {
 			return true
 		}
-		if s.breaking && bp == s.breakingPos {
+		if bpos, ok := s.breakingAt(); ok && bp == bpos {
 			// Suppress self-echo: the Java client already played LevelEvent 2001 locally.
 			return true
 		}
@@ -914,11 +955,13 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 		s.writePacket(&v777.PlayS2CStopSoundPacket{Source: java.Some(v777.SoundSourceRecords)})
 		return
 	}
-	if _, ok := t.(sound.BlockBreaking); ok && s.breaking && cube.PosFromVec3(pos) == s.breakingPos {
-		// Suppress self-echo: the Java client already plays block hit audio locally while mining.
-		return
+	if _, ok := t.(sound.BlockBreaking); ok {
+		if bpos, brk := s.breakingAt(); brk && cube.PosFromVec3(pos) == bpos {
+			// Suppress self-echo: the Java client already plays block hit audio locally while mining.
+			return
+		}
 	}
-	if atk, ok := t.(sound.Attack); ok && !atk.Damage && (s.extras().swingingArm.Load() || s.breaking) {
+	if atk, ok := t.(sound.Attack); ok && !atk.Damage && (s.extras().swingingArm.Load() || s.isBreaking()) {
 		return
 	}
 	if _, ok := t.(sound.EquipItem); ok {

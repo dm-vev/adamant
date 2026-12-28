@@ -447,6 +447,10 @@ const (
 
 // decodeItemStack converts a protocol-aware wire ItemStack into a server item.Stack.
 func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
+	return decodeItemStackWithDepth(data, st, 0)
+}
+
+func decodeItemStackWithDepth(data *javadata.Table, st v777.ItemStack, depth int) item.Stack {
 	if st.Count <= 0 {
 		return item.Stack{}
 	}
@@ -481,12 +485,12 @@ func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 		}
 	}
 	for _, c := range st.Patch.Added {
-		s = applyDecodedComponent(data, s, c, maxDur, customMaxDur)
+		s = applyDecodedComponent(data, s, c, maxDur, customMaxDur, depth)
 	}
 	return s
 }
 
-func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur int) item.Stack {
+func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur, depth int) item.Stack {
 	compName, ok := data.DataComponentTypeName(c.TypeID)
 	if !ok {
 		return s
@@ -551,20 +555,26 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 			}
 		}
 	case "minecraft:charged_projectiles":
+		if depth >= maxCreativeNestingDepth {
+			return s
+		}
 		if cb, ok := s.Item().(item.Crossbow); ok {
 			if wireItems, ok := c.Value.([]v777.ItemStack); ok && len(wireItems) > 0 {
-				if proj := decodeItemStack(data, wireItems[0]); !proj.Empty() {
+				if proj := decodeItemStackWithDepth(data, wireItems[0], depth+1); !proj.Empty() {
 					cb.Item = proj
 					return s.WithItem(cb)
 				}
 			}
 		}
 	case "minecraft:bundle_contents":
+		if depth >= maxCreativeNestingDepth {
+			return s
+		}
 		if b, ok := s.Item().(item.Bundle); ok {
 			if wireItems, ok := c.Value.([]v777.ItemStack); ok {
 				decoded := make([]item.Stack, 0, len(wireItems))
 				for _, wireItem := range wireItems {
-					if entry := decodeItemStack(data, wireItem); !entry.Empty() {
+					if entry := decodeItemStackWithDepth(data, wireItem, depth+1); !entry.Empty() {
 						decoded = append(decoded, entry)
 					}
 				}

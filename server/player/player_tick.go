@@ -168,7 +168,8 @@ func (p *Player) tickFallFlying() {
 	if !p.Gliding() {
 		return
 	}
-	if p.onGround || p.insideOfWater() || p.Riding() != nil || p.Flying() {
+	sameTickStart := p.hasGlideStartTick && p.tx != nil && p.tx.CurrentTick() == p.glideStartTick
+	if (p.onGround && !sameTickStart) || p.insideOfWater() || p.Riding() != nil || p.Flying() {
 		p.StopGliding()
 		return
 	}
@@ -253,6 +254,9 @@ func (p *Player) tickChangedWorld(tx *world.Tx) {
 // entity stays with it, as ServerPlayer.tick moves it to its camera, and does not fall.
 func (p *Player) travel() {
 	if p.simulated() && !p.Immobile() && p.spectating == nil {
+		if !p.movementChunkAreaReady(p.Position(), p.Velocity()) {
+			return
+		}
 		m := p.mc.TickMovement(p, p.Position(), p.Velocity(), p.Rotation(), p.Rotation(), p.tx)
 		m.Send()
 

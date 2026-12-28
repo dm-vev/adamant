@@ -480,7 +480,10 @@ func (v *Villager) Tick(tx *world.Tx, current int64) {
 // StartTrading claims the villager for a trading player.
 func (v *Villager) StartTrading(user *world.EntityHandle) bool {
 	b := v.behaviour()
-	if b.sleeping != nil || v.Dead() || b.cannotTrade() || len(b.offers) == 0 {
+	if b.sleeping != nil || v.Dead() || b.cannotTrade() {
+		return false
+	}
+	if err := v.ensureVillagerOffers(); err != nil || len(b.offers) == 0 {
 		return false
 	}
 	return b.trading.start(user)

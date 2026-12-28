@@ -544,6 +544,10 @@ func (p *Player) AttackEntity(e world.Entity) bool {
 
 	smash := p.maceSmash(i)
 	dmg, base := p.attackDamage(i, living, smash, critical, strength)
+	if dmg <= 0 {
+		p.tx.PlaySound(entity.EyePosition(e), sound.Attack{Damage: false})
+		return true
+	}
 	n, vulnerable := living.Hurt(dmg, p.createAttackSource(smash))
 	if vulnerable {
 		p.SetLastHurtMob(e)

@@ -337,8 +337,7 @@ func TestJavaOffhandSwapAllowsArbitraryItems(t *testing.T) {
 
 func TestBlockBreakingSelfEchoSuppressedAndMaterialSoundMapped(t *testing.T) {
 	s, cap := newCapturingSession(t)
-	s.breaking = true
-	s.breakingPos = cube.Pos{10, 64, 10}
+	s.setBreaking(cube.Pos{10, 64, 10}, cube.FaceUp)
 
 	// Self-echo at s.breakingPos is suppressed.
 	s.ViewSound(mgl64.Vec3{10, 64, 10}, sound.BlockBreaking{Block: block.Grass{}})
@@ -384,7 +383,7 @@ func TestCreativeStartDestroyBreaksImmediately(t *testing.T) {
 		Direction: 1,
 		Sequence:  7,
 	}, nil, c)
-	if s.breaking {
+	if s.isBreaking() {
 		t.Fatal("creative StartDestroyBlock left s.breaking = true")
 	}
 	if len(c.destroyed) != 1 || c.destroyed[0] != pos {

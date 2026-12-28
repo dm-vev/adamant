@@ -58,12 +58,12 @@ type elytraActionControllable struct {
 	stopGliding  int
 }
 
-func (c *elytraActionControllable) Gliding() bool              { return c.gliding }
-func (c *elytraActionControllable) Sneaking() bool             { return c.sneaking }
-func (c *elytraActionControllable) StartSneaking()             { c.sneaking = true }
-func (c *elytraActionControllable) StopSneaking()              { c.sneaking = false }
-func (c *elytraActionControllable) StartGliding()              { c.startGliding++; c.gliding = true }
-func (c *elytraActionControllable) StopGliding()               { c.stopGliding++; c.gliding = false }
+func (c *elytraActionControllable) Gliding() bool                            { return c.gliding }
+func (c *elytraActionControllable) Sneaking() bool                           { return c.sneaking }
+func (c *elytraActionControllable) StartSneaking()                           { c.sneaking = true }
+func (c *elytraActionControllable) StopSneaking()                            { c.sneaking = false }
+func (c *elytraActionControllable) StartGliding()                            { c.startGliding++; c.gliding = true }
+func (c *elytraActionControllable) StopGliding()                             { c.stopGliding++; c.gliding = false }
 func (c *elytraActionControllable) SteerVehicle(float64, float64, bool) bool { return false }
 
 func TestElytraStartCommandDoesNotToggleOff(t *testing.T) {
@@ -122,14 +122,12 @@ func (c *creativeWeaponControllable) HeldItems() (item.Stack, item.Stack) {
 	return c.held, item.Stack{}
 }
 func (c *creativeWeaponControllable) DestroyBlock(pos cube.Pos) {
-	c.breakingDuringBreak = c.s.breaking
-	c.breakPosDuringBreak = c.s.breakingPos
+	c.breakPosDuringBreak, c.breakingDuringBreak = c.s.breakingAt()
 	c.destroyed = append(c.destroyed, pos)
 }
 func (c *creativeWeaponControllable) AbortBreaking() { c.aborted++ }
 func (c *creativeWeaponControllable) FinishBreaking() {
-	c.breakingDuringBreak = c.s.breaking
-	c.breakPosDuringBreak = c.s.breakingPos
+	c.breakPosDuringBreak, c.breakingDuringBreak = c.s.breakingAt()
 }
 
 func TestCreativeMaceAndTridentAbortBreaking(t *testing.T) {
@@ -155,7 +153,7 @@ func TestCreativeMaceAndTridentAbortBreaking(t *testing.T) {
 			if c.aborted != 1 || len(c.destroyed) != 0 {
 				t.Fatalf("aborted=%d destroyed=%v, want aborted=1 destroyed=[]", c.aborted, c.destroyed)
 			}
-			if s.breaking {
+			if c.s.isBreaking() {
 				t.Fatal("s.breaking left true after abort")
 			}
 		})
@@ -176,7 +174,7 @@ func TestCreativeBreakAndFinishKeepBreakingStateDuringCall(t *testing.T) {
 	if !c.breakingDuringBreak || c.breakPosDuringBreak != pos {
 		t.Fatalf("during DestroyBlock: breaking=%v pos=%v, want true %v", c.breakingDuringBreak, c.breakPosDuringBreak, pos)
 	}
-	if s.breaking {
+	if s.isBreaking() {
 		t.Fatal("s.breaking left true after DestroyBlock")
 	}
 
@@ -191,7 +189,7 @@ func TestCreativeBreakAndFinishKeepBreakingStateDuringCall(t *testing.T) {
 	if !c.breakingDuringBreak || c.breakPosDuringBreak != pos {
 		t.Fatalf("during FinishBreaking: breaking=%v pos=%v, want true %v", c.breakingDuringBreak, c.breakPosDuringBreak, pos)
 	}
-	if s.breaking {
+	if s.isBreaking() {
 		t.Fatal("s.breaking left true after FinishBreaking")
 	}
 }

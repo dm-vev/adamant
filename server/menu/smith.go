@@ -110,8 +110,9 @@ func (t *Tx) Smith(craft recipe.Recipe) error {
 	if err := t.createResults(output); err != nil {
 		return err
 	}
+	pos := m.Pos()
 	t.deferCommit(func() {
-		t.o.Tx.PlaySound(t.o.Owner.Position(), sound.Custom{Name: "block.smithing_table.use", Volume: 1, Pitch: 1})
+		t.o.Tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.smithing_table.use", Volume: 1, Pitch: 1})
 	})
 	return nil
 }

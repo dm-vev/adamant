@@ -27,7 +27,7 @@ type creativeSlotEntry struct {
 }
 
 type sessionExtras struct {
-	mu                  sync.Mutex
+	mu                   sync.Mutex
 	inInventoryTx        atomic.Bool
 	changingHeldSlot     atomic.Bool
 	swingingArm          atomic.Bool
@@ -66,6 +66,7 @@ type sessionExtras struct {
 	itemFrames           map[cube.Pos]virtualItemFrame
 	itemFrameByID        map[int32]cube.Pos
 	itemFrameChunks      map[world.ChunkPos]map[cube.Pos]struct{}
+	virtualFrameCount    atomic.Int32
 }
 
 func (s *Session) extras() *sessionExtras {
@@ -224,7 +225,50 @@ func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras,
 const (
 	maxCreativePatchBytes      = 64 << 10
 	maxCreativePatchComponents = 32
+	maxCreativeNestingDepth    = 4
+	maxCreativeBundleItems     = 256
 )
+
+func mapCompForTable(data *javadata.Table) func(int32) int32 {
+	if data == nil {
+		return nil
+	}
+	latest := javadata.Latest()
+	if data == latest {
+		return nil
+	}
+	return func(id int32) int32 {
+		name, ok := data.DataComponentTypeName(id)
+		if !ok {
+			return id
+		}
+		if canonicalID, ok := latest.DataComponentTypeID(name); ok {
+			return canonicalID
+		}
+		return id
+	}
+}
+
+func nestedCreativeWireItems(data *javadata.Table, c v777.DataComponent) ([]v777.ItemStack, bool) {
+	if items, ok := c.Value.([]v777.ItemStack); ok {
+		if len(items) > maxCreativeBundleItems {
+			return nil, false
+		}
+		return items, true
+	}
+	if len(c.Raw) == 0 {
+		return nil, false
+	}
+	r := java.NewReader(c.Raw)
+	mapComp := mapCompForTable(data)
+	items := java.ReadSlice(r, maxCreativeBundleItems, func(r *java.Reader) v777.ItemStack {
+		return v777.DecodeItemStackTemplateWith(r, mapComp)
+	})
+	if r.Err() != nil || r.Len() != 0 {
+		return nil, false
+	}
+	return items, true
+}
 
 func fireworkFlightDuration(raw []byte) (int32, bool) {
 	if len(raw) == 0 {
@@ -239,6 +283,13 @@ func fireworkFlightDuration(raw []byte) (int32, bool) {
 }
 
 func isForbiddenCreativeWireItem(data *javadata.Table, wire v777.ItemStack) bool {
+	return isForbiddenCreativeWireItemDepth(data, wire, 0)
+}
+
+func isForbiddenCreativeWireItemDepth(data *javadata.Table, wire v777.ItemStack, depth int) bool {
+	if depth > maxCreativeNestingDepth {
+		return true
+	}
 	if wire.Count <= 0 || wire.ItemID <= 0 {
 		return false
 	}
@@ -261,9 +312,27 @@ func isForbiddenCreativeWireItem(data *javadata.Table, wire v777.ItemStack) bool
 	case "minecraft:firework_rocket":
 		for _, c := range wire.Patch.Added {
 			if cn, ok := data.DataComponentTypeName(c.TypeID); ok && cn == "minecraft:fireworks" {
-				if flight, ok := fireworkFlightDuration(c.Raw); ok && flight > 1 {
+				if flight, ok := fireworkFlightDuration(c.Raw); ok && (flight < 0 || flight > 1) {
 					return true
 				}
+			}
+		}
+	}
+	for _, c := range wire.Patch.Added {
+		cn, ok := data.DataComponentTypeName(c.TypeID)
+		if !ok {
+			continue
+		}
+		if cn != "minecraft:bundle_contents" && cn != "minecraft:charged_projectiles" {
+			continue
+		}
+		items, ok := nestedCreativeWireItems(data, c)
+		if !ok {
+			return true
+		}
+		for _, child := range items {
+			if isForbiddenCreativeWireItemDepth(data, child, depth+1) {
+				return true
 			}
 		}
 	}
@@ -271,6 +340,13 @@ func isForbiddenCreativeWireItem(data *javadata.Table, wire v777.ItemStack) bool
 }
 
 func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
+	return sanitizeCreativeWirePatchDepth(data, patch, 0)
+}
+
+func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataComponentPatch, depth int) v777.DataComponentPatch {
+	if depth > maxCreativeNestingDepth {
+		return v777.DataComponentPatch{}
+	}
 	if data == nil {
 		data = javadata.Latest()
 	}
@@ -285,9 +361,28 @@ func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPat
 			continue
 		}
 		if compName == "minecraft:fireworks" {
-			if flight, ok := fireworkFlightDuration(c.Raw); ok && flight > 1 {
+			if flight, ok := fireworkFlightDuration(c.Raw); ok && (flight < 0 || flight > 1) {
 				continue
 			}
+		}
+		if compName == "minecraft:bundle_contents" || compName == "minecraft:charged_projectiles" {
+			items, ok := nestedCreativeWireItems(data, c)
+			if !ok {
+				continue
+			}
+			sanitized := make([]v777.ItemStack, 0, len(items))
+			for _, child := range items {
+				if isForbiddenCreativeWireItemDepth(data, child, depth+1) {
+					continue
+				}
+				child.Patch = sanitizeCreativeWirePatchDepth(data, child.Patch, depth+1)
+				sanitized = append(sanitized, child)
+			}
+			kept = append(kept, v777.DataComponent{
+				TypeID: c.TypeID,
+				Value:  sanitized,
+			})
+			continue
 		}
 		if len(c.Raw) > maxCreativePatchBytes-rawTotal {
 			continue

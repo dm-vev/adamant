@@ -128,14 +128,12 @@ func cannotBreakInCreative(it world.Item) bool {
 }
 
 func (s *Session) withBreakingAt(pos cube.Pos, face cube.Face, fn func()) {
-	s.breaking = true
-	s.breakingPos = pos
-	s.breakingFace = face
+	s.setBreaking(pos, face)
 	ex := s.extras()
 	ex.swingingArm.Store(true)
 	defer func() {
 		ex.swingingArm.Store(false)
-		s.breaking = false
+		s.clearBreaking()
 	}()
 	fn()
 }
@@ -156,7 +154,7 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		if tx != nil {
 			if adj, loaded := tx.BlockLoaded(pos.Side(face)); loaded {
 				if _, isFire := adj.(block.Fire); isFire {
-					s.breaking = false
+					s.clearBreaking()
 					c.StartBreaking(pos, face)
 					s.ackBlockChange(pk.Sequence)
 					return nil
@@ -166,7 +164,7 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		if c.GameMode().CreativeInventory() {
 			held, _ := c.HeldItems()
 			if cannotBreakInCreative(held.Item()) {
-				s.breaking = false
+				s.clearBreaking()
 				c.AbortBreaking()
 			} else {
 				s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
@@ -179,21 +177,19 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
-		s.breaking = true
-		s.breakingPos = pos
-		s.breakingFace = face
+		s.setBreaking(pos, face)
 		ex := s.extras()
 		ex.swingingArm.Store(true)
 		defer ex.swingingArm.Store(false)
 		c.StartBreaking(pos, face)
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionAbortDestroyBlock:
-		s.breaking = false
+		s.clearBreaking()
 		c.AbortBreaking()
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionStopDestroyBlock:
 		if !c.CanReach(pos.Vec3Middle()) {
-			s.breaking = false
+			s.clearBreaking()
 			c.AbortBreaking()
 			s.ackBlockChange(pk.Sequence)
 			return nil
@@ -301,7 +297,7 @@ func (s *Session) handleAttack(pk *v777.PlayC2SAttackPacket, tx *world.Tx, c Con
 		return nil
 	}
 	if pos, ok := s.lookupVirtualItemFrame(pk.EntityID); ok {
-		if c.CanReach(pos.Vec3Middle()) {
+		if !c.Dead() && c.GameMode().AllowsInteraction() && c.CanReach(pos.Vec3Middle()) {
 			if frame, ok := tx.Block(pos).(block.ItemFrame); ok {
 				if !frame.Item.Empty() {
 					c.StartBreaking(pos, frame.Facing.Opposite())

@@ -157,3 +157,19 @@ func TestVillagerInteractRejectsUnemployedAndNitwit(t *testing.T) {
 		})
 	}
 }
+
+func TestVillagerStartTradingGeneratesOffers(t *testing.T) {
+	t.Parallel()
+	w := traderTestWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		v := farmer(t, tx, 0)
+		p := addSurvivalPlayer(tx, mgl64.Vec3{2.5, 64, .5})
+		if !v.StartTrading(p.H()) {
+			t.Fatal("StartTrading returned false for freshly spawned employed farmer")
+		}
+		other := addSurvivalPlayer(tx, mgl64.Vec3{3.5, 64, .5})
+		if v.StartTrading(other.H()) {
+			t.Fatal("StartTrading accepted a second customer while already trading")
+		}
+	})
+}

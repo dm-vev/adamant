@@ -434,7 +434,7 @@ func (g *traderShowTradesGoal) Stop(m *Mob) {
 
 func (g *traderShowTradesGoal) findBestTarget(m *Mob) (held item.Stack, matches []item.Stack) {
 	b := g.trader
-	if !b.using.Empty() || !m.Alive() {
+	if !b.using.Empty() || !m.Alive() || b.trading.user != nil {
 		return item.Stack{}, nil
 	}
 	searchBox := cube.Box(-8, -8, -8, 8, 8, 8).Translate(m.data.Pos)
@@ -450,7 +450,9 @@ func (g *traderShowTradesGoal) findBestTarget(m *Mob) (held item.Stack, matches 
 		if distSqr > bestDistSqr {
 			continue
 		}
-		h, ok := e.(interface{ HeldItems() (item.Stack, item.Stack) })
+		h, ok := e.(interface {
+			HeldItems() (item.Stack, item.Stack)
+		})
 		if !ok {
 			continue
 		}

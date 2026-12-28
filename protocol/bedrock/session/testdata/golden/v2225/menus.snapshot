@@ -11160,6 +11160,9 @@
       ForceCompletion: false
       Ticks: 0
     | ea07010000003f01000070c201000020c00100010001000100000000
+>> SetActorMotion id=40 len=15 normalised
+    {EntityRuntimeID:1002 Velocity:[0 -0.0784 0] Tick:0}
+    | ea07000000002e90a0bd0000000000
 == the client closes the trade screen
 << ContainerClose id=47 len=3
     {WindowID:6 ContainerType:15 ServerSide:false}

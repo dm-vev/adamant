@@ -153,11 +153,11 @@ func (p *Panda) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if p.Dead() || d < 0 {
 		return 0, false
 	}
-	s.sitting = false
 	d, ok := s.ai.DamageCooldown(p.tx, d)
 	if !ok {
 		return 0, false
 	}
+	s.sitting = false
 	if r, ok := s.effects.Effect(effect.Resistance); ok {
 		d *= effect.Resistance.Multiplier(src, r.Level())
 	}

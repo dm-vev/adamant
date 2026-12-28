@@ -218,11 +218,11 @@ func (b *bat) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	if b.Dead() || d < 0 || (s.Fire() && b.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
-	st.setResting(b.Ent, false)
 	d, ok := st.ai.DamageCooldown(b.tx, d)
 	if !ok {
 		return 0, false
 	}
+	st.setResting(b.Ent, false)
 	if r, ok := st.effects.Effect(effect.Resistance); ok {
 		d *= effect.Resistance.Multiplier(s, r.Level())
 	}

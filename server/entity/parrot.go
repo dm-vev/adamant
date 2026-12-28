@@ -214,11 +214,11 @@ func (p *Parrot) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	if p.Dead() || d < 0 {
 		return 0, false
 	}
-	b.orderedToSit = false
 	d, ok := b.ai.DamageCooldown(p.tx, d)
 	if !ok {
 		return 0, false
 	}
+	b.orderedToSit = false
 	if r, ok := b.effects.Effect(effect.Resistance); ok {
 		d *= effect.Resistance.Multiplier(s, r.Level())
 	}

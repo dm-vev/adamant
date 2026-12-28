@@ -413,8 +413,10 @@ func overloadPrefixMatches(prefixParams []cmd.ParamInfo, typedArgs []string, src
 			}
 		case cmd.Enum:
 			matched := false
+			strippedArg := strings.TrimPrefix(arg, "minecraft:")
 			for _, opt := range v.Options(src) {
-				if strings.ToLower(opt) == arg {
+				lowOpt := strings.ToLower(opt)
+				if lowOpt == arg || strings.TrimPrefix(lowOpt, "minecraft:") == strippedArg {
 					matched = true
 					break
 				}

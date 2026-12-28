@@ -3422,6 +3422,10 @@
     | 0000000000000000000000000000000000000000000000000000000000000000
     | 0000000000000000000000000000000000000000000000000000000000000000
     | 00000000000000000000000000000000000000000000000000000000
+>> PlaySound id=86 len=35
+    {SoundName:"smithing_table.use" Position:[2.5 -59.5 2.5] Volume:1 Pitch:1 LoopCount:0 BypassListenerRangeCheck:false Handle:none PlaybackPositionSeconds:none}
+    | 12736d697468696e675f7461626c652e75736528b707280000803f0000803f00
+    | 000000
 >> ItemStackResponse id=148 len=56 normalised
     ItemStackResponsePacket
       Responses: []v2193.ItemStackResponse (1)
@@ -4632,6 +4636,9 @@
       ForceCompletion: false
       Ticks: 0
     | ec07010000003f01000070c201000020c00100010001000100000000
+>> SetActorMotion id=40 len=15 normalised
+    {EntityRuntimeID:1004 Velocity:[0 -0.0784 0] Tick:0}
+    | ec07000000002e90a0bd0000000000
 == bread bought
 << ItemStackRequest id=147 len=39 normalised
     ItemStackRequestPacket

@@ -155,6 +155,7 @@ func (s *Session) unloadEvictedChunks() {
 	s.loadedChunksMu.Unlock()
 	for _, pos := range evicted {
 		s.removeVirtualItemFramesInChunk(pos)
+		s.clearAnimatingPistonsInChunk(pos)
 		s.writePacket(&v777.PlayS2CForgetLevelChunkPacket{
 			Pos: v777.ChunkPos{X: pos.X(), Z: pos.Z()},
 		})
@@ -880,6 +881,9 @@ func translateContainerItemEntry(m map[string]any, defaultSlot int) map[string]a
 	slot := defaultSlot
 	if rawSlot, hasSlot := m["Slot"]; hasSlot {
 		slot = toIntValue(rawSlot)
+	}
+	if slot < 0 || slot > 255 {
+		return nil
 	}
 	st := item.ReadNBT(m)
 	if !st.Empty() {

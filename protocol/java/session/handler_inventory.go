@@ -177,12 +177,19 @@ func (s *Session) tryMoveTradeItems(b *menu.Tx, offers []entity.MerchantOffer, s
 		return
 	}
 	o := offers[selected]
-	if o.Uses >= o.MaxUses || o.Input.Empty() || o.Output.Empty() {
+	if (o.MaxUses > 0 && o.Uses >= o.MaxUses) || o.Input.Empty() || o.Output.Empty() {
 		return
 	}
 	s.fillTradeInputSlot(b, menu.UITradeInputA, o.CostA())
 	if !o.SecondaryInput.Empty() {
 		s.fillTradeInputSlot(b, menu.UITradeInputB, o.SecondaryInput)
+	} else {
+		// If returning UITradeInputB failed because the inventory was full,
+		// retry once after filling UITradeInputA may have freed a slot.
+		bSlot := menu.Slot{Inv: s.ui, Index: menu.UITradeInputB}
+		if leftover, err := b.Item(bSlot); err == nil && !leftover.Empty() {
+			_ = s.moveStackToTargets(b, menu.Ref{Slot: bSlot, Name: s.nameMenuSlot(bSlot, 0)}, leftover, invTargets)
+		}
 	}
 }
 
@@ -508,7 +515,7 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 		s.ResyncInventory()
 		return nil
 	}
-	if m == nil {
+	if m == nil && isArmorOrOffhandClick(pk) {
 		ex.lastSelfEquipNano.Store(time.Now().UnixNano())
 	}
 	b.Commit()
@@ -643,6 +650,16 @@ func (s *Session) applyPickupClick(b *menu.Tx, btn int8, m *menu.Menu, c Control
 	return b.Swap(cursorRef, targetRef)
 }
 
+func isArmorOrOffhandClick(pk *v777.PlayC2SContainerClickPacket) bool {
+	if (pk.SlotNum >= 5 && pk.SlotNum <= 8) || pk.SlotNum == 45 {
+		return true
+	}
+	if pk.ContainerIn == v777.ContainerInputSwap && pk.ButtonNum == 40 {
+		return true
+	}
+	return pk.ContainerIn == v777.ContainerInputQuickMove && pk.SlotNum >= 9 && pk.SlotNum <= 44
+}
+
 func (s *Session) applyBundlePickupClick(b *menu.Tx, btn int8, targetStack, cursorStack item.Stack, targetRef, cursorRef menu.Ref) (bool, error) {
 	targetBundle, targetIsBundle := targetStack.Item().(item.Bundle)
 	cursorBundle, cursorIsBundle := cursorStack.Item().(item.Bundle)
@@ -666,19 +683,19 @@ func (s *Session) applyBundlePickupClick(b *menu.Tx, btn int8, targetStack, curs
 		}
 		if cursorIsBundle && !targetStack.Empty() {
 			if cursorHasItems {
-				_ = b.ExtractFromBundle(cursorRef, targetRef)
+				return true, b.ExtractFromBundle(cursorRef, targetRef)
 			}
 			return true, nil
 		}
-		return true, nil
+		// Vanilla BundleItem.overrideOtherStackedOnMe returns false for right-click
+		// with a non-empty non-bundle cursor, letting applyPickupClick swap slots.
+		return false, nil
 	}
 	if !cursorStack.Empty() && targetIsBundle {
-		_ = b.Move(cursorRef, targetRef, cursorStack.Count())
-		return true, nil
+		return true, b.Move(cursorRef, targetRef, cursorStack.Count())
 	}
 	if cursorIsBundle && !targetStack.Empty() {
-		_ = b.Move(targetRef, cursorRef, targetStack.Count())
-		return true, nil
+		return true, b.Move(targetRef, cursorRef, targetStack.Count())
 	}
 	return false, nil
 }

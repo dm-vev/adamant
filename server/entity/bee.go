@@ -170,12 +170,12 @@ func (b *Bee) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if b.Dead() || d < 0 {
 		return 0, false
 	}
-	if s.pollinate != nil {
-		s.pollinate.pollinating = false
-	}
 	d, ok := s.ai.DamageCooldown(b.tx, d)
 	if !ok {
 		return 0, false
+	}
+	if s.pollinate != nil {
+		s.pollinate.pollinating = false
 	}
 	if r, ok := s.effects.Effect(effect.Resistance); ok {
 		d *= effect.Resistance.Multiplier(src, r.Level())

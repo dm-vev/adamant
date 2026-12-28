@@ -190,12 +190,12 @@ type testMerchant struct {
 	offers       []entity.MerchantOffer
 }
 
-func (m *testMerchant) MerchantName() string                         { return m.name }
-func (m *testMerchant) MerchantProfession() string                   { return "" }
-func (m *testMerchant) MerchantLevel() int                           { return m.level }
-func (m *testMerchant) MerchantXP() int                              { return m.xp }
-func (m *testMerchant) ShowTradeProgress() bool                      { return m.showProgress }
-func (m *testMerchant) MerchantTitle() string                        { return m.title }
+func (m *testMerchant) MerchantName() string       { return m.name }
+func (m *testMerchant) MerchantProfession() string { return "" }
+func (m *testMerchant) MerchantLevel() int         { return m.level }
+func (m *testMerchant) MerchantXP() int            { return m.xp }
+func (m *testMerchant) ShowTradeProgress() bool    { return m.showProgress }
+func (m *testMerchant) MerchantTitle() string      { return m.title }
 func (m *testMerchant) MerchantOffers() ([]entity.MerchantOffer, error) {
 	return append([]entity.MerchantOffer(nil), m.offers...), nil
 }

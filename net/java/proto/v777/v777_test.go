@@ -927,11 +927,11 @@ func TestBundleContentsRoundTripAndLimits(t *testing.T) {
 		inner.VarInt(0) // empty innermost bundle_contents
 		for i := 1; i < levels; i++ {
 			var cur java.Writer
-			cur.VarInt(1)             // 1 item in bundle
-			cur.VarInt(900)           // ItemID
-			cur.VarInt(1)             // Count
-			cur.VarInt(1)             // added count
-			cur.VarInt(0)             // removed count
+			cur.VarInt(1)   // 1 item in bundle
+			cur.VarInt(900) // ItemID
+			cur.VarInt(1)   // Count
+			cur.VarInt(1)   // added count
+			cur.VarInt(0)   // removed count
 			cur.VarInt(ComponentBundleContents)
 			cur.Bytes(inner.B)
 			inner = cur
@@ -1056,6 +1056,13 @@ func TestUpdateRecipesPacketRoundTrip(t *testing.T) {
 	got.Decode(r)
 	if r.Err() == nil {
 		t.Fatal("expected error on unsupported SlotDisplay type")
+	}
+
+	// Encoding more than maxRecipeItems fails cleanly to match decodeRecipeIngredient.
+	var tooMany java.Writer
+	(RecipeIngredient{Items: make([]int32, maxRecipeItems+1)}).encode(&tooMany)
+	if tooMany.Err() == nil {
+		t.Fatalf("expected error encoding %d recipe ingredient items", maxRecipeItems+1)
 	}
 }
 

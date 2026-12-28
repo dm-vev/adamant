@@ -190,7 +190,9 @@ func TestAllayOffHandDupeAndLockBypasses(t *testing.T) {
 		if !p.UseItemOnEntity(allayEnt) {
 			t.Fatal("UseItemOnEntity(allay) returned false for unlocked off-hand item")
 		}
-		allayHeld, _ := allayEnt.(interface{ HeldItems() (item.Stack, item.Stack) }).HeldItems()
+		allayHeld, _ := allayEnt.(interface {
+			HeldItems() (item.Stack, item.Stack)
+		}).HeldItems()
 		if _, off := p.HeldItems(); !off.Empty() && !allayHeld.Empty() {
 			t.Fatalf("allay off-hand dupe: off-hand holds %v AND allay holds %v", off, allayHeld)
 		}
@@ -573,6 +575,285 @@ func TestKineticSpearHitsAfterRotationOnlyMoveAndWhileRiding(t *testing.T) {
 			}
 			if mount.Velocity()[0] != 1.0 {
 				t.Fatalf("kinetic hit altered mount velocity: got %v, want x=1.0", mount.Velocity())
+			}
+		})
+	})
+}
+
+func TestTeleportClearsLastMoveVel(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.bindTx(tx)
+		p.data.Rot = cube.Rotation{-90, 0} // facing +x
+		spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+		p.SetHeldItems(spear, item.Stack{})
+
+		p.Move(mgl64.Vec3{1.0, 0, 0}, 0, 0)
+		if p.lastMoveVel.ApproxEqual(mgl64.Vec3{}) {
+			t.Fatal("expected lastMoveVel to be populated after Move")
+		}
+		dest := mgl64.Vec3{10.5, tickBenchmarkGround, 0.5}
+		p.teleport(dest)
+		if !p.lastMoveVel.ApproxEqual(mgl64.Vec3{}) || p.lastMoveTick != 0 {
+			t.Fatalf("teleport did not clear lastMoveVel/lastMoveTick: vel=%v tick=%d", p.lastMoveVel, p.lastMoveTick)
+		}
+		if kv := p.kineticVelocity(); !kv.ApproxEqual(mgl64.Vec3{}) {
+			t.Fatalf("kineticVelocity() after teleport = %v, want zero", kv)
+		}
+
+		target := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: dest.Add(mgl64.Vec3{3.0, 0.5, 0})})).(entity.Living)
+		startHP := target.Health()
+		p.startItemUse(spear)
+		p.usingTicks = 40
+		p.tryKineticWeapon(spear.Item().(item.KineticWeapon))
+		if target.Health() != startHP {
+			t.Fatalf("kinetic spear hit target using stale pre-teleport velocity: hp %v -> %v", startHP, target.Health())
+		}
+	})
+}
+
+func TestClipMoveAgainstSourceBoundsDelta(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		for _, delta := range []mgl64.Vec3{
+			{1e9, 0, 0},
+			{0, -1e9, 0},
+			{0, 0, 16.1},
+			{math.NaN(), 0, 0},
+			{math.Inf(1), 0, 0},
+		} {
+			if got := p.clipMoveAgainstSource(tx, pos, delta); got != (mgl64.Vec3{}) {
+				t.Errorf("clipMoveAgainstSource(%v) = %v, want zero", delta, got)
+			}
+		}
+	})
+}
+
+func TestElytraStartGlidingSameTickGuard(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	var h *world.EntityHandle
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		h = p.H()
+		p.Armour().SetChestplate(item.NewStack(item.Elytra{}, 1))
+		p.onGround = true
+		p.StartGliding()
+		if !p.Gliding() {
+			t.Fatal("expected player to start gliding")
+		}
+		// Same tick before Move clears onGround: tickFallFlying must NOT cancel gliding.
+		p.tickFallFlying()
+		if !p.Gliding() {
+			t.Fatal("tickFallFlying stopped gliding on the same tick StartGliding was called")
+		}
+	})
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		e, ok := h.Entity(tx)
+		if !ok {
+			t.Fatal("player disappeared")
+		}
+		p := e.(*Player)
+		if p.Gliding() {
+			t.Fatal("expected tickFallFlying on the next tick to stop gliding while still on ground")
+		}
+	})
+}
+
+type attackCallbackHandler struct {
+	NopHandler
+	onAttack func(ctx *Context, e world.Entity)
+}
+
+func (h attackCallbackHandler) HandleAttackEntity(ctx *Context, e world.Entity, _, _ *float64, _ *bool) {
+	if h.onAttack != nil {
+		h.onAttack(ctx, e)
+	}
+}
+
+func TestWeaponHardening(t *testing.T) {
+	t.Run("piercingWeaknessZeroDamage", func(t *testing.T) {
+		w, viewer := clientTestWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, 100, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.data.Rot = cube.Rotation{-90, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+			p.SetHeldItems(spear, item.Stack{})
+			p.AddEffect(effect.New(effect.Weakness, 2, time.Minute))
+			cow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{3.0, 100.5, 0.5}})).(entity.Living)
+			startHP := cow.Health()
+			viewer.Reset()
+
+			p.attackPiercingWeapon(spear.Item().(item.PiercingWeapon).PiercingWeaponInfo())
+
+			if cow.Health() != startHP {
+				t.Fatalf("weakness II piercing attack hurt cow: %v -> %v", startHP, cow.Health())
+			}
+			if cow.Velocity().Len() != 0 {
+				t.Fatalf("weakness II piercing attack knocked back cow: %v", cow.Velocity())
+			}
+			heldAfter, _ := p.HeldItems()
+			if heldAfter.Durability() != spear.Durability() {
+				t.Fatalf("weakness II piercing attack damaged spear: %d -> %d", spear.Durability(), heldAfter.Durability())
+			}
+			for _, c := range viewer.CallsTo("ViewSound") {
+				if s, ok := c.Args[1].(sound.Custom); ok && s.Name == "item.spear.hit" {
+					t.Fatal("weakness II piercing attack played item.spear.hit")
+				}
+			}
+		})
+	})
+
+	t.Run("piercingSwappedWeaponNotDamagedAndStopsLoop", func(t *testing.T) {
+		w := tickBenchmarkWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.data.Rot = cube.Rotation{-90, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.Lunge, 1))
+			sword := item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1)
+			p.SetHeldItems(spear, item.Stack{})
+			near := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			far := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{4.0, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			farHP := far.Health()
+			p.Handle(attackCallbackHandler{onAttack: func(*Context, world.Entity) {
+				p.SetHeldItems(sword, item.Stack{})
+			}})
+
+			p.attackPiercingWeapon(spear.Item().(item.PiercingWeapon).PiercingWeaponInfo())
+
+			if near.Health() == near.MaxHealth() {
+				t.Fatal("expected first target to be hit")
+			}
+			if far.Health() != farHP {
+				t.Fatalf("expected second target to be skipped after weapon swap: hp %v -> %v", farHP, far.Health())
+			}
+			heldAfter, _ := p.HeldItems()
+			if heldAfter.Durability() != sword.Durability() {
+				t.Fatalf("swapped sword took durability damage: %d -> %d", sword.Durability(), heldAfter.Durability())
+			}
+			if p.Velocity().Len() != 0 {
+				t.Fatalf("expected lunge to be skipped after weapon swap, got vel=%v", p.Velocity())
+			}
+		})
+	})
+
+	t.Run("piercingBrokenSpearSkipsLunge", func(t *testing.T) {
+		w, viewer := clientTestWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, 100, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.data.Rot = cube.Rotation{-90, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1).
+				WithEnchantments(item.NewEnchantment(enchantment.Lunge, 1))
+			spear = spear.Damage(spear.MaxDurability() - 1)
+			p.SetHeldItems(spear, item.Stack{})
+			tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{3.0, 100.5, 0.5}}))
+			viewer.Reset()
+
+			p.attackPiercingWeapon(spear.Item().(item.PiercingWeapon).PiercingWeaponInfo())
+
+			if held, _ := p.HeldItems(); !held.Empty() {
+				t.Fatalf("expected spear to break, still held: %v", held)
+			}
+			if p.Velocity().Len() != 0 {
+				t.Fatalf("broken spear still applied lunge velocity: %v", p.Velocity())
+			}
+			for _, c := range viewer.CallsTo("ViewSound") {
+				if s, ok := c.Args[1].(sound.Custom); ok && len(s.Name) >= 16 && s.Name[:16] == "item.spear.lunge" {
+					t.Fatalf("broken spear still played lunge sound: %s", s.Name)
+				}
+			}
+		})
+	})
+
+	t.Run("piercingStopsWhenAttackerDies", func(t *testing.T) {
+		w := tickBenchmarkWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, Health: 1, MaxHealth: 20, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.data.Rot = cube.Rotation{-90, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+			p.SetHeldItems(spear, item.Stack{})
+			_ = tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			far := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{4.0, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			farHP := far.Health()
+			p.Handle(attackCallbackHandler{onAttack: func(*Context, world.Entity) {
+				p.kill(entity.VoidDamageSource{})
+			}})
+
+			p.attackPiercingWeapon(spear.Item().(item.PiercingWeapon).PiercingWeaponInfo())
+
+			if far.Health() != farHP {
+				t.Fatalf("dead attacker still hit second target: hp %v -> %v", farHP, far.Health())
+			}
+		})
+	})
+
+	t.Run("kineticSwappedWeaponNotDamagedAndStopsLoop", func(t *testing.T) {
+		w := tickBenchmarkWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.bindTx(tx)
+			p.data.Rot = cube.Rotation{-90, 0}
+			p.data.Vel = mgl64.Vec3{1.0, 0, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+			sword := item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1)
+			p.SetHeldItems(spear, item.Stack{})
+			_ = tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			far := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{4.0, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			farHP := far.Health()
+			p.Handle(attackCallbackHandler{onAttack: func(*Context, world.Entity) {
+				p.SetHeldItems(sword, item.Stack{})
+			}})
+
+			p.startItemUse(spear)
+			p.usingTicks = 40
+			p.tryKineticWeapon(spear.Item().(item.KineticWeapon))
+
+			if far.Health() != farHP {
+				t.Fatalf("kinetic spear hit second target after weapon swap: hp %v -> %v", farHP, far.Health())
+			}
+			heldAfter, _ := p.HeldItems()
+			if heldAfter.Durability() != sword.Durability() {
+				t.Fatalf("kinetic spear damaged swapped sword: %d -> %d", sword.Durability(), heldAfter.Durability())
+			}
+			if p.usingItem {
+				t.Fatal("expected item use to be cancelled after weapon swap")
+			}
+		})
+	})
+
+	t.Run("kineticStopsWhenAttackerDies", func(t *testing.T) {
+		w := tickBenchmarkWorld(t)
+		<-w.Exec(func(tx *world.Tx) {
+			pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+			p.bindTx(tx)
+			p.data.Rot = cube.Rotation{-90, 0}
+			p.data.Vel = mgl64.Vec3{1.0, 0, 0}
+			spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+			p.SetHeldItems(spear, item.Stack{})
+			_ = tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			far := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{4.0, tickBenchmarkGround + 0.5, 0.5}})).(entity.Living)
+			farHP := far.Health()
+			p.Handle(attackCallbackHandler{onAttack: func(*Context, world.Entity) {
+				p.kill(entity.VoidDamageSource{})
+			}})
+
+			p.startItemUse(spear)
+			p.usingTicks = 40
+			p.tryKineticWeapon(spear.Item().(item.KineticWeapon))
+
+			if far.Health() != farHP {
+				t.Fatalf("dead kinetic attacker hit second target: hp %v -> %v", farHP, far.Health())
 			}
 		})
 	})

@@ -160,6 +160,14 @@ func (s *Session) ViewEntity(e world.Entity) {
 	if id == 0 {
 		return
 	}
+	if ex := s.extras(); ex.dyingCount.Load() > 0 {
+		ex.mu.Lock()
+		if _, dying := ex.dyingEntities[id]; dying {
+			delete(ex.dyingEntities, id)
+			ex.dyingCount.Store(int32(len(ex.dyingEntities)))
+		}
+		ex.mu.Unlock()
+	}
 	pos := e.Position()
 	rot := e.Rotation()
 	headYaw := entityHeadYawVal(e, rot.Yaw())

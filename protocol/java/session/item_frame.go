@@ -32,6 +32,7 @@ func itemFrameChunkPos(pos cube.Pos) world.ChunkPos {
 	return world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}
 }
 
+// Lock ordering: ex.mu -> s.entityMu.RLock (never acquire ex.mu while holding s.entityMu).
 func (s *Session) allocateVirtualItemFrameID(ex *sessionExtras) int32 {
 	for {
 		id := s.nextRuntimeEntityID()
@@ -68,6 +69,13 @@ func (s *Session) syncVirtualItemFrame(pos cube.Pos, frame block.ItemFrame) {
 	var updateOnlyID int32
 	var spawnID int32
 
+	typeName := "minecraft:item_frame"
+	if frame.Glowing {
+		typeName = "minecraft:glow_item_frame"
+	}
+	typeID, _, _, typeOK := s.table().ResolveEntityType(typeName)
+
+	// Lock ordering: ex.mu -> s.entityMu.RLock.
 	ex.mu.Lock()
 	cur, exists := ex.itemFrames[pos]
 	if exists && cur.glowing == frame.Glowing && cur.facing == outward {
@@ -86,6 +94,13 @@ func (s *Session) syncVirtualItemFrame(pos cube.Pos, frame block.ItemFrame) {
 		removeID = cur.id
 		s.deleteVirtualItemFrameLocked(ex, pos, cur.id)
 	}
+	if !typeOK {
+		ex.mu.Unlock()
+		if removeID != 0 {
+			s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: []int32{removeID}})
+		}
+		return
+	}
 	spawnID = s.allocateVirtualItemFrameID(ex)
 	ex.itemFrames[pos] = virtualItemFrame{
 		id:        spawnID,
@@ -100,16 +115,12 @@ func (s *Session) syncVirtualItemFrame(pos cube.Pos, frame block.ItemFrame) {
 		ex.itemFrameChunks[cp] = make(map[cube.Pos]struct{})
 	}
 	ex.itemFrameChunks[cp][pos] = struct{}{}
+	ex.virtualFrameCount.Store(int32(len(ex.itemFrames)))
 	ex.mu.Unlock()
 
 	if removeID != 0 {
 		s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: []int32{removeID}})
 	}
-	typeName := "minecraft:item_frame"
-	if frame.Glowing {
-		typeName = "minecraft:glow_item_frame"
-	}
-	typeID, _, _, _ := s.table().ResolveEntityType(typeName)
 	s.writePacket(&v777.PlayS2CAddEntityPacket{
 		EntityID: spawnID,
 		UUID:     virtualItemFrameUUID(pos),
@@ -133,6 +144,7 @@ func (s *Session) deleteVirtualItemFrameLocked(ex *sessionExtras, pos cube.Pos, 
 			delete(ex.itemFrameChunks, cp)
 		}
 	}
+	ex.virtualFrameCount.Store(int32(len(ex.itemFrames)))
 }
 
 func (s *Session) removeVirtualItemFrame(pos cube.Pos) {
@@ -140,6 +152,9 @@ func (s *Session) removeVirtualItemFrame(pos cube.Pos) {
 		return
 	}
 	ex := s.extras()
+	if ex.virtualFrameCount.Load() == 0 {
+		return
+	}
 	ex.mu.Lock()
 	cur, ok := ex.itemFrames[pos]
 	if ok {
@@ -156,6 +171,9 @@ func (s *Session) removeVirtualItemFramesInChunk(cp world.ChunkPos) {
 		return
 	}
 	ex := s.extras()
+	if ex.virtualFrameCount.Load() == 0 {
+		return
+	}
 	var ids []int32
 	ex.mu.Lock()
 	if set := ex.itemFrameChunks[cp]; len(set) > 0 {
@@ -168,6 +186,7 @@ func (s *Session) removeVirtualItemFramesInChunk(cp world.ChunkPos) {
 			}
 		}
 		delete(ex.itemFrameChunks, cp)
+		ex.virtualFrameCount.Store(int32(len(ex.itemFrames)))
 	}
 	ex.mu.Unlock()
 	if len(ids) > 0 {
@@ -184,6 +203,7 @@ func (s *Session) clearVirtualItemFrames() {
 	clear(ex.itemFrames)
 	clear(ex.itemFrameByID)
 	clear(ex.itemFrameChunks)
+	ex.virtualFrameCount.Store(0)
 	ex.mu.Unlock()
 }
 
@@ -208,6 +228,7 @@ func (s *Session) syncChunkItemFrames(cp world.ChunkPos, col *world.Column) {
 		if len(set) == 0 {
 			delete(ex.itemFrameChunks, cp)
 		}
+		ex.virtualFrameCount.Store(int32(len(ex.itemFrames)))
 	}
 	ex.mu.Unlock()
 	if len(staleIDs) > 0 {
@@ -225,6 +246,9 @@ func (s *Session) hasVirtualItemFrame(pos cube.Pos) bool {
 		return false
 	}
 	ex := s.extras()
+	if ex.virtualFrameCount.Load() == 0 {
+		return false
+	}
 	ex.mu.Lock()
 	_, ok := ex.itemFrames[pos]
 	ex.mu.Unlock()
@@ -236,6 +260,9 @@ func (s *Session) lookupVirtualItemFrame(id int32) (cube.Pos, bool) {
 		return cube.Pos{}, false
 	}
 	ex := s.extras()
+	if ex.virtualFrameCount.Load() == 0 {
+		return cube.Pos{}, false
+	}
 	ex.mu.Lock()
 	pos, ok := ex.itemFrameByID[id]
 	ex.mu.Unlock()

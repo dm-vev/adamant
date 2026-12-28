@@ -60,8 +60,7 @@ func TestMaceSmashAndBlockBreakLevelEvents(t *testing.T) {
 		}
 	}()
 
-	s.breaking = true
-	s.breakingPos = cube.Pos{5, 64, 5}
+	s.setBreaking(cube.Pos{5, 64, 5}, cube.FaceUp)
 
 	// MaceSmash with explicit power -> LevelEvent 2013.
 	s.ViewParticle(mgl64.Vec3{1, 64, 2}, particle.MaceSmash{Power: 320})
@@ -408,8 +407,10 @@ func TestSendFoodDeduplication(t *testing.T) {
 
 type testTimeSpecEnum string
 
-func (testTimeSpecEnum) Type() string                { return "TimeSpec" }
-func (testTimeSpecEnum) Options(cmd.Source) []string { return []string{"day", "noon", "sunset", "night", "midnight", "sunrise"} }
+func (testTimeSpecEnum) Type() string { return "TimeSpec" }
+func (testTimeSpecEnum) Options(cmd.Source) []string {
+	return []string{"day", "noon", "sunset", "night", "midnight", "sunrise"}
+}
 
 type testEffectEnum string
 
@@ -423,8 +424,10 @@ func (testWeatherEnum) Options(cmd.Source) []string { return []string{"clear", "
 
 type testDifficultyEnum string
 
-func (testDifficultyEnum) Type() string                { return "Difficulty" }
-func (testDifficultyEnum) Options(cmd.Source) []string { return []string{"peaceful", "easy", "normal", "hard"} }
+func (testDifficultyEnum) Type() string { return "Difficulty" }
+func (testDifficultyEnum) Options(cmd.Source) []string {
+	return []string{"peaceful", "easy", "normal", "hard"}
+}
 
 type testEntityTypeEnum string
 
@@ -457,27 +460,39 @@ type stubTimeSetPreset struct {
 
 func (stubTimeSetPreset) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubEffectCmd struct{ Value testEffectEnum `cmd:"effect"` }
+type stubEffectCmd struct {
+	Value testEffectEnum `cmd:"effect"`
+}
 
 func (stubEffectCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubWeatherCmd struct{ Value testWeatherEnum `cmd:"weather"` }
+type stubWeatherCmd struct {
+	Value testWeatherEnum `cmd:"weather"`
+}
 
 func (stubWeatherCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubDifficultyCmd struct{ Value testDifficultyEnum `cmd:"difficulty"` }
+type stubDifficultyCmd struct {
+	Value testDifficultyEnum `cmd:"difficulty"`
+}
 
 func (stubDifficultyCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubSummonCmd struct{ Value testEntityTypeEnum `cmd:"entity"` }
+type stubSummonCmd struct {
+	Value testEntityTypeEnum `cmd:"entity"`
+}
 
 func (stubSummonCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubHelpCmd struct{ Name testHelpDynEnum `cmd:"command"` }
+type stubHelpCmd struct {
+	Name testHelpDynEnum `cmd:"command"`
+}
 
 func (stubHelpCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 
-type stubScoreboardCmd struct{ Name testObjectiveDynEnum `cmd:"objective"` }
+type stubScoreboardCmd struct {
+	Name testObjectiveDynEnum `cmd:"objective"`
+}
 
 func (stubScoreboardCmd) Run(cmd.Source, *cmd.Output, *world.Tx) {}
 

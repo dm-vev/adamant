@@ -33,6 +33,10 @@ func (i RecipeIngredient) encode(w *java.Writer) {
 		w.String(i.Tag)
 		return
 	}
+	if len(i.Items) > maxRecipeItems {
+		w.Fail(fmt.Errorf("v777: recipe ingredient item count %d exceeds %d", len(i.Items), maxRecipeItems))
+		return
+	}
 	w.VarInt(int32(len(i.Items) + 1))
 	for _, id := range i.Items {
 		w.VarInt(id)
