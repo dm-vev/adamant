@@ -3,6 +3,8 @@ package session
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java/proto/v777"
@@ -63,7 +65,7 @@ func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *
 }
 
 func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotStateChangedPacket, _ *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -74,16 +76,28 @@ func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotS
 	return nil
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	count := 0
+	for i := 0; i < len(s); {
+		if count == maxRunes {
+			return strings.Clone(s[:i])
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		count++
+	}
+	return s
+}
+
 func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx, _ Controllable) error {
 	m := s.menu.Load()
 	if m == nil || m.Kind() != menu.Anvil || !utf8.ValidString(pk.Name) {
 		return nil
 	}
-	name := pk.Name
-	if utf8.RuneCountInString(name) > maxAnvilNameChars {
-		runes := []rune(name)
-		name = string(runes[:maxAnvilNameChars])
-	}
+	name := truncateRunes(pk.Name, maxAnvilNameChars)
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.anvilName = name
@@ -105,7 +119,7 @@ func (s *Session) handleSelectTrade(pk *v777.PlayC2SSelectTradePacket, _ *world.
 }
 
 func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -153,7 +167,7 @@ func beaconEffectFromOptional(data *javadata.Table, optID interface{ Value() (in
 }
 
 func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, tx *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -257,12 +271,12 @@ func (s *Session) handleLecternButtonClick(pk *v777.PlayC2SContainerButtonClickP
 }
 
 func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotPacket, _ *world.Tx, c Controllable) error {
-	if c == nil || !c.GameMode().CreativeInventory() {
+	if c == nil || c.Dead() || !c.GameMode().CreativeInventory() {
 		return nil
 	}
 	wanted := decodeItemStack(s.table(), pk.Item)
 	if pk.SlotNum < 0 {
-		if !wanted.Empty() {
+		if !wanted.Empty() && s.creativeDropLimit.allow(time.Now(), 16, 32) {
 			c.Drop(wanted)
 		}
 		return nil
@@ -336,7 +350,7 @@ func (s *Session) currentMenuContainerID() int32 {
 }
 
 func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *world.Tx, c Controllable) error {
-	if c == nil || s.ui == nil || s.inv == nil {
+	if c == nil || c.Dead() || s.ui == nil || s.inv == nil {
 		return nil
 	}
 	m := s.menu.Load()

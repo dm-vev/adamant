@@ -178,9 +178,15 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 		c.FinishBreaking()
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionDropItem:
+		if c.Dead() {
+			return nil
+		}
 		slot := s.currentHeldSlotIndex()
 		_ = c.DropFromInventory(slot, 1)
 	case v777.ActionDropAllItems:
+		if c.Dead() {
+			return nil
+		}
 		slot := s.currentHeldSlotIndex()
 		count := 64
 		if st := slotItemOrEmpty(s.inv, slot); !st.Empty() {
@@ -313,7 +319,11 @@ func (s *Session) handleSignUpdate(pk *v777.PlayC2SSignUpdatePacket, tx *world.T
 	edited := strings.Join(pk.Lines[:], "\n")
 	var curFront, curBack string
 	var hanging bool
-	switch b := tx.Block(pos).(type) {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return nil
+	}
+	switch b := b.(type) {
 	case block.Sign:
 		curFront, curBack = b.Front.Text, b.Back.Text
 	case block.HangingSign:
@@ -332,6 +342,9 @@ func (s *Session) handleSignUpdate(pk *v777.PlayC2SSignUpdatePacket, tx *world.T
 
 func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c Controllable) error {
 	if c == nil || c.Dead() || !c.GameMode().AllowsInteraction() {
+		return nil
+	}
+	if !s.bookEditLimit.allow(time.Now(), 4, 8) {
 		return nil
 	}
 	slot := int(pk.Slot)
@@ -364,6 +377,14 @@ func (s *Session) handleEditBook(pk *v777.PlayC2SEditBookPacket, _ *world.Tx, c 
 	if !ok {
 		return nil
 	}
+	ex := s.extras()
+	ex.inInventoryTx.Store(true)
+	defer func() {
+		ex.inInventoryTx.Store(false)
+		if pSlot, ok := mainIndexToPlayerSlot(slot); ok {
+			s.sendPlayerSlot(pSlot, slotItemOrEmpty(s.inv, slot))
+		}
+	}()
 	for p := len(book.Pages) - 1; p >= len(pk.Pages); p-- {
 		if err := c.EditBook(slot, item.BookEdit{
 			Action: item.BookDeletePage,

@@ -378,29 +378,28 @@ func TestRound4AllowHasJoinedCapsAndThrottlesSweep(t *testing.T) {
 	l.hasJoinedGlob.tokens = hasJoinedGlobalBurst
 	l.hasJoinedGlob.last = now
 	for i := range maxHasJoinedIPs {
-		ip := fmt.Sprintf("10.%d.%d.%d", (i>>16)&0xff, (i>>8)&0xff, i&0xff)
-		l.hasJoinedIP[ip] = &ipRateBucket{last: now}
+		ip := fmt.Sprintf("10.%d.%d.%d/32", (i>>16)&0xff, (i>>8)&0xff, i&0xff)
+		l.hasJoinedIP[ip] = &ipRateBucket{last: now.Add(-time.Duration(maxHasJoinedIPs-i) * time.Millisecond)}
 	}
 	l.hasJoinedLastSweep = now
-	if l.allowHasJoined(&net.TCPAddr{IP: net.ParseIP("203.0.113.9"), Port: 12345}) {
-		t.Fatal("expected allowHasJoined to reject new IP when map is at cap")
+	// When full with fresh entries, evicts the oldest entry instead of locking out new IPs.
+	if !l.allowHasJoined(&net.TCPAddr{IP: net.ParseIP("203.0.113.9"), Port: 12345}) {
+		t.Fatal("expected allowHasJoined to evict oldest entry and admit new IP")
 	}
 	if len(l.hasJoinedIP) != maxHasJoinedIPs {
 		t.Fatalf("len(hasJoinedIP) = %d, want capped at %d", len(l.hasJoinedIP), maxHasJoinedIPs)
 	}
+	if _, exists := l.hasJoinedIP["10.0.0.0/32"]; exists {
+		t.Fatal("expected oldest entry 10.0.0.0/32 to be evicted")
+	}
 
-	// Expire one entry, verify sweep does NOT run before hasJoinedSweepInterval.
-	l.hasJoinedIP["10.0.0.0"].last = now.Add(-5 * time.Minute)
-	if l.allowHasJoined(&net.TCPAddr{IP: net.ParseIP("203.0.113.10"), Port: 12345}) {
-		t.Fatal("expected reject before sweep interval elapses")
+	// Expire one entry: at cap, an immediate TTL sweep must evict it without waiting for hasJoinedSweepInterval.
+	l.hasJoinedIP["10.0.0.1/32"].last = now.Add(-5 * time.Minute)
+	if !l.allowHasJoined(&net.TCPAddr{IP: net.ParseIP("203.0.113.10"), Port: 12345}) {
+		t.Fatal("expected immediate TTL sweep at cap to admit new IP")
 	}
-	// Advance last sweep past interval: stale entry should be evicted and new IP admitted.
-	l.hasJoinedLastSweep = now.Add(-hasJoinedSweepInterval - time.Second)
-	if !l.allowHasJoined(&net.TCPAddr{IP: net.ParseIP("203.0.113.11"), Port: 12345}) {
-		t.Fatal("expected new IP admitted after sweep evicts stale entry")
-	}
-	if _, exists := l.hasJoinedIP["10.0.0.0"]; exists {
-		t.Fatal("expected stale entry to be evicted during sweep")
+	if _, exists := l.hasJoinedIP["10.0.0.1/32"]; exists {
+		t.Fatal("expected expired entry to be evicted during immediate TTL sweep")
 	}
 }
 

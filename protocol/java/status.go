@@ -180,38 +180,46 @@ func (c Config) Listener(conf server.Config, host server.Host) (server.Listener,
 	}
 	logging.Sub(conf.Log, logging.Network).Info("Clients of Java Edition see the server.", "addr", jl.Addr())
 	l := &statusListener{jl: jl, closed: make(chan struct{})}
-	sem := make(chan struct{}, maxConcurrentStatusLogins)
 	log := logging.Sub(conf.Log, logging.Network)
-	go func() {
-		for {
-			login, err := jl.Accept()
-			if err != nil {
-				return
-			}
-			select {
-			case sem <- struct{}{}:
-			default:
-				_ = login.Conn.Close()
-				continue
-			}
-			message := c.Message
-			if message == "" {
-				message = defaultMessage(host.GameVersions())
-			}
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						log.Error("Java status disconnect panicked", "panic", r)
-						_ = login.Conn.Close()
-					}
-					<-sem
-				}()
-				_ = login.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				_ = login.Disconnect(message)
-			}()
+	go c.runStatusAcceptLoop(jl, l, host, log)
+	return l, nil
+}
+
+func (c Config) runStatusAcceptLoop(jl *java.Listener, l *statusListener, host server.Host, log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("Java status accept loop panicked", "panic", r)
+			_ = l.Close()
 		}
 	}()
-	return l, nil
+	sem := make(chan struct{}, maxConcurrentStatusLogins)
+	for {
+		login, err := jl.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			_ = login.Conn.Close()
+			continue
+		}
+		message := c.Message
+		if message == "" {
+			message = defaultMessage(host.GameVersions())
+		}
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Error("Java status disconnect panicked", "panic", r)
+					_ = login.Conn.Close()
+				}
+				<-sem
+			}()
+			_ = login.Conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_ = login.Disconnect(message)
+		}()
+	}
 }
 
 const maxStatusSamplePlayers = 12

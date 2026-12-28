@@ -555,6 +555,7 @@ func decodeNBTComponentLegacy(c v777.DataComponent) string {
 	}
 	if len(c.Raw) > 0 {
 		r := java.NewReader(c.Raw)
+		r.SetMaxNBTElements(4096)
 		v := r.NetworkNBT()
 		if r.Err() == nil {
 			return nbtComponentToLegacy(v)

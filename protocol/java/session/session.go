@@ -35,13 +35,16 @@ type Controllable = client.Controllable
 const selfEntityID int32 = 1
 
 const (
-	maxInboxPackets      = 2048
-	maxInboxBytes        = 4 << 20
-	maxPacketsPerTick    = 256
-	maxQueuedPackets     = 16 * 1024
-	maxKeptBatch         = 1024
-	maxC2SBytesPerSecond = 8 << 20
-	defaultRadius        = 10
+	maxInboxPackets   = 2048
+	maxInboxBytes     = 4 << 20
+	maxPacketsPerTick = 256
+	maxQueuedPackets  = 16 * 1024
+	maxKeptBatch      = 1024
+	c2sPacketRate     = 500.0
+	c2sPacketBurst    = 2048.0
+	c2sByteRate       = 2 << 20
+	c2sByteBurst      = 8 << 20
+	defaultRadius     = 10
 )
 
 type tokenBucket struct {
@@ -49,7 +52,7 @@ type tokenBucket struct {
 	last   time.Time
 }
 
-func (b *tokenBucket) allow(now time.Time, rate, burst float64) bool {
+func (b *tokenBucket) refill(now time.Time, rate, burst float64) {
 	if b.last.IsZero() {
 		b.tokens = burst
 		b.last = now
@@ -57,10 +60,26 @@ func (b *tokenBucket) allow(now time.Time, rate, burst float64) bool {
 		b.tokens = min(burst, b.tokens+dt*rate)
 		b.last = now
 	}
-	if b.tokens < 1 {
+}
+
+func (b *tokenBucket) canAllow(now time.Time, rate, burst float64) bool {
+	b.refill(now, rate, burst)
+	return b.tokens >= 1
+}
+
+func (b *tokenBucket) allow(now time.Time, rate, burst float64) bool {
+	return b.allowN(now, rate, burst, 1)
+}
+
+func (b *tokenBucket) allowN(now time.Time, rate, burst, cost float64) bool {
+	if cost < 0 {
+		cost = 0
+	}
+	b.refill(now, rate, burst)
+	if b.tokens < cost {
 		return false
 	}
-	b.tokens--
+	b.tokens -= cost
 	return true
 }
 
@@ -270,10 +289,13 @@ type Session struct {
 	handlingArrived time.Time
 	commandsDirty   atomic.Bool
 
-	chatLimit    tokenBucket
-	cmdLimit     tokenBucket
-	suggestLimit tokenBucket
-	pingLimit    tokenBucket
+	chatLimit         tokenBucket
+	cmdLimit          tokenBucket
+	suggestLimit      tokenBucket
+	pingLimit         tokenBucket
+	clientInfoLimit   tokenBucket
+	bookEditLimit     tokenBucket
+	creativeDropLimit tokenBucket
 
 	bossBarMu       sync.Mutex
 	bossBars        map[string]uuid.UUID
@@ -281,9 +303,9 @@ type Session struct {
 	scoreboardName  string
 	scoreboardLines []string
 
-	titleFadeIn  int32
-	titleStay    int32
-	titleFadeOut int32
+	titleFadeIn  atomic.Int32
+	titleStay    atomic.Int32
+	titleFadeOut atomic.Int32
 
 	breakingPos       cube.Pos
 	breakingFace      cube.Face
@@ -365,7 +387,9 @@ func New(conn *java.Conn, conf Config, opts Options) *Session {
 	s.chunksPerTick.Store(10)
 	s.nextEntityID.Store(selfEntityID)
 	s.lastActivity.Store(time.Now().UnixNano())
-	s.titleFadeIn, s.titleStay, s.titleFadeOut = 10, 70, 20
+	s.titleFadeIn.Store(10)
+	s.titleStay.Store(70)
+	s.titleFadeOut.Store(20)
 	s.viewLayer = world.NewViewLayer(s)
 	go s.flushLoop()
 	return s
@@ -428,7 +452,7 @@ func (s *Session) writePacket(pk v777.Packet) {
 	if len(s.pendingPackets)+len(s.heldPackets) >= maxQueuedPackets {
 		s.packetsMu.Unlock()
 		if s.closing.CompareAndSwap(false, true) {
-			go s.CloseConnection()
+			s.closeConnectionAsync()
 		}
 		return
 	}
@@ -588,7 +612,7 @@ func (s *Session) writeBatch(batch []v777.Packet) {
 		if err != nil && !s.closing.Load() {
 			s.conf.Log.Debug("flush packet batch failed", "err", err)
 			if s.closing.CompareAndSwap(false, true) {
-				go s.CloseConnection()
+				s.closeConnectionAsync()
 			}
 		}
 	}()
@@ -599,11 +623,24 @@ func (s *Session) writeBatch(batch []v777.Packet) {
 		if err := wc.WritePacket(s.conn, codec.StatePlay, pk); err != nil {
 			s.conf.Log.Debug("write packet failed", "err", err)
 			if s.closing.CompareAndSwap(false, true) {
-				go s.CloseConnection()
+				s.closeConnectionAsync()
 			}
 			return
 		}
 	}
+}
+
+func (s *Session) closeConnectionAsync() {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if s.conf.Log != nil {
+					s.conf.Log.Error("Java CloseConnection panicked", "panic", r)
+				}
+			}
+		}()
+		s.CloseConnection()
+	}()
 }
 
 func (s *Session) receivePacket(id int32, body []byte) {
@@ -616,7 +653,7 @@ func (s *Session) receivePacket(id int32, body []byte) {
 		s.inboxClosed = true
 		s.inboxOverflow = true
 		if s.closing.CompareAndSwap(false, true) {
-			go s.CloseConnection()
+			s.closeConnectionAsync()
 		}
 		return
 	}
@@ -643,21 +680,21 @@ func (s *Session) readPackets() {
 		}
 	}()
 	s.conn.SetMaxUncompressedPacket(maxC2SPlayPacket)
-	var windowStart time.Time
-	var windowBytes int
+	var pktLimit tokenBucket
+	var byteLimit tokenBucket
 	for {
-		id, body, err := s.conn.ReadPacket()
+		id, body, err := s.conn.ReadPacketMax(maxC2SPlayPacket)
 		if err != nil {
 			s.connClosed(err)
 			return
 		}
 		now := time.Now()
-		if windowStart.IsZero() || now.Sub(windowStart) >= time.Second {
-			windowStart = now
-			windowBytes = 0
+		if !pktLimit.allow(now, c2sPacketRate, c2sPacketBurst) {
+			s.connClosed(fmt.Errorf("java: C2S packet rate limit exceeded"))
+			s.CloseConnection()
+			return
 		}
-		windowBytes += len(body)
-		if windowBytes > maxC2SBytesPerSecond {
+		if !byteLimit.allowN(now, c2sByteRate, c2sByteBurst, float64(len(body))) {
 			s.connClosed(fmt.Errorf("java: C2S byte budget exceeded"))
 			s.CloseConnection()
 			return
@@ -712,7 +749,7 @@ func (s *Session) Control(tx *world.Tx, e world.Entity) {
 	packets, closed := s.takeInbox()
 	failed, left := s.drainInbox(packets, tx, c)
 	clear(packets)
-	s.inboxSpare = packets[:0]
+	s.returnInboxSpare(packets[:0])
 	if left {
 		return
 	}
@@ -727,6 +764,14 @@ func (s *Session) Control(tx *world.Tx, e world.Entity) {
 	if err := s.tickGameplay(tx, c); err != nil {
 		s.closePlayerOnDisconnect(c)
 	}
+}
+
+func (s *Session) returnInboxSpare(spare []receivedPacket) {
+	s.inboxMu.Lock()
+	if !s.inboxClosed && cap(spare) <= maxKeptBatch {
+		s.inboxSpare = spare
+	}
+	s.inboxMu.Unlock()
 }
 
 func (s *Session) drainInbox(packets []receivedPacket, tx *world.Tx, c Controllable) (failed, left bool) {

@@ -1,11 +1,9 @@
 package v777
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/dm-vev/adamant/net/java"
-	"github.com/dm-vev/adamant/net/nbt"
 )
 
 // EnchantmentEntry represents an enchantment registry ID and level.
@@ -237,6 +235,12 @@ func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int
 	}
 }
 
+// EncodeDataComponentValueWith encodes a single DataComponent value using an
+// optional component-ID mapper into w.
+func EncodeDataComponentValueWith(w *java.Writer, c DataComponent, mapComp func(int32) int32) {
+	encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp)
+}
+
 func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int32) int32) DataComponent {
 	if !delimited {
 		v, ok := decodeKnownComponentValue(r, id, mapComp)
@@ -251,12 +255,16 @@ func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int3
 		return DataComponent{TypeID: id}
 	}
 	sub := r.SubReader(raw)
-	if v, ok := decodeKnownComponentValue(sub, id, mapComp); ok && sub.Err() == nil && sub.Len() == 0 {
+	if v, ok := decodeKnownComponentValue(sub, id, mapComp); ok {
+		if sub.Err() != nil {
+			r.Fail(sub.Err())
+			return DataComponent{TypeID: id}
+		}
+		if sub.Len() != 0 {
+			r.Failf("v777: %d trailing bytes in data component %d", sub.Len(), id)
+			return DataComponent{TypeID: id}
+		}
 		return DataComponent{TypeID: id, Value: v}
-	}
-	if errors.Is(sub.Err(), nbt.ErrMaxElements) {
-		r.Fail(sub.Err())
-		return DataComponent{TypeID: id}
 	}
 	return DataComponent{TypeID: id, Raw: raw}
 }

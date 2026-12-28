@@ -182,6 +182,9 @@ func (c *Conn) ReadPacketMax(maxSize int) (int32, []byte, error) {
 		}
 		restLen := int(size) - dlLen
 		if dataLength == 0 {
+			if restLen > maxUncomp {
+				return 0, nil, errFrame
+			}
 			frame, err = readAll(c.r, restLen)
 			if err != nil {
 				return 0, nil, err
@@ -200,6 +203,9 @@ func (c *Conn) ReadPacketMax(maxSize int) (int32, []byte, error) {
 			}
 		}
 	} else {
+		if int(size) > maxUncomp {
+			return 0, nil, errFrame
+		}
 		frame, err = readAll(c.r, int(size))
 		if err != nil {
 			return 0, nil, err

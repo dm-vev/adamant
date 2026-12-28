@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,8 @@ const (
 	maxHasJoinedIPs          = 4096
 	hasJoinedSweepInterval   = 30 * time.Second
 	hasJoinedEntryTTL        = 2 * time.Minute
+	rejectWriteTimeout       = 250 * time.Millisecond
+	initialPlayWriteTimeout  = 5 * time.Second
 )
 
 // Listener implements server.Listener for Java Edition 26.3 (protocol 777),
@@ -220,9 +223,19 @@ func loginRemoteIP(addr net.Addr) string {
 	}
 	s := addr.String()
 	if host, _, err := net.SplitHostPort(s); err == nil {
-		return host
+		s = host
 	}
-	return s
+	ip, err := netip.ParseAddr(s)
+	if err != nil {
+		return s
+	}
+	ip = ip.Unmap()
+	if ip.Is4() {
+		p, _ := ip.Prefix(32)
+		return p.String()
+	}
+	p, _ := ip.WithZone("").Prefix(64)
+	return p.String()
 }
 
 func (l *Listener) acquireLoginIP(ip string) bool {
@@ -251,24 +264,21 @@ func (l *Listener) allowHasJoined(addr net.Addr) bool {
 	l.hasJoinedMu.Lock()
 	defer l.hasJoinedMu.Unlock()
 	if entry := l.hasJoinedIP[ip]; entry != nil {
-		entry.last = now
-		if !entry.bucket.allow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst) {
+		if !entry.bucket.canAllow(now, hasJoinedPerIPRate, hasJoinedPerIPBurst) {
 			return false
 		}
-		return l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst)
+		if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
+			return false
+		}
+		entry.last = now
+		entry.bucket.tokens--
+		return true
 	}
-	if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
+	if !l.hasJoinedGlob.canAllow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
 		return false
 	}
-	if len(l.hasJoinedIP) > 256 && (l.hasJoinedLastSweep.IsZero() || now.Sub(l.hasJoinedLastSweep) >= hasJoinedSweepInterval) {
-		l.hasJoinedLastSweep = now
-		for k, v := range l.hasJoinedIP {
-			if now.Sub(v.last) > hasJoinedEntryTTL {
-				delete(l.hasJoinedIP, k)
-			}
-		}
-	}
-	if len(l.hasJoinedIP) >= maxHasJoinedIPs {
+	l.ensureHasJoinedCapacityLocked(now)
+	if !l.hasJoinedGlob.allow(now, hasJoinedGlobalRate, hasJoinedGlobalBurst) {
 		return false
 	}
 	entry := &ipRateBucket{last: now}
@@ -277,8 +287,45 @@ func (l *Listener) allowHasJoined(addr net.Addr) bool {
 	return true
 }
 
+func (l *Listener) ensureHasJoinedCapacityLocked(now time.Time) {
+	atCap := len(l.hasJoinedIP) >= maxHasJoinedIPs
+	shouldSweep := atCap || (len(l.hasJoinedIP) > 256 && (l.hasJoinedLastSweep.IsZero() || now.Sub(l.hasJoinedLastSweep) >= hasJoinedSweepInterval))
+	if shouldSweep {
+		l.hasJoinedLastSweep = now
+		for k, v := range l.hasJoinedIP {
+			if now.Sub(v.last) > hasJoinedEntryTTL {
+				delete(l.hasJoinedIP, k)
+			}
+		}
+	}
+	if len(l.hasJoinedIP) < maxHasJoinedIPs {
+		return
+	}
+	var oldestKey string
+	var oldestTime time.Time
+	first := true
+	for k, v := range l.hasJoinedIP {
+		if first || v.last.Before(oldestTime) {
+			oldestKey = k
+			oldestTime = v.last
+			first = false
+		}
+	}
+	if !first {
+		delete(l.hasJoinedIP, oldestKey)
+	}
+}
+
 func (l *Listener) acceptLoop() {
 	defer l.wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			if l.conf.Log != nil {
+				l.conf.Log.Error("Java acceptLoop panicked", "panic", r)
+			}
+			go func() { _ = l.Close() }()
+		}
+	}()
 	for {
 		login, err := l.jl.Accept()
 		if err != nil {
@@ -752,6 +799,9 @@ func defaultClientInfo() v777.ConfigClientInformationPacket {
 }
 
 func handleConfigPacket(wire *codec.Codec, id int32, body []byte, info *v777.ConfigClientInformationPacket) (gotKnownPacks bool, packs []javadata.KnownPack, ok bool) {
+	if wire.CanonicalC2SID(codec.StateConfig, id) == v777.ConfigC2SCustomClickAction {
+		return false, nil, true
+	}
 	if wire != nil {
 		pk, derr := wire.DecodePacket(codec.StateConfig, id, body)
 		if derr != nil {
@@ -832,6 +882,7 @@ func sendRegistriesAndTags(conn *java.Conn, proto *versions.Protocol, knownPacks
 
 func disconnectLogin(conn *java.Conn, wire *codec.Codec, msg string) {
 	b, _ := json.Marshal(map[string]string{"text": msg})
+	_ = conn.SetWriteDeadline(time.Now().Add(rejectWriteTimeout))
 	_ = writeWirePacket(wire, conn, codec.StateLogin, &v777.LoginDisconnectPacket{ReasonJSON: string(b)})
 	_ = conn.Close()
 }
@@ -867,9 +918,14 @@ func (j *javaJoin) Reject(reason text.Text) {
 		if j.proto != nil {
 			wire = j.proto.Wire
 		}
-		_ = writeWirePacket(wire, j.conn, codec.StateConfig, &v777.ConfigDisconnectPacket{Reason: javatext.NBT(reason)})
-		_ = j.conn.Close()
-		j.releaseFn()
+		if j.conn != nil {
+			_ = j.conn.SetWriteDeadline(time.Now().Add(rejectWriteTimeout))
+			_ = writeWirePacket(wire, j.conn, codec.StateConfig, &v777.ConfigDisconnectPacket{Reason: javatext.NBT(reason)})
+			_ = j.conn.Close()
+		}
+		if j.releaseFn != nil {
+			j.releaseFn()
+		}
 	})
 }
 
@@ -877,30 +933,64 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	done := make(chan error, 1)
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if j.l != nil && j.l.conf.Log != nil {
-					j.l.conf.Log.Error("Java finishConfiguration panicked", "panic", r, "name", j.id.Name)
-				}
-				_ = j.conn.Close()
-				done <- fmt.Errorf("java: finishConfiguration panicked: %v", r)
-			}
-		}()
-		done <- j.finishConfiguration()
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			return nil, err
-		}
-	case <-ctx.Done():
+	stopClose := context.AfterFunc(ctx, func() {
 		_ = j.conn.Close()
-		<-done
-		return nil, ctx.Err()
+	})
+	defer stopClose()
+
+	if err := j.runFinishConfiguration(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
+	s := j.newSession(g)
+
+	var transferredSlot bool
+	j.finishOnce.Do(func() {
+		transferredSlot = true
+		registerSessionCleanup(s, j.releaseFn)
+	})
+	if !transferredSlot {
+		s.CloseConnection()
+		return nil, net.ErrClosed
+	}
+
+	_ = j.conn.SetWriteDeadline(time.Now().Add(initialPlayWriteTimeout))
+	if err := j.sendInitialPlayState(s, g); err != nil {
+		s.CloseConnection()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	if !stopClose() {
+		s.CloseConnection()
+		return nil, ctx.Err()
+	}
+	_ = j.conn.SetWriteDeadline(time.Time{})
+	j.conn.SetMaxUncompressedPacket(maxC2SPlayPacket)
+	return s, nil
+}
+
+func (j *javaJoin) runFinishConfiguration() (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if j.l != nil && j.l.conf.Log != nil {
+				j.l.conf.Log.Error("Java finishConfiguration panicked", "panic", r, "name", j.id.Name)
+			}
+			_ = j.conn.Close()
+			err = fmt.Errorf("java: finishConfiguration panicked: %v", r)
+		}
+	}()
+	return j.finishConfiguration()
+}
+
+func (j *javaJoin) newSession(g client.Game) *Session {
 	loc, _ := language.Parse(strings.ReplaceAll(j.clientInfo.Language, "_", "-"))
 	opts := Options{
 		Identity:      j.id,
@@ -918,7 +1008,7 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 	if g.World != nil {
 		reg = g.World.BlockRegistry()
 	}
-	s := New(j.conn, Config{
+	return New(j.conn, Config{
 		Log:            j.l.conf.Log,
 		MaxChunkRadius: g.MaxChunkRadius,
 		BlockRegistry:  reg,
@@ -927,23 +1017,6 @@ func (j *javaJoin) Start(ctx context.Context, g client.Game) (client.Joining, er
 		RequestRole:    g.RequestRole,
 		Protocol:       j.proto,
 	}, opts)
-
-	var transferredSlot bool
-	j.finishOnce.Do(func() {
-		transferredSlot = true
-		registerSessionCleanup(s, j.releaseFn)
-	})
-	if !transferredSlot {
-		s.CloseConnection()
-		return nil, net.ErrClosed
-	}
-
-	if err := j.sendInitialPlayState(s, g); err != nil {
-		s.CloseConnection()
-		return nil, err
-	}
-	j.conn.SetMaxUncompressedPacket(maxC2SPlayPacket)
-	return s, nil
 }
 
 func (j *javaJoin) finishConfiguration() error {
@@ -960,6 +1033,13 @@ func (j *javaJoin) finishConfiguration() error {
 		if err != nil {
 			return err
 		}
+		if wire.CanonicalC2SID(codec.StateConfig, id) == v777.ConfigC2SCustomClickAction {
+			ignored++
+			if ignored > maxIgnoredPackets {
+				return fmt.Errorf("java: too many packets before finish configuration")
+			}
+			continue
+		}
 		if wire != nil {
 			pk, derr := wire.DecodePacket(codec.StateConfig, id, body)
 			if derr != nil {
@@ -969,7 +1049,9 @@ func (j *javaJoin) finishConfiguration() error {
 				if pk.ID() == v777.ConfigC2SFinishConfiguration {
 					return nil
 				}
-				_, _, _ = handleConfigPacket(wire, id, body, &j.clientInfo)
+				if ci, ok := pk.(*v777.ConfigClientInformationPacket); ok {
+					j.clientInfo = *ci
+				}
 				ignored++
 				if ignored > maxIgnoredPackets {
 					return fmt.Errorf("java: too many packets before finish configuration")

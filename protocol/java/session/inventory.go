@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
@@ -201,16 +202,20 @@ func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras,
 }
 
 const (
-	maxCreativePatchBytes      = 64 << 10
+	maxCreativePatchBytes      = 16 << 10
 	maxCreativePatchComponents = 32
 )
 
 func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
+	return sanitizeCreativeWirePatchFor(nil, data, patch)
+}
+
+func sanitizeCreativeWirePatchFor(wc *codec.Codec, data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
 	if data == nil {
 		data = javadata.Latest()
 	}
 	var kept []v777.DataComponent
-	rawTotal := 0
+	totalBytes := 0
 	for _, c := range patch.Added {
 		if len(kept) >= maxCreativePatchComponents {
 			break
@@ -218,10 +223,11 @@ func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPat
 		if _, ok := data.DataComponentTypeName(c.TypeID); !ok {
 			continue
 		}
-		if len(c.Raw) > maxCreativePatchBytes-rawTotal {
+		size, err := wc.EncodedDataComponentSize(c)
+		if err != nil || size > maxCreativePatchBytes-totalBytes {
 			continue
 		}
-		rawTotal += len(c.Raw)
+		totalBytes += size
 		kept = append(kept, v777.DataComponent{
 			TypeID: c.TypeID,
 			Value:  c.Value,
@@ -249,7 +255,7 @@ func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.
 		ex.creativeMem[slot] = creativeSlotEntry{}
 	} else {
 		wire.Count = int32(st.Count())
-		wire.Patch = sanitizeCreativeWirePatch(s.table(), wire.Patch)
+		wire.Patch = sanitizeCreativeWirePatchFor(s.codec(), s.table(), wire.Patch)
 		ex.creativeMem[slot] = creativeSlotEntry{wire: wire, stack: st}
 	}
 	ex.mu.Unlock()

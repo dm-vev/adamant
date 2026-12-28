@@ -146,6 +146,39 @@ func (c *Codec) WritePacket(conn *java.Conn, state State, pk v777.Packet) error 
 	return conn.WritePacket(id, w.B)
 }
 
+// CanonicalC2SID maps an incoming wire packet ID in state to its canonical
+// v777 C2S packet ID (or returns wireID unchanged when identical).
+func (c *Codec) CanonicalC2SID(state State, wireID int32) int32 {
+	if c != nil && state == StatePlay && (c.Number == 775 || c.Number == 776) {
+		return canonicalPlayC2SID775776(wireID)
+	}
+	return wireID
+}
+
+// EncodedDataComponentSize returns the encoded wire byte length of comp for
+// this codec's protocol version.
+func (c *Codec) EncodedDataComponentSize(comp v777.DataComponent) (int, error) {
+	if comp.Value == nil && comp.Raw != nil {
+		return len(comp.Raw), nil
+	}
+	w := getWriter()
+	defer putWriter(w)
+	var mapComp func(int32) int32
+	if c != nil {
+		switch c.Number {
+		case 775, 776:
+			mapComp = mapComponent775776
+		case 778, 779:
+			mapComp = mapComponent778779
+		}
+	}
+	v777.EncodeDataComponentValueWith(w, comp, mapComp)
+	if err := w.Err(); err != nil {
+		return 0, err
+	}
+	return w.Len(), nil
+}
+
 // DecodePacket decodes an incoming packet from state into a canonical v777
 // packet. A nil packet with nil error indicates an ignored/no-op client packet.
 func (c *Codec) DecodePacket(state State, wireID int32, body []byte) (v777.Packet, error) {

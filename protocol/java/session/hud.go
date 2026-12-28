@@ -62,7 +62,9 @@ func (s *Session) SetTitleDurations(fadeIn, remain, fadeOut time.Duration) {
 	inTicks := int32(fadeIn.Milliseconds() / 50)
 	stayTicks := int32(remain.Milliseconds() / 50)
 	outTicks := int32(fadeOut.Milliseconds() / 50)
-	s.titleFadeIn, s.titleStay, s.titleFadeOut = inTicks, stayTicks, outTicks
+	s.titleFadeIn.Store(inTicks)
+	s.titleStay.Store(stayTicks)
+	s.titleFadeOut.Store(outTicks)
 	s.writePacket(&v777.PlayS2CSetTitlesAnimationPacket{
 		FadeIn:  inTicks,
 		Stay:    stayTicks,
@@ -73,9 +75,9 @@ func (s *Session) SetTitleDurations(fadeIn, remain, fadeOut time.Duration) {
 // SendTitle sends the main title text with current title timings.
 func (s *Session) SendTitle(t text.Text) {
 	s.writePacket(&v777.PlayS2CSetTitlesAnimationPacket{
-		FadeIn:  s.titleFadeIn,
-		Stay:    s.titleStay,
-		FadeOut: s.titleFadeOut,
+		FadeIn:  s.titleFadeIn.Load(),
+		Stay:    s.titleStay.Load(),
+		FadeOut: s.titleFadeOut.Load(),
 	})
 	s.writePacket(&v777.PlayS2CSetTitleTextPacket{Text: javatext.NBT(t)})
 }
