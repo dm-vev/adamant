@@ -56,8 +56,9 @@ func (p *Player) checkMenuReach() {
 		return
 	}
 	if m.Entity() == nil && isBlockContainerMenu(m.Kind()) {
-		c, ok := p.tx.Block(m.Pos()).(block.Container)
-		if !ok || c.Inventory(p.tx, m.Pos()) != m.Inventory() {
+		b, loaded := p.tx.BlockLoaded(m.Pos())
+		c, ok := b.(block.Container)
+		if !loaded || !ok || c.Inventory(p.tx, m.Pos()) != m.Inventory() {
 			p.closeMenu(p.tx, false)
 			return
 		}

@@ -152,11 +152,11 @@ func TestPlayerRidesInertVehicle(t *testing.T) {
 		}
 		p.LeaveVehicle(v)
 
-		// A vehicle gone from the world is still ridden: the client does
-		// not move the player.
+		// A vehicle gone from the world clears the orphaned riding handle so
+		// the player is not soft-locked riding a removed entity.
 		tx.RemoveEntity(v)
-		if !p.SteerVehicle(1, 1, false) || p.DismountVehicle() {
-			t.Fatal("the player stopped riding a vehicle gone from the world")
+		if p.SteerVehicle(1, 1, false) || p.DismountVehicle() || p.Riding() != nil {
+			t.Fatal("the player stayed soft-locked riding a vehicle gone from the world")
 		}
 	})
 }

@@ -271,8 +271,10 @@ func (lt *ProjectileBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		}
 	case trace.BlockResult:
 		bpos := r.BlockPosition()
-		if h, ok := tx.Block(bpos).(block.ProjectileHitter); ok {
-			h.ProjectileHit(bpos, tx, e, r.Face())
+		if b, loaded := tx.BlockLoaded(bpos); loaded {
+			if h, ok := b.(block.ProjectileHitter); ok {
+				h.ProjectileHit(bpos, tx, e, r.Face())
+			}
 		}
 		if lt.conf.SurviveBlockCollision {
 			lt.hitBlockSurviving(e, r, m, tx)
@@ -489,23 +491,7 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 	// ProjectileSystem traces the existing arrow velocity. Gravity and drag
 	// affect the following step, not the segment about to collide.
 	if !nativeArrow {
-		if lt.conf.Acceleration > 0 {
-			vel = lt.applyInertia(tx, pos, vel)
-		} else if l, ok := tx.Liquid(cube.PosFromVec3(pos)); ok && (l.LiquidType() == "water" || l.LiquidType() == "lava") {
-			inertia := lt.conf.LiquidInertia
-			if inertia == 0 {
-				if l.LiquidType() == "lava" {
-					inertia = 0.5
-				} else {
-					inertia = 0.8
-				}
-			}
-			drag = 1 - inertia
-			vel = vel.Mul(inertia)
-			vel[1] -= lt.mc.Gravity
-		} else {
-			vel = lt.mc.applyHorizontalForces(tx, pos, lt.mc.applyVerticalForces(vel))
-		}
+		vel, drag = lt.stepNonArrowVelocity(tx, pos, vel)
 	}
 	rot := cube.Rotation{
 		mgl64.RadToDeg(math.Atan2(vel[0], vel[2])),
@@ -578,6 +564,28 @@ func (lt *ProjectileBehaviour) tickMovement(e *Ent, tx *world.Tx) (*Movement, tr
 	return &Movement{v: viewers, releaseTx: tx, e: e, pos: end, vel: vel, dpos: end.Sub(pos), dvel: vel.Sub(velBefore), rot: rot}, hit, hitPart
 }
 
+func (lt *ProjectileBehaviour) stepNonArrowVelocity(tx *world.Tx, pos, vel mgl64.Vec3) (mgl64.Vec3, float64) {
+	if lt.conf.Acceleration > 0 {
+		return lt.applyInertia(tx, pos, vel), lt.mc.Drag
+	}
+	if bpos := cube.PosFromVec3(pos); tx.ChunkLoaded(world.ChunkPosition(bpos)) {
+		if l, ok := tx.Liquid(bpos); ok && (l.LiquidType() == "water" || l.LiquidType() == "lava") {
+			inertia := lt.conf.LiquidInertia
+			if inertia == 0 {
+				if l.LiquidType() == "lava" {
+					inertia = 0.5
+				} else {
+					inertia = 0.8
+				}
+			}
+			vel = vel.Mul(inertia)
+			vel[1] -= lt.mc.Gravity
+			return vel, 1 - inertia
+		}
+	}
+	return lt.mc.applyHorizontalForces(tx, pos, lt.mc.applyVerticalForces(vel)), lt.mc.Drag
+}
+
 // applyInertia ports AbstractHurtingProjectile.applyInertia: the projectile
 // speeds up along its heading and keeps part of its speed, less in water.
 func (lt *ProjectileBehaviour) applyInertia(tx *world.Tx, pos, vel mgl64.Vec3) mgl64.Vec3 {
@@ -585,10 +593,12 @@ func (lt *ProjectileBehaviour) applyInertia(tx *world.Tx, pos, vel mgl64.Vec3) m
 	if inertia == 0 {
 		inertia = .95
 	}
-	if l, ok := tx.Liquid(cube.PosFromVec3(pos)); ok && l.LiquidType() == "water" {
-		inertia = lt.conf.LiquidInertia
-		if inertia == 0 {
-			inertia = .8
+	if bpos := cube.PosFromVec3(pos); tx.ChunkLoaded(world.ChunkPosition(bpos)) {
+		if l, ok := tx.Liquid(bpos); ok && l.LiquidType() == "water" {
+			inertia = lt.conf.LiquidInertia
+			if inertia == 0 {
+				inertia = .8
+			}
 		}
 	}
 	if vel.LenSqr() > 0 {

@@ -174,8 +174,9 @@ func (s TrialSpawner) DecodeNBT(m map[string]any) any {
 			break
 		}
 	}
-	d.players = readUniqueIDs(m["registered_players"])
-	d.mobs = readUniqueIDs(m["current_mobs"])
+	const trialMaxTrackedIDs = 128
+	d.players = readUniqueIDs(m["registered_players"], trialMaxTrackedIDs)
+	d.mobs = readUniqueIDs(m["current_mobs"], trialMaxTrackedIDs)
 	if n, ok := trialInteger(m["total_mobs_spawned"]); ok && n > 0 {
 		d.totalMobsSpawned = int(n)
 	}
@@ -733,7 +734,12 @@ func (t *trialSpawnerTick) itemSpawnerPosition() (mgl64.Vec3, bool) {
 	to := from.Add(mgl64.Vec3{0, target.H().Type().BBox(target).Height() + 2 + float64(t.random.NextInt(4))})
 	hit := cube.PosFromVec3(to)
 	trace.TraverseBlocks(from, to, func(p cube.Pos) bool {
-		if _, ok := trace.BlockIntercept(p, t.tx, t.tx.Block(p), from, to, trace.CollisionShape); ok {
+		b, loaded := t.tx.BlockLoaded(p)
+		if !loaded {
+			hit = p
+			return false
+		}
+		if _, ok := trace.BlockIntercept(p, t.tx, b, from, to, trace.CollisionShape); ok {
 			hit = p
 			return false
 		}
@@ -741,7 +747,8 @@ func (t *trialSpawnerTick) itemSpawnerPosition() (mgl64.Vec3, bool) {
 	})
 	below := hit.Vec3Centre().Sub(mgl64.Vec3{0, 1})
 	belowPos := cube.PosFromVec3(below)
-	if len(t.tx.Block(belowPos).Model().BBox(belowPos, t.tx)) != 0 {
+	belowBlock, loaded := t.tx.BlockLoaded(belowPos)
+	if !loaded || len(belowBlock.Model().BBox(belowPos, t.tx)) != 0 {
 		return mgl64.Vec3{}, false
 	}
 	return below, true
@@ -782,10 +789,11 @@ func trialVec3(v any) (mgl64.Vec3, bool) {
 	if !ok || len(values) != 3 {
 		return mgl64.Vec3{}, false
 	}
+	const maxTrialCoord = 30_000_000.0
 	var out mgl64.Vec3
 	for i, value := range values {
 		n, ok := trialNumber(value)
-		if !ok {
+		if !ok || math.Abs(n) > maxTrialCoord {
 			return mgl64.Vec3{}, false
 		}
 		out[i] = n
@@ -861,9 +869,13 @@ func decodeTrialConfig(c *trialSpawnerConfig, m map[string]any) {
 	if n, ok := trialInteger(m["ticks_between_spawn"]); ok && n >= 0 {
 		c.ticksBetweenSpawn = int(n)
 	}
+	const maxTrialConfigEntries = 64
 	if raw, ok := m["spawn_potentials"].([]any); ok {
-		c.spawnPotentials = nil
+		c.spawnPotentials = make([]trialSpawnPotential, 0, min(len(raw), maxTrialConfigEntries))
 		for _, value := range raw {
+			if len(c.spawnPotentials) >= maxTrialConfigEntries {
+				break
+			}
 			entry, _ := value.(map[string]any)
 			data, _ := entry["data"].(map[string]any)
 			if data == nil {
@@ -874,8 +886,11 @@ func decodeTrialConfig(c *trialSpawnerConfig, m map[string]any) {
 		}
 	}
 	if raw, ok := m["loot_tables_to_eject"].([]any); ok {
-		c.lootTablesToEject = nil
+		c.lootTablesToEject = make([]trialLootChoice, 0, min(len(raw), maxTrialConfigEntries))
 		for _, value := range raw {
+			if len(c.lootTablesToEject) >= maxTrialConfigEntries {
+				break
+			}
 			entry, _ := value.(map[string]any)
 			table, _ := entry["data"].(string)
 			if table == "" {
@@ -1087,7 +1102,7 @@ func trialWeightedIndex(total int64, r *vanilla.Random) int64 {
 	return int64(v)
 }
 
-// trialNumber reads a number of any NBT or JSON type.
+// trialNumber reads a finite number of any NBT or JSON type.
 func trialNumber(v any) (float64, bool) {
 	switch n := v.(type) {
 	case uint8:
@@ -1099,8 +1114,15 @@ func trialNumber(v any) (float64, bool) {
 	case int64:
 		return float64(n), true
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
 		return n, true
 	}
 	return 0, false

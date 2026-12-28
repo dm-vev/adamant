@@ -43,7 +43,11 @@ func (p *Player) EditCommandBlock(pos cube.Pos, edit block.CommandBlockEdit) err
 	if p.Position().Sub(pos.Vec3Centre()).Len() > commandBlockReach {
 		return fmt.Errorf("command block is out of reach")
 	}
-	b, ok := p.tx.Block(pos).(block.CommandBlock)
+	bRaw, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return fmt.Errorf("no command block at requested position")
+	}
+	b, ok := bRaw.(block.CommandBlock)
 	if !ok {
 		return fmt.Errorf("no command block at requested position")
 	}

@@ -30,6 +30,7 @@ var errExecuteSyntax = errors.New("invalid execute syntax")
 
 const (
 	maxExecuteDepth        = 64
+	maxExecuteForksCap     = 65536
 	maxCommandStorageBytes = 256 * 1024
 )
 
@@ -85,7 +86,8 @@ func (c executeCommand) Run(src cmd.Source, out *cmd.Output, tx *world.Tx) {
 	}
 	eyeHeight := executorEyeHeight(ctx.Executor)
 	if forks == nil {
-		forks = &executeForks{limit: tx.World().GameRuleInt("max_command_forks"), counts: map[int]int{}}
+		limit := min(max(tx.World().GameRuleInt("max_command_forks"), 0), maxExecuteForksCap)
+		forks = &executeForks{limit: limit, counts: map[int]int{}}
 	}
 	if ctx.World != tx.World() {
 		next := stripExecuteEntity(ctx)
@@ -133,13 +135,24 @@ func resolveExecuteCtx(ctx cmd.ExecutionContext, tx *world.Tx) cmd.ExecutionCont
 }
 
 // executeForks ports ExecutionContext's fork limit: when the contexts created
-// at one stage of an execute chain reach max_command_forks, the command fails
-// with "Maximum number of contexts reached" and no further branch runs.
+// across an execute chain reach max_command_forks, the command fails with
+// "Maximum number of contexts reached" and no further branch runs.
 type executeForks struct {
 	mu       sync.Mutex
 	limit    int
+	total    int
 	counts   map[int]int
 	exceeded bool
+}
+
+func (f *executeForks) isExceeded() bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	exceeded := f.exceeded
+	f.mu.Unlock()
+	return exceeded
 }
 
 // admit records n contexts forked at the stage with remaining words.
@@ -149,11 +162,17 @@ func (f *executeForks) admit(out *cmd.Output, remaining, n int) bool {
 	if f.exceeded {
 		return false
 	}
-	if f.counts[remaining]+n >= f.limit {
+	if f.counts == nil {
+		f.counts = map[int]int{}
+	}
+	if f.total+n >= f.limit || f.counts[remaining]+n >= f.limit {
 		f.exceeded = true
-		out.Errorf("Maximum number of contexts (%d) reached", f.limit)
+		if out != nil {
+			out.Errorf("Maximum number of contexts (%d) reached", f.limit)
+		}
 		return false
 	}
+	f.total += n
 	f.counts[remaining] += n
 	return true
 }
@@ -351,7 +370,11 @@ func blockMatches(tx *world.Tx, pos cube.Pos, spec string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	current, _ := tx.Block(pos).EncodeBlock()
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false, fmt.Errorf("that position is not loaded")
+	}
+	current, _ := b.EncodeBlock()
 	if len(props) == 0 {
 		return current == name, nil
 	}
@@ -359,7 +382,7 @@ func blockMatches(tx *world.Tx, pos cube.Pos, spec string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return sameBlockState(tx.Block(pos), want), nil
+	return sameBlockState(b, want), nil
 }
 
 func parseRotation(words []string, base cube.Rotation) (float64, float64, error) {

@@ -142,7 +142,12 @@ func (c lootInsertCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		return
 	}
 	pos := cube.PosFromVec3(c.Position)
-	container, ok := tx.Block(pos).(block.Container)
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		o.Error("That position is not loaded")
+		return
+	}
+	container, ok := b.(block.Container)
 	if !ok {
 		o.Errort(cmd.MessageParameterInvalid, c.Position)
 		return
@@ -182,7 +187,12 @@ func (c lootReplaceBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) 
 		return
 	}
 	pos := cube.PosFromVec3(c.Position)
-	container, ok := tx.Block(pos).(block.Container)
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		o.Error("That position is not loaded")
+		return
+	}
+	container, ok := b.(block.Container)
 	if !ok || slot >= container.ContainerSize() {
 		o.Errort(cmd.MessageParameterInvalid, c.Slot)
 		return

@@ -157,6 +157,7 @@ func (srv *Server) AdminFeedback(src cmd.Source, name, message string) bool {
 	}
 	if len(ops) > 0 {
 		go func() {
+			defer srv.recoverGoroutine("AdminFeedback")
 			for _, h := range ops {
 				player.Do(h, func(_ *world.Tx, p *player.Player) { p.Messaget(chat.MessageAdminCommand, name, message) })
 			}

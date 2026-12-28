@@ -214,9 +214,24 @@ func (p *Player) Jump() {
 	}
 }
 
+const (
+	maxPlayerWorldCoord        = 30_000_000.0
+	maxPlayerVelocityComponent = 1000.0
+)
+
+func withinPlayerWorldBounds(v mgl64.Vec3) bool {
+	return finiteVec3(v) &&
+		math.Abs(v[0]) <= maxPlayerWorldCoord &&
+		math.Abs(v[1]) <= maxPlayerWorldCoord &&
+		math.Abs(v[2]) <= maxPlayerWorldCoord
+}
+
 // Teleport teleports the player to a target position in the world. Unlike Move, it immediately changes the
 // position of the player, rather than showing an animation.
 func (p *Player) Teleport(pos mgl64.Vec3) {
+	if !withinPlayerWorldBounds(pos) {
+		return
+	}
 	if !p.dispatchTeleportEvent(pos) {
 		return
 	}
@@ -230,6 +245,9 @@ func (p *Player) Teleport(pos mgl64.Vec3) {
 // player stays where they were. While a checkpoint holds transfers out of
 // the player's world, the player is moved a tick later.
 func (p *Player) TeleportToWorld(tx *world.Tx, destination *world.World, pos mgl64.Vec3) {
+	if !withinPlayerWorldBounds(pos) {
+		return
+	}
 	if destination == nil || destination == tx.World() {
 		p.Teleport(pos)
 		return
@@ -293,6 +311,9 @@ func (p *Player) forceTeleport(pos mgl64.Vec3) {
 // teleport teleports the player to a target position in the world. It does not call the Handler of the
 // player.
 func (p *Player) teleport(pos mgl64.Vec3) {
+	if !withinPlayerWorldBounds(pos) {
+		return
+	}
 	viewers, release := p.viewers()
 	for _, v := range viewers {
 		v.ViewEntityTeleport(p, pos)
@@ -382,6 +403,9 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		oldRot      = p.Rotation()
 		res, resRot = pos.Add(deltaPos), oldRot.Add(cube.Rotation{deltaYaw, deltaPitch})
 	)
+	if !withinPlayerWorldBounds(res) || !finiteFloat(resRot[0]) || !finiteFloat(resRot[1]) {
+		return
+	}
 	pBus, wBus, hasMoveBus := hasPlayerEventListeners[MoveEvent](p)
 	if !p.hasNopHandler() || hasMoveBus {
 		if !p.dispatchMoveEvent(pos, res, oldRot, resRot, pBus, wBus, hasMoveBus) {
@@ -540,15 +564,18 @@ func statePropertyFlag(v any) bool {
 
 // Displace moves the player by a server-authoritative relative delta, clipped against block collision boxes.
 func (p *Player) Displace(deltaPos mgl64.Vec3) {
-	if p.Dead() || deltaPos.ApproxEqual(mgl64.Vec3{}) {
+	if !finiteVec3(deltaPos) || p.Dead() || deltaPos.ApproxEqual(mgl64.Vec3{}) {
 		return
 	}
 	pos := p.Position()
 	deltaPos, velocity := p.mc.CheckCollision(p.tx, p, pos, deltaPos)
-	if deltaPos.ApproxEqual(mgl64.Vec3{}) {
+	if !finiteVec3(deltaPos) || deltaPos.ApproxEqual(mgl64.Vec3{}) {
 		return
 	}
 	res := pos.Add(deltaPos)
+	if !withinPlayerWorldBounds(res) {
+		return
+	}
 	viewers, release := p.viewers()
 	for _, v := range viewers {
 		v.ViewEntityTeleport(p, res)
@@ -579,6 +606,12 @@ func (p *Player) Velocity() mgl64.Vec3 {
 // SetVelocity updates the player's velocity. If there is an attached session, this will just send
 // the velocity to the player session for the player to update.
 func (p *Player) SetVelocity(velocity mgl64.Vec3) {
+	if !finiteVec3(velocity) {
+		return
+	}
+	for i := range 3 {
+		velocity[i] = max(-maxPlayerVelocityComponent, min(maxPlayerVelocityComponent, velocity[i]))
+	}
 	if p.simulated() {
 		p.data.Vel = velocity
 		return

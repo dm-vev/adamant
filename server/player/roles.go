@@ -33,7 +33,10 @@ func (p *Player) roleRefusesUse(pos cube.Pos) bool {
 	if perms.Allows(client.AbilitiesOfMembers) {
 		return false
 	}
-	b := p.tx.Block(pos)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return true
+	}
 	held, _ := p.HeldItems()
 	_, hitDependent := b.(block.HitActivatable)
 	_, activatable := b.(block.Activatable)

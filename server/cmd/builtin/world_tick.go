@@ -342,6 +342,10 @@ func fillBiome(c fillBiomeCommand, filter string, hasFilter bool, o *cmd.Output,
 	if !ok {
 		return
 	}
+	if !chunksLoaded(tx, lo, hi) {
+		o.Error("That position is not loaded")
+		return
+	}
 	count := 0
 	touched := map[world.ChunkPos]struct{}{}
 	for x := lo[0]; x <= hi[0]; x++ {

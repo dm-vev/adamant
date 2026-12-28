@@ -837,12 +837,19 @@ func decodePistonAttachedBlocks(data map[string]any) []cube.Pos {
 	if !ok {
 		return nil
 	}
-	coords := make([]int32, 0)
+	const maxCoords = pistonMoveLimit * 3
+	var coords []int32
 	switch v := raw.(type) {
 	case []int32:
-		coords = append(coords, v...)
+		n := min(len(v), maxCoords)
+		coords = make([]int32, n)
+		copy(coords, v[:n])
 	case []any:
+		coords = make([]int32, 0, min(len(v), maxCoords))
 		for _, val := range v {
+			if len(coords) >= maxCoords {
+				break
+			}
 			switch n := val.(type) {
 			case int32:
 				coords = append(coords, n)
@@ -855,10 +862,6 @@ func decodePistonAttachedBlocks(data map[string]any) []cube.Pos {
 	}
 	if len(coords) < 3 {
 		return nil
-	}
-	const maxCoords = pistonMoveLimit * 3
-	if len(coords) > maxCoords {
-		coords = coords[:maxCoords]
 	}
 	positions := make([]cube.Pos, 0, len(coords)/3)
 	for i := 0; i+2 < len(coords); i += 3 {

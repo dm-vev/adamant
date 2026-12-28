@@ -1017,7 +1017,7 @@ func (m *oceanMob) ControlsVehicle(passenger world.Entity) bool {
 func (m *oceanMob) Saddled() bool { return m.b().saddle }
 func (m *oceanMob) SetVehicleInput(strafe, forward float64) {
 	b := m.b()
-	if !b.saddle || b.dashCooldown > 0 {
+	if !b.saddle || b.dashCooldown > 0 || math.IsNaN(strafe) || math.IsInf(strafe, 0) || math.IsNaN(forward) || math.IsInf(forward, 0) {
 		return
 	}
 	b.vehicleStrafe = max(-1, min(1, strafe))

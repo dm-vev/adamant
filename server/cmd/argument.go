@@ -215,6 +215,11 @@ func (p parser) bool(line *Line, v reflect.Value) error {
 	return nil
 }
 
+const (
+	maxCommandNumber     = 1e15
+	maxCommandCoordinate = 30_000_000.0
+)
+
 // ParseNumber parses a decimal number as Brigadier's StringReader.readDouble
 // does: only the characters 0-9, '.' and '-' (StringReader.isAllowedNumber)
 // make up the number, so signs, exponents, hex, NaN and infinities are
@@ -224,7 +229,7 @@ func ParseNumber(s string, bitSize int) (float64, error) {
 		return 0, fmt.Errorf("invalid number %q", s)
 	}
 	v, err := strconv.ParseFloat(s, bitSize)
-	if err != nil || math.IsInf(v, 0) {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > maxCommandNumber {
 		return 0, fmt.Errorf("invalid number %q", s)
 	}
 	return v, nil
@@ -317,20 +322,26 @@ func ResolveCoordinates(args []string, src Source) (mgl64.Vec3, error) {
 			offsets[i] = f
 		}
 	}
-	if local == 3 {
-		return localCoordinates(anchorPosition(src), sourceRotation(src), offsets), nil
-	}
-	// WorldCoordinates.getPosition reads CommandSourceStack.getPosition: the
-	// anchor applies to local coordinates only.
-	var origin mgl64.Vec3
-	if src != nil {
-		origin = src.Position()
-	}
 	var pos mgl64.Vec3
-	for i, arg := range args {
-		pos[i] = offsets[i]
-		if strings.HasPrefix(arg, "~") {
-			pos[i] += origin[i]
+	if local == 3 {
+		pos = localCoordinates(anchorPosition(src), sourceRotation(src), offsets)
+	} else {
+		// WorldCoordinates.getPosition reads CommandSourceStack.getPosition: the
+		// anchor applies to local coordinates only.
+		var origin mgl64.Vec3
+		if src != nil {
+			origin = src.Position()
+		}
+		for i, arg := range args {
+			pos[i] = offsets[i]
+			if strings.HasPrefix(arg, "~") {
+				pos[i] += origin[i]
+			}
+		}
+	}
+	for i := range 3 {
+		if math.IsNaN(pos[i]) || math.IsInf(pos[i], 0) || math.Abs(pos[i]) > maxCommandCoordinate {
+			return mgl64.Vec3{}, MessageParameterInvalid.F(strings.Join(args, " "))
 		}
 	}
 	return pos, nil

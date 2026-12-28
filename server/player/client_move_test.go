@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/client/clienttest"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -46,7 +47,8 @@ func TestMoveTooFarIsRefused(t *testing.T) {
 		if math.Abs(p.Position()[0]-start[0]-5) > 1e-9 || len(r.CallsTo("CorrectMove")) != 0 {
 			t.Fatalf("a move of 5 blocks moved the player to %v, corrected %v", p.Position(), r.CallsTo("CorrectMove"))
 		}
-		// Gliding, Java allows 17 blocks.
+		// Gliding with a usable elytra, Java allows 17 blocks.
+		p.Armour().SetChestplate(item.NewStack(item.Elytra{}, 1))
 		p.gliding = true
 		if got := p.ClientMove(client.Move{Position: p.Position().Add(mgl64.Vec3{15, 0, 0})}); got != client.MoveApplied {
 			t.Fatalf("a glide of 15 blocks: %v", got)

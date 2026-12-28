@@ -254,7 +254,10 @@ func (srv *Server) ReloadPermissions() error {
 // shown, each on its owner, from a goroutine of its own.
 func (srv *Server) refreshAllPermissions() {
 	for _, h := range srv.players.handles() {
-		go player.Do(h, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+		go func(handle *world.EntityHandle) {
+			defer srv.recoverGoroutine("refreshAllPermissions")
+			player.Do(handle, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+		}(h)
 	}
 }
 

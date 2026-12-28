@@ -57,6 +57,7 @@ func TestExecuteStoreConditionalFailureAndNestedExecute(t *testing.T) {
 	cmd.Register(execute)
 
 	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{0, 64, 0})
 		m := tx.World().Scoreboard()
 		if err := m.AddObjective("obj", "obj", scoreboard.Dummy); err != nil {
 			t.Fatal(err)

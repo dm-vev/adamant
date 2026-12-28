@@ -54,11 +54,17 @@ func actorItemsNBT(stacks []item.Stack) []any {
 	return out
 }
 
-// readActorItems decodes a list of block actor items, leaving out empty ones.
-func readActorItems(v any) []item.Stack {
+// readActorItems decodes up to maxLen non-empty block actor items.
+func readActorItems(v any, maxLen int) []item.Stack {
 	raw, _ := v.([]any)
-	out := make([]item.Stack, 0, len(raw))
+	if len(raw) == 0 || maxLen <= 0 {
+		return nil
+	}
+	out := make([]item.Stack, 0, min(len(raw), maxLen))
 	for _, value := range raw {
+		if len(out) >= maxLen {
+			break
+		}
 		if s := readActorItem(value); !s.Empty() {
 			out = append(out, s)
 		}
@@ -85,26 +91,43 @@ func uniqueIDCompoundsNBT(ids []int64) []any {
 	return out
 }
 
-// readUniqueIDs decodes actor unique IDs saved as BDS does, in a long array or
-// in {uuid} compounds, or as earlier Adamant versions did, as Java UUID int
-// arrays or UUID strings.
-func readUniqueIDs(v any) []int64 {
-	var out []int64
-	add := func(id int64) {
-		for _, existing := range out {
-			if existing == id {
-				return
-			}
+// readUniqueIDs decodes up to maxLen unique actor IDs saved as BDS does, in a
+// long array or in {uuid} compounds, or as earlier Adamant versions did, as
+// Java UUID int arrays or UUID strings.
+func readUniqueIDs(v any, maxLen int) []int64 {
+	if maxLen <= 0 {
+		return nil
+	}
+	var (
+		out  []int64
+		seen map[int64]struct{}
+	)
+	add := func(id int64) bool {
+		if len(out) >= maxLen {
+			return false
 		}
+		if seen == nil {
+			seen = make(map[int64]struct{}, min(16, maxLen))
+		}
+		if _, dup := seen[id]; dup {
+			return true
+		}
+		seen[id] = struct{}{}
 		out = append(out, id)
+		return len(out) < maxLen
 	}
 	switch values := v.(type) {
 	case []int64:
 		for _, id := range values {
-			add(id)
+			if !add(id) {
+				break
+			}
 		}
 	case []any:
 		for _, value := range values {
+			if len(out) >= maxLen {
+				break
+			}
 			switch id := value.(type) {
 			case int64:
 				add(id)
@@ -183,7 +206,12 @@ func trialEyePosition(e world.Entity) mgl64.Vec3 {
 func trialLineOfSight(tx *world.Tx, from mgl64.Vec3, target cube.Pos) bool {
 	to, visible := target.Vec3Centre(), true
 	trace.TraverseBlocks(from, to, func(p cube.Pos) bool {
-		if _, ok := trace.BlockIntercept(p, tx, tx.Block(p), from, to, trace.CollisionShape); ok {
+		b, loaded := tx.BlockLoaded(p)
+		if !loaded {
+			visible = false
+			return false
+		}
+		if _, ok := trace.BlockIntercept(p, tx, b, from, to, trace.CollisionShape); ok {
 			visible = p == target
 			return false
 		}

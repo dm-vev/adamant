@@ -163,8 +163,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 	} else {
 		c.RandSource = lockRandSource(c.RandSource)
 	}
-	size, explosionPos := src.Size(), src.Position()
-	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) {
+	size, explosionPos, ok := validExplosionSource(src)
+	if !ok {
 		return
 	}
 	if c.ItemDropChance == 0 {
@@ -445,13 +445,17 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 				// does not see that block.
 				var collided bool
 				trace.TraverseBlocks(point, origin, func(pos cube.Pos) (cont bool) {
+					b, loaded := tx.BlockLoaded(pos)
+					if !loaded {
+						return false
+					}
 					if c.SuppressUnderwaterImpact {
 						if _, liquid := tx.Liquid(pos); liquid {
 							collided = true
 							return false
 						}
 					}
-					_, collided = trace.BlockIntercept(pos, tx, tx.Block(pos), point, origin, trace.CollisionShape)
+					_, collided = trace.BlockIntercept(pos, tx, b, point, origin, trace.CollisionShape)
 					return !collided
 				})
 
@@ -466,6 +470,18 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 		return 0.0
 	}
 	return misses / checks
+}
+
+func validExplosionSource(src world.ExplosionSource) (float64, mgl64.Vec3, bool) {
+	size, pos := src.Size(), src.Position()
+	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) ||
+		math.IsNaN(pos[0]) || math.IsInf(pos[0], 0) ||
+		math.IsNaN(pos[1]) || math.IsInf(pos[1], 0) ||
+		math.IsNaN(pos[2]) || math.IsInf(pos[2], 0) {
+		return 0, mgl64.Vec3{}, false
+	}
+	const maxExplosionSize = 128.0
+	return min(size, maxExplosionSize), pos, true
 }
 
 // lerp returns the linear interpolation between a and b at t.

@@ -93,11 +93,23 @@ func (srv *Server) HoldSave(by Actor) error {
 	b.wg.Add(1)
 	go func() {
 		defer b.wg.Done()
+		defer close(h.done)
+		defer func() {
+			if r := recover(); r != nil {
+				b.srv.logPanic("HoldSave", r)
+				b.mu.Lock()
+				h.state = SaveHold{
+					Held:   true,
+					Folder: filepath.Join(conf.Folder, holdFolder),
+					Err:    fmt.Errorf("save hold panicked: %v", r),
+				}
+				b.mu.Unlock()
+			}
+		}()
 		state := b.prepareHold(ctx, snap, by)
 		b.mu.Lock()
 		h.state = state
 		b.mu.Unlock()
-		close(h.done)
 	}()
 	return nil
 }

@@ -155,7 +155,10 @@ func (m *Menu) Close(tx *world.Tx, user *world.EntityHandle) {
 		}
 		return
 	}
-	b := tx.Block(m.pos)
+	b, loaded := tx.BlockLoaded(m.pos)
+	if !loaded {
+		return
+	}
 	if container, ok := b.(block.Container); ok {
 		container.RemoveViewer(m.viewer, tx, m.pos)
 	} else if enderChest, ok := b.(block.EnderChest); ok {

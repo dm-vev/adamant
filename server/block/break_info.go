@@ -317,7 +317,7 @@ func fortuneLevel(enchantments []item.Enchantment) int {
 	if index == -1 {
 		return 0
 	}
-	return enchantments[index].Level()
+	return min(max(enchantments[index].Level(), 0), 255)
 }
 
 // fortuneOreCount computes the drop count for an ore after applying the Fortune ore multiplier to a given base
@@ -341,8 +341,11 @@ func fortuneDiscreteCount(minCount, maxCount, capCount int, enchantments []item.
 	return min(capCount, rand.IntN(maxWithFortune-minCount+1)+minCount)
 }
 
+const maxFortuneBinomialAttempts = 258
+
 // fortuneBinomial computes the binomial distribution B(n=attempts, p=8/15) for crop seed drops.
 func fortuneBinomial(attempts int) int {
+	attempts = min(max(attempts, 0), maxFortuneBinomialAttempts)
 	count := 0
 	for range attempts {
 		if rand.IntN(15) < 8 {

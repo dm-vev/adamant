@@ -357,7 +357,7 @@ const maxTrustedChunks = 4
 func (p *Player) blocksTrusted(m client.Move) bool {
 	box := Type.BBox(p)
 	from, to := p.Position(), m.Position
-	if !finiteVec3(from) || !finiteVec3(to) || math.Abs(to[0]-from[0]) > 64 || math.Abs(to[2]-from[2]) > 64 {
+	if !finiteVec3(from) || !finiteVec3(to) || math.Abs(to[0]-from[0]) > 64 || math.Abs(to[1]-from[1]) > 64 || math.Abs(to[2]-from[2]) > 64 {
 		return false
 	}
 	lo := cube.PosFromVec3(mgl64.Vec3{min(from[0], to[0]) + box.Min()[0] - 1, 0, min(from[2], to[2]) + box.Min()[2] - 1})
@@ -765,6 +765,9 @@ func (p *Player) sweep(ac *acState, shape cube.BBox, pos, delta mgl64.Vec3) mgl6
 // sweepStep clips a single axis-separated move of delta from pos against
 // nearby block collision boxes using a stack-backed buffer.
 func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
+	if !finiteVec3(pos) || !finiteVec3(delta) {
+		return mgl64.Vec3{}
+	}
 	const epsilon = 0.001
 	deltaX, deltaY, deltaZ := delta[0], delta[1], delta[2]
 	moveY := !mgl64.FloatEqualThreshold(deltaY, 0, epsilon)
@@ -784,6 +787,11 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 
 	reg := p.tx.World().BlockRegistry()
 	worldRange := p.tx.Range()
+	minY = max(minY, worldRange[0])
+	maxY = min(maxY, worldRange[1]+1)
+	if (maxX-minX) > 64 || (maxY-minY) > 64 || (maxZ-minZ) > 64 {
+		return mgl64.Vec3{}
+	}
 	var stackBlocks [64]cube.BBox
 	blocks := stackBlocks[:0]
 	for x := minX; x < maxX; x++ {
@@ -792,11 +800,6 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 				bp := cube.Pos{x, y, z}
 				rid, loaded := p.tx.BlockRID(bp)
 				if !loaded {
-					if !bp.OutOfBounds(worldRange) {
-						for _, bb := range p.tx.Block(bp).Model().BBox(bp, p.tx) {
-							blocks = append(blocks, bb.Translate(bp.Vec3()))
-						}
-					}
 					continue
 				}
 				flags := reg.BlockFlags(rid)

@@ -22,6 +22,7 @@ func newStopCommand(srv serverAdapter) cmd.Command {
 func (s stopCommand) Run(_ cmd.Source, o *cmd.Output, _ *world.Tx) {
 	o.Print("Stopping server...")
 	go func() {
+		defer recoverCommandGoroutine("stop")
 		if err := s.srv.Close(); err != nil {
 			fmt.Println("close server:", err)
 		}

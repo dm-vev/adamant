@@ -44,7 +44,11 @@ func (p *Player) EditJigsaw(pos cube.Pos, edited block.Jigsaw) error {
 	if !p.CanUseGameMasterBlocks() {
 		return fmt.Errorf("only creative operators may edit jigsaw blocks")
 	}
-	j, ok := p.tx.Block(pos).(block.Jigsaw)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return nil
+	}
+	j, ok := b.(block.Jigsaw)
 	if !ok {
 		p.log.Debug("edit jigsaw: no jigsaw at position", "pos", pos.String())
 		return nil
@@ -79,7 +83,11 @@ func (p *Player) EditSign(pos cube.Pos, hanging bool, frontText, backText string
 	if err != nil {
 		return err
 	}
-	switch sign := p.tx.Block(pos).(type) {
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return nil
+	}
+	switch sign := b.(type) {
 	case block.Sign:
 		if hanging {
 			break
@@ -157,7 +165,11 @@ func (p *Player) TurnLecternPage(pos cube.Pos, page int) error {
 	if !p.CanReach(pos.Vec3Middle()) {
 		return fmt.Errorf("block at %v is not within reach", pos)
 	}
-	lectern, ok := p.tx.Block(pos).(block.Lectern)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return fmt.Errorf("edit lectern: block at %v is not loaded", pos)
+	}
+	lectern, ok := b.(block.Lectern)
 	if !ok {
 		return fmt.Errorf("edit lectern: no lectern at position %v", pos)
 	}
@@ -181,7 +193,11 @@ func (p *Player) TakeLecternBook(pos cube.Pos) error {
 	if !p.GameMode().AllowsInteraction() || !p.GameMode().AllowsEditing() {
 		return fmt.Errorf("take lectern book: interaction disallowed")
 	}
-	lectern, ok := p.tx.Block(pos).(block.Lectern)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return fmt.Errorf("take lectern book: block at %v is not loaded", pos)
+	}
+	lectern, ok := b.(block.Lectern)
 	if !ok || lectern.Book.Empty() {
 		return fmt.Errorf("take lectern book: no book at position %v", pos)
 	}

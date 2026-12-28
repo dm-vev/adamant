@@ -155,6 +155,21 @@ func boxVolumeWithin(lo, hi cube.Pos, limit int) (int, bool) {
 	return int(vol), true
 }
 
+// chunksLoaded reports whether every chunk overlapping the inclusive block box
+// [lo, hi] is currently loaded in tx, preventing synchronous chunk generation.
+func chunksLoaded(tx *world.Tx, lo, hi cube.Pos) bool {
+	minCX, maxCX := lo[0]>>4, hi[0]>>4
+	minCZ, maxCZ := lo[2]>>4, hi[2]>>4
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			if !tx.ChunkLoaded(world.ChunkPos{int32(cx), int32(cz)}) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // commandBox returns the inclusive block box and rejects volumes over Java's limit.
 func commandBox(tx *world.Tx, a, b mgl64.Vec3, o *cmd.Output) (lo, hi cube.Pos, volume int, ok bool) {
 	if tx == nil || tx.World() == nil {
@@ -199,6 +214,10 @@ func (s setBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	pos := cube.PosFromVec3(s.Position)
 	if pos.OutOfBounds(tx.Range()) {
 		o.Error("Cannot place blocks outside of the world")
+		return
+	}
+	if !tx.ChunkLoaded(world.ChunkPosition(pos)) {
+		o.Error("That position is not loaded")
 		return
 	}
 	destroyed := false
@@ -255,6 +274,10 @@ func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, fi
 	}
 	lo, hi, _, ok := commandBox(tx, from, to, o)
 	if !ok {
+		return
+	}
+	if !chunksLoaded(tx, lo, hi) {
+		o.Error("That position is not loaded")
 		return
 	}
 	air, _ := world.BlockByName("minecraft:air", nil)
@@ -322,6 +345,10 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	destHi := dest.Add(size)
 	if dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
 		o.Error("Cannot clone blocks outside of the world")
+		return
+	}
+	if !chunksLoaded(tx, lo, hi) || !chunksLoaded(tx, dest, destHi) {
+		o.Error("That position is not loaded")
 		return
 	}
 	mask, mode := c.Mask.LoadOr("replace"), c.Clone.LoadOr("normal")

@@ -59,7 +59,8 @@ type Server struct {
 	operators *operatorsList
 	bans      *banList
 	// roles is permissions.json, the roles of players.
-	roles *roleList
+	roles       *roleList
+	roleLimiter roleRequestLimiter
 	// audit is the audit log, nil if the server keeps none.
 	audit *audit.Log
 	// commandLevels are the levels of [Permissions.Commands] by the names
@@ -353,7 +354,10 @@ func (srv *Server) enforceWhitelist() {
 		if srv.operatorOf(p.id) || srv.whitelisted(p.id) {
 			continue
 		}
-		go player.Do(p.handle, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		go func(h *world.EntityHandle) {
+			defer srv.recoverGoroutine("enforceWhitelist")
+			player.Do(h, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		}(p.handle)
 	}
 }
 
@@ -562,6 +566,7 @@ func (srv *Server) CloseOnProgramEnd() {
 	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		defer signal.Stop(c)
+		defer srv.recoverGoroutine("CloseOnProgramEnd")
 		select {
 		case <-c:
 		case <-srv.idleStop:
@@ -710,10 +715,11 @@ func (srv *Server) startListening() {
 // wait awaits the closing of all Listeners and Server.close finishing before
 // logging closure and closing the incoming players channel.
 func (srv *Server) wait() {
+	defer close(srv.incoming)
+	defer srv.recoverGoroutine("wait")
 	srv.wg.Wait()
 	<-srv.initDone()
 	srv.conf.Log.Info("Server closed.", "uptime", time.Since(*srv.started.Load()).String())
-	close(srv.incoming)
 }
 
 func (srv *Server) allowPreLogin(j client.Join, login client.Login) bool {

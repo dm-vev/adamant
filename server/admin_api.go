@@ -130,7 +130,10 @@ func (srv *Server) Deop(name string) (bool, error) {
 // and of its name otherwise.
 func (srv *Server) refreshPlayerPermissions(en entry) {
 	if handle, ok := srv.playerOf(en); ok {
-		go player.Do(handle, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+		go func(h *world.EntityHandle) {
+			defer srv.recoverGoroutine("refreshPlayerPermissions")
+			player.Do(h, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+		}(handle)
 	}
 }
 func (srv *Server) OperatorEntries() ([]string, error) {
@@ -180,7 +183,10 @@ func (srv *Server) Ban(name string, o BanOptions) (BanChange, error) {
 func (srv *Server) kickBanned(en entry, reason string) {
 	if h, ok := srv.playerOf(en); ok {
 		msg := srv.bans.message(banHit{reason: reason, fields: en.ban})
-		go player.Do(h, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		go func(handle *world.EntityHandle) {
+			defer srv.recoverGoroutine("kickBanned")
+			player.Do(handle, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		}(h)
 	}
 }
 
@@ -288,7 +294,10 @@ func (srv *Server) banAddress(ip, reason string, f banFields) (bool, error) {
 func (srv *Server) kickAddress(key, reason string, f banFields) {
 	msg := srv.bans.message(banHit{reason: reason, fields: f, ip: true})
 	for _, p := range srv.playersAt(key) {
-		go player.Do(p.handle, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		go func(h *world.EntityHandle) {
+			defer srv.recoverGoroutine("kickAddress")
+			player.Do(h, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		}(p.handle)
 	}
 }
 
@@ -377,6 +386,7 @@ func (srv *Server) SaveAllFrom(tx *world.Tx, done func(tx *world.Tx, err error))
 		w = tx.World()
 	}
 	go func() {
+		defer srv.recoverGoroutine("SaveAllFrom")
 		err := srv.SaveAll()
 		switch {
 		case done == nil:
@@ -436,6 +446,7 @@ func (srv *Server) kickIdlePlayers() {
 	}
 }
 func (srv *Server) idleTimeoutLoop() {
+	defer srv.recoverGoroutine("idleTimeoutLoop")
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	// The bans that expired are taken off within the hour, even if no one

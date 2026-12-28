@@ -153,16 +153,18 @@ func (p *Player) wakeInTx(tx *world.Tx) {
 		return
 	}
 	pos := p.sleepPos
-	switch bed := tx.Block(pos).(type) {
-	case block.Bed:
-		bed.Sleeper, bed.Occupied = nil, false
-		tx.SetBlock(pos, bed, nil)
-		p.standUpFromBed(tx, pos, bed.Facing)
-	case block.StrawBed:
-		bed.Sleeper, bed.Occupied = nil, false
-		tx.SetBlock(pos, bed, nil)
-		bed.StopSleeping(pos, tx)
-		p.standUpFromBed(tx, pos, bed.Facing)
+	if b, loaded := tx.BlockLoaded(pos); loaded {
+		switch bed := b.(type) {
+		case block.Bed:
+			bed.Sleeper, bed.Occupied = nil, false
+			tx.SetBlock(pos, bed, nil)
+			p.standUpFromBed(tx, pos, bed.Facing)
+		case block.StrawBed:
+			bed.Sleeper, bed.Occupied = nil, false
+			tx.SetBlock(pos, bed, nil)
+			bed.StopSleeping(pos, tx)
+			p.standUpFromBed(tx, pos, bed.Facing)
+		}
 	}
 	p.sleepEnd()
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))

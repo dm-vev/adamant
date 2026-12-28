@@ -172,23 +172,14 @@ func (v Vault) DecodeNBT(m map[string]any) any {
 	}
 	const vaultMaxItemsToEject = 64
 	const vaultMaxConnectedPlayers = 128
-	d.toEject = readActorItems(server["items_to_eject"])
-	if len(d.toEject) > vaultMaxItemsToEject {
-		d.toEject = d.toEject[:vaultMaxItemsToEject]
-	}
-	d.rewarded = readUniqueIDs(server["rewarded_players"])
-	if len(d.rewarded) > vaultMaxRewardedPlayers {
-		d.rewarded = d.rewarded[:vaultMaxRewardedPlayers]
-	}
+	d.toEject = readActorItems(server["items_to_eject"], vaultMaxItemsToEject)
+	d.rewarded = readUniqueIDs(server["rewarded_players"], vaultMaxRewardedPlayers)
 	d.resumesAt, _ = trialInteger(server["state_updating_resumes_at"])
 	if n, ok := trialInteger(server["total_ejections_needed"]); ok {
 		d.ejectionsNeeded = int(min(max(n, 0), vaultMaxItemsToEject))
 	}
 	d.display = readActorItem(shared["display_item"])
-	d.connected = readUniqueIDs(shared["connected_players"])
-	if len(d.connected) > vaultMaxConnectedPlayers {
-		d.connected = d.connected[:vaultMaxConnectedPlayers]
-	}
+	d.connected = readUniqueIDs(shared["connected_players"], vaultMaxConnectedPlayers)
 	if r, ok := trialNumber(shared["connected_particles_range"]); ok && !math.IsNaN(r) && !math.IsInf(r, 0) {
 		d.particlesRange = min(max(r, 0), 64)
 	}

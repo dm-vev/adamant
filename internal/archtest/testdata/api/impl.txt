@@ -11192,6 +11192,7 @@ server/world.regionHandler	server/world.Handler	value
 server/world.scheduledTransaction	server/world.transaction	value
 server/world.spectator	server/world.GameMode	value
 server/world.survival	server/world.GameMode	value
+server/world.txLoadedSource	server/world.BlockSource	*
 server/world.unknownBiome	protocol/bedrock/session.scaled	value
 server/world.unknownBiome	server/world.Biome	value
 server/world.unknownBlock	server/world.Block	value

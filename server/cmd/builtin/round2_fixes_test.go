@@ -93,6 +93,7 @@ func TestExecuteStoreIfUnlessFailureStoresZero(t *testing.T) {
 	defer w.Close()
 	execute := cmd.New("execute", "", nil, executeCommand{})
 	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{0, 64, 0})
 		m := tx.World().Scoreboard()
 		if err := m.AddObjective("cond", "cond", scoreboard.Dummy); err != nil {
 			t.Fatal(err)

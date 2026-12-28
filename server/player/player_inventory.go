@@ -484,7 +484,11 @@ func (p *Player) closeMenu(tx *world.Tx, clientRequested bool) {
 	}
 	if m.Kind() == menu.Virtual {
 		for _, pos := range m.VirtualPositions() {
-			p.client().ViewBlockUpdate(pos, tx.Block(pos), 0)
+			b, loaded := tx.BlockLoaded(pos)
+			if !loaded {
+				continue
+			}
+			p.client().ViewBlockUpdate(pos, b, 0)
 			if liq, ok := tx.Liquid(pos); ok {
 				p.client().ViewBlockUpdate(pos, liq, 1)
 			}

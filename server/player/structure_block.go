@@ -23,7 +23,11 @@ func (p *Player) EditStructureBlock(pos cube.Pos, edit block.StructureBlockEdit,
 	if edit.Mode > block.StructureBlockExport {
 		return fmt.Errorf("invalid structure block mode %d", edit.Mode)
 	}
-	b, ok := p.tx.Block(pos).(block.StructureBlock)
+	bRaw, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return nil
+	}
+	b, ok := bRaw.(block.StructureBlock)
 	if !ok {
 		p.log.Debug("edit structure block: no structure block at position", "pos", pos.String())
 		return nil

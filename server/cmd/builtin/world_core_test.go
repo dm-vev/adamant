@@ -20,6 +20,8 @@ func TestSetBlockFillAndCloneCommands(t *testing.T) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
 	defer w.Close()
 	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{1, 64, 1})
+		_ = tx.Block(cube.Pos{20, 60, 20})
 		setblock := worldTestCommand("setblock", setBlockCommand{})
 		fill := worldTestCommand("fill", fillCommand{}, fillReplaceCommand{})
 		clone := worldTestCommand("clone", cloneCommand{})
@@ -63,6 +65,8 @@ func TestRelativeAndLocalCoordinates(t *testing.T) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
 	defer w.Close()
 	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{10, 65, -8})
+		_ = tx.Block(cube.Pos{1, 70, 3})
 		setblock := worldTestCommand("setblock", setBlockCommand{})
 		out := &cmd.Output{}
 		src := consoleTestSource{pos: mgl64.Vec3{10.5, 64, -5.5}, out: out}
@@ -131,6 +135,7 @@ func TestSetBlockAndFillCreateBlockEntities(t *testing.T) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
 	defer w.Close()
 	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{1, 64, 1})
 		setblock := worldTestCommand("setblock", setBlockCommand{})
 		fill := worldTestCommand("fill", fillCommand{}, fillReplaceCommand{})
 		if out := runTestCommand(setblock, "1 64 1 minecraft:furnace", tx); out.ErrorCount() != 0 {

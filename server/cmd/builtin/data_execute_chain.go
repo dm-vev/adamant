@@ -215,8 +215,14 @@ func executeChainDepth(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float
 }
 
 func executeChainStep(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []*storeScope, words []string, out *cmd.Output, tx *world.Tx, forks *executeForks, depth int, outcome *executeOutcome) {
+	if forks.isExceeded() {
+		return
+	}
 	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks, outcome: outcome, depth: depth}
 	for len(s.words) > 0 {
+		if forks.isExceeded() {
+			return
+		}
 		modifier, ok := executeModifiers[s.words[0]]
 		if !ok {
 			s.errorf("Unknown execute subcommand '%s'", s.words[0])
@@ -285,6 +291,9 @@ func (s *executeStep) forkTargets(
 	selector string, silent bool, rest []string,
 	narrow func(next *cmd.ExecutionContext, nextEye *float64, r cmd.Result[executeTargetSnap]) bool,
 ) bool {
+	if s.forks.isExceeded() {
+		return false
+	}
 	sel, err := cmd.ParseEntities(selector, s.at())
 	if err != nil {
 		if !silent {
@@ -336,6 +345,9 @@ func (s *executeStep) forkTargets(
 			baseSrc := unwrapContextSource(nSrc)
 			ranBranch := false
 			for _, r := range rs {
+				if forks.isExceeded() {
+					break
+				}
 				next := baseCtx
 				nextEye := baseEye
 				if !narrow(&next, &nextEye, r) {
@@ -556,6 +568,9 @@ func executeOn(s *executeStep) bool {
 	}
 	relation := s.words[1]
 	rest := slices.Clone(s.words[2:])
+	if s.forks.isExceeded() {
+		return false
+	}
 	if s.ctx.Executor != nil {
 		related := relatedEntities(s.ctx.Executor, relation, s.tx)
 		if len(related) == 0 {
@@ -567,6 +582,9 @@ func executeOn(s *executeStep) bool {
 			return false
 		}
 		for _, e := range related {
+			if s.forks.isExceeded() {
+				break
+			}
 			next := s.ctx
 			next.Executor, next.ExecutorHandle = e, e.H()
 			addStores(s.stores)
@@ -621,6 +639,9 @@ func executeOn(s *executeStep) bool {
 			}
 			baseSrc := unwrapContextSource(nSrc)
 			for _, snap := range snaps {
+				if forks.isExceeded() {
+					break
+				}
 				next := baseCtx
 				next.Executor, next.ExecutorHandle = nil, snap.handle
 				addStores(stores)
@@ -961,6 +982,9 @@ func conditionBiome(t executeTest) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	if !t.tx.ChunkLoaded(world.ChunkPosition(pos)) {
+		return 0, 5, fmt.Errorf("that position is not loaded")
+	}
 	want := strings.TrimPrefix(t.words[4], "minecraft:")
 	return boolCount(world.CanonicalBiomeName(t.tx.Biome(pos)) == want), 5, nil
 }
@@ -983,6 +1007,10 @@ func conditionBlocks(t executeTest) (int, int, error) {
 	lo, hi := cube.Min(corners[0], corners[1]), cube.Max(corners[0], corners[1])
 	if _, ok := boxVolumeWithin(lo, hi, t.tx.World().GameRuleInt("max_block_modifications")); !ok {
 		return 0, 0, fmt.Errorf("too many blocks in the specified area")
+	}
+	destHi := corners[2].Add(hi.Sub(lo))
+	if !chunksLoaded(t.tx, lo, hi) || !chunksLoaded(t.tx, corners[2], destHi) {
+		return 0, 11, fmt.Errorf("that position is not loaded")
 	}
 	return regionMatches(t.tx, lo, hi, corners[2], t.words[10] == "masked"), 11, nil
 }

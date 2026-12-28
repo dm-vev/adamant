@@ -62,7 +62,11 @@ func viewInventories(tx *world.Tx, p *Player) {
 		if m := pd.menu.Load(); slot == menu.UIEnchantingInput && m != nil {
 			pos := m.Pos()
 			h.Do(func(tx *world.Tx, e world.Entity) {
-				if _, enchanting := tx.Block(pos).(block.EnchantingTable); !enchanting {
+				b, loaded := tx.BlockLoaded(pos)
+				if !loaded {
+					return
+				}
+				if _, enchanting := b.(block.EnchantingTable); !enchanting {
 					return
 				}
 				if options, ok := menu.EnchantmentOptions(tx, e.(*Player).EnchantmentSeed(), pos, after); ok {

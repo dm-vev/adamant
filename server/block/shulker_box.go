@@ -395,7 +395,16 @@ func (s ShulkerBox) DecodeNBT(data map[string]any) any {
 	//noinspection GoAssignmentToReceiver
 	s = NewShulkerBox()
 	s.Type = typ
-	nbtconv.InvFromNBT(s.inventory, nbtconv.Slice(data, "Items"), data)
+	rawItems := nbtconv.Slice(data, "Items")
+	filtered := make([]any, 0, len(rawItems))
+	for _, entry := range rawItems {
+		m, ok := entry.(map[string]any)
+		if !ok || isShulkerBoxItemNBT(m) {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	nbtconv.InvFromNBT(s.inventory, filtered, data)
 	for slot := range s.inventory.Size() {
 		if st, err := s.inventory.Item(slot); err == nil {
 			if _, isShulker := st.Item().(ShulkerBox); isShulker {
@@ -410,6 +419,18 @@ func (s ShulkerBox) DecodeNBT(data map[string]any) any {
 	}
 	s.CustomName = nbtconv.String(data, "CustomName")
 	return s
+}
+
+func isShulkerBoxItemNBT(m map[string]any) bool {
+	if name, _ := m["Name"].(string); strings.HasSuffix(name, "shulker_box") {
+		return true
+	}
+	if blk, ok := m["Block"].(map[string]any); ok {
+		if name, _ := blk["name"].(string); strings.HasSuffix(name, "shulker_box") {
+			return true
+		}
+	}
+	return false
 }
 
 // EncodeNBT ..
