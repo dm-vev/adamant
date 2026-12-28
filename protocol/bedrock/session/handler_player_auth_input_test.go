@@ -197,8 +197,10 @@ type unchangedControllable struct {
 	move     func(mgl64.Vec3)
 	// moves are the moves the game was handed, steered whether the session
 	// steered what the controllable rides.
-	moves   []client.Move
-	steered bool
+	moves           []client.Move
+	steered         bool
+	steerStrafe     float64
+	steerForward    float64
 	// result is what ClientMove returns of a move it applies.
 	result client.MoveResult
 }
@@ -232,9 +234,40 @@ func (c *unchangedControllable) Sleeping() (cube.Pos, bool) { return cube.Pos{},
 func (*unchangedControllable) Gliding() bool                { return false }
 
 // SteerVehicle reports that the controllable rides nothing.
-func (c *unchangedControllable) SteerVehicle(float64, float64, bool) bool {
+func (c *unchangedControllable) SteerVehicle(strafe, forward float64, _ bool) bool {
 	c.steered = true
+	c.steerStrafe = strafe
+	c.steerForward = forward
 	return false
+}
+
+func TestPlayerAuthInputPaddleFlagsFallbackWhenMoveVectorZero(t *testing.T) {
+	s := testSession("paddles")
+	cases := []struct {
+		name        string
+		flags       mc.InputFlags
+		wantStrafe  float64
+		wantForward float64
+	}{
+		{"both paddles forward", mc.InputFlags{mc.InputFlagPaddlingLeft, mc.InputFlagPaddlingRight}, 0, 1},
+		{"left paddle turns right", mc.InputFlags{mc.InputFlagPaddlingLeft}, -1, 0},
+		{"right paddle turns left", mc.InputFlags{mc.InputFlagPaddlingRight}, 1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newUnchangedControllable()
+			pk := &mc.PlayerAuthInputPacket{
+				Position:  [3]float32{0, 1.62001, 0},
+				InputData: tc.flags,
+			}
+			if err := (PlayerAuthInputHandler{}).handleMovement(pk, s, nil, c); err != nil {
+				t.Fatalf("handleMovement: %v", err)
+			}
+			if c.steerStrafe != tc.wantStrafe || c.steerForward != tc.wantForward {
+				t.Fatalf("SteerVehicle(%v, %v), want (%v, %v)", c.steerStrafe, c.steerForward, tc.wantStrafe, tc.wantForward)
+			}
+		})
+	}
 }
 
 type offsetTestType struct{}

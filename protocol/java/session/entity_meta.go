@@ -130,6 +130,8 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		entries = append(entries, v777.EntityDataEntry{
 			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, item.NewStack(item.EnderEye{}, 1)),
 		})
+	case "minecraft:boat", "minecraft:chest_boat":
+		entries = appendBoatMetadata(entries, beh)
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)
@@ -475,6 +477,36 @@ func livingEffectParticles(data *javadata.Table, effects []effect.Effect) ([]v77
 		return nil, false
 	}
 	return list, allAmbient
+}
+
+func appendBoatMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var hurtTime, hurtDir int32
+	var damage float32
+	var paddleLeft, paddleRight bool
+	if b, ok := beh.(interface {
+		RollingAmplitude() int
+		RollingDirection() int
+		Damage() float64
+	}); ok {
+		hurtTime = int32(b.RollingAmplitude())
+		hurtDir = int32(b.RollingDirection())
+		damage = float32(b.Damage())
+	}
+	if p, ok := beh.(interface {
+		PaddleLeft() bool
+		PaddleRight() bool
+	}); ok {
+		paddleLeft = p.PaddleLeft()
+		paddleRight = p.PaddleRight()
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: hurtTime},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerInt, Value: hurtDir},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerFloat, Value: damage},
+		v777.EntityDataEntry{Index: 11, Serializer: v777.SerBoolean, Value: paddleLeft},
+		v777.EntityDataEntry{Index: 12, Serializer: v777.SerBoolean, Value: paddleRight},
+		v777.EntityDataEntry{Index: 13, Serializer: v777.SerInt, Value: int32(0)},
+	)
 }
 
 func appendTNTMetadata(data *javadata.Table, reg world.BlockRegistry, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {

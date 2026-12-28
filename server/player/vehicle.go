@@ -1,8 +1,10 @@
 package player
 
 import (
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // ridden returns the entity the player rides, if any, and whether it rides
@@ -45,6 +47,50 @@ func (p *Player) SteerVehicle(strafe, forward float64, jumping bool) (riding boo
 		jump.SetVehicleJumping(jumping)
 	}
 	return riding
+}
+
+// MoveVehicle moves the vehicle the player currently rides and controls to
+// pos and rot, returning the authoritative vehicle position and rotation and
+// whether the move was accepted.
+func (p *Player) MoveVehicle(pos mgl64.Vec3, rot cube.Rotation, onGround bool) (mgl64.Vec3, cube.Rotation, bool) {
+	ridden, ok, riding := p.ridden()
+	if !ok {
+		if riding {
+			p.SetRiding(nil)
+		}
+		return mgl64.Vec3{}, cube.Rotation{}, false
+	}
+	if controller, ok := ridden.(entity.VehicleController); ok && !controller.ControlsVehicle(p) {
+		return ridden.Position(), ridden.Rotation(), true
+	}
+	mover, ok := ridden.(entity.VehicleMover)
+	if !ok {
+		return ridden.Position(), ridden.Rotation(), false
+	}
+	newPos, newRot, accepted := mover.ClientMoveVehicle(p.tx, pos, rot, onGround)
+	if accepted {
+		if ac := p.anticheat(); ac != nil {
+			ac.resetMovement()
+		}
+	}
+	return newPos, newRot, accepted
+}
+
+// PaddleBoat updates the paddle state of the boat the player rides and controls.
+func (p *Player) PaddleBoat(left, right bool) {
+	ridden, ok, riding := p.ridden()
+	if !ok {
+		if riding {
+			p.SetRiding(nil)
+		}
+		return
+	}
+	if controller, ok := ridden.(entity.VehicleController); ok && !controller.ControlsVehicle(p) {
+		return
+	}
+	if paddler, ok := ridden.(entity.BoatPaddler); ok {
+		paddler.SetPaddleState(p.tx, left, right)
+	}
 }
 
 // DashVehicle makes the entity the player rides dash, as a camel does when

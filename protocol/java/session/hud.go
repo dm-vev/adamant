@@ -549,9 +549,23 @@ func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
 	}
 	rot := c.Rotation()
 	s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
+	s.resyncPlayerStateAfterRespawn(c)
+}
+
+func (s *Session) resyncPlayerStateAfterRespawn(c Controllable) {
+	if c == nil {
+		return
+	}
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
 	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
 	s.SendAbilities(c)
+
+	held := 0
+	if slotPtr := s.heldSlot.Load(); slotPtr != nil {
+		held = int(*slotPtr)
+	}
+	s.SendHeldSlot(held, c, true)
+
 	for _, ef := range c.Effects() {
 		s.SendEffect(ef)
 	}

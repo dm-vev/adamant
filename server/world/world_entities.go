@@ -64,6 +64,7 @@ type entityState struct {
 	binds             bool
 	isItem            bool
 	isPlayer          bool
+	isFirework        bool
 	bound             *Tx
 	ticker            TickerEntity
 
@@ -157,6 +158,7 @@ func (w *World) addEntity(tx *Tx, handle *EntityHandle) Entity {
 		firstTickPending:  true,
 		isItem:            handle.typeID == "minecraft:item",
 		isPlayer:          handle.typeID == "minecraft:player",
+		isFirework:        handle.typeID == "minecraft:fireworks_rocket",
 		tickAfterBlocks:   entityTickAfterBlocks(handle.t),
 	}
 	if _, ok := w.entities[handle]; !ok {

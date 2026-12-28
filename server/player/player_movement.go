@@ -329,7 +329,7 @@ func (p *Player) showMove() {
 	if !p.moved {
 		return
 	}
-	byServer := p.movedByServer
+	byServer := p.movedByServer && p.Riding() == nil
 	p.moved, p.movedByServer = false, false
 	pos, rot, onGround := p.Position(), p.Rotation(), p.OnGround()
 	move, teleport := p.data.Moves.Move(pos, rot, rot.Yaw(), mgl64.Vec3{}, onGround, true, 0)
@@ -408,7 +408,7 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 	// ServerEntity shows that of a player, so that the moves of a crowd go
 	// out in one batch a tick rather than in one for every move.
 	p.moved = true
-	if !p.client().ClientMoving() {
+	if !p.client().ClientMoving() && p.Riding() == nil {
 		p.movedByServer = true
 	}
 	if ac := p.anticheat(); ac != nil && !ac.clientMove {
@@ -458,7 +458,11 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
 	}
 	p.emitMovementGameEvents(deltaPos)
-	p.updateFallState(deltaPos.Y())
+	if p.Riding() != nil {
+		p.ResetFallDistance()
+	} else {
+		p.updateFallState(deltaPos.Y())
+	}
 
 	p.checkMovementStatistics(deltaPos)
 }

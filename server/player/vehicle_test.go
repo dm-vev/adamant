@@ -1,9 +1,14 @@
 package player
 
 import (
+	"math"
 	"testing"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/client/clienttest"
+	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
@@ -161,6 +166,87 @@ func TestPlayerRidesInertVehicle(t *testing.T) {
 		p.SetRiding(v.H())
 		if p.DismountVehicle() || p.Riding() != nil {
 			t.Fatal("DismountVehicle kept a stale riding handle for a vehicle gone from the world")
+		}
+	})
+}
+
+func TestRidingBoatDoesNotSendSelfMoveOrRubberbandOnDismount(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	rec := clienttest.New()
+	var (
+		playerH *world.EntityHandle
+		boatH   *world.EntityHandle
+	)
+	<-w.Exec(func(tx *world.Tx) {
+		for x := -4; x <= 28; x++ {
+			for z := -4; z <= 8; z++ {
+				tx.SetBlock(cube.Pos{x, 98, z}, block.Stone{}, nil)
+				tx.SetBlock(cube.Pos{x, 99, z}, block.Water{Still: true, Depth: 8}, nil)
+			}
+		}
+		start := mgl64.Vec3{0.5, 100, 0.5}
+		playerH = tx.AddEntity(world.EntitySpawnOpts{Position: start, ID: uuid.New()}.New(Type, Config{
+			Position: start,
+			GameMode: world.GameModeSurvival,
+			Client:   rec,
+		})).H()
+		boatH = tx.AddEntity(entity.NewBoat(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 99.6, 0.5}}, 0)).H()
+		pEntity, _ := playerH.Entity(tx)
+		bEntity, _ := boatH.Entity(tx)
+		p := pEntity.(*Player)
+		b := bEntity.(*entity.Boat)
+		if !b.Mount(tx, p) {
+			t.Fatal("player did not mount boat")
+		}
+		rec.Reset()
+	})
+
+	// Sail 20 blocks forward across water via MoveVehicle, ticking every step.
+	for step := 1; step <= 40; step++ {
+		target := mgl64.Vec3{2.5 + float64(step)*0.5, 99.6, 0.5}
+		<-w.Exec(func(tx *world.Tx) {
+			pEntity, _ := playerH.Entity(tx)
+			p := pEntity.(*Player)
+			gotPos, _, ok := p.MoveVehicle(target, cube.Rotation{270, 0}, false)
+			if !ok || gotPos != target {
+				t.Fatalf("step %d: MoveVehicle = (%v, %v), want (%v, true)", step, gotPos, ok, target)
+			}
+		})
+		w.AdvanceTick()
+	}
+
+	// Self must never have received ViewEntityMove, ViewEntityTeleport, or CorrectMove while riding.
+	for _, call := range rec.Calls() {
+		switch call.Method {
+		case "ViewEntityMove", "ViewEntityTeleport", "CorrectMove":
+			if len(call.Args) > 0 {
+				if e, ok := call.Args[0].(world.Entity); ok && e.H() == playerH {
+					t.Fatalf("riding player received self %s while sailing boat", call.Method)
+				}
+			}
+		}
+	}
+
+	// Dismount at the new location and take a step nearby: must NOT rubberband back!
+	<-w.Exec(func(tx *world.Tx) {
+		pEntity, _ := playerH.Entity(tx)
+		bEntity, _ := boatH.Entity(tx)
+		p := pEntity.(*Player)
+		b := bEntity.(*entity.Boat)
+
+		wantBoat := mgl64.Vec3{22.5, 99.6, 0.5}
+		if b.Position().Sub(wantBoat).Len() > 1e-6 {
+			t.Fatalf("boat position = %v, want %v", b.Position(), wantBoat)
+		}
+		if !p.DismountVehicle() {
+			t.Fatal("DismountVehicle failed")
+		}
+		dismountPos := wantBoat.Add(mgl64.Vec3{0.5, 0.5, 0.5})
+		if res := p.ClientMove(client.Move{Position: dismountPos}); res != client.MoveApplied {
+			t.Fatalf("first move after dismount = %v, want MoveApplied", res)
+		}
+		if math.Abs(p.Position()[0]-dismountPos[0]) > 1e-6 {
+			t.Fatalf("player position after dismount = %v, want %v", p.Position(), dismountPos)
 		}
 	})
 }

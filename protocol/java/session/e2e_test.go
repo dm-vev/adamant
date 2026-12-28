@@ -545,10 +545,10 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var sawNetherRespawn, sawNetherChunk bool
+	var sawNetherRespawn, sawNetherChunk, sawNetherInv, sawNetherHeld bool
 	inNether := false
 	deadline = time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && (!sawNetherRespawn || !sawNetherChunk) {
+	for time.Now().Before(deadline) && (!sawNetherRespawn || !sawNetherChunk || !sawNetherInv || !sawNetherHeld) {
 		pid, pbody := cli.read()
 		switch pid {
 		case v777.PlayS2CRespawn:
@@ -560,6 +560,25 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 				}
 				sawNetherRespawn = true
 				inNether = true
+			}
+		case v777.PlayS2CContainerSetContent:
+			if !inNether {
+				continue
+			}
+			var pk v777.PlayS2CContainerSetContentPacket
+			decodeStrictE2E(t, &pk, pbody)
+			// Hotbar slot 1 maps to player container slot 37 (36 + 1) and must still hold Stone.
+			if pk.ContainerID == 0 && len(pk.Items) == 46 && pk.Items[37].Count > 0 {
+				sawNetherInv = true
+			}
+		case v777.PlayS2CSetHeldSlot:
+			if !inNether {
+				continue
+			}
+			var pk v777.PlayS2CSetHeldSlotPacket
+			decodeStrictE2E(t, &pk, pbody)
+			if pk.Slot == 1 {
+				sawNetherHeld = true
 			}
 		case v777.PlayS2CPlayerPosition:
 			var pk v777.PlayS2CPlayerPositionPacket
@@ -588,8 +607,8 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 			cli.write(&v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
 		}
 	}
-	if !sawNetherRespawn || !sawNetherChunk {
-		t.Fatalf("missing Nether transfer verification: respawn=%t chunk=%t", sawNetherRespawn, sawNetherChunk)
+	if !sawNetherRespawn || !sawNetherChunk || !sawNetherInv || !sawNetherHeld {
+		t.Fatalf("missing Nether transfer verification: respawn=%t chunk=%t inv=%t held=%t", sawNetherRespawn, sawNetherChunk, sawNetherInv, sawNetherHeld)
 	}
 
 	ev.mu.Lock()

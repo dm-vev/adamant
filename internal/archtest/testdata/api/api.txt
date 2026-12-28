@@ -6421,7 +6421,7 @@ server/client	type	MenuUser	interface{BeginMenu(n server/menu.Namer) *server/men
 server/client	type	Messenger	interface{RemoveBossBar(); RemoveBossBarID(id string); RemoveScoreboard(); SendActionBarMessage(t server/text.Text); SendBossBarID(id string, title server/text.Text, colour server/player/bossbar.Colour, health float64); SendCommandOutput(o server/client.CommandOutput); SendJukeboxPopup(t server/text.Text); SendMessage(t server/text.Text); SendPopup(t server/text.Text); SendScoreboard(sb *server/player/scoreboard.Scoreboard); SendSubtitle(t server/text.Text); SendTip(t server/text.Text); SendTitle(t server/text.Text); SendToast(title server/text.Text, message server/text.Text); SetTitleDurations(fadeIn time.Duration, remain time.Duration, fadeOut time.Duration)}
 server/client	type	Move	struct{Position github.com/go-gl/mathgl/mgl64.Vec3; Rotation server/block/cube.Rotation; HeadYaw float64; Aim github.com/go-gl/mathgl/mgl64.Vec3; Camera github.com/go-gl/mathgl/mgl64.Vec3; Tick uint64; Arrived time.Time; Input github.com/go-gl/mathgl/mgl64.Vec2; ClientVelocity github.com/go-gl/mathgl/mgl64.Vec3; Sprinting bool; Sneaking bool; Jumping bool; Swimming bool; Crawling bool; Gliding bool; SpinAttack bool; ClaimsGround bool; Riding bool; AwaitingTeleport bool; Acknowledged bool; Loading bool}
 server/client	type	MoveResult	uint8
-server/client	type	Mover	interface{ClientMove(m server/client.Move) server/client.MoveResult; Crawling() bool; DashVehicle() bool; DismountVehicle() bool; FlightSpeed() float64; Flying() bool; Gliding() bool; Jump(); LeaveVehicle(e server/world.Entity); RideJump() bool; Sneaking() bool; Speed() float64; Sprinting() bool; StartCrawling(); StartFlying(); StartGliding(); StartSneaking(); StartSprinting(); StartSwimming(); SteerVehicle(strafe float64, forward float64, jumping bool) (riding bool); StopCrawling(); StopFlying(); StopGliding(); StopSneaking(); StopSprinting(); StopSwimming(); Swimming() bool; VerticalFlightSpeed() float64}
+server/client	type	Mover	interface{ClientMove(m server/client.Move) server/client.MoveResult; Crawling() bool; DashVehicle() bool; DismountVehicle() bool; FlightSpeed() float64; Flying() bool; Gliding() bool; Jump(); LeaveVehicle(e server/world.Entity); MoveVehicle(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool); PaddleBoat(left bool, right bool); RideJump() bool; Sneaking() bool; Speed() float64; Sprinting() bool; StartCrawling(); StartFlying(); StartGliding(); StartSneaking(); StartSprinting(); StartSwimming(); SteerVehicle(strafe float64, forward float64, jumping bool) (riding bool); StopCrawling(); StopFlying(); StopGliding(); StopSneaking(); StopSprinting(); StopSwimming(); Swimming() bool; VerticalFlightSpeed() float64}
 server/client	type	NetStats	struct{Addr net.Addr; Latency time.Duration; Queued int; Inbox int; Transport []string}
 server/client	type	Nop	struct{server/world.NopViewer}
 server/client	type	Permissions	struct{Level uint8; Operator bool; Role server/client.Role; Abilities server/client.Abilities}
@@ -7300,6 +7300,7 @@ server/entity	method	Boat.BindTransaction	func(tx *server/world.Tx)
 server/entity	method	Boat.BottleDragonBreath	func(tx *server/world.Tx) bool
 server/entity	method	Boat.CanonicalEntityID	func() string
 server/entity	method	Boat.CauseFallDamage	func(distance float64, multiplier float64, src server/world.DamageSource)
+server/entity	method	Boat.ClientMoveVehicle	func(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/entity	method	Boat.Close	func() error
 server/entity	method	Boat.CloseIn	func(tx *server/world.Tx) error
 server/entity	method	Boat.CollectItemInto	func(tx *server/world.Tx, inv *server/item/inventory.Inventory) int
@@ -7353,6 +7354,7 @@ server/entity	method	Boat.SetItemPickupDelay	func(delay time.Duration)
 server/entity	method	Boat.SetNameTag	func(s string)
 server/entity	method	Boat.SetNativeAttribute	func(name string, value float64) bool
 server/entity	method	Boat.SetOnFire	func(duration time.Duration)
+server/entity	method	Boat.SetPaddleState	func(tx *server/world.Tx, left bool, right bool)
 server/entity	method	Boat.SetPersistenceRequired	func(v bool)
 server/entity	method	Boat.SetPortalCooldown	func()
 server/entity	method	Boat.SetRiderSeat	func(s server/world.RiderSeat)
@@ -7817,6 +7819,7 @@ server/entity	method	ChestBoat.BindTransaction	func(tx *server/world.Tx)
 server/entity	method	ChestBoat.BottleDragonBreath	func(tx *server/world.Tx) bool
 server/entity	method	ChestBoat.CanonicalEntityID	func() string
 server/entity	method	ChestBoat.CauseFallDamage	func(distance float64, multiplier float64, src server/world.DamageSource)
+server/entity	method	ChestBoat.ClientMoveVehicle	func(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/entity	method	ChestBoat.Close	func() error
 server/entity	method	ChestBoat.CloseIn	func(tx *server/world.Tx) error
 server/entity	method	ChestBoat.CollectItemInto	func(tx *server/world.Tx, inv *server/item/inventory.Inventory) int
@@ -7871,6 +7874,7 @@ server/entity	method	ChestBoat.SetItemPickupDelay	func(delay time.Duration)
 server/entity	method	ChestBoat.SetNameTag	func(s string)
 server/entity	method	ChestBoat.SetNativeAttribute	func(name string, value float64) bool
 server/entity	method	ChestBoat.SetOnFire	func(duration time.Duration)
+server/entity	method	ChestBoat.SetPaddleState	func(tx *server/world.Tx, left bool, right bool)
 server/entity	method	ChestBoat.SetPersistenceRequired	func(v bool)
 server/entity	method	ChestBoat.SetPortalCooldown	func()
 server/entity	method	ChestBoat.SetRiderSeat	func(s server/world.RiderSeat)
@@ -7897,6 +7901,8 @@ server/entity	method	ChestBoatBehaviour.Full	func() bool
 server/entity	method	ChestBoatBehaviour.Hurt	func(amount float64) bool
 server/entity	method	ChestBoatBehaviour.Inventory	func() *server/item/inventory.Inventory
 server/entity	method	ChestBoatBehaviour.Mount	func(e *server/entity.Ent, tx *server/world.Tx, passenger server/world.Entity) bool
+server/entity	method	ChestBoatBehaviour.PaddleLeft	func() bool
+server/entity	method	ChestBoatBehaviour.PaddleRight	func() bool
 server/entity	method	ChestBoatBehaviour.Passenger	func() *server/world.EntityHandle
 server/entity	method	ChestBoatBehaviour.RemoveViewer	func(v server/block.ContainerViewer)
 server/entity	method	ChestBoatBehaviour.RiderSeat	func(rider server/world.Entity) server/world.RiderSeat
@@ -12376,6 +12382,7 @@ server/entity	type	Axolotl	struct{*server/entity.aquaticMob}
 server/entity	type	Bee	struct{*server/entity.Ent}
 server/entity	type	Behaviour	interface{Tick(e *server/entity.Ent, tx *server/world.Tx) *server/entity.Movement}
 server/entity	type	Boat	struct{*server/entity.Ent}
+server/entity	type	BoatPaddler	interface{SetPaddleState(tx *server/world.Tx, left bool, right bool)}
 server/entity	type	BodyArmorable	interface{CanEquipBodyArmor(user server/world.Entity) bool; EquipBodyArmor(tx *server/world.Tx, user server/world.Entity, armour server/world.Item) bool}
 server/entity	type	Bogged	struct{*server/entity.hostileMob}
 server/entity	type	Bucketable	interface{BucketItem() server/item.Stack; BucketPickupSound() server/world.Sound; CanBePickedUpWithBucket(bucket server/item.Bucket) bool; FromBucket() bool; LoadFromBucket(bucket server/item.Stack); SaveToBucket(bucket server/item.Stack) server/item.Stack; SetFromBucket(bool)}
@@ -12520,6 +12527,7 @@ server/entity	type	VehicleController	interface{ControlsVehicle(passenger server/
 server/entity	type	VehicleInput	interface{SetVehicleInput(strafe float64, forward float64)}
 server/entity	type	VehicleInputWithRider	interface{SetVehicleInputFrom(passenger server/world.Entity, strafe float64, forward float64)}
 server/entity	type	VehicleJumpInput	interface{SetVehicleJumping(jumping bool)}
+server/entity	type	VehicleMover	interface{ClientMoveVehicle(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)}
 server/entity	type	VibrationDetectedAction	struct{server/entity.action}
 server/entity	type	Villager	struct{*server/entity.Ent}
 server/entity	type	Vindicator	struct{*server/entity.hostileMob}
@@ -14813,6 +14821,7 @@ server/player	method	Player.Messaget	func(t server/player/chat.Translation, a ..
 server/player	method	Player.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
 server/player	method	Player.MoveByPiston	func(delta github.com/go-gl/mathgl/mgl64.Vec3, source server/world.BlockSource)
 server/player	method	Player.MoveItemsToInventory	func()
+server/player	method	Player.MoveVehicle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/player	method	Player.Movement	func() server/player.MovementFacet
 server/player	method	Player.Name	func() string
 server/player	method	Player.NameTag	func() string
@@ -14825,6 +14834,7 @@ server/player	method	Player.OpenEntityContainer	func(e server/world.Entity, inv 
 server/player	method	Player.OpenMerchant	func(e server/world.Entity, merchant server/entity.Merchant, tx *server/world.Tx)
 server/player	method	Player.OpenSign	func(pos server/block/cube.Pos, frontSide bool)
 server/player	method	Player.OpenVirtualContainer	func(inv *server/item/inventory.Inventory, kind server/menu.VirtualKind, title string, onClose func(tx *server/world.Tx), tx *server/world.Tx)
+server/player	method	Player.PaddleBoat	func(left bool, right bool)
 server/player	method	Player.PermissionLevel	func() server/cmd.Level
 server/player	method	Player.Permissions	func() server/client.Permissions
 server/player	method	Player.PickBlock	func(pos server/block/cube.Pos)
