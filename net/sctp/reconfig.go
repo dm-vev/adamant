@@ -219,12 +219,27 @@ func (a *Association) performPendingReset() bool {
 		}
 	}
 	dropped := false
-	for tsn, f := range a.unordered.byTSN {
-		if slices.Contains(streams, f.stream) {
-			a.held -= f.size()
-			a.freeFrag(f.data)
-			delete(a.unordered.byTSN, tsn)
-			dropped = true
+	if len(a.unordered.byTSN) > 0 {
+		var streamSet map[uint16]struct{}
+		if len(streams) > 8 {
+			streamSet = make(map[uint16]struct{}, len(streams))
+			for _, s := range streams {
+				streamSet[s] = struct{}{}
+			}
+		}
+		for tsn, f := range a.unordered.byTSN {
+			match := false
+			if streamSet != nil {
+				_, match = streamSet[f.stream]
+			} else {
+				match = slices.Contains(streams, f.stream)
+			}
+			if match {
+				a.held -= f.size()
+				a.freeFrag(f.data)
+				delete(a.unordered.byTSN, tsn)
+				dropped = true
+			}
 		}
 	}
 	if dropped {

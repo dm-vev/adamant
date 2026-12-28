@@ -147,13 +147,14 @@ type Conn struct {
 	segments             []byte
 	remaining            int
 
-	onReady    func(c *Conn)
-	onClose    func(c *Conn)
-	onMove     func(c *Conn)
-	receiver   func(msg []byte)
-	delivering bool
-	pending    [][]byte
-	deliverBuf [][]byte
+	onReady      func(c *Conn)
+	onClose      func(c *Conn)
+	onMove       func(c *Conn)
+	receiver     func(msg []byte)
+	delivering   bool
+	pending      [][]byte
+	pendingBytes int
+	deliverBuf   [][]byte
 	// closer is called once, with err, after the connection closed;
 	// notified is set once it was.
 	closer   func(err error)
@@ -634,7 +635,12 @@ func (c *Conn) deliver(msg []byte) {
 	c.messagesReceived++
 	c.bytesReceived += uint64(len(msg))
 	if c.receiver != nil {
+		if c.pendingBytes+len(msg) > queueBytes || len(c.pending) >= queueLength {
+			c.fail(errQueueFull)
+			return
+		}
 		c.pending = append(c.pending, msg)
+		c.pendingBytes += len(msg)
 		return
 	}
 	if c.queued+len(msg) > queueBytes || len(c.queue)-c.head >= queueLength {
@@ -679,6 +685,7 @@ func (c *Conn) release() {
 		for len(c.pending) > 0 {
 			batch, recv := c.pending, c.receiver
 			c.pending = c.deliverBuf[:0]
+			c.pendingBytes = 0
 			c.deliverBuf = nil
 			c.mu.Unlock()
 			for i, msg := range batch {
@@ -731,6 +738,7 @@ func (c *Conn) SetReceiver(recv func(msg []byte)) {
 				break
 			}
 			c.pending = append(c.pending, msg)
+			c.pendingBytes += len(msg)
 		}
 	}
 	c.release()
@@ -979,6 +987,7 @@ func (c *Conn) shut(err error, graceful bool) {
 		close(c.closed)
 		clear(c.pending)
 		c.pending = nil
+		c.pendingBytes = 0
 		c.deliverBuf = nil
 	}
 	if c.finished {

@@ -293,32 +293,35 @@ func (b *offsetReader) fixed(n int64) ([]byte, error) {
 	return p, nil
 }
 
-// capacity returns how many of n elements, each taking a byte at least, to
-// allocate room for at once: all of them if the data has room for them,
-// some if its length is not known, and an error if it has no room.
-func (b *offsetReader) capacity(n int64) (int, error) {
+// maxPreallocElements bounds the initial slice capacity allocated before
+// elements are actually decoded from the input stream.
+const maxPreallocElements = 1024
+
+// capacity validates that a reader with a known remaining length has enough
+// bytes for n elements of at least minElemSize bytes each, and returns a
+// bounded initial slice capacity (at most maxPreallocElements).
+func (b *offsetReader) capacity(n, minElemSize int64) (int, error) {
 	if n < 0 {
 		return 0, io.ErrUnexpectedEOF
 	}
-	if b.useData {
-		if n > int64(len(b.rem)) {
-			return 0, io.ErrUnexpectedEOF
-		}
-		return int(n), nil
+	if minElemSize < 1 {
+		minElemSize = 1
 	}
-	if b.bytesBuf != nil {
-		if n > int64(b.bytesBuf.Len()) {
-			return 0, io.ErrUnexpectedEOF
+	var rem int64 = -1
+	switch {
+	case b.useData:
+		rem = int64(len(b.rem))
+	case b.bytesBuf != nil:
+		rem = int64(b.bytesBuf.Len())
+	default:
+		if l, ok := b.Reader.(interface{ Len() int }); ok {
+			rem = int64(l.Len())
 		}
-		return int(n), nil
 	}
-	if l, ok := b.Reader.(interface{ Len() int }); ok {
-		if n > int64(l.Len()) {
-			return 0, io.ErrUnexpectedEOF
-		}
-		return int(n), nil
+	if rem >= 0 && n > rem/minElemSize {
+		return 0, io.ErrUnexpectedEOF
 	}
-	return int(min(n, 1<<12)), nil
+	return int(min(n, maxPreallocElements)), nil
 }
 
 // hasBytes reports whether b is backed by an in-memory buffer known to have at least n unread bytes.

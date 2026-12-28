@@ -103,11 +103,15 @@ func playerMessagingID(header string) (string, error) {
 	if !ok {
 		return "", errors.New("auth: authorization header is not an MCToken")
 	}
-	parts := strings.Split(jwt, ".")
-	if len(parts) != 3 {
+	_, rest, ok := strings.Cut(jwt, ".")
+	if !ok {
 		return "", errors.New("auth: MCToken is not a JWT")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	pPart, sPart, ok := strings.Cut(rest, ".")
+	if !ok || strings.IndexByte(sPart, '.') >= 0 {
+		return "", errors.New("auth: MCToken is not a JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(pPart)
 	if err != nil {
 		return "", errors.New("auth: MCToken payload is not base64")
 	}

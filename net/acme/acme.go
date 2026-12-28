@@ -34,7 +34,20 @@ import (
 const LetsEncrypt = "https://acme-v02.api.letsencrypt.org/directory"
 
 // renewBefore is how long before it expires a certificate is renewed.
-const renewBefore = 30 * 24 * time.Hour
+const (
+	renewBefore     = 30 * 24 * time.Hour
+	maxPollAttempts = 60
+)
+
+var pollInterval = time.Second
+
+func isTerminalACMEStatus(status string) bool {
+	switch status {
+	case "invalid", "deactivated", "expired", "revoked":
+		return true
+	}
+	return false
+}
 
 // Manager keeps the certificate of a domain: it loads it from its cache,
 // obtains one when there is none, and renews it a month before it expires.
@@ -129,11 +142,14 @@ func (m *Manager) setCert(c *tls.Certificate) {
 // keep renews the certificate when due until ctx ends, retrying hourly
 // after a failure.
 func (m *Manager) keep(ctx context.Context) {
+	defer func() { _ = recover() }()
 	for {
 		m.mu.Lock()
-		due := m.cert.Leaf.NotAfter.Add(-renewBefore)
+		var wait time.Duration
+		if m.cert != nil && m.cert.Leaf != nil {
+			wait = time.Until(m.cert.Leaf.NotAfter.Add(-renewBefore))
+		}
 		m.mu.Unlock()
-		wait := time.Until(due)
 		select {
 		case <-ctx.Done():
 			return
@@ -172,7 +188,8 @@ func (m *Manager) obtain(ctx context.Context) (*tls.Certificate, error) {
 		Finalize       string   `json:"finalize"`
 		Certificate    string   `json:"certificate"`
 	}
-	orderURL, err := m.post(ctx, m.dir.NewOrder, map[string]any{
+	dir := m.getDir()
+	orderURL, err := m.post(ctx, dir.NewOrder, map[string]any{
 		"identifiers": []map[string]string{{"type": "dns", "value": m.Domain}},
 	}, &order)
 	if err != nil {
@@ -196,11 +213,14 @@ func (m *Manager) obtain(ctx context.Context) (*tls.Certificate, error) {
 	if _, err := m.post(ctx, order.Finalize, map[string]string{"csr": b64(csr)}, &order); err != nil {
 		return nil, fmt.Errorf("acme: finalize: %w", err)
 	}
-	for order.Status != "valid" {
-		if order.Status == "invalid" {
-			return nil, errors.New("acme: order invalid")
+	for attempts := 0; order.Status != "valid"; attempts++ {
+		if isTerminalACMEStatus(order.Status) {
+			return nil, fmt.Errorf("acme: order %s", order.Status)
 		}
-		if err := sleep(ctx, time.Second); err != nil {
+		if attempts >= maxPollAttempts {
+			return nil, fmt.Errorf("acme: order stuck in status %q", order.Status)
+		}
+		if err := sleep(ctx, pollInterval); err != nil {
 			return nil, err
 		}
 		if _, err := m.post(ctx, orderURL, nil, &order); err != nil {
@@ -229,11 +249,15 @@ func (m *Manager) authorize(ctx context.Context, url string) error {
 	if authz.Status == "valid" {
 		return nil
 	}
+	if isTerminalACMEStatus(authz.Status) {
+		return fmt.Errorf("acme: authorization %s", authz.Status)
+	}
+	accountKey := m.getAccountKey()
 	for _, ch := range authz.Challenges {
 		if ch.Type != "http-01" {
 			continue
 		}
-		thumb, err := thumbprint(&m.accountKey.PublicKey)
+		thumb, err := thumbprint(&accountKey.PublicKey)
 		if err != nil {
 			return err
 		}
@@ -251,11 +275,17 @@ func (m *Manager) authorize(ctx context.Context, url string) error {
 		if _, err := m.post(ctx, ch.URL, struct{}{}, nil); err != nil {
 			return fmt.Errorf("acme: challenge: %w", err)
 		}
-		for authz.Status != "valid" {
+		for attempts := 0; authz.Status != "valid"; attempts++ {
 			if authz.Status == "invalid" {
 				return errors.New("acme: the CA could not fetch the http-01 challenge on port 80 of " + m.Domain)
 			}
-			if err := sleep(ctx, time.Second); err != nil {
+			if isTerminalACMEStatus(authz.Status) {
+				return fmt.Errorf("acme: authorization %s", authz.Status)
+			}
+			if attempts >= maxPollAttempts {
+				return fmt.Errorf("acme: authorization stuck in status %q", authz.Status)
+			}
+			if err := sleep(ctx, pollInterval); err != nil {
 				return err
 			}
 			if _, err := m.post(ctx, url, nil, &authz); err != nil {
@@ -267,12 +297,29 @@ func (m *Manager) authorize(ctx context.Context, url string) error {
 	return errors.New("acme: the CA offered no http-01 challenge")
 }
 
+func (m *Manager) getDir() *directory {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dir
+}
+
+func (m *Manager) getAccountKey() *ecdsa.PrivateKey {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.accountKey
+}
+
 // ensureAccount loads the directory and registers or finds the account.
 func (m *Manager) ensureAccount(ctx context.Context) error {
-	if m.account != "" {
+	m.mu.Lock()
+	account := m.account
+	dir := m.dir
+	accountKey := m.accountKey
+	m.mu.Unlock()
+	if account != "" {
 		return nil
 	}
-	if m.dir == nil {
+	if dir == nil {
 		url := m.Directory
 		if url == "" {
 			url = LetsEncrypt
@@ -281,27 +328,41 @@ func (m *Manager) ensureAccount(ctx context.Context) error {
 		if err := m.getJSON(ctx, url, &d); err != nil {
 			return fmt.Errorf("acme: directory: %w", err)
 		}
-		m.dir = &d
+		dir = &d
+		m.mu.Lock()
+		if m.dir == nil {
+			m.dir = dir
+		} else {
+			dir = m.dir
+		}
+		m.mu.Unlock()
 	}
-	if m.accountKey == nil {
+	if accountKey == nil {
 		key, err := m.loadAccountKey()
 		if err != nil {
 			return err
 		}
-		m.accountKey = key
+		accountKey = key
+		m.mu.Lock()
+		if m.accountKey == nil {
+			m.accountKey = accountKey
+		}
+		m.mu.Unlock()
 	}
 	payload := map[string]any{"termsOfServiceAgreed": true}
 	if m.Email != "" {
 		payload["contact"] = []string{"mailto:" + m.Email}
 	}
-	account, err := m.post(ctx, m.dir.NewAccount, payload, nil)
+	account, err := m.post(ctx, dir.NewAccount, payload, nil)
 	if err != nil {
 		return fmt.Errorf("acme: account: %w", err)
 	}
 	if account == "" {
 		return errors.New("acme: account without a location")
 	}
+	m.mu.Lock()
 	m.account = account
+	m.mu.Unlock()
 	return nil
 }
 
@@ -330,7 +391,9 @@ func (m *Manager) post(ctx context.Context, url string, payload, out any) (strin
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if n := resp.Header.Get("Replay-Nonce"); n != "" {
+			m.mu.Lock()
 			m.nonce = n
+			m.mu.Unlock()
 		}
 		if err != nil {
 			return "", err
@@ -366,11 +429,15 @@ func (m *Manager) download(ctx context.Context, url string) ([]byte, error) {
 
 // takeNonce returns a fresh nonce: the last response's, or a new one.
 func (m *Manager) takeNonce(ctx context.Context) (string, error) {
-	if n := m.nonce; n != "" {
-		m.nonce = ""
+	m.mu.Lock()
+	n := m.nonce
+	m.nonce = ""
+	dir := m.dir
+	m.mu.Unlock()
+	if n != "" {
 		return n, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, m.dir.NewNonce, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, dir.NewNonce, nil)
 	if err != nil {
 		return "", err
 	}
@@ -379,7 +446,7 @@ func (m *Manager) takeNonce(ctx context.Context) (string, error) {
 		return "", err
 	}
 	resp.Body.Close()
-	n := resp.Header.Get("Replay-Nonce")
+	n = resp.Header.Get("Replay-Nonce")
 	if n == "" {
 		return "", errors.New("acme: no nonce")
 	}
@@ -390,11 +457,15 @@ func (m *Manager) takeNonce(ctx context.Context) (string, error) {
 // the account with ES256: with its JWK before the account exists, its URL
 // after.
 func (m *Manager) jws(url, nonce string, payload any) ([]byte, error) {
+	m.mu.Lock()
+	account := m.account
+	accountKey := m.accountKey
+	m.mu.Unlock()
 	header := map[string]any{"alg": "ES256", "nonce": nonce, "url": url}
-	if m.account == "" {
-		header["jwk"] = jwk(&m.accountKey.PublicKey)
+	if account == "" {
+		header["jwk"] = jwk(&accountKey.PublicKey)
 	} else {
-		header["kid"] = m.account
+		header["kid"] = account
 	}
 	h, err := json.Marshal(header)
 	if err != nil {
@@ -410,7 +481,7 @@ func (m *Manager) jws(url, nonce string, payload any) ([]byte, error) {
 	}
 	signed := b64(h) + "." + p
 	sum := sha256.Sum256([]byte(signed))
-	r, s, err := ecdsa.Sign(rand.Reader, m.accountKey, sum[:])
+	r, s, err := ecdsa.Sign(rand.Reader, accountKey, sum[:])
 	if err != nil {
 		return nil, err
 	}
@@ -510,7 +581,14 @@ func (m *Manager) loadAccountKey() (*ecdsa.PrivateKey, error) {
 	if m.CacheDir != "" {
 		if b, err := os.ReadFile(filepath.Join(m.CacheDir, accountFile)); err == nil {
 			if block, _ := pem.Decode(b); block != nil {
-				return x509.ParseECPrivateKey(block.Bytes)
+				key, err := x509.ParseECPrivateKey(block.Bytes)
+				if err != nil {
+					return nil, err
+				}
+				if key.Curve != elliptic.P256() {
+					return nil, errors.New("acme: the cached account key is not P-256")
+				}
+				return key, nil
 			}
 			return nil, errors.New("acme: the cached account key is not PEM")
 		}

@@ -524,3 +524,74 @@ func TestUnauthenticatedLinkTimesOut(t *testing.T) {
 		t.Fatalf("ReadMessage = %q, %v; want still-open", msg, err)
 	}
 }
+
+func TestPlayerQueuedBytesCapAndPanicIsolation(t *testing.T) {
+	// Queueing more than maxQueuedBytes closes the player immediately.
+	sConn, cConn := net.Pipe()
+	defer cConn.Close()
+	link := newLink(sConn, secret, true)
+	defer link.Close()
+
+	p := newPlayer(link, 1, Token{})
+	chunk := make([]byte, 5<<20)
+	for range 3 {
+		p.deliver(chunk)
+	}
+	if p.closed.Load() {
+		t.Fatal("player closed below maxQueuedBytes")
+	}
+	p.deliver(chunk) // 20 MiB > 16 MiB
+	if !p.closed.Load() {
+		t.Fatal("player stayed open above maxQueuedBytes")
+	}
+
+	// Panicking receiver closes only that player while sibling player keeps working.
+	l, err := Listen("127.0.0.1:0", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	dialed, err := Dial(l.Addr().String(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dialed.Close()
+
+	badClient, err := dialed.Open(Token{Identity: json.RawMessage(`"bad"`), Addr: "10.0.0.1:1000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodClient, err := dialed.Open(Token{Identity: json.RawMessage(`"good"`), Addr: "10.0.0.2:1000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var badSrv, goodSrv *Player
+	for range 2 {
+		sp, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(sp.Token().Identity) == `"bad"` {
+			badSrv = sp
+		} else {
+			goodSrv = sp
+		}
+	}
+	badSrv.OnClose(func(error) { panic("closer boom") })
+	badSrv.SetReceiver(func([]byte) { panic("receiver boom") })
+	if err := badClient.Send([]byte("trigger")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-badSrv.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("panicking receiver did not close bad player")
+	}
+	if err := goodClient.Send([]byte("still-alive")); err != nil {
+		t.Fatal(err)
+	}
+	_ = goodSrv.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if msg, err := goodSrv.ReadMessage(); err != nil || string(msg) != "still-alive" {
+		t.Fatalf("sibling player after panic: %q, %v", msg, err)
+	}
+}

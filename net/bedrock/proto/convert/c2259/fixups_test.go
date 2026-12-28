@@ -126,6 +126,38 @@ func TestAttributesAimAssistAndDataStore(t *testing.T) {
 	})
 }
 
+func TestDownClientMovementPredictionSyncBitset(t *testing.T) {
+	var flags v2259.Bitset
+	flags.Set(0)
+	flags.Set(130)
+	flags.Set(131)
+	flags.Set(132)
+	in := &v2259.ClientMovementPredictionSyncPacket{
+		ActorFlags:     flags,
+		EntityUniqueID: 42,
+		Flying:         true,
+	}
+	down := one(t, Down, from, in).(*v2225.ClientMovementPredictionSyncPacket)
+	if !down.ActorFlags.Has(0) || !down.ActorFlags.Has(130) {
+		t.Fatalf("down ActorFlags lost lower bits: %x", down.ActorFlags)
+	}
+	if down.ActorFlags.Has(131) || down.ActorFlags.Has(132) {
+		t.Fatalf("down ActorFlags retained bits >= 131: %x", down.ActorFlags)
+	}
+	// Original packet bitset must not be mutated in place.
+	if !in.ActorFlags.Has(131) || !in.ActorFlags.Has(132) {
+		t.Fatalf("input ActorFlags mutated: %x", in.ActorFlags)
+	}
+	// Even a malformed 4-word bitset must truncate cleanly without panicking.
+	inExtra := &v2259.ClientMovementPredictionSyncPacket{
+		ActorFlags: v2259.Bitset{1, 0, ^uint64(0), ^uint64(0)},
+	}
+	downExtra := one(t, Down, from, inExtra).(*v2225.ClientMovementPredictionSyncPacket)
+	if !downExtra.ActorFlags.Has(0) || !downExtra.ActorFlags.Has(130) || downExtra.ActorFlags.Has(131) {
+		t.Fatalf("extra-word down ActorFlags = %x", downExtra.ActorFlags)
+	}
+}
+
 func TestCoverage(t *testing.T) {
 	for _, id := range changed {
 		if reviewed[id] == "" {

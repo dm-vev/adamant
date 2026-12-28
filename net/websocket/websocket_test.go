@@ -290,3 +290,81 @@ func TestReadFrameIncrementalAlloc(t *testing.T) {
 		t.Fatalf("truncated 1 MiB frame got %v, want io.ErrUnexpectedEOF", err)
 	}
 }
+
+func TestReadMessageFragmentControlAndDeadlineLimits(t *testing.T) {
+	t.Run("zero-byte continuation flood", func(t *testing.T) {
+		c, peer := pipeConn(t, true)
+		go func() {
+			_, _ = peer.Write(frame(opBinary, nil))
+			cont := frame(opContinuation, nil)
+			for range maxFragments + 5 {
+				if _, err := peer.Write(cont); err != nil {
+					return
+				}
+			}
+		}()
+		if _, _, err := c.ReadMessage(); !errors.Is(err, ErrTooLarge) {
+			t.Fatalf("0-byte continuation flood got %v, want ErrTooLarge", err)
+		}
+	})
+
+	t.Run("unsolicited pong flood", func(t *testing.T) {
+		c, peer := pipeConn(t, true)
+		go func() {
+			pong := frame(0x80|opPong, nil)
+			for range maxControlFrames + 5 {
+				if _, err := peer.Write(pong); err != nil {
+					return
+				}
+			}
+		}()
+		if _, _, err := c.ReadMessage(); !errors.Is(err, errProtocol) {
+			t.Fatalf("unsolicited pong flood got %v, want errProtocol", err)
+		}
+	})
+
+	t.Run("ping flood", func(t *testing.T) {
+		c, peer := pipeConn(t, true)
+		go func() {
+			ping := frame(0x80|opPing, []byte("x"))
+			for range maxControlFrames + 5 {
+				if _, err := peer.Write(ping); err != nil {
+					return
+				}
+			}
+		}()
+		if _, _, err := c.ReadMessage(); !errors.Is(err, errProtocol) {
+			t.Fatalf("ping flood got %v, want errProtocol", err)
+		}
+	})
+
+	t.Run("message-wide deadline stops slow continuation trickle", func(t *testing.T) {
+		c, peer := pipeConn(t, true)
+		c.SetReadTimeout(120 * time.Millisecond)
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			_, _ = peer.Write(frame(opBinary, []byte("a")))
+			tick := time.NewTicker(40 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					if _, err := peer.Write(frame(opContinuation, nil)); err != nil {
+						return
+					}
+				}
+			}
+		}()
+		start := time.Now()
+		_, _, err := c.ReadMessage()
+		if err == nil {
+			t.Fatal("slow continuation trickle succeeded")
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("ReadMessage took %v, expected message-wide timeout", elapsed)
+		}
+	})
+}

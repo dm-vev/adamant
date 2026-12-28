@@ -532,3 +532,18 @@ func FuzzHandleDatagram(f *testing.F) {
 		c.HandleDatagram(b, time.Unix(0, 0))
 	})
 }
+
+func TestInvalidPeerAddressNoPanic(t *testing.T) {
+	c := New(Config{Server: serverAddr}, func([]byte, netip.AddrPort) {})
+	c.state = stateAllocated
+	c.Permit(netip.Addr{}, time.Unix(1, 0))
+	if len(c.wanted) != 0 {
+		t.Fatal("Permit recorded invalid Addr")
+	}
+	if err := c.Send(netip.AddrPort{}, []byte("x")); err == nil {
+		t.Fatal("Send with invalid AddrPort succeeded")
+	}
+	if got := xorAddress(netip.AddrPort{}, [12]byte{}); got != nil {
+		t.Fatalf("xorAddress(invalid) = %x, want nil", got)
+	}
+}

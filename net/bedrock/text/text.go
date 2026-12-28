@@ -98,6 +98,10 @@ type encoder struct {
 	started bool
 }
 
+// maxFormatDepth caps the nested formatting tag stack in Colourf to prevent
+// quadratic output amplification from deeply nested tags.
+const maxFormatDepth = 32
+
 func (e *encoder) process(t token) {
 	if !e.started {
 		e.b.WriteString(Reset)
@@ -108,7 +112,9 @@ func (e *encoder) process(t token) {
 		e.write(t.data)
 	case startTagToken:
 		if format, ok := strMap[t.data]; ok {
-			e.stack = append(e.stack, format)
+			if len(e.stack) < maxFormatDepth {
+				e.stack = append(e.stack, format)
+			}
 			return
 		}
 		e.write("<" + t.data + ">")

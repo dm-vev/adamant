@@ -98,6 +98,11 @@ const (
 	// maxHelloVerifyRetries bounds HelloVerifyRequest retries accepted by
 	// a client in stateWaitServerHello.
 	maxHelloVerifyRetries = 8
+	// maxFragmentRanges bounds disjoint fragment ranges kept per partial
+	// handshake message.
+	maxFragmentRanges = 64
+	// minMTU floors Config.MTU so handshake fragmentation always makes progress.
+	minMTU = 256
 )
 
 // flightMessage is a message of the last flight sent, kept to send again.
@@ -120,9 +125,21 @@ type partial struct {
 	have []int
 }
 
-func (p *partial) add(start, end int) {
+func (p *partial) add(start, end int) bool {
 	if start == end {
-		return
+		return true
+	}
+	if len(p.have)/2 >= maxFragmentRanges {
+		merges := false
+		for i := 0; i < len(p.have); i += 2 {
+			if start <= p.have[i+1] && end >= p.have[i] {
+				merges = true
+				break
+			}
+		}
+		if !merges {
+			return false
+		}
 	}
 	p.have = append(p.have, start, end)
 	// Merge: the lists are short, keep them sorted by start.
@@ -140,6 +157,7 @@ func (p *partial) add(start, end int) {
 		merged = append(merged, p.have[i], p.have[i+1])
 	}
 	p.have = merged
+	return true
 }
 
 func (p *partial) complete() bool {
@@ -224,6 +242,8 @@ func newConn(cfg Config, client bool, send func([]byte)) *Conn {
 	c := &Conn{cfg: cfg, client: client, send: send, mtu: cfg.MTU}
 	if c.mtu == 0 {
 		c.mtu = 1200
+	} else if c.mtu < minMTU {
+		c.mtu = minMTU
 	}
 	if c.cfg.HandshakeTimeout == 0 {
 		c.cfg.HandshakeTimeout = 30 * time.Second
@@ -508,8 +528,10 @@ func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, 
 	} else if p.typ != h.typ || p.length != h.length || p.epoch != epoch {
 		return &AlertError{Description: alertDecodeError}
 	}
+	if !p.add(h.fragmentOffset, h.fragmentOffset+h.fragmentLength) {
+		return nil
+	}
 	copy(p.body[h.fragmentOffset:], fragment)
-	p.add(h.fragmentOffset, h.fragmentOffset+h.fragmentLength)
 
 	for {
 		var next *partial

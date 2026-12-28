@@ -705,3 +705,38 @@ func TestRecordLengthLimits(t *testing.T) {
 		t.Fatalf("Write len %d: err = %v, want errRecordTooLong", maxPlaintextLen+1, err)
 	}
 }
+
+func TestPartialFragmentRangeCapAndMinMTU(t *testing.T) {
+	p := &partial{length: 1000}
+	for i := range maxFragmentRanges {
+		if !p.add(i*4, i*4+2) {
+			t.Fatalf("disjoint range %d rejected early", i)
+		}
+	}
+	if p.add(maxFragmentRanges*4, maxFragmentRanges*4+2) {
+		t.Fatal("disjoint range past maxFragmentRanges was accepted")
+	}
+	if len(p.have)/2 != maxFragmentRanges {
+		t.Fatalf("range count = %d, want %d", len(p.have)/2, maxFragmentRanges)
+	}
+	// A fragment that bridges/merges existing ranges is still accepted.
+	if !p.add(2, 4) {
+		t.Fatal("merging fragment rejected at maxFragmentRanges")
+	}
+	if len(p.have)/2 != maxFragmentRanges-1 {
+		t.Fatalf("range count after merge = %d, want %d", len(p.have)/2, maxFragmentRanges-1)
+	}
+
+	// Tiny MTU is floored to minMTU so sendFlight never loops infinitely or panics.
+	client, server := pairConfigs(t)
+	client.MTU, server.MTU = 10, 10
+	n := newNetwork(t, 99, client, server)
+	if n.ends[0].conn.mtu != minMTU || n.ends[1].conn.mtu != minMTU {
+		t.Fatalf("MTU = (%d, %d), want (%d, %d)", n.ends[0].conn.mtu, n.ends[1].conn.mtu, minMTU, minMTU)
+	}
+	n.start()
+	n.run(time.Minute, n.established)
+	if !n.established() {
+		t.Fatalf("handshake with tiny configured MTU failed: client=%v server=%v", n.ends[0].err, n.ends[1].err)
+	}
+}

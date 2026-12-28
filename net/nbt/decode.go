@@ -16,6 +16,10 @@ import (
 // Longer NBT arrays are decoded as slices when targeting any.
 const maxReflectArrayLen = 256
 
+// defaultMaxNetworkElements is the default MaxElements budget applied to
+// NetworkLittleEndian decoders and Unmarshal calls when MaxElements is unset.
+const defaultMaxNetworkElements = 262144
+
 // ErrMaxElements is returned when a Decoder exceeds its configured MaxElements budget.
 var ErrMaxElements = errors.New("nbt: maximum element count exceeded")
 
@@ -67,42 +71,53 @@ func (d *Decoder) checkNetworkBytes(n int64) error {
 	return nil
 }
 
+func (d *Decoder) minListElemSize(listType tagType) int64 {
+	switch listType {
+	case tagByte:
+		return 1
+	case tagInt16:
+		return 2
+	case tagInt32:
+		if d.encKind == encNetworkLittleEndian {
+			return 1
+		}
+		return 4
+	case tagInt64:
+		if d.encKind == encNetworkLittleEndian {
+			return 1
+		}
+		return 8
+	case tagFloat32:
+		return 4
+	case tagFloat64:
+		return 8
+	case tagString:
+		if d.encKind == encNetworkLittleEndian {
+			return 1
+		}
+		return 2
+	case tagStruct:
+		return 1
+	case tagSlice:
+		if d.encKind == encNetworkLittleEndian {
+			return 2
+		}
+		return 5
+	case tagByteArray, tagInt32Array, tagInt64Array:
+		if d.encKind == encNetworkLittleEndian {
+			return 1
+		}
+		return 4
+	default:
+		return 1
+	}
+}
+
 func (d *Decoder) checkGenericListBudget(listType tagType, length int32) error {
 	if listType == tagEnd && length > 0 {
 		return UnexpectedTagError{Off: d.r.offset(), TagType: listType}
 	}
-	var minElem int64
-	switch listType {
-	case tagInt16:
-		minElem = 2
-	case tagFloat32:
-		minElem = 4
-	case tagFloat64:
-		minElem = 8
-	case tagString:
-		if d.encKind == encNetworkLittleEndian {
-			minElem = 1
-		} else {
-			minElem = 2
-		}
-	case tagStruct:
-		minElem = 1
-	case tagSlice:
-		if d.encKind == encNetworkLittleEndian {
-			minElem = 2
-		} else {
-			minElem = 5
-		}
-	case tagByteArray, tagInt32Array, tagInt64Array:
-		if d.encKind == encNetworkLittleEndian {
-			minElem = 1
-		} else {
-			minElem = 4
-		}
-	default:
-		return nil
-	}
-	return d.checkNetworkBytes(int64(length) * minElem)
+	return d.checkNetworkBytes(int64(length) * d.minListElemSize(listType))
 }
 
 func (d *Decoder) checkArrayBudget(length int32, elemSize int64) error {
@@ -132,7 +147,7 @@ func (d *Decoder) readInt32ListChecked() ([]int32, error) {
 
 func (d *Decoder) readInt32SlicePayload(n int32) ([]int32, error) {
 	if d.encKind == encNetworkLittleEndian {
-		c, err := d.r.capacity(int64(n))
+		c, err := d.r.capacity(int64(n), 1)
 		if err != nil {
 			return nil, BufferOverrunError{Op: "Int32Slice"}
 		}
@@ -183,7 +198,7 @@ func (d *Decoder) readInt64ListChecked() ([]int64, error) {
 
 func (d *Decoder) readInt64SlicePayload(n int32) ([]int64, error) {
 	if d.encKind == encNetworkLittleEndian {
-		c, err := d.r.capacity(int64(n))
+		c, err := d.r.capacity(int64(n), 1)
 		if err != nil {
 			return nil, BufferOverrunError{Op: "Int64Slice"}
 		}
@@ -258,7 +273,7 @@ var mapStringAnyType = reflect.TypeOf(map[string]any(nil))
 
 // NewDecoder returns a new Decoder for the input stream reader passed.
 func NewDecoder(r io.Reader) *Decoder {
-	dec := &Decoder{Encoding: NetworkLittleEndian}
+	dec := &Decoder{Encoding: NetworkLittleEndian, MaxElements: defaultMaxNetworkElements}
 	initOffsetReader(&dec.r, r)
 	return dec
 }
@@ -266,6 +281,9 @@ func NewDecoder(r io.Reader) *Decoder {
 // NewDecoderWithEncoding returns a new Decoder for the input stream reader passed with a specific encoding.
 func NewDecoderWithEncoding(r io.Reader, encoding Encoding) *Decoder {
 	dec := &Decoder{Encoding: encoding}
+	if encodingKindOf(encoding) == encNetworkLittleEndian {
+		dec.MaxElements = defaultMaxNetworkElements
+	}
 	initOffsetReader(&dec.r, r)
 	return dec
 }
@@ -290,7 +308,7 @@ func (d *Decoder) Decode(v any) error {
 		}
 	}
 	val := reflect.ValueOf(v)
-	if val.Kind() != reflect.Pointer {
+	if val.Kind() != reflect.Pointer || val.IsNil() {
 		return NonPointerTypeError{ActualType: val.Type()}
 	}
 	t, tagName, err := d.tag()
@@ -351,7 +369,11 @@ func UnmarshalEncoding(data []byte, v any, encoding Encoding) error {
 	s := decodeStatePool.Get().(*decodeState)
 	s.dec.Encoding = encoding
 	s.dec.AllowZero = false
-	s.dec.MaxElements = 0
+	if encodingKindOf(encoding) == encNetworkLittleEndian {
+		s.dec.MaxElements = defaultMaxNetworkElements
+	} else {
+		s.dec.MaxElements = 0
+	}
 	s.dec.depth = 0
 	s.dec.elements = 0
 	s.dec.r.off = 0
@@ -781,7 +803,7 @@ func (d *Decoder) unmarshalInt32ArrayAny() (any, error) {
 		return a, nil
 	}
 	if d.encKind == encNetworkLittleEndian {
-		c, err := d.r.capacity(int64(n))
+		c, err := d.r.capacity(int64(n), 1)
 		if err != nil {
 			return nil, BufferOverrunError{Op: "Int32Slice"}
 		}
@@ -877,7 +899,7 @@ func (d *Decoder) unmarshalInt64ArrayAny() (any, error) {
 		return a, nil
 	}
 	if d.encKind == encNetworkLittleEndian {
-		c, err := d.r.capacity(int64(n))
+		c, err := d.r.capacity(int64(n), 1)
 		if err != nil {
 			return nil, BufferOverrunError{Op: "Int64Slice"}
 		}
@@ -1023,7 +1045,7 @@ func (d *Decoder) unmarshalGenericSliceAny(listType tagType, length int32) ([]an
 	if err := d.checkGenericListBudget(listType, length); err != nil {
 		return nil, err
 	}
-	n, err := d.r.capacity(int64(length))
+	n, err := d.r.capacity(int64(length), d.minListElemSize(listType))
 	if err != nil {
 		return nil, BufferOverrunError{Op: "Slice"}
 	}

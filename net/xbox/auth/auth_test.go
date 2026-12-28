@@ -397,7 +397,7 @@ func TestRestoreRefusesBrokenSnapshots(t *testing.T) {
 }
 
 func TestPlayerMessagingID(t *testing.T) {
-	for _, h := range []string{"Bearer x", "MCToken a.b", "MCToken a.!!!.c", "MCToken a." + base64.RawURLEncoding.EncodeToString([]byte(`{}`)) + ".c"} {
+	for _, h := range []string{"Bearer x", "MCToken a.b", "MCToken a.!!!.c", "MCToken a." + base64.RawURLEncoding.EncodeToString([]byte(`{}`)) + ".c", "MCToken " + strings.Repeat(".", 4096)} {
 		if _, err := playerMessagingID(h); err == nil {
 			t.Fatalf("read a pmid from %q", h)
 		}

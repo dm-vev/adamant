@@ -279,6 +279,7 @@ func (cfg ListenConfig) Listen(address string) (*Listener, error) {
 	l.wg.Add(1 + len(l.socks))
 	go func() {
 		defer l.wg.Done()
+		defer func() { _ = recover() }()
 		_ = l.http.Serve(tcp)
 	}()
 	for _, s := range l.socks {
@@ -542,10 +543,13 @@ func (l *Listener) Serve(s Signaling) error {
 		go func() {
 			defer wg.Done()
 			for sig := range offers {
-				reply := l.answerSignalWithRelay(sig, !local)
-				writeMu.Lock()
-				_ = s.WriteSignal(reply)
-				writeMu.Unlock()
+				func() {
+					defer func() { _ = recover() }()
+					reply := l.answerSignalWithRelay(sig, !local)
+					writeMu.Lock()
+					defer writeMu.Unlock()
+					_ = s.WriteSignal(reply)
+				}()
 			}
 		}()
 	}
@@ -1199,6 +1203,7 @@ const maxPairs = 8
 
 func (l *Listener) read(sock *net.UDPConn) {
 	defer l.wg.Done()
+	defer func() { _ = recover() }()
 	buf := make([]byte, 1<<16)
 	var msg stun.Message
 	idx := l.socketIndex(sock)
@@ -1226,11 +1231,16 @@ func (l *Listener) read(sock *net.UDPConn) {
 			continue
 		}
 		if r := l.relay.Load(); r != nil && addr == r.server {
-			r.handle(buf[:n], &msg)
+			l.handleRelay(r, buf[:n], &msg)
 			continue
 		}
 		l.dispatch(buf[:n], addr, nil, &msg)
 	}
+}
+
+func (l *Listener) handleRelay(r *relay, b []byte, msg *stun.Message) {
+	defer func() { _ = recover() }()
+	r.handle(b, msg)
 }
 
 // datagram hands a datagram of another protocol to the Datagram of the

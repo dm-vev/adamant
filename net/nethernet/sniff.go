@@ -3,6 +3,7 @@ package nethernet
 import (
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -49,6 +50,11 @@ func (l *sniffListener) end(err error) {
 }
 
 func (l *sniffListener) accept() {
+	defer func() {
+		if r := recover(); r != nil {
+			l.end(fmt.Errorf("nethernet: sniff accept panic: %v", r))
+		}
+	}()
 	var tempDelay time.Duration
 	for {
 		c, err := l.Listener.Accept()
@@ -88,6 +94,11 @@ func (l *sniffListener) accept() {
 // a handshake, which no request of HTTP starts with.
 func (l *sniffListener) sniff(c net.Conn) {
 	defer func() { <-l.sniffing }()
+	defer func() {
+		if r := recover(); r != nil {
+			_ = c.Close()
+		}
+	}()
 	_ = c.SetReadDeadline(time.Now().Add(sniffTimeout))
 	var b [1]byte
 	if _, err := io.ReadFull(c, b[:]); err != nil {

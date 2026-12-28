@@ -10,8 +10,11 @@ import (
 	"time"
 )
 
-// maxQueued bounds the batches queued for a player that reads none.
-const maxQueued = 1024
+// maxQueued and maxQueuedBytes bound the batches queued for a player that reads none.
+const (
+	maxQueued      = 1024
+	maxQueuedBytes = 16 << 20
+)
 
 // maxProxyLinks bounds the concurrent proxy links accepted by a Listener.
 const maxProxyLinks = 64
@@ -26,16 +29,17 @@ type Player struct {
 
 	closed atomic.Bool
 
-	mu         sync.Mutex
-	queue      [][]byte
-	head       int
-	readable   chan struct{}
-	receiver   func([]byte)
-	delivering bool
-	closer     func(error)
-	err        error
-	deadline   time.Time
-	done       chan struct{}
+	mu          sync.Mutex
+	queue       [][]byte
+	head        int
+	queuedBytes int
+	readable    chan struct{}
+	receiver    func([]byte)
+	delivering  bool
+	closer      func(error)
+	err         error
+	deadline    time.Time
+	done        chan struct{}
 }
 
 func newPlayer(l *Link, id uint64, t Token) *Player {
@@ -56,13 +60,14 @@ func (p *Player) deliver(b []byte) {
 		return
 	}
 	if p.receiver == nil || p.delivering {
-		if len(p.queue)-p.head >= maxQueued {
+		if len(p.queue)-p.head >= maxQueued || p.queuedBytes+len(b) > maxQueuedBytes {
 			p.mu.Unlock()
 			p.closeAsync("too many batches queued")
 			return
 		}
 		notify := p.receiver == nil
 		p.queue = append(p.queue, b)
+		p.queuedBytes += len(b)
 		p.mu.Unlock()
 		if notify {
 			select {
@@ -75,8 +80,29 @@ func (p *Player) deliver(b []byte) {
 	recv := p.receiver
 	p.delivering = true
 	p.mu.Unlock()
-	recv(b)
+	if !p.invokeReceiver(recv, b) {
+		return
+	}
 	p.drain()
+}
+
+func (p *Player) invokeReceiver(recv func([]byte), b []byte) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.mu.Lock()
+			p.delivering = false
+			p.mu.Unlock()
+			p.closeAsync("receiver panic")
+			ok = false
+		}
+	}()
+	recv(b)
+	return true
+}
+
+func callCloser(closer func(error), err error) {
+	defer func() { _ = recover() }()
+	closer(err)
 }
 
 // drain delivers queued batches in FIFO order while p.delivering is true.
@@ -92,11 +118,14 @@ func (p *Player) drain() {
 		b := p.queue[p.head]
 		p.queue[p.head] = nil
 		p.head++
+		p.queuedBytes -= len(b)
 		if p.head == len(p.queue) {
 			p.queue, p.head = p.queue[:0], 0
 		}
 		p.mu.Unlock()
-		recv(b)
+		if !p.invokeReceiver(recv, b) {
+			return
+		}
 	}
 }
 
@@ -117,6 +146,7 @@ func (p *Player) ReadMessage() ([]byte, error) {
 			b := p.queue[p.head]
 			p.queue[p.head] = nil
 			p.head++
+			p.queuedBytes -= len(b)
 			if p.head == len(p.queue) {
 				p.queue, p.head = p.queue[:0], 0
 			}
@@ -182,8 +212,8 @@ func (p *Player) OnClose(f func(error)) {
 		p.closer = f
 	}
 	p.mu.Unlock()
-	if err != nil {
-		f(err)
+	if err != nil && f != nil {
+		callCloser(f, err)
 	}
 }
 
@@ -223,9 +253,7 @@ func (p *Player) close(reason string) {
 func (p *Player) closeAsync(reason string) {
 	if p.end(ErrClosed, true) {
 		p.l.forget(p.id)
-		go func() {
-			_ = p.l.write(frameClose, p.id, []byte(reason))
-		}()
+		p.l.queueClose(p.id, reason)
 	}
 }
 
@@ -244,12 +272,12 @@ func (p *Player) end(err error, drop bool) bool {
 	closer := p.closer
 	if drop {
 		clear(p.queue[p.head:])
-		p.queue, p.head = nil, 0
+		p.queue, p.head, p.queuedBytes = nil, 0, 0
 	}
 	close(p.done)
 	p.mu.Unlock()
 	if closer != nil {
-		closer(err)
+		callCloser(closer, err)
 	}
 	return true
 }
@@ -291,6 +319,11 @@ func Listen(addr string, secret []byte) (*Listener, error) {
 }
 
 func (l *Listener) serve() {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = l.Close()
+		}
+	}()
 	var delay time.Duration
 	for {
 		conn, err := l.ln.Accept()
@@ -335,6 +368,7 @@ func (l *Listener) serve() {
 		l.mu.Unlock()
 		go func() {
 			defer func() {
+				_ = recover()
 				l.mu.Lock()
 				delete(l.links, link)
 				l.mu.Unlock()

@@ -193,3 +193,12 @@ func TestParseOver64KiBNoPanic(t *testing.T) {
 		t.Fatalf("AttrUsername after 64KiB attr = %q, %v", got, ok)
 	}
 }
+
+func TestAddXORAddressInvalidAddrNoPanic(t *testing.T) {
+	b := NewBuilder(nil, BindingSuccess, [12]byte{1})
+	before := len(b.Bytes())
+	b.AddXORAddress(netip.AddrPort{})
+	if len(b.Bytes()) != before {
+		t.Fatalf("invalid AddrPort wrote %d bytes, want 0", len(b.Bytes())-before)
+	}
+}

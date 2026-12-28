@@ -222,7 +222,7 @@ func (d *Decoder) decodeInt32ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 		return nil
 	}
 	if d.encKind == encNetworkLittleEndian {
-		if _, err := d.r.capacity(int64(n)); err != nil {
+		if _, err := d.r.capacity(int64(n), 1); err != nil {
 			return BufferOverrunError{Op: "Int32Slice"}
 		}
 		for range n {
@@ -265,7 +265,7 @@ func (d *Decoder) decodeInt64ArrayPtr(ptr unsafe.Pointer, f *structField) error 
 		return nil
 	}
 	if d.encKind == encNetworkLittleEndian {
-		if _, err := d.r.capacity(int64(n)); err != nil {
+		if _, err := d.r.capacity(int64(n), 1); err != nil {
 			return BufferOverrunError{Op: "Int64Slice"}
 		}
 		for range n {
@@ -409,7 +409,7 @@ func (d *Decoder) decodeFastSlicePayload(ptr unsafe.Pointer, f *structField, lis
 	if err := d.checkGenericListBudget(listType, length); err != nil {
 		return err
 	}
-	n, err := d.r.capacity(int64(length))
+	n, err := d.r.capacity(int64(length), d.minListElemSize(listType))
 	if err != nil {
 		return BufferOverrunError{Op: "Slice"}
 	}
@@ -541,13 +541,12 @@ func (d *Decoder) decodeFastStructSlice(ptr unsafe.Pointer, f *structField, leng
 	}
 	if capN > 0 {
 		dst.Grow(capN)
-		dst.SetLen(capN)
 	}
 	for i := 0; i < length; i++ {
-		if i == dst.Len() {
+		if i == dst.Cap() {
 			dst.Grow(1)
-			dst.SetLen(i + 1)
 		}
+		dst.SetLen(i + 1)
 		d.depth++
 		if err := d.decodeStructPtr(dst.Index(i).Addr().UnsafePointer(), elemInfo, ""); err != nil {
 			return wrapListInvalidType(err, d.r.offset(), f.elemType, f.name, i, tagStruct)
@@ -874,21 +873,20 @@ func (d *Decoder) unmarshalSliceTag(val reflect.Value, tagName string) error {
 		if err := d.checkGenericListBudget(listType, length); err != nil {
 			return err
 		}
-		n, err := d.r.capacity(int64(length))
+		n, err := d.r.capacity(int64(length), d.minListElemSize(listType))
 		if err != nil {
 			return BufferOverrunError{Op: "Slice"}
 		}
 		if err := d.consumeElements(int(length)); err != nil {
 			return err
 		}
-		v := reflect.MakeSlice(sliceType, n, n)
+		v := reflect.MakeSlice(sliceType, 0, n)
+		elemZero := reflect.Zero(sliceType.Elem())
 		for i := 0; i < int(length); i++ {
 			if listType == tagString && d.isNetworkEncoding() && d.r.offset() >= maximumNetworkOffset {
 				return MaximumBytesReadError{}
 			}
-			if i == v.Len() {
-				v = reflect.Append(v, reflect.Zero(sliceType.Elem()))
-			}
+			v = reflect.Append(v, elemZero)
 			if err := d.unmarshalTag(v.Index(i), listType, ""); err != nil {
 				return wrapListInvalidType(err, d.r.offset(), sliceType.Elem(), tagName, i, listType)
 			}

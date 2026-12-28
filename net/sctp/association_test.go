@@ -2,6 +2,7 @@ package sctp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -402,5 +403,77 @@ func TestReverseOutOfOrderFragmentsAndSack(t *testing.T) {
 		if got[i] != byte(i+1) {
 			t.Fatalf("byte %d = %d, want %d", i, got[i], byte(i+1))
 		}
+	}
+}
+
+func TestOversizedInitAckCookieAndForwardTSNStreamPinning(t *testing.T) {
+	now := time.Unix(1, 0)
+	// INIT_ACK carrying a state cookie that cannot fit in MaxPacketSize is rejected.
+	var sent [][]byte
+	c := New(Config{MaxPacketSize: 1200}, func(b []byte) { sent = append(sent, bytes.Clone(b)) })
+	c.Connect(now)
+	sent = nil
+	hugeCookie := make([]byte, 1200)
+	ack := initChunk{
+		tag:        42,
+		window:     65536,
+		outStreams: 64,
+		inStreams:  64,
+		tsn:        100,
+		cookie:     hugeCookie,
+	}
+	c.handleInitAck(chunk{typ: chunkInitAck, value: ack.marshal()}, now)
+	if c.state != stateCookieWait || len(sent) != 0 {
+		t.Fatalf("oversized INIT_ACK cookie transitioned to state=%v sent=%d", c.state, len(sent))
+	}
+
+	// handleForwardTSN naming > maxInStreams unused streams must not permanently pin
+	// a.streams against legitimate ordered streams.
+	var delivered []uint16
+	a := New(Config{OnMessage: func(stream uint16, _ uint32, _ []byte) {
+		delivered = append(delivered, stream)
+	}}, func([]byte) {})
+	a.state = stateEstablished
+	a.peerCum = 10
+	// Seed one legitimate active stream first.
+	a.receive(inFragment{tsn: 11, stream: 0, ssn: 0, flags: flagBegin | flagEnd, data: []byte{1}})
+	// Flood FORWARD TSN with maxInStreams + 50 bogus stream entries.
+	var fwd []byte
+	fwd = binary.BigEndian.AppendUint32(fwd, 20)
+	for i := range maxInStreams + 50 {
+		fwd = binary.BigEndian.AppendUint16(fwd, uint16(100+i))
+		fwd = binary.BigEndian.AppendUint16(fwd, 5)
+	}
+	a.handleForwardTSN(chunk{typ: chunkForwardTSN, value: fwd})
+	if len(a.streams) > maxInStreams {
+		t.Fatalf("streams grew to %d > %d", len(a.streams), maxInStreams)
+	}
+	if a.streams[0] == nil || !a.streams[0].touched {
+		t.Fatal("FORWARD TSN evicted legitimate touched stream 0")
+	}
+	// A brand-new legitimate stream (stream 2) must still be admitted by evicting
+	// an unused FORWARD TSN stream.
+	a.receive(inFragment{tsn: 21, stream: 2, ssn: 0, flags: flagBegin | flagEnd, data: []byte{2}})
+	if len(delivered) != 2 || delivered[1] != 2 {
+		t.Fatalf("delivered = %v, want [0 2]", delivered)
+	}
+
+	// performPendingReset with > 8 streams drops matching unordered fragments cleanly.
+	a.unordered.add(inFragment{tsn: 30, stream: 10, flags: flagUnordered | flagBegin, data: []byte("a")})
+	a.unordered.add(inFragment{tsn: 31, stream: 99, flags: flagUnordered | flagBegin, data: []byte("b")})
+	a.held = 2
+	streams := make([]uint16, 16)
+	for i := range streams {
+		streams[i] = uint16(10 + i)
+	}
+	a.reset.waiting = &incomingReset{seq: a.reset.nextIn, last: a.peerCum, streams: streams}
+	if !a.performPendingReset() {
+		t.Fatal("performPendingReset did not run")
+	}
+	if _, exists := a.unordered.byTSN[30]; exists {
+		t.Fatal("unordered fragment on reset stream 10 was not dropped")
+	}
+	if _, exists := a.unordered.byTSN[31]; !exists {
+		t.Fatal("unordered fragment on unrelated stream 99 was dropped")
 	}
 }

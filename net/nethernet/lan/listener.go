@@ -1,6 +1,7 @@
 package lan
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -112,6 +113,11 @@ func (l *Listener) NetworkID() uint64 { return l.id }
 func (l *Listener) Addr() net.Addr { return l.conn.LocalAddr() }
 
 func (l *Listener) read() {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = l.Close()
+		}
+	}()
 	buf := make([]byte, maxPacket)
 	for {
 		n, from, err := l.conn.ReadFromUDPAddrPort(buf)
@@ -122,8 +128,13 @@ func (l *Listener) read() {
 			}
 			continue
 		}
-		l.handle(buf[:n], netip.AddrPortFrom(from.Addr().Unmap(), from.Port()))
+		l.handleSafe(buf[:n], netip.AddrPortFrom(from.Addr().Unmap(), from.Port()))
 	}
+}
+
+func (l *Listener) handleSafe(b []byte, from netip.AddrPort) {
+	defer func() { _ = recover() }()
+	l.handle(b, from)
 }
 
 // handle handles a datagram from an address. Anything that is not a packet
@@ -184,13 +195,19 @@ func (l *Listener) allowIP(ip netip.Addr) bool {
 	defer l.mu.Unlock()
 	r, ok := l.ipLimits[ip]
 	if !ok && len(l.ipLimits) >= maxTrackedIPs {
+		var oldestKey netip.Addr
+		var oldestTime time.Time
 		for k, v := range l.ipLimits {
-			if now.Sub(v.window) > peerTTL {
+			if now.Sub(v.window) >= time.Second {
 				delete(l.ipLimits, k)
+				continue
+			}
+			if !oldestKey.IsValid() || v.window.Before(oldestTime) {
+				oldestKey, oldestTime = k, v.window
 			}
 		}
-		if len(l.ipLimits) >= maxTrackedIPs {
-			return false
+		if len(l.ipLimits) >= maxTrackedIPs && oldestKey.IsValid() {
+			delete(l.ipLimits, oldestKey)
 		}
 	}
 	if !ok || now.Sub(r.window) >= time.Second {
@@ -276,11 +293,19 @@ func (l *Listener) Servers() map[uint64]ServerData {
 
 // ReadSignal returns the next signal a peer sent.
 func (l *Listener) ReadSignal() (nethernet.Signal, error) {
+	return l.ReadSignalContext(context.Background())
+}
+
+// ReadSignalContext returns the next signal a peer sent, or ctx.Err() if ctx
+// ends first.
+func (l *Listener) ReadSignalContext(ctx context.Context) (nethernet.Signal, error) {
 	select {
 	case s := <-l.signals:
 		return s, nil
 	case <-l.closed:
 		return nethernet.Signal{}, net.ErrClosed
+	case <-ctx.Done():
+		return nethernet.Signal{}, ctx.Err()
 	}
 }
 

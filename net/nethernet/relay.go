@@ -282,6 +282,7 @@ func (r *relay) reschedule() {
 }
 
 func (r *relay) fire() {
+	defer func() { _ = recover() }()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {

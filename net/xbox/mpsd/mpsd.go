@@ -112,6 +112,9 @@ type Host struct {
 	// changes is signalled when the session changed; one goroutine at a
 	// time handles the changes.
 	changes chan struct{}
+	// friendReqs coalesces friend request notifications so a single
+	// goroutine invokes cfg.FriendRequests.
+	friendReqs chan struct{}
 }
 
 // rotateMembers is the count of members past which the session is replaced
@@ -120,7 +123,11 @@ type Host struct {
 // stays open for members joining it meanwhile.
 const rotateMembers = 28
 
-var rotateGrace = 30 * time.Second
+var (
+	rotateGrace     = 30 * time.Second
+	rtaPingInterval = 30 * time.Second
+	rtaWriteTimeout = 10 * time.Second
+)
 
 // Publish creates the session of a game and its activity handle.
 func Publish(ctx context.Context, cfg Config, status Status) (*Host, error) {
@@ -134,6 +141,9 @@ func Publish(ctx context.Context, cfg Config, status Status) (*Host, error) {
 		cfg.Endpoints.RTA = DefaultEndpoints.RTA
 	}
 	h := &Host{cfg: cfg, name: strings.ToUpper(newUUID()), status: status, nonces: make(map[string]string), changes: make(chan struct{}, 1)}
+	if cfg.FriendRequests != nil {
+		h.friendReqs = make(chan struct{}, 1)
+	}
 	if err := h.connect(ctx); err != nil {
 		return nil, err
 	}
@@ -146,6 +156,9 @@ func Publish(ctx context.Context, cfg Config, status Status) (*Host, error) {
 		return nil, err
 	}
 	go h.handleChanges()
+	if h.friendReqs != nil {
+		go h.handleFriendRequests()
+	}
 	return h, nil
 }
 
@@ -182,6 +195,9 @@ func (h *Host) Close(ctx context.Context) error {
 	h.mu.Lock()
 	if !h.closed {
 		close(h.changes)
+		if h.friendReqs != nil {
+			close(h.friendReqs)
+		}
 	}
 	h.closed = true
 	h.mu.Unlock()
@@ -228,6 +244,7 @@ func (h *Host) connect(ctx context.Context) error {
 		return fmt.Errorf("mpsd: real-time activity: %w", err)
 	}
 	ws.SetReadLimit(64 << 10)
+	ws.SetWriteTimeout(rtaWriteTimeout)
 	_, xuid, err := h.cfg.Token(ctx)
 	if err != nil {
 		_ = ws.Close()
@@ -259,6 +276,7 @@ func (h *Host) connect(ctx context.Context) error {
 		return context.Cause(ctx)
 	}
 	_ = ws.SetReadDeadline(time.Time{})
+	ws.SetReadTimeout(2 * rtaPingInterval)
 	if h.cfg.FriendRequests != nil {
 		// The friends of the account, whose requests it may take.
 		friends, _ := json.Marshal([]any{1, 2, "https://social.xboxlive.com/users/xuid(" + xuid + ")/friends"})
@@ -278,7 +296,9 @@ func (h *Host) connect(ctx context.Context) error {
 	}
 	h.rta, h.connection = ws, connection
 	h.mu.Unlock()
-	go h.watch(ws)
+	rtaDone := make(chan struct{})
+	go h.pingRTA(ws, rtaDone)
+	go h.watch(ws, rtaDone)
 	return nil
 }
 
@@ -305,17 +325,40 @@ func subscribed(data []byte) (string, error) {
 	return custom.ConnectionID, nil
 }
 
+// pingRTA sends periodic WebSocket pings to detect black-holed RTA connections.
+func (h *Host) pingRTA(ws *websocket.Conn, done <-chan struct{}) {
+	defer func() { _ = recover() }()
+	t := time.NewTicker(rtaPingInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			if err := ws.Ping(nil); err != nil {
+				_ = ws.Close()
+				return
+			}
+		}
+	}
+}
+
 // watch reads the real-time activity connection until it drops, after
 // which the next Update connects again.
-func (h *Host) watch(ws *websocket.Conn) {
+func (h *Host) watch(ws *websocket.Conn, done chan struct{}) {
+	defer func() {
+		_ = recover()
+		close(done)
+		_ = ws.Close()
+		h.mu.Lock()
+		if h.rta == ws {
+			h.rta = nil
+		}
+		h.mu.Unlock()
+	}()
 	for {
 		_, data, err := ws.ReadMessage()
 		if err != nil {
-			h.mu.Lock()
-			if h.rta == ws {
-				h.rta = nil
-			}
-			h.mu.Unlock()
 			return
 		}
 		h.event(data)
@@ -338,8 +381,15 @@ func (h *Host) event(data []byte) {
 	if json.Unmarshal(msg[2], &ev) != nil {
 		return
 	}
-	if ev.NotificationType == "IncomingFriendRequestCountChanged" && h.cfg.FriendRequests != nil {
-		go h.cfg.FriendRequests()
+	if ev.NotificationType == "IncomingFriendRequestCountChanged" && h.friendReqs != nil {
+		h.mu.Lock()
+		if !h.closed {
+			select {
+			case h.friendReqs <- struct{}{}:
+			default:
+			}
+		}
+		h.mu.Unlock()
 	}
 	if ev.NCID != "" {
 		h.mu.Lock()
@@ -353,14 +403,28 @@ func (h *Host) event(data []byte) {
 	}
 }
 
+func (h *Host) handleFriendRequests() {
+	defer func() { _ = recover() }()
+	for range h.friendReqs {
+		func() {
+			defer func() { _ = recover() }()
+			h.cfg.FriendRequests()
+		}()
+	}
+}
+
 // handleChanges hands each member that joined the session a nonce, which
 // its game waits for before it joins, and replaces the session by a new one
 // once it nears the count of members it takes.
 func (h *Host) handleChanges() {
+	defer func() { _ = recover() }()
 	for range h.changes {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		_ = h.updateNonces(ctx)
-		cancel()
+		func() {
+			defer func() { _ = recover() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_ = h.updateNonces(ctx)
+			cancel()
+		}()
 	}
 }
 
@@ -436,6 +500,7 @@ func (h *Host) rotate(ctx context.Context) error {
 		return err
 	}
 	time.AfterFunc(rotateGrace, func() {
+		defer func() { _ = recover() }()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_ = h.request(ctx, http.MethodPut, h.urlOf(old), map[string]any{

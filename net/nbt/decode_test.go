@@ -346,7 +346,12 @@ func TestNetworkGenericListAndVarintLimits(t *testing.T) {
 		varInt32.Write(elem)
 	}
 	varInt32.WriteByte(byte(tagEnd))
-	if err := UnmarshalEncoding(varInt32.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+	if err := UnmarshalEncoding(varInt32.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("NetworkLittleEndian int32 varint array default limit: got %v, want ErrMaxElements", err)
+	}
+	decVarInt32 := NewDecoderWithEncoding(bytes.NewReader(varInt32.Bytes()), NetworkLittleEndian)
+	decVarInt32.MaxElements = count + 16
+	if err := decVarInt32.Decode(new(map[string]any)); !errors.As(err, new(MaximumBytesReadError)) {
 		t.Fatalf("NetworkLittleEndian int32 varint array: got %v, want MaximumBytesReadError", err)
 	}
 
@@ -361,7 +366,12 @@ func TestNetworkGenericListAndVarintLimits(t *testing.T) {
 		strList.Write(sElem)
 	}
 	strList.WriteByte(byte(tagEnd))
-	if err := UnmarshalEncoding(strList.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+	if err := UnmarshalEncoding(strList.Bytes(), new(map[string]any), NetworkLittleEndian); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("NetworkLittleEndian string list default limit: got %v, want ErrMaxElements", err)
+	}
+	decStrList := NewDecoderWithEncoding(bytes.NewReader(strList.Bytes()), NetworkLittleEndian)
+	decStrList.MaxElements = count + 16
+	if err := decStrList.Decode(new(map[string]any)); !errors.As(err, new(MaximumBytesReadError)) {
 		t.Fatalf("NetworkLittleEndian string list: got %v, want MaximumBytesReadError", err)
 	}
 
@@ -414,7 +424,9 @@ func TestNetworkGenericListAndVarintLimits(t *testing.T) {
 	type i32ArrHolder struct {
 		I [1]int32 `nbt:"i"`
 	}
-	if err := UnmarshalEncoding(varInt32.Bytes(), new(i32ArrHolder), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+	decI32Skip := NewDecoderWithEncoding(bytes.NewReader(varInt32.Bytes()), NetworkLittleEndian)
+	decI32Skip.MaxElements = count + 16
+	if err := decI32Skip.Decode(new(i32ArrHolder)); !errors.As(err, new(MaximumBytesReadError)) {
 		t.Fatalf("NetworkLittleEndian int32 array skip: got %v, want MaximumBytesReadError", err)
 	}
 	var varInt64 bytes.Buffer
@@ -429,7 +441,86 @@ func TestNetworkGenericListAndVarintLimits(t *testing.T) {
 	type i64ArrHolder struct {
 		L [1]int64 `nbt:"l"`
 	}
-	if err := UnmarshalEncoding(varInt64.Bytes(), new(i64ArrHolder), NetworkLittleEndian); !errors.As(err, new(MaximumBytesReadError)) {
+	decI64Skip := NewDecoderWithEncoding(bytes.NewReader(varInt64.Bytes()), NetworkLittleEndian)
+	decI64Skip.MaxElements = count + 16
+	if err := decI64Skip.Decode(new(i64ArrHolder)); !errors.As(err, new(MaximumBytesReadError)) {
 		t.Fatalf("NetworkLittleEndian int64 array skip: got %v, want MaximumBytesReadError", err)
+	}
+}
+
+func TestTypedNilPointerAndUpfrontPreallocBounds(t *testing.T) {
+	raw, err := Marshal(map[string]any{"x": int32(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type sample struct {
+		X int32 `nbt:"x"`
+	}
+	var (
+		nilMap    *map[string]any
+		nilAny    *any
+		nilStruct *sample
+		nilInt    *int32
+	)
+	for _, dst := range []any{nilMap, nilAny, nilStruct, nilInt} {
+		var target NonPointerTypeError
+		if err := Unmarshal(raw, dst); !errors.As(err, &target) {
+			t.Fatalf("Unmarshal(%T(nil)): got %v, want NonPointerTypeError", dst, err)
+		}
+	}
+
+	// Disk encodings (LittleEndian / BigEndian) allow large legitimate lists
+	// (> defaultMaxNetworkElements) without a global MaxElements cap.
+	const diskCount = defaultMaxNetworkElements + 5000
+	var diskBuf bytes.Buffer
+	ow := &offsetWriter{Writer: &diskBuf, WriteByte: diskBuf.WriteByte}
+	root(ow, LittleEndian)
+	_ = ow.WriteByte(byte(tagSlice))
+	_ = LittleEndian.WriteString(ow, "e")
+	_ = ow.WriteByte(byte(tagByte))
+	_ = LittleEndian.WriteInt32(ow, diskCount)
+	diskBuf.Write(make([]byte, diskCount))
+	_ = ow.WriteByte(byte(tagEnd))
+	var diskOut map[string]any
+	if err := UnmarshalEncoding(diskBuf.Bytes(), &diskOut, LittleEndian); err != nil {
+		t.Fatalf("disk LittleEndian > defaultMaxNetworkElements failed: %v", err)
+	}
+
+	// NetworkLittleEndian rejects > defaultMaxNetworkElements empty compounds by default.
+	var netBomb bytes.Buffer
+	netBomb.Write([]byte{byte(tagStruct), 0, byte(tagSlice), 1, 'e', byte(tagStruct)})
+	var tmp [binary.MaxVarintLen64]byte
+	n := binary.PutUvarint(tmp[:], uint64((defaultMaxNetworkElements+10)<<1))
+	netBomb.Write(tmp[:n])
+	netBomb.Write(make([]byte, defaultMaxNetworkElements+10))
+	netBomb.WriteByte(byte(tagEnd))
+	if err := Unmarshal(netBomb.Bytes(), new(map[string]any)); !errors.Is(err, ErrMaxElements) {
+		t.Fatalf("NetworkLittleEndian empty compound bomb: got %v, want ErrMaxElements", err)
+	}
+
+	// Upfront capacity check divides remaining bytes by element wire size (8 for float64)
+	// and caps preallocation at maxPreallocElements across all encodings.
+	var f64Bomb bytes.Buffer
+	f64OW := &offsetWriter{Writer: &f64Bomb, WriteByte: f64Bomb.WriteByte}
+	root(f64OW, LittleEndian)
+	_ = f64OW.WriteByte(byte(tagSlice))
+	_ = LittleEndian.WriteString(f64OW, "f")
+	_ = f64OW.WriteByte(byte(tagFloat64))
+	_ = LittleEndian.WriteInt32(f64OW, 200_000) // needs 1.6 MiB, only 1 MiB follows
+	f64Bomb.Write(make([]byte, 1<<20))
+	alloc := allocated(func() {
+		if err := UnmarshalEncoding(f64Bomb.Bytes(), new(map[string]any), LittleEndian); err == nil {
+			t.Error("oversized float64 list decoded")
+		}
+		type customF64 float64
+		type holder struct {
+			F []customF64 `nbt:"f"`
+		}
+		if err := UnmarshalEncoding(f64Bomb.Bytes(), new(holder), LittleEndian); err == nil {
+			t.Error("oversized custom float64 slice decoded")
+		}
+	})
+	if alloc > 512<<10 {
+		t.Fatalf("oversized float64 list allocated %d bytes upfront", alloc)
 	}
 }
