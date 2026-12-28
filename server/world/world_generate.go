@@ -117,7 +117,7 @@ func (w *World) runGenerationTask(task generationTask) {
 			w.reportFault(f, quarantineKey{})
 			task.col.loadErr = fmt.Errorf("%w: %v", errGenerationPanicked, r)
 		}
-		task.col.fillLight(task.pos)
+		w.fillGeneratedLight(task)
 		task.col.markReady()
 		if !w.closed.Load() {
 			w.Do(func(tx *Tx) {
@@ -162,6 +162,20 @@ func (w *World) runGenerationTask(task generationTask) {
 	task.col.invalidateBlockEntityPayloads()
 	task.col.complete = true
 	task.col.setModified()
+}
+
+func (w *World) fillGeneratedLight(task generationTask) {
+	defer func() {
+		if r := recover(); r != nil {
+			f := newFault(FaultGeneration, r)
+			f.Type, f.Pos = "light fill", cube.Pos{int(task.pos[0]) << 4, 0, int(task.pos[1]) << 4}
+			w.reportFault(f, quarantineKey{})
+			if task.col.loadErr == nil {
+				task.col.loadErr = fmt.Errorf("%w: %v", errGenerationPanicked, r)
+			}
+		}
+	}()
+	task.col.fillLight(task.pos)
 }
 
 // generatedBlockEntities produces default block entity data for NBT blocks in a newly generated chunk.

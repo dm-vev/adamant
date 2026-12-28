@@ -21,8 +21,8 @@ type neighbourUpdateKey struct {
 }
 
 var (
-	neighbourUpdates      sync.Map
-	neighbourUpdateCount  atomic.Int32
+	neighbourUpdates     sync.Map
+	neighbourUpdateCount atomic.Int32
 )
 
 // WithNeighbourBlockUpdate marks block updates at pos in w emitted during fn

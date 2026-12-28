@@ -86,8 +86,8 @@ func (tx *Tx) setCanonicalBlockState(pos cube.Pos, id uint32, flags int) bool {
 			if prototype, ok := b.(NBTer); ok {
 				if w.conf.Blocks.BlockRuntimeID(old) == native.Block {
 					b = old
-				} else {
-					b = DecodeNBT(prototype, previous.EncodeNBT(), w.conf.Blocks).(Block)
+				} else if decoded, ok := DecodeNBT(prototype, previous.EncodeNBT(), w.conf.Blocks).(Block); ok {
+					b = decoded
 				}
 			}
 		}

@@ -3,7 +3,6 @@ package world
 import (
 	"fmt"
 	"maps"
-	"math"
 	"reflect"
 	"strconv"
 
@@ -64,13 +63,13 @@ func structureTemplateVolume(size [3]int) (int, bool) {
 // NewStructureTemplate returns a template of the size passed filled with
 // structure voids.
 func NewStructureTemplate(size [3]int) *StructureTemplate {
-	x, y, z := int64(max(size[0], 0)), int64(max(size[1], 0)), int64(max(size[2], 0))
 	var n int
-	if x > 0 && y > 0 && z > 0 {
-		if x > math.MaxInt/y || x*y > math.MaxInt/z {
-			panic(fmt.Sprintf("structure template: size %v overflows volume", size))
+	if size[0] > 0 && size[1] > 0 && size[2] > 0 {
+		vol, ok := structureTemplateVolume(size)
+		if !ok {
+			panic(fmt.Sprintf("structure template: size %v exceeds max volume %d", size, maxStructureTemplateVolume))
 		}
-		n = int(x * y * z)
+		n = vol
 	}
 	return &StructureTemplate{size: size, blocks: make([]Block, n), liquids: make([]Liquid, n), actors: map[int]map[string]any{}}
 }

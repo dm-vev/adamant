@@ -181,17 +181,8 @@ func (db *DB) canonicalMapIDLocked(s store, nativeID int64) (int32, error) {
 	if !errors.Is(err, leveldb.ErrNotFound) {
 		return 0, fmt.Errorf("read canonical map ID mapping: %w", err)
 	}
-	counter, err := storeGetWithFallback(s, []byte(mapNextCanonicalIDKey), []byte(legacyMapNextCanonicalIDKey))
-	var next int64
-	switch {
-	case err == nil:
-		if len(counter) != 8 {
-			return 0, fmt.Errorf("invalid canonical map ID counter length %d", len(counter))
-		}
-		next = int64(binary.LittleEndian.Uint64(counter))
-	case errors.Is(err, leveldb.ErrNotFound):
-		next = 0
-	default:
+	next, _, err := db.readNextCanonicalMapIDLocked()
+	if err != nil {
 		return 0, fmt.Errorf("read canonical map ID counter: %w", err)
 	}
 	if next < 0 || next > int64(^uint32(0)>>1) {
@@ -202,6 +193,25 @@ func (db *DB) canonicalMapIDLocked(s store, nativeID int64) (int32, error) {
 		return 0, err
 	}
 	return canonicalID, nil
+}
+
+func (db *DB) readNextCanonicalMapIDLocked() (int64, bool, error) {
+	counter, err := db.ldb.Get([]byte(mapNextCanonicalIDKey), nil)
+	hasNew := err == nil
+	if errors.Is(err, leveldb.ErrNotFound) {
+		counter, err = db.ldb.Get([]byte(legacyMapNextCanonicalIDKey), nil)
+	}
+	switch {
+	case err == nil:
+		if len(counter) != 8 {
+			return 0, false, fmt.Errorf("invalid canonical map ID counter length %d", len(counter))
+		}
+		return int64(binary.LittleEndian.Uint64(counter)), hasNew, nil
+	case errors.Is(err, leveldb.ErrNotFound):
+		return 0, false, nil
+	default:
+		return 0, false, err
+	}
 }
 
 // NativeMapID resolves a canonical map ID to its distinct native signed map ID.
@@ -236,29 +246,29 @@ func (db *DB) persistCanonicalMapMapping(s store, nativeID int64, canonicalID in
 	if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
 		return err
 	}
-	next := int64(0)
-	counter, err := storeGetWithFallback(s, []byte(mapNextCanonicalIDKey), []byte(legacyMapNextCanonicalIDKey))
-	if err == nil {
-		if len(counter) != 8 {
-			return fmt.Errorf("invalid canonical map ID counter length %d", len(counter))
-		}
-		next = int64(binary.LittleEndian.Uint64(counter))
-	} else if !errors.Is(err, leveldb.ErrNotFound) {
+	next, hasNewC, err := db.readNextCanonicalMapIDLocked()
+	if err != nil {
 		return err
 	}
-	if canonicalID >= 0 && int64(canonicalID) >= next {
-		next = int64(canonicalID) + 1
-	} else if _, hasNewF := dbGetExists(s, canonicalMapKey(canonicalID)); hasNewF {
+	wantNext := next
+	if canonicalID >= 0 && int64(canonicalID) >= wantNext {
+		wantNext = int64(canonicalID) + 1
+	}
+	if wantNext != next || !hasNewC {
+		// Persist the monotonic counter directly on the DB so deferred commit
+		// batches can never regress it below newer allocations.
+		if err := db.putDirect([]byte(mapNextCanonicalIDKey), int64Bytes(wantNext)); err != nil {
+			return err
+		}
+	}
+	if _, hasNewF := dbGetExists(s, canonicalMapKey(canonicalID)); hasNewF {
 		if _, hasNewR := dbGetExists(s, nativeCanonicalMapKey(nativeID)); hasNewR {
-			if _, hasNewC := dbGetExists(s, []byte(mapNextCanonicalIDKey)); hasNewC {
-				// Both new directions and counter are already stored: reading writes nothing.
-				return nil
-			}
+			// Both new directions are already stored: reading writes nothing.
+			return nil
 		}
 	}
 	s.put(canonicalMapKey(canonicalID), int64Bytes(nativeID))
 	s.put(nativeCanonicalMapKey(nativeID), int32Bytes(canonicalID))
-	s.put([]byte(mapNextCanonicalIDKey), int64Bytes(next))
 	return nil
 }
 

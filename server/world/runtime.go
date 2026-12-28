@@ -31,32 +31,50 @@ func (tx *Tx) RegionRandom() *vanilla.Random {
 // EntityByUUID resolves a loaded entity without loading chunks or reopening its
 // transaction-bound implementation. UUID and Bedrock UniqueID are separate keys.
 func (tx *Tx) EntityByUUID(id uuid.UUID) (Entity, bool) {
+	handle, ok := tx.lookupEntityByUUID(id)
+	if !ok {
+		return nil, false
+	}
+	state := handle.state
+	if state == nil {
+		return nil, false
+	}
+	return state.entity(tx, handle), true
+}
+
+func (tx *Tx) lookupEntityByUUID(id uuid.UUID) (*EntityHandle, bool) {
 	w := tx.World()
 	tx.lockShared()
+	defer tx.unlockShared()
 	handle, ok := w.entitiesByUUID[id]
 	if ok && tx.region != nil {
 		ok = tx.region.ownsEntity(w, handle)
 	}
-	tx.unlockShared()
-	if !ok {
-		return nil, false
-	}
-	return handle.state.entity(tx, handle), true
+	return handle, ok
 }
 
 // EntityByUniqueID resolves a loaded entity by its persisted Bedrock actor ID.
 func (tx *Tx) EntityByUniqueID(id int64) (Entity, bool) {
+	handle, ok := tx.lookupEntityByUniqueID(id)
+	if !ok {
+		return nil, false
+	}
+	state := handle.state
+	if state == nil {
+		return nil, false
+	}
+	return state.entity(tx, handle), true
+}
+
+func (tx *Tx) lookupEntityByUniqueID(id int64) (*EntityHandle, bool) {
 	w := tx.World()
 	tx.lockShared()
+	defer tx.unlockShared()
 	handle, ok := w.entitiesByUniqueID[id]
 	if ok && tx.region != nil {
 		ok = tx.region.ownsEntity(w, handle)
 	}
-	tx.unlockShared()
-	if !ok {
-		return nil, false
-	}
-	return handle.state.entity(tx, handle), true
+	return handle, ok
 }
 
 // CreakingActive evaluates vanilla 26.3's gameplay/creaking_active attribute.

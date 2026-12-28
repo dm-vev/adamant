@@ -340,7 +340,7 @@ func (chunk *Chunk) BiomeStorages() []*PalettedStorage {
 // sub chunk exists at the given y, the block is assumed to be air.
 func (chunk *Chunk) Block(x uint8, y int16, z uint8, layer uint8) uint32 {
 	sub := chunk.sub[chunk.SubIndex(y)]
-	if uint8(len(sub.storages)) <= layer {
+	if len(sub.storages) <= int(layer) {
 		return chunk.air
 	}
 	return sub.storages[layer].At(x, uint8(y), z)
@@ -387,11 +387,11 @@ func (chunk *Chunk) SetBlock(x uint8, y int16, z uint8, layer uint8, block uint3
 	if layer != 0 && len(sub.storages) != 0 {
 		sub.storages[0].SetStateID(x, uint8(y), z, 0)
 	}
-	if uint8(len(sub.storages)) <= layer && block == chunk.air {
+	if len(sub.storages) <= int(layer) && block == chunk.air {
 		// Air was set at n layer, but there were less than n layers, so there already was air there.
 		return
 	}
-	if uint8(len(sub.storages)) <= layer {
+	if len(sub.storages) <= int(layer) {
 		sub.Layer(layer).Set(x, uint8(y), z, block)
 		chunk.recalculateHeightMap = true
 		return
@@ -405,7 +405,7 @@ func (chunk *Chunk) SetBlock(x uint8, y int16, z uint8, layer uint8, block uint3
 // If the layer does not exist yet, it is initialised directly with a palette containing air and the runtime IDs.
 func (chunk *Chunk) LayerStorageWithTwoRuntimeIDs(y int16, layer uint8, runtimeID1, runtimeID2 uint32) (*PalettedStorage, uint16, uint16) {
 	sub := chunk.sub[chunk.SubIndex(y)]
-	if uint8(len(sub.storages)) <= layer {
+	if len(sub.storages) <= int(layer) {
 		valueCount := 1
 		index1, index2 := uint16(0), uint16(0)
 		if runtimeID1 != sub.air {
@@ -439,12 +439,10 @@ func (chunk *Chunk) LayerStorageWithTwoRuntimeIDs(y int16, layer uint8, runtimeI
 		}
 		storage := newPalettedStorageWithValues(indices, size, valuesCopy)
 
-		currentLayers := uint8(len(sub.storages))
-		for currentLayers < layer {
+		for len(sub.storages) < int(layer) {
 			sub.storages = append(sub.storages, emptyStorage(sub.air))
-			currentLayers++
 		}
-		if currentLayers == layer {
+		if len(sub.storages) == int(layer) {
 			sub.storages = append(sub.storages, storage)
 		} else {
 			sub.storages[layer] = storage

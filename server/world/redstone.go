@@ -366,6 +366,16 @@ func (e *redstoneEngine) dropDirty() {
 	if e != nil {
 		clear(e.dirty)
 		clear(e.dirtyByChanged)
+		clear(e.dirtyScratch)
+		clear(e.dirtyByChangedScratch)
+		clear(e.pendingProducers)
+		clear(e.circuitOutputs)
+		clear(e.circuitOutputCauses)
+		clear(e.circuitPowerOutputs)
+		clear(e.circuitInputs)
+		clear(e.evaluating)
+		clear(e.suppressedSources)
+		e.readingCircuitOutputs = false
 	}
 }
 

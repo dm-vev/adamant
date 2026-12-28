@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
 
 	"github.com/df-mc/goleveldb/leveldb"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -39,6 +40,7 @@ const (
 
 // Raid is the world-owned state of a village raid.
 type Raid struct {
+	mu               sync.RWMutex
 	id               int64
 	center           cube.Pos
 	status           RaidStatus
@@ -72,7 +74,9 @@ func (h RaidTransaction) Leader(r *Raid, wave int) (Entity, bool) {
 	if r == nil {
 		return nil, false
 	}
+	r.mu.RLock()
 	id, ok := r.leaders[wave]
+	r.mu.RUnlock()
 	if !ok {
 		return nil, false
 	}
@@ -88,47 +92,131 @@ func (h RaidTransaction) SetLeader(r *Raid, wave int, e Entity) {
 	if r == nil || e == nil {
 		return
 	}
+	id := e.H().UUID()
+	r.mu.Lock()
 	if r.leaders == nil {
 		r.leaders = make(map[int]uuid.UUID)
 	}
-	r.leaders[wave] = e.H().UUID()
+	r.leaders[wave] = id
+	r.mu.Unlock()
 }
 
 // ID returns the persistent raid identifier.
-func (r *Raid) ID() int64 { return r.id }
+func (r *Raid) ID() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.id
+}
 
 // Center returns the village center currently used by the raid.
-func (r *Raid) Center() cube.Pos { return r.center }
+func (r *Raid) Center() cube.Pos {
+	if r == nil {
+		return cube.Pos{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.center
+}
 
 // Active reports whether the raid is active and ongoing.
-func (r *Raid) Active() bool { return r != nil && r.active && r.status == RaidOngoing }
+func (r *Raid) Active() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.active && r.status == RaidOngoing
+}
 
 // Victory reports if the village won the raid, as Raid.isVictory.
-func (r *Raid) Victory() bool { return r.status == RaidVictory }
+func (r *Raid) Victory() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.status == RaidVictory
+}
 
 // Loss reports if the village lost the raid, as Raid.isLoss.
-func (r *Raid) Loss() bool { return r.status == RaidDefeat }
+func (r *Raid) Loss() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.status == RaidDefeat
+}
 
 // Stopped reports if the raid was stopped, as Raid.isStopped.
-func (r *Raid) Stopped() bool { return r.status == RaidStopped }
+func (r *Raid) Stopped() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.status == RaidStopped
+}
 
 // FirstWaveSpawned reports if a wave of raiders came, as
 // Raid.hasFirstWaveSpawned.
-func (r *Raid) FirstWaveSpawned() bool { return r.groupsSpawned > 0 }
+func (r *Raid) FirstWaveSpawned() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.groupsSpawned > 0
+}
 
 // BetweenWaves reports if the raid waits for its next wave, as
 // Raid.isBetweenWaves.
-func (r *Raid) BetweenWaves() bool { return r.groupsSpawned > 0 && r.cooldown > 0 }
+func (r *Raid) BetweenWaves() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.groupsSpawned > 0 && r.cooldown > 0
+}
 
 // Status returns the raid's terminal or ongoing state.
-func (r *Raid) Status() RaidStatus { return r.status }
+func (r *Raid) Status() RaidStatus {
+	if r == nil {
+		return RaidStopped
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.status
+}
 
 // Contains reports whether e is registered as a member of this raid.
 func (r *Raid) Contains(e Entity) bool {
 	if r == nil || e == nil {
 		return false
 	}
-	_, ok := r.members[e.H().UUID()]
+	id := e.H().UUID()
+	r.mu.RLock()
+	_, ok := r.members[id]
+	r.mu.RUnlock()
+	return ok
+}
+
+func (r *Raid) snapshotMembers() []uuid.UUID {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]uuid.UUID, 0, len(r.members))
+	for id := range r.members {
+		out = append(out, id)
+	}
+	return out
+}
+
+func (r *Raid) isHero(id uuid.UUID) bool {
+	r.mu.RLock()
+	_, ok := r.heroes[id]
+	r.mu.RUnlock()
 	return ok
 }
 
@@ -140,10 +228,17 @@ func (h RaidTransaction) At(pos cube.Pos) *Raid {
 	var found *Raid
 	best := int64(1<<63 - 1)
 	for _, raid := range tx.World().raids {
-		if !raid.Active() {
+		if raid == nil {
 			continue
 		}
-		dx, dy, dz := int64(pos[0]-raid.center[0]), int64(pos[1]-raid.center[1]), int64(pos[2]-raid.center[2])
+		raid.mu.RLock()
+		active := raid.active && raid.status == RaidOngoing
+		center := raid.center
+		raid.mu.RUnlock()
+		if !active {
+			continue
+		}
+		dx, dy, dz := int64(pos[0]-center[0]), int64(pos[1]-center[1]), int64(pos[2]-center[2])
 		distance := dx*dx + dy*dy + dz*dz
 		if distance > raidVillageRadius*raidVillageRadius {
 			continue
@@ -176,17 +271,26 @@ func (h RaidTransaction) RegisterRaider(raidID int64, e Entity) bool {
 	tx.lockShared()
 	defer tx.unlockShared()
 	r := tx.World().raids[raidID]
-	if r == nil || !r.Active() || e == nil {
+	if r == nil || e == nil {
 		return false
 	}
 	id := e.H().UUID()
-	if _, exists := r.members[id]; exists {
+	var maxHealth float64
+	if health, ok := e.(interface{ MaxHealth() float64 }); ok {
+		maxHealth = health.MaxHealth()
+	}
+	r.mu.Lock()
+	if !r.active || r.status != RaidOngoing {
+		r.mu.Unlock()
 		return false
 	}
-	if health, ok := e.(interface{ MaxHealth() float64 }); ok {
-		r.totalHealth += health.MaxHealth()
+	if _, exists := r.members[id]; exists {
+		r.mu.Unlock()
+		return false
 	}
+	r.totalHealth += maxHealth
 	r.members[id] = struct{}{}
+	r.mu.Unlock()
 	tx.World().raidByRaider[id] = raidID
 	return true
 }
@@ -206,25 +310,33 @@ func (h RaidTransaction) RaiderDied(e Entity) {
 	}
 	delete(tx.World().raidByRaider, id)
 	raid := tx.World().raids[raidID]
-	if raid != nil {
-		if health, ok := e.(interface {
-			Health() float64
-			MaxHealth() float64
-		}); ok {
-			remaining := health.Health()
-			if dead, ok := e.(interface{ Dead() bool }); ok && dead.Dead() {
-				remaining = health.MaxHealth()
-			}
-			raid.totalHealth = max(0.0, raid.totalHealth-remaining)
-		}
-		delete(raid.members, id)
-		for wave, leader := range raid.leaders {
-			// Raider.die: the raid loses the captain of the wave.
-			if leader == id {
-				delete(raid.leaders, wave)
-			}
+	if raid == nil {
+		return
+	}
+	var remaining float64
+	hasHealth := false
+	if health, ok := e.(interface {
+		Health() float64
+		MaxHealth() float64
+	}); ok {
+		hasHealth = true
+		remaining = health.Health()
+		if dead, ok := e.(interface{ Dead() bool }); ok && dead.Dead() {
+			remaining = health.MaxHealth()
 		}
 	}
+	raid.mu.Lock()
+	if hasHealth {
+		raid.totalHealth = max(0.0, raid.totalHealth-remaining)
+	}
+	delete(raid.members, id)
+	for wave, leader := range raid.leaders {
+		// Raider.die: the raid loses the captain of the wave.
+		if leader == id {
+			delete(raid.leaders, wave)
+		}
+	}
+	raid.mu.Unlock()
 }
 
 // RaiderKilled records a player who killed a raider as a hero of the raid the raider belonged to.
@@ -243,10 +355,13 @@ func (h RaidTransaction) RaiderKilled(raider, killer Entity) {
 	if r == nil {
 		return
 	}
+	heroID := killer.H().UUID()
+	r.mu.Lock()
 	if r.heroes == nil {
 		r.heroes = make(map[uuid.UUID]struct{})
 	}
-	r.heroes[killer.H().UUID()] = struct{}{}
+	r.heroes[heroID] = struct{}{}
+	r.mu.Unlock()
 }
 
 // TryApplyBadOmen reports whether Bad Omen may transition to Raid Omen at pos.
@@ -292,11 +407,15 @@ func (h RaidTransaction) TryApplyRaidOmen(player Entity) bool {
 	}
 	r := tx.Raids().At(center)
 	if r != nil {
+		omen := positioned.RaidOmenLevel()
+		r.mu.Lock()
 		if r.started && r.omenLevel >= 5 {
+			r.mu.Unlock()
 			return false
 		}
-		r.omenLevel = min(5, max(1, r.omenLevel+positioned.RaidOmenLevel()))
+		r.omenLevel = min(5, max(1, r.omenLevel+omen))
 		r.postRaidTicks = 0
+		r.mu.Unlock()
 		return true
 	}
 	groups := map[Difficulty]int{DifficultyEasy: 3, DifficultyNormal: 5, DifficultyHard: 7}[tx.World().Difficulty()]
@@ -316,6 +435,10 @@ func (h RaidTransaction) Tick() {
 
 // tickRaids is the body of RaidTransaction.Tick.
 func (tx *Tx) tickRaids() {
+	if tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { tx.tickRaids() })
+		return
+	}
 	w := tx.World()
 	ids := make([]int64, 0, len(w.raids))
 	for id := range w.raids {
@@ -327,8 +450,8 @@ func (tx *Tx) tickRaids() {
 		if r == nil {
 			continue
 		}
-		if r.status == RaidStopped {
-			for member := range r.members {
+		if r.Stopped() {
+			for _, member := range r.snapshotMembers() {
 				if w.raidByRaider[member] == id {
 					delete(w.raidByRaider, member)
 				}
@@ -336,81 +459,140 @@ func (tx *Tx) tickRaids() {
 			delete(w.raids, id)
 			continue
 		}
-		if r.status == RaidVictory || r.status == RaidDefeat {
-			r.celebrationTicks++
-			tx.updateRaidBar(r)
-			if r.celebrationTicks >= 600 {
-				r.status, r.active = RaidStopped, false
-				tx.hideRaidBar(r)
-			}
-			continue
-		}
-		if r.status != RaidOngoing {
-			continue
-		}
-		r.active = tx.ChunkLoaded(chunkPosFromBlockPos(r.center))
-		if !r.active {
-			tx.hideRaidBar(r)
-			continue
-		}
-		if !tx.POIs().IsVillage(r.center) {
-			sections := tx.POIs().VillageSections(r.center, 2)
-			if len(sections) > 0 {
-				r.center = cube.Pos{sections[0][0] + 8, sections[0][1] + 8, sections[0][2] + 8}
-			} else if r.groupsSpawned == 0 {
-				r.status, r.active = RaidStopped, false
-				tx.hideRaidBar(r)
-				continue
-			} else {
-				r.status, r.active = RaidDefeat, false
-				r.celebrationTicks = 1
-				tx.updateRaidBar(r)
-				continue
-			}
-		}
-		r.ticksActive++
-		center := mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])}
-		for memberID := range r.members {
-			if entity, ok := tx.EntityByUUID(memberID); ok && entity.Position().Sub(center).LenSqr() >= 12544 {
-				tx.Raids().RaiderDied(entity)
-			}
-		}
-		if r.ticksActive >= raidTimeoutTicks {
+		tx.tickRaid(r)
+	}
+}
+
+func (tx *Tx) tickRaid(r *Raid) {
+	status := r.Status()
+	if status == RaidVictory || status == RaidDefeat {
+		r.mu.Lock()
+		r.celebrationTicks++
+		done := r.celebrationTicks >= 600
+		if done {
 			r.status, r.active = RaidStopped, false
-			tx.hideRaidBar(r)
-			continue
 		}
-		alive := len(r.members)
-		if alive == 0 && r.groupsSpawned < r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) {
-			if r.cooldown == -1 && r.groupsSpawned > 0 {
-				r.cooldown = raidWaveCooldown
-			}
-			if r.cooldown <= 0 {
-				if !tx.spawnRaidWave(r) {
-					r.spawnFailures++
-					if r.spawnFailures > 5 {
-						r.status, r.active = RaidStopped, false
-						tx.hideRaidBar(r)
-					} else {
-						r.cooldown = 1
-					}
-				}
-			} else {
-				r.cooldown--
-			}
-		}
-		if r.started && r.groupsSpawned >= r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) && len(r.members) == 0 {
-			if r.postRaidTicks < 40 {
-				r.postRaidTicks++
-			} else {
-				r.status, r.active = RaidVictory, false
-				tx.rewardRaidHeroes(r)
-			}
-		}
-		if r.status != RaidOngoing {
-			continue
-		}
+		r.mu.Unlock()
 		tx.updateRaidBar(r)
+		if done {
+			tx.hideRaidBar(r)
+		}
+		return
+	}
+	if status != RaidOngoing {
+		return
+	}
+	centerPos := r.Center()
+	active := tx.ChunkLoaded(chunkPosFromBlockPos(centerPos))
+	r.mu.Lock()
+	r.active = active
+	r.mu.Unlock()
+	if !active {
+		tx.hideRaidBar(r)
+		return
+	}
+	if !tx.relocateRaidCenter(r, centerPos) {
+		return
+	}
+	tx.pruneDistantRaiders(r)
+	r.mu.Lock()
+	r.ticksActive++
+	timedOut := r.ticksActive >= raidTimeoutTicks
+	if timedOut {
+		r.status, r.active = RaidStopped, false
+	}
+	r.mu.Unlock()
+	if timedOut {
+		tx.hideRaidBar(r)
+		return
+	}
+	tx.advanceRaidWaves(r)
+	if r.Status() == RaidOngoing {
+		tx.updateRaidBar(r)
+	}
+}
+
+func (tx *Tx) relocateRaidCenter(r *Raid, centerPos cube.Pos) bool {
+	if tx.POIs().IsVillage(centerPos) {
+		return true
+	}
+	sections := tx.POIs().VillageSections(centerPos, 2)
+	if len(sections) > 0 {
+		r.mu.Lock()
+		r.center = cube.Pos{sections[0][0] + 8, sections[0][1] + 8, sections[0][2] + 8}
+		r.mu.Unlock()
+		return true
+	}
+	r.mu.Lock()
+	firstSpawned := r.groupsSpawned > 0
+	if !firstSpawned {
+		r.status, r.active = RaidStopped, false
+	} else {
+		r.status, r.active = RaidDefeat, false
+		r.celebrationTicks = 1
+	}
+	r.mu.Unlock()
+	if !firstSpawned {
+		tx.hideRaidBar(r)
+	} else {
+		tx.updateRaidBar(r)
+	}
+	return false
+}
+
+func (tx *Tx) pruneDistantRaiders(r *Raid) {
+	centerPos := r.Center()
+	center := mgl64.Vec3{float64(centerPos[0]), float64(centerPos[1]), float64(centerPos[2])}
+	for _, memberID := range r.snapshotMembers() {
+		if entity, ok := tx.EntityByUUID(memberID); ok && entity.Position().Sub(center).LenSqr() >= 12544 {
+			tx.Raids().RaiderDied(entity)
+		}
+	}
+}
+
+func (tx *Tx) advanceRaidWaves(r *Raid) {
+	r.mu.Lock()
+	alive := len(r.members)
+	totalWaves := r.groupCount + canonicalStateBoolInt(r.omenLevel > 1)
+	shouldSpawn := false
+	if alive == 0 && r.groupsSpawned < totalWaves {
+		if r.cooldown == -1 && r.groupsSpawned > 0 {
+			r.cooldown = raidWaveCooldown
+		}
+		if r.cooldown <= 0 {
+			shouldSpawn = true
+		} else {
+			r.cooldown--
+		}
+	}
+	r.mu.Unlock()
+	if shouldSpawn && !tx.spawnRaidWave(r) {
+		r.mu.Lock()
+		r.spawnFailures++
+		stop := r.spawnFailures > 5
+		if stop {
+			r.status, r.active = RaidStopped, false
+		} else {
+			r.cooldown = 1
+		}
+		r.mu.Unlock()
+		if stop {
+			tx.hideRaidBar(r)
+		}
+	}
+	r.mu.Lock()
+	victory := false
+	if r.started && r.groupsSpawned >= r.groupCount+canonicalStateBoolInt(r.omenLevel > 1) && len(r.members) == 0 {
+		if r.postRaidTicks < 40 {
+			r.postRaidTicks++
+		} else {
+			r.status, r.active = RaidVictory, false
+			victory = true
+		}
+	}
+	r.mu.Unlock()
+	if victory {
+		tx.rewardRaidHeroes(r)
 	}
 }
 
@@ -418,7 +600,7 @@ func (tx *Tx) tickRaids() {
 // Village. Rewarding a player is its own: a panic of it is blamed on it.
 func (tx *Tx) rewardRaidHeroes(r *Raid) {
 	for player := range tx.Players() {
-		if _, hero := r.heroes[player.H().UUID()]; !hero {
+		if !r.isHero(player.H().UUID()) {
 			continue
 		}
 		if reward, ok := player.(interface{ GrantHeroOfTheVillage(*Tx, int) }); ok {
@@ -436,8 +618,11 @@ func (tx *Tx) spawnRaidWave(r *Raid) bool {
 	if !ok {
 		return false
 	}
+	r.mu.RLock()
 	wave := r.groupsSpawned + 1
-	members := raidWaveComposition(tx, wave, r.groupCount, r.omenLevel, tx.World().Difficulty(), tx.LocalDifficulty(spawn).Effective)
+	groupCount, omenLevel := r.groupCount, r.omenLevel
+	r.mu.RUnlock()
+	members := raidWaveComposition(tx, wave, groupCount, omenLevel, tx.World().Difficulty(), tx.LocalDifficulty(spawn).Effective)
 	spawned, ravagers := 0, 0
 	for _, member := range members {
 		for range member.count {
@@ -463,10 +648,12 @@ func (tx *Tx) spawnRaidWave(r *Raid) bool {
 	if spawned == 0 {
 		return false
 	}
+	r.mu.Lock()
 	r.started = true
 	r.groupsSpawned++
 	r.cooldown = -1
 	r.postRaidTicks = 0
+	r.mu.Unlock()
 	return true
 }
 
@@ -545,13 +732,16 @@ func raidWaveComposition(tx *Tx, wave, groups, omen int, difficulty Difficulty, 
 }
 
 func (tx *Tx) raidSpawnPosition(r *Raid) (cube.Pos, bool) {
-	seconds := r.cooldown / 20
+	r.mu.RLock()
+	cooldown, center := r.cooldown, r.center
+	r.mu.RUnlock()
+	seconds := cooldown / 20
 	distanceScale := max(0.0, 0.22*float64(seconds)-0.24)
 	angle := tx.World().r.Float64() * 2 * math.Pi
 	for attempt := range 8 {
 		a := angle + math.Pi*float64(attempt)/8
-		x := r.center[0] + int(math.Floor(math.Cos(a)*32*distanceScale)) + tx.World().r.IntN(3)*int(distanceScale)
-		z := r.center[2] + int(math.Floor(math.Sin(a)*32*distanceScale)) + tx.World().r.IntN(3)*int(distanceScale)
+		x := center[0] + int(math.Floor(math.Cos(a)*32*distanceScale)) + tx.World().r.IntN(3)*int(distanceScale)
+		z := center[2] + int(math.Floor(math.Sin(a)*32*distanceScale)) + tx.World().r.IntN(3)*int(distanceScale)
 		if !tx.ChunkLoaded(ChunkPos{int32(x >> 4), int32(z >> 4)}) {
 			// Not generated yet: the owner does not wait for it.
 			continue
@@ -560,7 +750,7 @@ func (tx *Tx) raidSpawnPosition(r *Raid) (cube.Pos, bool) {
 		candidate := cube.Pos{x, y, z}
 		airPos := candidate.Side(cube.FaceUp)
 		headPos := airPos.Side(cube.FaceUp)
-		if absInt(y-r.center[1]) <= raidVillageRadius && (!tx.POIs().IsVillage(candidate) || seconds <= 7) && tx.Block(candidate).Model().FaceSolid(candidate, cube.FaceUp, tx) && len(tx.Block(airPos).Model().BBox(airPos, tx)) == 0 && len(tx.Block(headPos).Model().BBox(headPos, tx)) == 0 {
+		if absInt(y-center[1]) <= raidVillageRadius && (!tx.POIs().IsVillage(candidate) || seconds <= 7) && tx.Block(candidate).Model().FaceSolid(candidate, cube.FaceUp, tx) && len(tx.Block(airPos).Model().BBox(airPos, tx)) == 0 && len(tx.Block(headPos).Model().BBox(headPos, tx)) == 0 {
 			return airPos, true
 		}
 	}
@@ -569,7 +759,7 @@ func (tx *Tx) raidSpawnPosition(r *Raid) (cube.Pos, bool) {
 
 func (tx *Tx) updateRaidBar(r *Raid) {
 	currentHealth := 0.0
-	for memberID := range r.members {
+	for _, memberID := range r.snapshotMembers() {
 		entity, ok := tx.EntityByUUID(memberID)
 		if !ok {
 			continue
@@ -578,16 +768,19 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 			currentHealth += max(0.0, health.Health())
 		}
 	}
+	r.mu.RLock()
+	totalHealth, status, center := r.totalHealth, r.status, r.center
+	r.mu.RUnlock()
 	percentage := 1.0
-	if r.totalHealth > 0 {
-		percentage = currentHealth / r.totalHealth
+	if totalHealth > 0 {
+		percentage = currentHealth / totalHealth
 	}
 	percentage = max(0.0, min(1.0, percentage))
 	text := "Raid"
-	if r.status == RaidVictory {
+	if status == RaidVictory {
 		text = "Raid Victory"
 	}
-	if r.status == RaidDefeat {
+	if status == RaidDefeat {
 		text = "Raid Defeat"
 	}
 	barChanged := !r.barShown || text != r.barText || percentage != r.barPercent
@@ -599,7 +792,7 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 	for player := range tx.Players() {
 		pid := player.H().UUID()
 		_, wasShown := r.barViewers[pid]
-		distance := player.Position().Sub(mgl64.Vec3{float64(r.center[0]), float64(r.center[1]), float64(r.center[2])}).LenSqr()
+		distance := player.Position().Sub(mgl64.Vec3{float64(center[0]), float64(center[1]), float64(center[2])}).LenSqr()
 		inRange := distance <= float64(raidVillageRadius*raidVillageRadius)
 		if inRange {
 			nextViewers[pid] = player.H()
@@ -740,23 +933,26 @@ func (w *World) encodeRaids() ([]byte, error) {
 	records := make([]raidSave, 0, len(ids))
 	for _, id := range ids {
 		raid := w.raids[id]
+		raid.mu.RLock()
 		members := make([]uuid.UUID, 0, len(raid.members))
 		for member := range raid.members {
 			members = append(members, member)
 		}
-		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
 		heroes := make([]uuid.UUID, 0, len(raid.heroes))
 		for hero := range raid.heroes {
 			heroes = append(heroes, hero)
 		}
-		sort.Slice(heroes, func(i, j int) bool { return heroes[i].String() < heroes[j].String() })
-		records = append(records, raidSave{
+		rec := raidSave{
 			ID: raid.id, Center: raid.center, Status: raid.status, Active: raid.active,
 			Started: raid.started, TicksActive: raid.ticksActive, OmenLevel: raid.omenLevel,
 			GroupsSpawned: raid.groupsSpawned, GroupCount: raid.groupCount, Cooldown: raid.cooldown,
 			PostRaidTicks: raid.postRaidTicks, CelebrationTicks: raid.celebrationTicks, SpawnFailures: raid.spawnFailures, TotalHealth: raid.totalHealth,
-			Members: members, Heroes: heroes,
-		})
+		}
+		raid.mu.RUnlock()
+		sort.Slice(members, func(i, j int) bool { return members[i].String() < members[j].String() })
+		sort.Slice(heroes, func(i, j int) bool { return heroes[i].String() < heroes[j].String() })
+		rec.Members, rec.Heroes = members, heroes
+		records = append(records, rec)
 	}
 	return json.Marshal(records)
 }

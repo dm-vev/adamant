@@ -205,13 +205,16 @@ func (v *ReadView) LiquidRID(pos cube.Pos) (uint32, bool) {
 // hold a liquid, as Tx.MayContainLiquid does for settled columns.
 func (v *ReadView) MayContainLiquid(lo, hi cube.Pos) bool {
 	minY, maxY := max(lo[1], v.w.ra[0]), min(hi[1], v.w.ra[1])
-	if minY > maxY {
+	if minY > maxY || lo[0] > hi[0] || lo[2] > hi[2] {
 		return false
 	}
-	low, high := chunkPosFromBlockPos(lo), chunkPosFromBlockPos(hi)
-	for cx := low[0]; cx <= high[0]; cx++ {
-		for cz := low[1]; cz <= high[1]; cz++ {
-			c := v.column(ChunkPos{cx, cz})
+	minX, minZ, maxX, maxZ := int64(lo[0]>>4), int64(lo[2]>>4), int64(hi[0]>>4), int64(hi[2]>>4)
+	if _, ok := chunkRectCount64(minX, minZ, maxX, maxZ, maxLiquidQueryChunks); !ok {
+		return true
+	}
+	for cx := minX; cx <= maxX; cx++ {
+		for cz := minZ; cz <= maxZ; cz++ {
+			c := v.column(ChunkPos{int32(cx), int32(cz)})
 			if c == nil {
 				// Not knowing, the caller reads every block and misses.
 				return true

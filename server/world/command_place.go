@@ -37,7 +37,9 @@ func (tx *Tx) SetBlockFromCommand(pos cube.Pos, b Block, source BlockState) {
 			if given, ok := b.(NBTer); ok {
 				data = given.EncodeNBT()
 			}
-			shapedBlock = DecodeNBT(prototype, data, registry).(Block)
+			if decoded, ok := DecodeNBT(prototype, data, registry).(Block); ok {
+				shapedBlock = decoded
+			}
 		}
 		b = shapedBlock
 	}

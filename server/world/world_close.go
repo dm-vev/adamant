@@ -49,7 +49,12 @@ func (w *World) close() {
 	close(w.closeStarted)
 	w.scheduleMu.Unlock()
 
-	w.scheduling.Wait()
+	if d := w.suspendSync(); d > 0 {
+		w.scheduling.Wait()
+		w.resumeSync(d)
+	} else {
+		w.scheduling.Wait()
+	}
 	w.stopCacheRelease()
 	w.drainGenerationQueue()
 	w.generatorRunning.Wait()
@@ -87,7 +92,12 @@ func (w *World) close() {
 	w.scheduleMu.Lock()
 	w.closeAcceptingEntityTasks.Store(false)
 	w.scheduleMu.Unlock()
-	w.scheduling.Wait()
+	if d := w.suspendSync(); d > 0 {
+		w.scheduling.Wait()
+		w.resumeSync(d)
+	} else {
+		w.scheduling.Wait()
+	}
 
 	close(w.closing)
 	w.running.Wait()

@@ -89,10 +89,19 @@ func (w *World) Border() BorderSettings {
 	return w.border.settings
 }
 
+func isFiniteFloat64(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
 // SetBorder applies saved settings and starts any remaining size transition.
 func (w *World) SetBorder(settings BorderSettings) {
 	if w == nil {
 		return
+	}
+	for _, v := range [...]float64{settings.CenterX, settings.CenterZ, settings.Size, settings.LerpTarget, settings.DamagePerBlock, settings.SafeZone} {
+		if !isFiniteFloat64(v) {
+			return
+		}
 	}
 	w.set.Lock()
 	defer w.set.Unlock()
@@ -115,7 +124,7 @@ func (w *World) SetBorderCenter(x, z float64) {
 
 // SetBorderDamage changes the damage applied per block outside the safe zone.
 func (w *World) SetBorderDamage(damage float64) {
-	if w == nil {
+	if w == nil || !isFiniteFloat64(damage) {
 		return
 	}
 	w.set.Lock()
@@ -125,7 +134,7 @@ func (w *World) SetBorderDamage(damage float64) {
 
 // SetBorderSafeZone changes the distance outside the border at which damage starts.
 func (w *World) SetBorderSafeZone(distance float64) {
-	if w == nil {
+	if w == nil || !isFiniteFloat64(distance) {
 		return
 	}
 	w.set.Lock()
@@ -155,13 +164,16 @@ func (w *World) SetBorderWarningTime(seconds int32) {
 
 // SetBorderSize adds to the target size over ticks, retaining the current state as the transition origin.
 func (w *World) AddBorderSize(amount float64, ticks int64) {
-	if w == nil {
+	if w == nil || !isFiniteFloat64(amount) {
 		return
 	}
 	w.set.Lock()
 	defer w.set.Unlock()
 	b := &w.border
 	target := b.settings.Size + amount
+	if !isFiniteFloat64(target) {
+		return
+	}
 	b.from, b.previousSize, b.duration = b.settings.Size, b.settings.Size, ticks
 	b.settings.LerpTarget, b.settings.LerpTime = target, ticks
 	if ticks <= 0 || b.settings.Size == target {
@@ -172,7 +184,7 @@ func (w *World) AddBorderSize(amount float64, ticks int64) {
 // SetBorderSize transitions from the current size over ticks. Zero ticks sets
 // a static extent. Border progress uses game ticks, not wall-clock time.
 func (w *World) SetBorderSize(size float64, ticks int64) {
-	if w == nil {
+	if w == nil || !isFiniteFloat64(size) {
 		return
 	}
 	w.set.Lock()

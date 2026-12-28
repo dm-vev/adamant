@@ -19,6 +19,83 @@ type txQueue struct {
 	// below. scheduling counts in-flight scheduled work that close must drain.
 	scheduleMu sync.Mutex
 	scheduling sync.WaitGroup
+	// syncMu serialises transactions across goroutines on a Synchronous World
+	// (such as background EntityHandle.scheduleAfter or DoAfter timers racing
+	// with AdvanceTick), while remaining re-entrant for nested transactions on
+	// the same goroutine.
+	syncMu    sync.Mutex
+	syncCond  *sync.Cond
+	syncOwner uint64
+	syncDepth int
+}
+
+// lockSync acquires re-entrant ownership of a Synchronous World for the
+// calling goroutine.
+func (w *World) lockSync() {
+	id := goroutineID()
+	w.syncMu.Lock()
+	for w.syncDepth > 0 && (id == 0 || w.syncOwner != id) {
+		if w.syncCond == nil {
+			w.syncCond = sync.NewCond(&w.syncMu)
+		}
+		w.syncCond.Wait()
+	}
+	w.syncOwner = id
+	w.syncDepth++
+	w.syncMu.Unlock()
+}
+
+// unlockSync releases one re-entrant level of Synchronous World ownership.
+func (w *World) unlockSync() {
+	w.syncMu.Lock()
+	w.syncDepth--
+	if w.syncDepth == 0 {
+		w.syncOwner = 0
+		if w.syncCond != nil {
+			w.syncCond.Broadcast()
+		}
+	}
+	w.syncMu.Unlock()
+}
+
+// suspendSync temporarily releases Synchronous World ownership held by the
+// calling goroutine while waiting for background scheduled tasks to drain.
+func (w *World) suspendSync() int {
+	id := goroutineID()
+	if id == 0 {
+		return 0
+	}
+	w.syncMu.Lock()
+	if w.syncDepth == 0 || w.syncOwner != id {
+		w.syncMu.Unlock()
+		return 0
+	}
+	depth := w.syncDepth
+	w.syncDepth = 0
+	w.syncOwner = 0
+	if w.syncCond != nil {
+		w.syncCond.Broadcast()
+	}
+	w.syncMu.Unlock()
+	return depth
+}
+
+// resumeSync restores Synchronous World ownership after suspendSync.
+func (w *World) resumeSync(depth int) {
+	if depth <= 0 {
+		return
+	}
+	id := goroutineID()
+	w.syncMu.Lock()
+	for w.syncDepth > 0 && (id == 0 || w.syncOwner != id) {
+		if w.syncCond == nil {
+			w.syncCond = sync.NewCond(&w.syncMu)
+		}
+		w.syncCond.Wait()
+	}
+	w.syncOwner = id
+	w.syncDepth += depth
+	w.syncMu.Unlock()
 }
 
 // transaction is a type that may be added to the transaction queue of a World.
@@ -66,6 +143,8 @@ func (w *World) execNormal(ntx normalTransaction) <-chan struct{} {
 	}
 	ntx.c = c
 	if w.conf.Synchronous {
+		w.lockSync()
+		defer w.unlockSync()
 		ntx.Run(w)
 		return c
 	}
@@ -78,18 +157,36 @@ func (w *World) execNormal(ntx normalTransaction) <-chan struct{} {
 func (w *World) weakExec(valid func() bool, cond *sync.Cond, f execFunc, allowClosed bool) <-chan bool {
 	c := make(chan bool, 1)
 	if w.conf.Synchronous {
-		run := valid == nil || valid()
-		if run {
-			// As in weakTransaction.Run, f must not run under cond.L: it may
-			// relock it, e.g. through RemoveEntity.
-			cond.L.Unlock()
-			tx := newTx(w)
-			f(tx)
-			tx.close()
-			tx.runDeferred()
-			cond.L.Lock()
+		if w.closed.Load() && !w.closeAcceptingEntityTasks.Load() && !allowClosed {
+			c <- false
+			return c
 		}
+		// As in weakTransaction.Run, f must not run under cond.L: it may relock
+		// it (e.g. through RemoveEntity), and another transaction currently
+		// holding lockSync may also need cond.L.
+		cond.L.Unlock()
+		w.lockSync()
+		run := (!w.closed.Load() || w.closeAcceptingEntityTasks.Load() || allowClosed) && (valid == nil || valid())
+		if run {
+			tx := newTx(w)
+			func() {
+				defer func() {
+					tx.close()
+					if r := recover(); r != nil {
+						flt := newFault(FaultTransaction, r)
+						flt.Type = panicSite()
+						w.reportFault(flt, quarantineKey{})
+					}
+				}()
+				f(tx)
+				tx.close()
+				tx.runDeferred()
+			}()
+		}
+		w.unlockSync()
+		cond.L.Lock()
 		c <- run
+		cond.Broadcast()
 		return c
 	}
 	w.scheduleMu.Lock()

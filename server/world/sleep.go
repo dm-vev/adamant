@@ -30,7 +30,11 @@ func (ticker) tryAdvanceDay(tx *Tx, timeCycle bool) {
 	}
 
 	for s := range sleepers {
-		if _, ok := s.Sleeping(); !ok {
+		sleeping := false
+		if !tx.ActOn(s, func() { _, sleeping = s.Sleeping() }) {
+			continue
+		}
+		if !sleeping {
 			// We can't advance the time - not everyone is sleeping.
 			return
 		}

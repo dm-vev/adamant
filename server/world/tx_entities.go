@@ -47,15 +47,16 @@ func (tx *Tx) EntitiesWithin(box cube.BBox) iter.Seq[Entity] {
 // within an entity tick may precede migration to a new chunk, so this can differ
 // from the chunk containing e.Position(). The bool is false for removed entities.
 func (tx *Tx) EntityChunk(e Entity) (ChunkPos, bool) {
-	tx.lockShared()
-	state, ok := tx.World().entities[e.H()]
-	if !ok {
-		tx.unlockShared()
+	if e == nil {
 		return ChunkPos{}, false
 	}
-	pos := state.pos
-	tx.unlockShared()
-	return pos, true
+	tx.lockShared()
+	defer tx.unlockShared()
+	state, ok := tx.World().entities[e.H()]
+	if !ok {
+		return ChunkPos{}, false
+	}
+	return state.pos, true
 }
 
 // QueueEntityTick lets an actor created by a block join this tick's entity

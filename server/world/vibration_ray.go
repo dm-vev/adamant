@@ -19,7 +19,7 @@ func vibrationOccluded(tx *Tx, origin, destination mgl64.Vec3) bool {
 		for axis := range 3 {
 			start[axis] = float64(float32(from[axis]) + float32(offset[axis]))
 		}
-		if !vibrationRayOccluded(tx.World(), start, to) {
+		if !vibrationRayOccluded(tx, start, to) {
 			return false
 		}
 	}
@@ -29,9 +29,10 @@ func vibrationOccluded(tx *Tx, origin, destination mgl64.Vec3) bool {
 // Vibration clips select only wool, whose native outline is a full unit cube.
 // Merely visiting a cell is insufficient: a segment entirely inside that cube
 // crosses none of its faces and the native ray/AABB test returns no hit.
-func vibrationRayOccluded(w *World, from, to mgl64.Vec3) bool {
+func vibrationRayOccluded(tx *Tx, from, to mgl64.Vec3) bool {
+	w := tx.World()
 	return walkVibrationRay(from, to, func(pos cube.Pos) bool {
-		block, loaded := w.blockLoaded(pos)
+		block, loaded := tx.blockLoaded(pos)
 		return loaded && w.gameEventBlockFlags(block)&vibrationOccluding != 0 && vibrationRayHitsCube(pos, from, to)
 	})
 }
@@ -43,8 +44,12 @@ func vibrationRayOccluded(w *World, from, to mgl64.Vec3) bool {
 func walkVibrationRay(from, to mgl64.Vec3, blocked func(cube.Pos) bool) bool {
 	var current, target [3]float32
 	for axis := range 3 {
+		if math.IsNaN(from[axis]) || math.IsInf(from[axis], 0) || math.IsNaN(to[axis]) || math.IsInf(to[axis], 0) {
+			return false
+		}
 		current[axis], target[axis] = float32(from[axis]), float32(to[axis])
-		if math.IsNaN(float64(current[axis])) || math.IsNaN(float64(target[axis])) {
+		if math.IsNaN(float64(current[axis])) || math.IsInf(float64(current[axis]), 0) ||
+			math.IsNaN(float64(target[axis])) || math.IsInf(float64(target[axis]), 0) {
 			return false
 		}
 	}

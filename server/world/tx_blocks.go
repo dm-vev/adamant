@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -460,8 +461,10 @@ func (tx *Tx) setStructureBlock(c *Column, sub *chunk.SubChunk, subIndex int, po
 	}
 	if liq != nil {
 		sub.SetBlock(x, y, z, 1, w.conf.Blocks.BlockRuntimeID(liq))
+		c.invalidateSubChunk(int16(subIndex))
 	} else if len(sub.Layers()) > 1 {
 		sub.SetBlock(x, y, z, 1, w.conf.Blocks.AirRuntimeID())
+		c.invalidateSubChunk(int16(subIndex))
 	}
 	w.relightIfChanged(c, pos, oldLight)
 }
@@ -478,6 +481,23 @@ func (tx *Tx) liquid(pos cube.Pos) (Liquid, bool) {
 	return w.liquidInColumn(tx.chunk(chunkPosFromBlockPos(pos)), pos)
 }
 
+const (
+	maxLoadAreaChunks    = 1 << 14
+	maxLiquidQueryChunks = 1024
+)
+
+func chunkRectCount64(minX, minZ, maxX, maxZ, limit int64) (int64, bool) {
+	if minX > maxX || minZ > maxZ || minX < math.MinInt32 || maxX > math.MaxInt32 || minZ < math.MinInt32 || maxZ > math.MaxInt32 {
+		return 0, false
+	}
+	dx := maxX - minX + 1
+	dz := maxZ - minZ + 1
+	if dx <= 0 || dz <= 0 || dx > limit || dz > limit/dx {
+		return 0, false
+	}
+	return dx * dz, true
+}
+
 // mayContainLiquid reports whether a block from lo to hi, inclusive, may
 // hold a liquid: it is false only if none of the sub chunks the range
 // touches has a liquid in the palette of any of its layers.
@@ -485,13 +505,16 @@ func (tx *Tx) mayContainLiquid(lo, hi cube.Pos) bool {
 	w := tx.World()
 	r := w.Range()
 	minY, maxY := max(lo[1], r[0]), min(hi[1], r[1])
-	if minY > maxY {
+	if minY > maxY || lo[0] > hi[0] || lo[2] > hi[2] {
 		return false
 	}
-	low, high := chunkPosFromBlockPos(lo), chunkPosFromBlockPos(hi)
-	for cx := low[0]; cx <= high[0]; cx++ {
-		for cz := low[1]; cz <= high[1]; cz++ {
-			if w.subChunksMayContainLiquid(tx.chunk(ChunkPos{cx, cz}), minY, maxY) {
+	minX, minZ, maxX, maxZ := int64(lo[0]>>4), int64(lo[2]>>4), int64(hi[0]>>4), int64(hi[2]>>4)
+	if _, ok := chunkRectCount64(minX, minZ, maxX, maxZ, maxLiquidQueryChunks); !ok {
+		return true
+	}
+	for cx := minX; cx <= maxX; cx++ {
+		for cz := minZ; cz <= maxZ; cz++ {
+			if w.subChunksMayContainLiquid(tx.chunk(ChunkPos{int32(cx), int32(cz)}), minY, maxY) {
 				return true
 			}
 		}
@@ -549,6 +572,7 @@ func (tx *Tx) setLiquid(pos cube.Pos, b Liquid) {
 		w.viewBlockUpdate(c, pos, b, 0)
 	} else {
 		c.SetBlock(x, y, z, 1, rid)
+		c.invalidateSubChunk(c.SubIndex(y))
 		w.viewBlockUpdate(c, pos, b, 1)
 	}
 	c.setModified()
@@ -736,13 +760,13 @@ func (tx *Tx) LoadArea(min, max cube.Pos) <-chan struct{} {
 		})
 		return done
 	}
-	minX, minZ, maxX, maxZ := int32(min[0]>>4), int32(min[2]>>4), int32(max[0]>>4), int32(max[2]>>4)
-	if minX > maxX || minZ > maxZ {
+	if min[0] > max[0] || min[2] > max[2] {
 		close(done)
 		return done
 	}
-	pending := (int64(maxX) - int64(minX) + 1) * (int64(maxZ) - int64(minZ) + 1)
-	if pending <= 0 {
+	minX, minZ, maxX, maxZ := int64(min[0]>>4), int64(min[2]>>4), int64(max[0]>>4), int64(max[2]>>4)
+	pending, ok := chunkRectCount64(minX, minZ, maxX, maxZ, maxLoadAreaChunks)
+	if !ok {
 		close(done)
 		return done
 	}
@@ -755,7 +779,7 @@ func (tx *Tx) LoadArea(min, max cube.Pos) <-chan struct{} {
 	}
 	for x := minX; x <= maxX; x++ {
 		for z := minZ; z <= maxZ; z++ {
-			pos := ChunkPos{x, z}
+			pos := ChunkPos{int32(x), int32(z)}
 			if !w.loadChunkAsyncCancel(tx, pos, ready, finish) {
 				ready(tx, nil)
 				continue
@@ -806,18 +830,18 @@ func (tx *Tx) FillRID(lo, hi cube.Pos, rid uint32) int {
 		return 0
 	}
 	flags := w.conf.Blocks.BlockFlags(rid)
-	minCX, maxCX := int32(lo[0]>>4), int32(hi[0]>>4)
-	minCZ, maxCZ := int32(lo[2]>>4), int32(hi[2]>>4)
+	minCX, maxCX := int64(lo[0]>>4), int64(hi[0]>>4)
+	minCZ, maxCZ := int64(lo[2]>>4), int64(hi[2]>>4)
 	const maxFillChunks = 1 << 16
-	chunkCount := (int64(maxCX) - int64(minCX) + 1) * (int64(maxCZ) - int64(minCZ) + 1)
-	if chunkCount <= 0 || chunkCount > maxFillChunks {
+	chunkCount, ok := chunkRectCount64(minCX, minCZ, maxCX, maxCZ, maxFillChunks)
+	if !ok {
 		return 0
 	}
 	touched := make([]ChunkPos, 0, int(chunkCount))
 	total := 0
 	for cx := minCX; cx <= maxCX; cx++ {
 		for cz := minCZ; cz <= maxCZ; cz++ {
-			chunkPos := ChunkPos{cx, cz}
+			chunkPos := ChunkPos{int32(cx), int32(cz)}
 			c := tx.chunk(chunkPos)
 			if n := tx.fillChunkRID(c, chunkPos, lo, hi, rid, proto, flags); n > 0 {
 				total += n

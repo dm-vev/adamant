@@ -911,6 +911,13 @@ const DefaultStagingLimit = 256 << 20
 // the bytes they take: Config.StagingFull is called, or else the world
 // saves itself. It runs on a goroutine of its own.
 func (w *World) stagingFull(bytes int) {
+	defer func() {
+		if r := recover(); r != nil {
+			f := newFault(FaultSave, r)
+			f.Type = "staging full"
+			w.reportFault(f, quarantineKey{})
+		}
+	}()
 	if f := w.conf.StagingFull; f != nil {
 		f(w, bytes)
 		return
