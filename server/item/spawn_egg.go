@@ -130,9 +130,6 @@ func (s SpawnEgg) spawn(tx *world.Tx, user User, spawnPos cube.Pos, reason strin
 		return nil
 	}
 	pos := mgl64.Vec3{float64(spawnPos[0]) + 0.5, float64(spawnPos[1]), float64(spawnPos[2]) + 0.5}
-	if tryMoveDown {
-		pos[1]++
-	}
 	opts := world.EntitySpawnOpts{Position: pos, Rotation: cube.Rotation{float64(wrapDegrees(rand.Float32() * 360)), 0}, SpawnReason: reason}
 	if user != nil {
 		opts = stackSpawnOpts(user, opts)
@@ -144,18 +141,17 @@ func (s SpawnEgg) spawn(tx *world.Tx, user User, spawnPos cube.Pos, reason strin
 	if h == nil {
 		h = opts.New(t, emptyEntityConfig{})
 	}
-	e := tx.AddEntity(h)
 	if tryMoveDown {
-		box := e.H().Type().BBox(e).Translate(pos)
+		pos[1]++
+		box := h.Type().BBox(h.WorldlessEntity(tx)).Translate(pos)
 		area := cube.Box(float64(spawnPos[0]), float64(spawnPos[1]), float64(spawnPos[2]), float64(spawnPos[0]+1), float64(spawnPos[1]+1), float64(spawnPos[2]+1))
 		if movedUp {
 			area = area.ExtendTowards(cube.FaceDown, 1)
 		}
-		pos[1] = float64(spawnPos[1]) + 1 + spawnDropOffset(tx, area, box, movedUp)
-		if t, ok := e.(interface{ Teleport(mgl64.Vec3) }); ok {
-			t.Teleport(pos)
-		}
+		pos[1] += spawnDropOffset(tx, area, box, movedUp)
+		h.SetPosition(pos)
 	}
+	e := tx.AddEntity(h)
 	if _, mob := e.(interface{ MaxHealth() float64 }); mob {
 		// Mob.playAmbientSound right after the spawn.
 		tx.PlaySound(e.Position(), sound.Event{Name: "ambient", Entity: s.Entity})
@@ -165,18 +161,31 @@ func (s SpawnEgg) spawn(tx *world.Tx, user User, spawnPos cube.Pos, reason strin
 
 // spawnDropOffset ports Shapes.collide along Y for EntityType.getYOffset:
 // the box falls by one block, or two when moved up, onto the collision
-// boxes of the blocks within area.
+// boxes of the blocks overlapped by its footprint within area's Y range.
 func spawnDropOffset(tx *world.Tx, area, box cube.BBox, movedUp bool) float64 {
 	delta := -1.0
 	if movedUp {
 		delta = -2
 	}
-	min, max := area.Min(), area.Max()
-	for y := int(math.Floor(min[1])); y < int(math.Ceil(max[1])); y++ {
-		p := cube.Pos{int(min[0]), y, int(min[2])}
-		for _, bb := range tx.Block(p).Model().BBox(p, tx) {
-			if bb = bb.Translate(p.Vec3()); bb.IntersectsWith(area) {
-				delta = box.YOffset(bb, delta)
+	minY, maxY := int(math.Floor(area.Min()[1])), int(math.Ceil(area.Max()[1]))
+	minX, maxX := int(math.Floor(box.Min()[0])), int(math.Floor(box.Max()[0]-1e-7))
+	minZ, maxZ := int(math.Floor(box.Min()[2])), int(math.Floor(box.Max()[2]-1e-7))
+	if maxX < minX {
+		maxX = minX
+	}
+	if maxZ < minZ {
+		maxZ = minZ
+	}
+	sweep := box.Extend(mgl64.Vec3{0, delta})
+	for y := minY; y < maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			for z := minZ; z <= maxZ; z++ {
+				p := cube.Pos{x, y, z}
+				for _, bb := range tx.Block(p).Model().BBox(p, tx) {
+					if bb = bb.Translate(p.Vec3()); bb.IntersectsWith(sweep) {
+						delta = box.YOffset(bb, delta)
+					}
+				}
 			}
 		}
 	}

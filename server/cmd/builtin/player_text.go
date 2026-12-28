@@ -24,9 +24,9 @@ func registerPlayerTextCommands(srv serverAdapter) {
 type textCommand struct {
 	gameMaster
 	srv     serverAdapter
-	Targets cmd.Players `cmd:"targets"`
-	Action  string      `cmd:"action"`
-	Value   cmd.Varargs `cmd:"value"`
+	Targets cmd.Players     `cmd:"targets"`
+	Action  titleActionEnum `cmd:"action"`
+	Value   cmd.Varargs     `cmd:"value"`
 }
 
 func newTextCommand(srv serverAdapter) cmd.Command {
@@ -69,7 +69,7 @@ func (c textCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		text := componentText(raw)
 		apply = func(p *player.Player) { p.SendJukeboxPopup(text) }
 	default:
-		o.Errorf("Unknown title action %q", c.Action)
+		o.Errorf("Unknown title action %q", string(c.Action))
 		return
 	}
 	cmd.ForEach(src, o, tx, c.Targets,

@@ -57,15 +57,15 @@ func (k killCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 // damage <targets> <amount> [<type>] [at <location> | by <entity> [from <cause>]].
 type damageCommand struct {
 	gameMaster
-	Targets cmd.Entities         `cmd:"targets"`
-	Amount  float64              `cmd:"amount"`
-	Type    cmd.Optional[string] `cmd:"damageType"`
+	Targets cmd.Entities                 `cmd:"targets"`
+	Amount  float64                      `cmd:"amount"`
+	Type    cmd.Optional[damageTypeEnum] `cmd:"damageType"`
 }
 type damageAtCommand struct {
 	gameMaster
 	Targets  cmd.Entities   `cmd:"targets"`
 	Amount   float64        `cmd:"amount"`
-	Type     string         `cmd:"damageType"`
+	Type     damageTypeEnum `cmd:"damageType"`
 	At       cmd.SubCommand `cmd:"at"`
 	Location mgl64.Vec3     `cmd:"location"`
 }
@@ -73,7 +73,7 @@ type damageByCommand struct {
 	gameMaster
 	Targets cmd.Entities   `cmd:"targets"`
 	Amount  float64        `cmd:"amount"`
-	Type    string         `cmd:"damageType"`
+	Type    damageTypeEnum `cmd:"damageType"`
 	By      cmd.SubCommand `cmd:"by"`
 	Entity  cmd.OneEntity  `cmd:"entity"`
 }
@@ -81,7 +81,7 @@ type damageByFromCommand struct {
 	gameMaster
 	Targets cmd.Entities   `cmd:"targets"`
 	Amount  float64        `cmd:"amount"`
-	Type    string         `cmd:"damageType"`
+	Type    damageTypeEnum `cmd:"damageType"`
 	By      cmd.SubCommand `cmd:"by"`
 	Entity  cmd.OneEntity  `cmd:"entity"`
 	From    cmd.SubCommand `cmd:"from"`
@@ -145,17 +145,17 @@ func newDamageCommand() cmd.Command {
 }
 
 func (d damageCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	applyCommandDamage(src, o, tx, d.Targets, d.Amount, d.Type.LoadOr("generic"), nil, nil)
+	applyCommandDamage(src, o, tx, d.Targets, d.Amount, string(d.Type.LoadOr("generic")), nil, nil)
 }
 
 // The Bedrock damage API carries no positional origin, so `at` only selects
 // the damage type, as Java does for types without position-scaled effects.
 func (d damageAtCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	applyCommandDamage(src, o, tx, d.Targets, d.Amount, d.Type, nil, nil)
+	applyCommandDamage(src, o, tx, d.Targets, d.Amount, string(d.Type), nil, nil)
 }
 
 func (d damageByCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	targets, amount, damageType := d.Targets, d.Amount, d.Type
+	targets, amount, damageType := d.Targets, d.Amount, string(d.Type)
 	cmd.ForEach(src, o, tx, d.Entity,
 		func(_ *world.Tx, _ cmd.Target) struct{} { return struct{}{} },
 		func(src cmd.Source, o *cmd.Output, tx *world.Tx, rs []cmd.Result[struct{}]) {
@@ -169,7 +169,7 @@ func (d damageByCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 }
 
 func (d damageByFromCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	targets, amount, damageType, causeSel := d.Targets, d.Amount, d.Type, d.Cause
+	targets, amount, damageType, causeSel := d.Targets, d.Amount, string(d.Type), d.Cause
 	cmd.ForEach(src, o, tx, d.Entity,
 		func(_ *world.Tx, _ cmd.Target) struct{} { return struct{}{} },
 		func(src cmd.Source, o *cmd.Output, tx *world.Tx, rs []cmd.Result[struct{}]) {

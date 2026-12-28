@@ -62,7 +62,9 @@ func buildBedrockToJavaAliases() map[string]string {
 		"minecraft:small_dripleaf_block":     "minecraft:small_dripleaf",
 		"minecraft:snow":                     "minecraft:snow_block",
 		"minecraft:mob_spawner":              "minecraft:spawner",
+		"minecraft:stonecutter_block":        "minecraft:stonecutter",
 		"minecraft:normal_stone_slab":        "minecraft:stone_slab",
+		"minecraft:normal_stone_stairs":      "minecraft:stone_stairs",
 		"minecraft:hardened_clay":            "minecraft:terracotta",
 		"minecraft:waxed_copper":             "minecraft:waxed_copper_block",
 		"minecraft:zombie_pigman_spawn_egg":  "minecraft:zombified_piglin_spawn_egg",
@@ -210,7 +212,7 @@ func encodeItemPatch(data *javadata.Table, it item.Stack, itemName string, fallb
 		}
 	}
 	added = appendEnchantmentComponents(data, added, it)
-	added = appendItemSpecificComponents(data, added, it.Item())
+	added = appendItemSpecificComponents(data, added, it)
 	return v777.DataComponentPatch{Added: added}
 }
 
@@ -245,7 +247,36 @@ func appendEnchantmentComponents(data *javadata.Table, added []v777.DataComponen
 	return append(added, v777.DataComponent{TypeID: cid, Value: entries, Raw: raw})
 }
 
-func appendItemSpecificComponents(data *javadata.Table, added []v777.DataComponent, it world.Item) []v777.DataComponent {
+func appendItemSpecificComponents(data *javadata.Table, added []v777.DataComponent, st item.Stack) []v777.DataComponent {
+	it := st.Item()
+	if cb, ok := it.(item.Crossbow); ok && !cb.Item.Empty() {
+		if proj := encodeItemStack(data, cb.Item); proj.Count > 0 && proj.ItemID > 0 {
+			cid, exists := data.DataComponentTypeID("minecraft:charged_projectiles")
+			if !exists {
+				cid = v777.ComponentChargedProjectiles
+			}
+			added = append(added, v777.DataComponent{TypeID: cid, Value: []v777.ItemStack{proj}})
+		}
+	}
+	if b, ok := it.(item.Bundle); ok {
+		contents := b.Contents(st)
+		if len(contents.Items) > 0 {
+			if cid, exists := data.DataComponentTypeID("minecraft:bundle_contents"); exists {
+				wireItems := make([]v777.ItemStack, 0, len(contents.Items))
+				for _, entry := range contents.Items {
+					if entry.Empty() {
+						continue
+					}
+					if encoded := encodeItemStack(data, entry); encoded.Count > 0 {
+						wireItems = append(wireItems, encoded)
+					}
+				}
+				if len(wireItems) > 0 {
+					added = append(added, v777.DataComponent{TypeID: cid, Value: wireItems})
+				}
+			}
+		}
+	}
 	if rgb, ok := itemDyedColor(it); ok {
 		if cid, exists := data.DataComponentTypeID("minecraft:dyed_color"); exists {
 			var raw []byte
@@ -478,6 +509,10 @@ const (
 
 // decodeItemStack converts a protocol-aware wire ItemStack into a server item.Stack.
 func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
+	return decodeItemStackWithDepth(data, st, 0)
+}
+
+func decodeItemStackWithDepth(data *javadata.Table, st v777.ItemStack, depth int) item.Stack {
 	if st.Count <= 0 {
 		return item.Stack{}
 	}
@@ -512,12 +547,12 @@ func decodeItemStack(data *javadata.Table, st v777.ItemStack) item.Stack {
 		}
 	}
 	for _, c := range st.Patch.Added {
-		s = applyDecodedComponent(data, s, c, maxDur, customMaxDur)
+		s = applyDecodedComponent(data, s, c, maxDur, customMaxDur, depth)
 	}
 	return s
 }
 
-func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur int) item.Stack {
+func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur, depth int) item.Stack {
 	compName, ok := data.DataComponentTypeName(c.TypeID)
 	if !ok {
 		return s
@@ -581,21 +616,80 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 				}
 			}
 		}
-	case "minecraft:writable_book_content":
-		if bq, ok := s.Item().(item.BookAndQuill); ok {
-			if pages, ok := decodeWritableBookPages(c); ok {
-				bq.Pages = pages
-				s = s.WithItem(bq)
-			}
+	case "minecraft:writable_book_content", "minecraft:written_book_content":
+		if ns, ok := applyDecodedBookComponent(s, compName, c); ok {
+			s = ns
 		}
-	case "minecraft:written_book_content":
-		if wb, ok := s.Item().(item.WrittenBook); ok {
-			if decoded, ok := decodeWrittenBookComponent(c, wb); ok {
-				s = s.WithItem(decoded)
-			}
+	case "minecraft:charged_projectiles", "minecraft:bundle_contents":
+		if ns, ok := applyDecodedNestedComponent(data, s, compName, c, depth); ok {
+			return ns
 		}
 	}
 	return s
+}
+
+// applyDecodedBookComponent applies writable/written book content components.
+func applyDecodedBookComponent(s item.Stack, compName string, c v777.DataComponent) (item.Stack, bool) {
+	switch compName {
+	case "minecraft:writable_book_content":
+		bq, ok := s.Item().(item.BookAndQuill)
+		if !ok {
+			return s, false
+		}
+		pages, ok := decodeWritableBookPages(c)
+		if !ok {
+			return s, false
+		}
+		bq.Pages = pages
+		return s.WithItem(bq), true
+	case "minecraft:written_book_content":
+		wb, ok := s.Item().(item.WrittenBook)
+		if !ok {
+			return s, false
+		}
+		decoded, ok := decodeWrittenBookComponent(c, wb)
+		if !ok {
+			return s, false
+		}
+		return s.WithItem(decoded), true
+	}
+	return s, false
+}
+
+// applyDecodedNestedComponent applies components that embed nested item
+// stacks (charged projectiles, bundle contents), bounded by depth.
+func applyDecodedNestedComponent(data *javadata.Table, s item.Stack, compName string, c v777.DataComponent, depth int) (item.Stack, bool) {
+	if depth >= maxCreativeNestingDepth {
+		return s, false
+	}
+	switch compName {
+	case "minecraft:charged_projectiles":
+		cb, ok := s.Item().(item.Crossbow)
+		wireItems, okWire := c.Value.([]v777.ItemStack)
+		if !ok || !okWire || len(wireItems) == 0 {
+			return s, false
+		}
+		proj := decodeItemStackWithDepth(data, wireItems[0], depth+1)
+		if proj.Empty() {
+			return s, false
+		}
+		cb.Item = proj
+		return s.WithItem(cb), true
+	case "minecraft:bundle_contents":
+		b, ok := s.Item().(item.Bundle)
+		wireItems, okWire := c.Value.([]v777.ItemStack)
+		if !ok || !okWire {
+			return s, false
+		}
+		decoded := make([]item.Stack, 0, len(wireItems))
+		for _, wireItem := range wireItems {
+			if entry := decodeItemStackWithDepth(data, wireItem, depth+1); !entry.Empty() {
+				decoded = append(decoded, entry)
+			}
+		}
+		return b.WithContents(s, item.BundleContents{Items: decoded, Selected: -1}), true
+	}
+	return s, false
 }
 
 func decodeWritableBookPages(c v777.DataComponent) ([]string, bool) {

@@ -481,7 +481,7 @@ func (s *sniffer) Dead() bool { return s.behaviour().dead || s.Health() <= 0 }
 // Panicking reports whether the sniffer runs from danger.
 func (s *sniffer) Panicking() bool { return s.behaviour().panicking() }
 func (s *sniffer) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if s.Dead() || v <= 0 {
+	if s.Dead() || v < 0 {
 		return 0, false
 	}
 	b := s.behaviour()

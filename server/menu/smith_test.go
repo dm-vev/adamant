@@ -12,6 +12,8 @@ import (
 	"github.com/dm-vev/adamant/server/item/recipe"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 var (
@@ -194,4 +196,66 @@ func TestSmithRefused(t *testing.T) {
 			}
 		})
 	})
+}
+
+type smithSoundViewer struct {
+	world.NopViewer
+	sounds []world.Sound
+}
+
+func (v *smithSoundViewer) ViewSound(_ mgl64.Vec3, s world.Sound) {
+	v.sounds = append(v.sounds, s)
+}
+
+func TestSmithSoundOnCommitAndRollback(t *testing.T) {
+	hasSmithSound := func(sounds []world.Sound) bool {
+		for _, s := range sounds {
+			if c, ok := s.(sound.Custom); ok && c.Name == "block.smithing_table.use" && c.Volume == 1 && c.Pitch == 1 {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, commit := range []bool{true, false} {
+		name := "rollback"
+		if commit {
+			name = "commit"
+		}
+		t.Run(name, func(t *testing.T) {
+			w, _ := newWorld(t)
+			viewer := &smithSoundViewer{}
+			loader := world.NewLoader(1, w, viewer)
+			t.Cleanup(func() {
+				<-w.Exec(func(tx *world.Tx) { loader.Close(tx) })
+			})
+
+			<-w.Exec(func(tx *world.Tx) {
+				loader.Move(tx, mgl64.Vec3{})
+				loader.Load(tx, 9)
+			})
+			<-w.Exec(func(tx *world.Tx) {
+				b, _ := stationBatch(t, tx, cube.Pos{}, block.SmithingTable{}, &stationOwner{}, map[int]item.Stack{
+					menu.UISmithingInput:    item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1),
+					menu.UISmithingMaterial: item.NewStack(item.NetheriteIngot{}, 1),
+					menu.UISmithingTemplate: upgradeTemplate,
+				})
+				if err := b.Smith(netheriteSword); err != nil {
+					t.Fatal(err)
+				}
+				if hasSmithSound(viewer.sounds) {
+					t.Fatal("smithing sound played before Commit")
+				}
+				if commit {
+					b.Commit()
+				} else {
+					b.Rollback()
+				}
+			})
+
+			if got := hasSmithSound(viewer.sounds); got != commit {
+				t.Fatalf("commit=%v smithing sound played=%v, want %v (sounds=%#v)", commit, got, commit, viewer.sounds)
+			}
+		})
+	}
 }

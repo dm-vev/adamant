@@ -481,7 +481,7 @@ func (c *CopperGolem) Panicking() bool { return c.b().panicking() }
 // does with a chest.
 func (c *CopperGolem) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	b := c.b()
-	if c.Dead() || d <= 0 {
+	if c.Dead() || d < 0 {
 		return 0, false
 	}
 	if lightning, ok := s.(LightningDamageSource); ok {

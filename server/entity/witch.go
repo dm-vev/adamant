@@ -161,7 +161,7 @@ func (w *witch) MaxHealth() float64     { return w.behaviour().health.MaxHealth(
 func (w *witch) SetMaxHealth(v float64) { w.behaviour().health.SetMaxHealth(v) }
 func (w *witch) Dead() bool             { return w.behaviour().dead || w.Health() <= 0 }
 func (w *witch) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if w.Dead() || d <= 0 {
+	if w.Dead() || d < 0 {
 		return 0, false
 	}
 	b := w.behaviour()

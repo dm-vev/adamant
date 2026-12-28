@@ -795,7 +795,7 @@ func (w *warden) Dead() bool             { return w.state().dead || w.Health() <
 // fights it if it hit directly or from close by.
 func (w *warden) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := w.state()
-	if w.Dead() || d <= 0 {
+	if w.Dead() || d < 0 {
 		return 0, false
 	}
 	_, void := src.(VoidDamageSource)

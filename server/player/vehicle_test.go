@@ -152,11 +152,15 @@ func TestPlayerRidesInertVehicle(t *testing.T) {
 		}
 		p.LeaveVehicle(v)
 
-		// A vehicle gone from the world clears the orphaned riding handle so
-		// the player is not soft-locked riding a removed entity.
+		// A vehicle gone from the world clears the stale riding handle so
+		// the player is not stuck unable to move.
 		tx.RemoveEntity(v)
-		if p.SteerVehicle(1, 1, false) || p.DismountVehicle() || p.Riding() != nil {
-			t.Fatal("the player stayed soft-locked riding a vehicle gone from the world")
+		if p.SteerVehicle(1, 1, false) || p.Riding() != nil {
+			t.Fatal("the player kept riding a vehicle gone from the world")
+		}
+		p.SetRiding(v.H())
+		if p.DismountVehicle() || p.Riding() != nil {
+			t.Fatal("DismountVehicle kept a stale riding handle for a vehicle gone from the world")
 		}
 	})
 }

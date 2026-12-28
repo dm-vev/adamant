@@ -261,7 +261,7 @@ func (s *piglinState) self(e *Ent) world.Entity {
 // a piglin hurt by a living entity calls on its brain.
 func (p *Piglin) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := p.p()
-	if d <= 0 || p.Dead() {
+	if d < 0 || p.Dead() {
 		return 0, false
 	}
 	var ok bool

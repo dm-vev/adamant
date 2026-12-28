@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -251,6 +252,7 @@ func (s *Session) SendHealth(health, maxHP, absorption float64) {
 	ex.lastAbsorption = ab
 	food := ex.lastFood
 	sat := ex.lastSaturation
+	ex.foodSent = true
 	ex.mu.Unlock()
 
 	if attrID, ok := s.table().RegistryID("minecraft:attribute", "minecraft:max_health"); ok && maxHP > 0 {
@@ -283,8 +285,13 @@ func (s *Session) SendHealth(health, maxHP, absorption float64) {
 func (s *Session) SendFood(food int, saturation, _ float64) {
 	ex := s.extras()
 	ex.mu.Lock()
+	if ex.foodSent && ex.lastFood == food && ex.lastSaturation == saturation {
+		ex.mu.Unlock()
+		return
+	}
 	ex.lastFood = food
 	ex.lastSaturation = saturation
+	ex.foodSent = true
 	health := ex.lastHealth
 	ex.mu.Unlock()
 
@@ -295,8 +302,10 @@ func (s *Session) SendFood(food int, saturation, _ float64) {
 	})
 }
 
-// SendExperience sends the player's experience bar progress and level.
+// SendExperience sends the player's experience bar progress, level, and total experience.
 func (s *Session) SendExperience(level int, progress float64) {
+	clamped := min(max(progress, 0), 1)
+	total := int32(xpAtLevel(level) + int(math.Floor(clamped*float64(xpForNextLevel(level)))))
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.lastLevel = int32(level)
@@ -305,7 +314,34 @@ func (s *Session) SendExperience(level int, progress float64) {
 	s.writePacket(&v777.PlayS2CSetExperiencePacket{
 		Progress:        float32(progress),
 		ExperienceLevel: int32(level),
+		TotalExperience: total,
 	})
+}
+
+func xpAtLevel(level int) int {
+	switch {
+	case level <= 0:
+		return 0
+	case level <= 16:
+		return level*level + 6*level
+	case level <= 31:
+		return int(2.5*float64(level*level) - 40.5*float64(level) + 360)
+	default:
+		return int(4.5*float64(level*level) - 162.5*float64(level) + 2220)
+	}
+}
+
+func xpForNextLevel(level int) int {
+	switch {
+	case level <= 0:
+		return 7
+	case level >= 30:
+		return 112 + (level-30)*9
+	case level >= 15:
+		return 37 + (level-15)*5
+	default:
+		return 7 + level*2
+	}
 }
 
 // SendEffect sends a newly added mob effect to the client.
@@ -506,6 +542,7 @@ func (s *Session) resetClientWorldState() {
 	ex.mu.Lock()
 	clear(ex.passengers)
 	clear(ex.pendingLinks)
+	ex.foodSent = false
 	ex.mu.Unlock()
 }
 

@@ -119,8 +119,9 @@ type wanderingTraderBehaviour struct {
 	offersGenerated bool
 	trading         tradingPlayer
 
-	using    item.Stack
-	useTicks int
+	using       item.Stack
+	useTicks    int
+	displayItem item.Stack
 }
 
 // WanderingTrader is a wandering trader entity.
@@ -188,6 +189,7 @@ func (b *wanderingTraderBehaviour) registerGoals(m *Mob) {
 	b.panic = newPanicGoal(.5)
 	ai.Goals.Add(1, b.panic)
 	ai.Goals.Add(1, &lookAtTradingPlayerGoal{newLookAtPlayerGoal(8), b})
+	ai.Goals.Add(2, &traderShowTradesGoal{trader: b})
 	ai.Goals.Add(2, &wanderToPositionGoal{goalFlags: goalFlags{GoalMove}, trader: b, stopDistance: 2, speedModifier: .35})
 	ai.Goals.Add(4, &moveTowardsRestrictionGoal{goalFlags: goalFlags{GoalMove}, speedModifier: .35})
 	ai.Goals.Add(8, newWaterAvoidingRandomStrollGoal(.35))
@@ -365,9 +367,157 @@ func (t *wanderingTrader) viewItems(tx *world.Tx) {
 	tx.ReleaseViewers(viewers)
 }
 
-// HeldItems returns the potion or milk the trader is drinking.
+// traderShowTradesGoal displays matching offered items in the trader's hand
+// when a nearby non-spectator player holds a payment matching CostA of an
+// unexhausted offer, cycling every 40 ticks.
+type traderShowTradesGoal struct {
+	goalFlags
+	trader     *wanderingTraderBehaviour
+	playerItem item.Stack
+	hasItem    bool
+	display    []item.Stack
+	cycle      int
+	index      int
+}
+
+func (g *traderShowTradesGoal) RequiresUpdateEveryTick() bool { return true }
+
+func (g *traderShowTradesGoal) CanUse(m *Mob) bool {
+	_, matches := g.findBestTarget(m)
+	return len(matches) > 0
+}
+
+func (g *traderShowTradesGoal) Start(m *Mob) {
+	held, matches := g.findBestTarget(m)
+	if len(matches) == 0 {
+		return
+	}
+	g.playerItem = held
+	g.hasItem = true
+	g.display = matches
+	g.cycle = 0
+	g.index = 0
+	g.trader.setDisplayItem(m, g.display[0])
+}
+
+func (g *traderShowTradesGoal) Tick(m *Mob) {
+	held, matches := g.findBestTarget(m)
+	if len(matches) == 0 {
+		g.trader.setDisplayItem(m, item.Stack{})
+		return
+	}
+	if !g.hasItem || !villagerSameItem(g.playerItem, held) || len(matches) != len(g.display) {
+		g.playerItem = held
+		g.hasItem = true
+		g.display = matches
+		g.cycle = 0
+		g.index = 0
+		g.trader.setDisplayItem(m, g.display[0])
+		return
+	}
+	if len(g.display) >= 2 {
+		if g.cycle++; g.cycle >= 40 {
+			g.cycle = 0
+			g.index = (g.index + 1) % len(g.display)
+			g.trader.setDisplayItem(m, g.display[g.index])
+		}
+	}
+}
+
+func (g *traderShowTradesGoal) Stop(m *Mob) {
+	g.hasItem = false
+	g.display = nil
+	g.cycle = 0
+	g.index = 0
+	g.trader.setDisplayItem(m, item.Stack{})
+}
+
+func (g *traderShowTradesGoal) findBestTarget(m *Mob) (held item.Stack, matches []item.Stack) {
+	b := g.trader
+	if !b.using.Empty() || !m.Alive() || b.trading.user != nil {
+		return item.Stack{}, nil
+	}
+	searchBox := cube.Box(-8, -8, -8, 8, 8, 8).Translate(m.data.Pos)
+	bestDistSqr := 64.0
+	for e := range m.tx.EntitiesWithin(searchBox) {
+		if !isPlayerEntity(e) {
+			continue
+		}
+		if gm, ok := e.(interface{ GameMode() world.GameMode }); ok && gm.GameMode() == world.GameModeSpectator {
+			continue
+		}
+		distSqr := m.DistanceToSqr(e)
+		if distSqr > bestDistSqr {
+			continue
+		}
+		h, ok := e.(interface {
+			HeldItems() (item.Stack, item.Stack)
+		})
+		if !ok {
+			continue
+		}
+		mainHand, offHand := h.HeldItems()
+		if mainHand.Empty() && offHand.Empty() {
+			continue
+		}
+		if !b.offersGenerated {
+			if err := (&wanderingTrader{Ent: m.Ent}).ensureOffers(); err != nil {
+				return item.Stack{}, nil
+			}
+		}
+		playerHeld, offerMatches := matchTraderOffers(mainHand, offHand, b.offers)
+		if len(offerMatches) == 0 {
+			continue
+		}
+		bestDistSqr = distSqr
+		held = playerHeld
+		matches = offerMatches
+	}
+	return held, matches
+}
+
+func matchTraderOffers(mainHand, offHand item.Stack, offers []MerchantOffer) (item.Stack, []item.Stack) {
+	if !mainHand.Empty() {
+		if out := matchingOfferOutputs(mainHand, offers); len(out) > 0 {
+			return mainHand, out
+		}
+	}
+	if !offHand.Empty() {
+		if out := matchingOfferOutputs(offHand, offers); len(out) > 0 {
+			return offHand, out
+		}
+	}
+	return item.Stack{}, nil
+}
+
+func matchingOfferOutputs(held item.Stack, offers []MerchantOffer) []item.Stack {
+	var out []item.Stack
+	for _, o := range offers {
+		if o.Uses < o.MaxUses && villagerSameItem(held, o.CostA()) {
+			out = append(out, o.Output)
+		}
+	}
+	return out
+}
+
+func (b *wanderingTraderBehaviour) setDisplayItem(m *Mob, st item.Stack) {
+	if b.displayItem.Equal(st) {
+		return
+	}
+	b.displayItem = st
+	if b.using.Empty() {
+		(&wanderingTrader{Ent: m.Ent}).viewItems(m.tx)
+	}
+}
+
+// HeldItems returns the potion or milk the trader is drinking, or the offered
+// trade item it displays to a nearby player.
 func (t *wanderingTrader) HeldItems() (mainHand, offHand item.Stack) {
-	return t.b().using, item.Stack{}
+	b := t.b()
+	if !b.using.Empty() {
+		return b.using, item.Stack{}
+	}
+	return b.displayItem, item.Stack{}
 }
 
 // SetHeldItems changes the item in the hand of the trader and shows its
@@ -435,7 +585,7 @@ func (t *wanderingTrader) Heal(h float64, _ world.HealingSource) float64 {
 
 func (t *wanderingTrader) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := t.b()
-	if t.Dead() || d <= 0 || (src.Fire() && t.hasEffect(effect.FireResistance)) {
+	if t.Dead() || d < 0 || (src.Fire() && t.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	d, ok := b.ai.DamageCooldown(t.tx, d)
@@ -522,6 +672,15 @@ func (t *wanderingTrader) MerchantProfession() string { return "minecraft:wander
 
 // MerchantLevel returns 1: wandering traders have a single trade tier.
 func (t *wanderingTrader) MerchantLevel() int { return 1 }
+
+// MerchantXP returns 0: wandering traders do not gain experience or level up.
+func (t *wanderingTrader) MerchantXP() int { return 0 }
+
+// ShowTradeProgress returns false: wandering traders have no level progress bar.
+func (t *wanderingTrader) ShowTradeProgress() bool { return false }
+
+// MerchantTitle returns the display title for the wandering trader's trade screen.
+func (t *wanderingTrader) MerchantTitle() string { return "Wandering Trader" }
 
 // MerchantOffers returns the trader's offers.
 func (t *wanderingTrader) MerchantOffers() ([]MerchantOffer, error) {

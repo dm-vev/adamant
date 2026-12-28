@@ -5,10 +5,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
@@ -31,35 +33,47 @@ type creativeSlotEntry struct {
 }
 
 type sessionExtras struct {
-	mu                  sync.Mutex
-	inInventoryTx       atomic.Bool
-	changingHeldSlot    atomic.Bool
-	swingingArm         atomic.Bool
-	lastHealth          float64
-	lastAbsorption      float64
-	lastFood            int
-	lastSaturation      float64
-	lastXP              float32
-	lastLevel           int32
-	prevInputFlags      uint8
-	menuSlotCount       int
-	anvilName           string
-	anvilNameSet        bool
-	anvilNameUsed       bool
-	lecternBook         item.Stack
-	merchantOffers      []entity.MerchantOffer
-	selectedTrade       int
-	selectedStonecutter int
-	selectedLoom        int
-	dragMode            int8
-	dragSlots           []int16
-	creativeMem         [46]creativeSlotEntry
-	hiddenHud           map[hud.Element]bool
-	hudUpdates          map[hud.Element]bool
-	debugShapes         map[debug.Shape]struct{}
-	inputLocks          map[input.Lock]bool
-	passengers          map[int32][]int32
-	pendingLinks        map[*world.EntityHandle][]pendingPassenger
+	mu                   sync.Mutex
+	inInventoryTx        atomic.Bool
+	changingHeldSlot     atomic.Bool
+	swingingArm          atomic.Bool
+	placingBlock         atomic.Bool
+	selfEquipping        atomic.Bool
+	lastSelfEquipNano    atomic.Int64
+	lastHealth           float64
+	lastAbsorption       float64
+	lastFood             int
+	lastSaturation       float64
+	foodSent             bool
+	lastXP               float32
+	lastLevel            int32
+	prevInputFlags       uint8
+	menuSlotCount        int
+	anvilName            string
+	anvilNameSet         bool
+	anvilNameUsed        bool
+	lecternBook          item.Stack
+	selectedTrade        int
+	merchantOffers       []entity.MerchantOffer
+	selectedStonecutter  int
+	selectedLoom         int
+	dragMode             int8
+	dragSlots            []int16
+	creativeMem          [46]creativeSlotEntry
+	hiddenHud            map[hud.Element]bool
+	hudUpdates           map[hud.Element]bool
+	debugShapes          map[debug.Shape]struct{}
+	inputLocks           map[input.Lock]bool
+	passengers           map[int32][]int32
+	pendingLinks         map[*world.EntityHandle][]pendingPassenger
+	dyingEntities        map[int32]int
+	dyingCount           atomic.Int32
+	animatingPistons     map[cube.Pos]*animatingPistonState
+	animatingPistonHeads map[cube.Pos]cube.Pos
+	itemFrames           map[cube.Pos]virtualItemFrame
+	itemFrameByID        map[int32]cube.Pos
+	itemFrameChunks      map[world.ChunkPos]map[cube.Pos]struct{}
+	virtualFrameCount    atomic.Int32
 }
 
 func (s *Session) extras() *sessionExtras {
@@ -73,7 +87,13 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
 		s.extrasState.passengers = make(map[int32][]int32)
+		s.extrasState.dyingEntities = make(map[int32]int)
 		s.extrasState.pendingLinks = make(map[*world.EntityHandle][]pendingPassenger)
+		s.extrasState.animatingPistons = make(map[cube.Pos]*animatingPistonState)
+		s.extrasState.animatingPistonHeads = make(map[cube.Pos]cube.Pos)
+		s.extrasState.itemFrames = make(map[cube.Pos]virtualItemFrame)
+		s.extrasState.itemFrameByID = make(map[int32]cube.Pos)
+		s.extrasState.itemFrameChunks = make(map[world.ChunkPos]map[cube.Pos]struct{})
 	})
 	return &s.extrasState
 }
@@ -213,13 +233,132 @@ func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras,
 const (
 	maxCreativePatchBytes      = 16 << 10
 	maxCreativePatchComponents = 32
+	maxCreativeNestingDepth    = 4
+	maxCreativeBundleItems     = 256
 )
 
-func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
-	return sanitizeCreativeWirePatchFor(nil, data, patch)
+func mapCompForTable(data *javadata.Table) func(int32) int32 {
+	if data == nil {
+		return nil
+	}
+	latest := javadata.Latest()
+	if data == latest {
+		return nil
+	}
+	return func(id int32) int32 {
+		name, ok := data.DataComponentTypeName(id)
+		if !ok {
+			return id
+		}
+		if canonicalID, ok := latest.DataComponentTypeID(name); ok {
+			return canonicalID
+		}
+		return id
+	}
 }
 
-func sanitizeCreativeWirePatchFor(wc *codec.Codec, data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
+func nestedCreativeWireItems(data *javadata.Table, c v777.DataComponent) ([]v777.ItemStack, bool) {
+	if items, ok := c.Value.([]v777.ItemStack); ok {
+		if len(items) > maxCreativeBundleItems {
+			return nil, false
+		}
+		return items, true
+	}
+	if len(c.Raw) == 0 {
+		return nil, false
+	}
+	r := java.NewReader(c.Raw)
+	mapComp := mapCompForTable(data)
+	items := java.ReadSlice(r, maxCreativeBundleItems, func(r *java.Reader) v777.ItemStack {
+		return v777.DecodeItemStackTemplateWith(r, mapComp)
+	})
+	if r.Err() != nil || r.Len() != 0 {
+		return nil, false
+	}
+	return items, true
+}
+
+func fireworkFlightDuration(raw []byte) (int32, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	r := java.NewReader(raw)
+	flight := r.VarInt()
+	if r.Err() != nil {
+		return 0, false
+	}
+	return flight, true
+}
+
+func isForbiddenCreativeWireItem(data *javadata.Table, wire v777.ItemStack) bool {
+	return isForbiddenCreativeWireItemDepth(data, wire, 0)
+}
+
+func isForbiddenCreativeWireItemDepth(data *javadata.Table, wire v777.ItemStack, depth int) bool {
+	if depth > maxCreativeNestingDepth {
+		return true
+	}
+	if wire.Count <= 0 || wire.ItemID <= 0 {
+		return false
+	}
+	if data == nil {
+		data = javadata.Latest()
+	}
+	name, ok := data.ItemName(wire.ItemID)
+	if !ok {
+		return false
+	}
+	switch name {
+	case "minecraft:spectral_arrow":
+		return true
+	case "minecraft:painting":
+		for _, c := range wire.Patch.Added {
+			if cn, ok := data.DataComponentTypeName(c.TypeID); ok && cn == "minecraft:painting/variant" {
+				return true
+			}
+		}
+	case "minecraft:firework_rocket":
+		for _, c := range wire.Patch.Added {
+			if cn, ok := data.DataComponentTypeName(c.TypeID); ok && cn == "minecraft:fireworks" {
+				if flight, ok := fireworkFlightDuration(c.Raw); ok && (flight < 0 || flight > 1) {
+					return true
+				}
+			}
+		}
+	}
+	for _, c := range wire.Patch.Added {
+		cn, ok := data.DataComponentTypeName(c.TypeID)
+		if !ok {
+			continue
+		}
+		if cn != "minecraft:bundle_contents" && cn != "minecraft:charged_projectiles" {
+			continue
+		}
+		items, ok := nestedCreativeWireItems(data, c)
+		if !ok {
+			return true
+		}
+		for _, child := range items {
+			if isForbiddenCreativeWireItemDepth(data, child, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
+	return sanitizeCreativeWirePatchFor(nil, data, patch, 0)
+}
+
+func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataComponentPatch, depth int) v777.DataComponentPatch {
+	return sanitizeCreativeWirePatchFor(nil, data, patch, depth)
+}
+
+func sanitizeCreativeWirePatchFor(wc *codec.Codec, data *javadata.Table, patch v777.DataComponentPatch, depth int) v777.DataComponentPatch {
+	if depth > maxCreativeNestingDepth {
+		return v777.DataComponentPatch{}
+	}
 	if data == nil {
 		data = javadata.Latest()
 	}
@@ -229,7 +368,32 @@ func sanitizeCreativeWirePatchFor(wc *codec.Codec, data *javadata.Table, patch v
 		if len(kept) >= maxCreativePatchComponents {
 			break
 		}
-		if _, ok := data.DataComponentTypeName(c.TypeID); !ok {
+		compName, ok := data.DataComponentTypeName(c.TypeID)
+		if !ok || compName == "minecraft:painting/variant" {
+			continue
+		}
+		if compName == "minecraft:fireworks" {
+			if flight, ok := fireworkFlightDuration(c.Raw); ok && (flight < 0 || flight > 1) {
+				continue
+			}
+		}
+		if compName == "minecraft:bundle_contents" || compName == "minecraft:charged_projectiles" {
+			items, ok := nestedCreativeWireItems(data, c)
+			if !ok {
+				continue
+			}
+			sanitized := make([]v777.ItemStack, 0, len(items))
+			for _, child := range items {
+				if isForbiddenCreativeWireItemDepth(data, child, depth+1) {
+					continue
+				}
+				child.Patch = sanitizeCreativeWirePatchFor(wc, data, child.Patch, depth+1)
+				sanitized = append(sanitized, child)
+			}
+			kept = append(kept, v777.DataComponent{
+				TypeID: c.TypeID,
+				Value:  sanitized,
+			})
 			continue
 		}
 		size, err := wc.EncodedDataComponentSize(c)
@@ -264,7 +428,7 @@ func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.
 		ex.creativeMem[slot] = creativeSlotEntry{}
 	} else {
 		wire.Count = int32(st.Count())
-		wire.Patch = sanitizeCreativeWirePatchFor(s.codec(), s.table(), wire.Patch)
+		wire.Patch = sanitizeCreativeWirePatchFor(s.codec(), s.table(), wire.Patch, 0)
 		ex.creativeMem[slot] = creativeSlotEntry{wire: wire, stack: st}
 	}
 	ex.mu.Unlock()

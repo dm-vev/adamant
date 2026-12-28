@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -123,8 +124,53 @@ func appendCommandOverload(data *javadata.Table, b *commandNodeBuilder, parent i
 		if i == len(overload)-1 {
 			entry.Flags |= v777.CmdFlagExecutable
 		}
+		if _, exists := b.edges[cur][edgeKey]; !exists && (entry.Flags&v777.CmdNodeArgument) != 0 {
+			entry.Name = uniqueSiblingArgName(b, cur, entry.Name, p.Value)
+		}
 		cur = b.ensureChild(cur, edgeKey, entry)
 	}
+}
+
+func uniqueSiblingArgName(b *commandNodeBuilder, parent int32, name string, val any) string {
+	taken := func(cand string) bool {
+		for _, childIdx := range b.entries[parent].Children {
+			if b.entries[childIdx].Name == cand {
+				return true
+			}
+		}
+		return false
+	}
+	if !taken(name) {
+		return name
+	}
+	if enum, ok := val.(cmd.Enum); ok {
+		if t := sanitizeCommandNodeName(enum.Type()); t != "" && !taken(t) {
+			return t
+		}
+	}
+	for i := 2; ; i++ {
+		cand := name + "_" + strconv.Itoa(i)
+		if !taken(cand) {
+			return cand
+		}
+	}
+}
+
+func sanitizeCommandNodeName(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			b.WriteRune(r)
+		} else if r == ' ' || r == '-' {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }
 
 func paramToCommandNode(data *javadata.Table, p cmd.ParamInfo) (v777.CommandNodeEntry, string) {
@@ -367,8 +413,10 @@ func overloadPrefixMatches(prefixParams []cmd.ParamInfo, typedArgs []string, src
 			}
 		case cmd.Enum:
 			matched := false
+			strippedArg := strings.TrimPrefix(arg, "minecraft:")
 			for _, opt := range v.Options(src) {
-				if strings.ToLower(opt) == arg {
+				lowOpt := strings.ToLower(opt)
+				if lowOpt == arg || strings.TrimPrefix(lowOpt, "minecraft:") == strippedArg {
 					matched = true
 					break
 				}

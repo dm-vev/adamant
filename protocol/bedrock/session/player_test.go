@@ -742,6 +742,7 @@ func TestMapMultiRecipesRejectImpossibleTransitions(t *testing.T) {
 		data := world.MapData{ID: 42, Scale: 1, Locked: true, Colors: make([]byte, 128*128)}
 		w, _ := mapCraftingWorld(t, data)
 		s := craftingTestSession()
+		openCartographyTable(t, w, s)
 		input := []item.Stack{craftingMapStack(), item.NewStack(item.Paper{}, 1)}
 		setCraftingInput(t, s, input)
 		craftErr := handleCraftingRequest(t, w, craftingTestHandler(), s, multiCraftingRequest(s, mapExtendingCartographyMultiRecipe, multiResultItem(input[0]), 0, 1))
@@ -752,6 +753,7 @@ func TestMapMultiRecipesRejectImpossibleTransitions(t *testing.T) {
 		data := world.MapData{ID: 42, Scale: 4, Colors: make([]byte, 128*128)}
 		w, _ := mapCraftingWorld(t, data)
 		s := craftingTestSession()
+		openCartographyTable(t, w, s)
 		input := []item.Stack{craftingMapStack(), item.NewStack(item.Paper{}, 1)}
 		setCraftingInput(t, s, input)
 		craftErr := handleCraftingRequest(t, w, craftingTestHandler(), s, multiCraftingRequest(s, mapExtendingCartographyMultiRecipe, multiResultItem(input[0]), 0, 1))
@@ -762,6 +764,7 @@ func TestMapMultiRecipesRejectImpossibleTransitions(t *testing.T) {
 		data := world.MapData{ID: 42, Scale: 1, Locked: true, Colors: make([]byte, 128*128)}
 		w, _ := mapCraftingWorld(t, data)
 		s := craftingTestSession()
+		openCartographyTable(t, w, s)
 		input := []item.Stack{craftingMapStack(), item.NewStack(craftingNamedItem("minecraft:glass_pane"), 1)}
 		setCraftingInput(t, s, input)
 		craftErr := handleCraftingRequest(t, w, craftingTestHandler(), s, multiCraftingRequest(s, mapLockingMultiRecipe, multiResultItem(input[0]), 0, 1))
@@ -772,6 +775,7 @@ func TestMapMultiRecipesRejectImpossibleTransitions(t *testing.T) {
 		data := world.MapData{ID: 42, Scale: 1, Colors: make([]byte, 128*128)}
 		w, _ := mapCraftingWorld(t, data)
 		s := craftingTestSession()
+		openCartographyTable(t, w, s)
 		input := []item.Stack{craftingMapStack(), item.NewStack(item.Paper{}, 1)}
 		setCraftingInput(t, s, input)
 		forged := craftingMapStack().WithCustomName("forged")
@@ -783,10 +787,13 @@ func TestMapMultiRecipesRejectImpossibleTransitions(t *testing.T) {
 	})
 
 	t.Run("map without saved state", func(t *testing.T) {
+		w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+		t.Cleanup(func() { _ = w.Close() })
 		s := craftingTestSession()
+		openCartographyTable(t, w, s)
 		input := []item.Stack{item.NewStack(item.FilledMap{}, 1), item.NewStack(item.Paper{}, 1)}
 		setCraftingInput(t, s, input)
-		err := handleCraftingRequest(t, nil, craftingTestHandler(), s, multiCraftingRequest(s, mapExtendingCartographyMultiRecipe, multiResultItem(input[0]), 0, 1))
+		err := handleCraftingRequest(t, w, craftingTestHandler(), s, multiCraftingRequest(s, mapExtendingCartographyMultiRecipe, multiResultItem(input[0]), 0, 1))
 		requireRejectedCraft(t, s, err, input)
 	})
 }
@@ -803,7 +810,9 @@ func mapCraftingWorld(t *testing.T, source world.MapData) (*world.World, *mapCra
 
 func craftMapValidMulti(t *testing.T, w *world.World, s *Session, id string, expected item.Stack, input []item.Stack) item.Stack {
 	t.Helper()
-	if len(input) == 9 {
+	if isCartographyRecipe(id) {
+		openCartographyTable(t, w, s)
+	} else if len(input) == 9 {
 		openCraftingTable(t, s)
 	}
 	setCraftingInput(t, s, input)
@@ -944,9 +953,15 @@ func craftingMapStack() item.Stack {
 
 func craftValidMulti(t *testing.T, s *Session, id string, result mc.StackRequestItem, input []item.Stack) item.Stack {
 	t.Helper()
+	var w *world.World
+	if isCartographyRecipe(id) {
+		w = world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+		t.Cleanup(func() { _ = w.Close() })
+		openCartographyTable(t, w, s)
+	}
 	setCraftingInput(t, s, input)
 	consumes := nonEmptySlots(input)
-	if err := handleCraftingRequest(t, nil, craftingTestHandler(), s, multiCraftingRequest(s, id, result, consumes...)); err != nil {
+	if err := handleCraftingRequest(t, w, craftingTestHandler(), s, multiCraftingRequest(s, id, result, consumes...)); err != nil {
 		t.Fatal(err)
 	}
 	crafted, _ := s.ui.Item(menu.UIResult)
@@ -959,12 +974,22 @@ func multiCraftingRequest(s *Session, id string, result mc.StackRequestItem, con
 		&mc.CraftRecipeStackRequestAction{RecipeNetworkID: 1, NumberOfCrafts: 1},
 		&mc.CraftResultsDeprecatedStackRequestAction{TimesCrafted: 1, ResultItems: []mc.StackRequestItem{result}},
 	}
+	offset := gridOffset(s)
+	cartography := isCartographyMenu(s)
 	for _, inputSlot := range consumes {
-		slot := gridOffset(s) + inputSlot
+		slot := offset + inputSlot
 		stack, _ := s.ui.Item(slot)
+		source := craftingSlot(slot, item_id(stack))
+		if cartography {
+			container := mc.ContainerCartographyInput
+			if inputSlot == 1 {
+				container = mc.ContainerCartographyAdditional
+			}
+			source.Container = mc.FullContainerName{ContainerID: byte(container)}
+		}
 		actions = append(actions, &mc.ConsumeStackRequestAction{
 			Count:  1,
-			Source: craftingSlot(slot, item_id(stack)),
+			Source: source,
 		})
 	}
 	return mc.ItemStackRequest{RequestID: -1, Actions: actions}
@@ -1111,9 +1136,38 @@ func openCraftingTable(t testing.TB, s *Session) {
 	s.openedContainerID.Store(uint32(mc.ContainerTypeWorkbench))
 }
 
-// gridOffset returns the UI slot of the first slot of the crafting grid of
-// the menu the player of s has open.
+// openCartographyTable opens a cartography table in w as the menu the player
+// of s has open, in the window of a cartography table.
+func openCartographyTable(t testing.TB, w *world.World, s *Session) {
+	t.Helper()
+	pos := cube.Pos{0, 64, 0}
+	var m *menu.Menu
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(pos, block.CartographyTable{}, nil)
+		m = menu.OpenBlock(tx, pos, s, s.enderChest)
+	})
+	s.menu.Store(m)
+	s.openedContainerID.Store(uint32(mc.ContainerTypeCartography))
+}
+
+func isCartographyRecipe(id string) bool {
+	switch id {
+	case mapCloningCartographyMultiRecipe, mapExtendingCartographyMultiRecipe, mapLockingMultiRecipe:
+		return true
+	}
+	return false
+}
+
+func isCartographyMenu(s *Session) bool {
+	return s.menu.Load() != nil && s.menu.Load().Kind() == menu.Cartography
+}
+
+// gridOffset returns the UI slot of the first slot of the crafting grid or
+// cartography inputs of the menu the player of s has open.
 func gridOffset(s *Session) int {
+	if isCartographyMenu(s) {
+		return menu.UICartographyInput
+	}
 	first, _ := s.menu.Load().Grid()
 	return first
 }

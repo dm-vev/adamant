@@ -132,6 +132,10 @@ func mapComponent775776(id int32) int32 {
 		return v777.ComponentDyedColor
 	case 46:
 		return v777.ComponentMapID
+	case 49:
+		return v777.ComponentChargedProjectiles
+	case 50:
+		return v777.ComponentBundleContents
 	case 51:
 		return v777.ComponentPotionContents
 	case 54:

@@ -681,7 +681,7 @@ func (c *creaking) Hurt(d float64, src world.DamageSource) (float64, bool) {
 		c.Ent.updateState()
 		return 0, true
 	}
-	if d <= 0 {
+	if d < 0 {
 		return 0, false
 	}
 	if src.Fire() {

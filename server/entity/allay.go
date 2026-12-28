@@ -545,7 +545,7 @@ func (a *allay) Dead() bool             { return a.b().dead || a.Health() <= 0 }
 // Hurt ports Allay.hurtServer: the player an allay likes cannot hurt it.
 func (a *allay) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	b := a.b()
-	if a.Dead() || d <= 0 {
+	if a.Dead() || d < 0 {
 		return 0, false
 	}
 	if killer := mobKiller(s); killer != nil && isPlayerEntity(killer) {

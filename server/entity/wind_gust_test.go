@@ -7,6 +7,8 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -82,6 +84,58 @@ func TestWindChargesTriggerBlocksAlongTheirRays(t *testing.T) {
 		windChargeTriggerBlocks(tx, mgl64.Vec3{6.5, 64.5, -.25}, windChargeRadius, nil)
 		if door, ok := tx.Block(iron).(block.IronDoor); !ok || door.Open {
 			t.Fatal("a wind charge opened an iron door")
+		}
+	})
+}
+
+type windBurstTestViewer struct {
+	world.NopViewer
+	particles []world.Particle
+	sounds    []world.Sound
+}
+
+func (v *windBurstTestViewer) ViewParticle(_ mgl64.Vec3, p world.Particle) {
+	v.particles = append(v.particles, p)
+}
+
+func (v *windBurstTestViewer) ViewSound(_ mgl64.Vec3, s world.Sound) {
+	v.sounds = append(v.sounds, s)
+}
+
+// TestWindBurstEmitsParticleAndSound checks WindBurst emits the WindBurst
+// particle and entity.wind_charge.wind_burst sound at the burst origin.
+func TestWindBurstEmitsParticleAndSound(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Entities: DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	viewer := &windBurstTestViewer{}
+	loader := world.NewLoader(2, w, viewer)
+	pos := mgl64.Vec3{.5, 64, .5}
+	<-w.Exec(func(tx *world.Tx) {
+		loader.Move(tx, pos)
+		loader.Load(tx, 1)
+	})
+	<-w.Exec(func(tx *world.Tx) {
+		defer loader.Close(tx)
+		attacker := tx.AddEntity(NewPig(world.EntitySpawnOpts{Position: pos}))
+		WindBurst(tx, attacker, 1)
+		hasParticle := false
+		for _, p := range viewer.particles {
+			if _, ok := p.(particle.WindBurst); ok {
+				hasParticle = true
+			}
+		}
+		if !hasParticle {
+			t.Fatalf("WindBurst did not emit particle.WindBurst (got %#v)", viewer.particles)
+		}
+		hasSound := false
+		for _, s := range viewer.sounds {
+			if cs, ok := s.(sound.Custom); ok && cs.Name == "entity.wind_charge.wind_burst" {
+				hasSound = true
+			}
+		}
+		if !hasSound {
+			t.Fatalf("WindBurst did not emit entity.wind_charge.wind_burst sound (got %#v)", viewer.sounds)
 		}
 	})
 }

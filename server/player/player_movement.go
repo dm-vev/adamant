@@ -31,6 +31,8 @@ type movementState struct {
 	// server moved, whose own client is shown the move too.
 	moved, movedByServer                     bool
 	glideTicks                               int64
+	glideStartTick                           int64
+	hasGlideStartTick                        bool
 	moveEventDistance, nextMoveEventStep     float32
 	movementSupport                          cube.Pos
 	hasMovementSupport, onGroundNoBlocks     bool
@@ -39,6 +41,8 @@ type movementState struct {
 	collidedVertically, collidedHorizontally bool
 	hasCollisionsTick, hasOnGroundTick       bool
 	collisionsTick, onGroundTick             int64
+	lastMoveVel                              mgl64.Vec3
+	lastMoveTick                             int64
 	prevWorld                                *world.World
 }
 
@@ -174,6 +178,11 @@ func (p *Player) StartGliding() {
 		return
 	}
 	p.gliding = true
+	if p.tx != nil {
+		p.glideStartTick, p.hasGlideStartTick = p.tx.CurrentTick(), true
+	} else {
+		p.hasGlideStartTick = false
+	}
 	p.updateState()
 }
 
@@ -189,6 +198,7 @@ func (p *Player) StopGliding() {
 	}
 	p.gliding = false
 	p.glideTicks = 0
+	p.hasGlideStartTick = false
 	p.updateState()
 }
 
@@ -321,6 +331,7 @@ func (p *Player) teleport(pos mgl64.Vec3) {
 	releaseBorrowedViewers(p.tx, viewers, release)
 	p.setPosition(pos)
 	p.data.Vel = mgl64.Vec3{}
+	p.lastMoveVel, p.lastMoveTick = mgl64.Vec3{}, 0
 	p.hasCollisionsTick, p.hasOnGroundTick = false, false
 	p.ResetFallDistance()
 	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
@@ -434,26 +445,20 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 	p.data.Rot = resRot
 	if deltaPos.Len() <= 3 {
 		// Only update velocity if the player is not moving too fast to prevent potential OOMs.
-		p.data.Vel = deltaPos
+		if !deltaPos.ApproxEqual(mgl64.Vec3{}) {
+			p.data.Vel = deltaPos
+			p.lastMoveVel = deltaPos
+			if p.tx != nil {
+				p.lastMoveTick = p.tx.CurrentTick()
+			}
+		}
 		p.checkBlockCollisions(deltaPos)
 		if p.tx != nil {
 			p.collisionsTick, p.hasCollisionsTick = p.tx.CurrentTick(), true
 		}
 	}
 
-	horizontalVel := deltaPos
-	horizontalVel[1] = 0
-	if p.Gliding() {
-		if deltaPos.Y() >= -0.5 {
-			p.fallDistance = 1.0
-		}
-		if p.collidedHorizontally {
-			if force := horizontalVel.Len()*10.0 - 3.0; force > 0.0 {
-				p.tx.PlaySound(p.Position(), sound.Fall{Distance: force})
-				p.Hurt(force, entity.GlideDamageSource{})
-			}
-		}
-	}
+	p.updateMoveGliding(deltaPos)
 
 	eyeH := p.EyeHeight()
 	beforePos := cube.PosFromVec3(pos.Add(mgl64.Vec3{0, eyeH}))
@@ -468,7 +473,11 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		}
 	}
 
+	wasOnGround := p.onGround
 	p.onGround = p.checkOnGround(deltaPos)
+	if p.Gliding() && p.onGround && (!wasOnGround || deltaPos.Y() <= 0) {
+		p.StopGliding()
+	}
 	if p.tx != nil {
 		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
 	}
@@ -476,6 +485,24 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 	p.updateFallState(deltaPos.Y())
 
 	p.checkMovementStatistics(deltaPos)
+}
+
+// updateMoveGliding maintains fall distance and applies kinetic wall-impact
+// damage when moving while gliding.
+func (p *Player) updateMoveGliding(deltaPos mgl64.Vec3) {
+	if !p.Gliding() {
+		return
+	}
+	if deltaPos.Y() >= -0.5 {
+		p.fallDistance = 1.0
+	}
+	if p.collidedHorizontally {
+		horizontalVel := mgl64.Vec3{deltaPos[0], 0, deltaPos[2]}
+		if force := horizontalVel.Len()*10.0 - 3.0; force > 0.0 {
+			p.tx.PlaySound(p.Position(), sound.Fall{Distance: force})
+			p.Hurt(force, entity.GlideDamageSource{})
+		}
+	}
 }
 
 // checkMovementStatistics ports the exhaustion of
@@ -590,6 +617,111 @@ func (p *Player) Displace(deltaPos mgl64.Vec3) {
 	}
 	p.emitMovementGameEvents(deltaPos)
 	p.updateFallState(deltaPos[1])
+}
+
+// MoveByPiston moves the player by a piston displacement clipped against source
+// block collision boxes without overwriting velocity (e.g. from slime launches).
+func (p *Player) MoveByPiston(delta mgl64.Vec3, source world.BlockSource) {
+	if p.Dead() || !finiteVec3(delta) || delta.ApproxEqual(mgl64.Vec3{}) {
+		return
+	}
+	if p.GameMode() == world.GameModeSpectator {
+		return
+	}
+	pos := p.Position()
+	if source == nil {
+		source = p.tx
+	}
+	delta = p.clipMoveAgainstSource(source, pos, delta)
+	if delta.ApproxEqual(mgl64.Vec3{}) {
+		return
+	}
+	res := pos.Add(delta)
+	self := p.client()
+	viewers, release := p.viewers()
+	for _, v := range viewers {
+		if v == self {
+			continue
+		}
+		v.ViewEntityTeleport(p, res)
+	}
+	releaseBorrowedViewers(p.tx, viewers, release)
+	p.setPosition(res)
+	p.startGrace(p.graceOf(func(g anticheat.Grace) int { return g.Teleport }))
+	p.checkBlockCollisions(delta)
+	if p.tx != nil {
+		p.collisionsTick, p.hasCollisionsTick = p.tx.CurrentTick(), true
+	}
+	p.onGround = p.checkOnGround(delta)
+	if p.tx != nil {
+		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
+	}
+	p.emitMovementGameEvents(delta)
+	p.updateFallState(delta[1])
+}
+
+// clipMoveAgainstSource clips delta against the block collision boxes returned
+// by source in the same Y, X, Z order as entity.MovementComputer.CheckCollision.
+func (p *Player) clipMoveAgainstSource(source world.BlockSource, pos, delta mgl64.Vec3) mgl64.Vec3 {
+	if source == nil {
+		return delta
+	}
+	if !finiteVec3(pos) || !finiteVec3(delta) || math.Abs(delta[0]) > 16 || math.Abs(delta[1]) > 16 || math.Abs(delta[2]) > 16 {
+		return mgl64.Vec3{}
+	}
+	const epsilon = 0.001
+	entityBBox := Type.BBox(p).Translate(pos)
+	if !finiteVec3(entityBBox.Min()) || !finiteVec3(entityBBox.Max()) {
+		return mgl64.Vec3{}
+	}
+	grown := entityBBox.Extend(delta).Grow(0.25)
+	lo, hi := grown.Min(), grown.Max()
+	minX, minY, minZ := int(math.Floor(lo[0])), int(math.Floor(lo[1])), int(math.Floor(lo[2]))
+	maxX, maxY, maxZ := int(math.Ceil(hi[0])), int(math.Ceil(hi[1])), int(math.Ceil(hi[2]))
+	if p.tx != nil {
+		rng := p.tx.Range()
+		minY = max(minY, rng[0])
+		maxY = min(maxY, rng[1]+1)
+	}
+	var stackBlocks [16]cube.BBox
+	blocks := stackBlocks[:0]
+	for y := minY; y < maxY; y++ {
+		for x := minX; x < maxX; x++ {
+			for z := minZ; z < maxZ; z++ {
+				bp := cube.Pos{x, y, z}
+				if p.tx != nil && !p.movementChunkReady(bp) {
+					continue
+				}
+				boxes := source.Block(bp).Model().BBox(bp, source)
+				if len(boxes) == 0 {
+					continue
+				}
+				offset := mgl64.Vec3{float64(x), float64(y), float64(z)}
+				for _, bb := range boxes {
+					blocks = append(blocks, bb.Translate(offset))
+				}
+			}
+		}
+	}
+	deltaX, deltaY, deltaZ := delta[0], delta[1], delta[2]
+	if !mgl64.FloatEqualThreshold(deltaY, 0, epsilon) {
+		for _, bb := range blocks {
+			deltaY = entityBBox.YOffset(bb, deltaY)
+		}
+		entityBBox = entityBBox.Translate(mgl64.Vec3{0, deltaY})
+	}
+	if !mgl64.FloatEqualThreshold(deltaX, 0, epsilon) {
+		for _, bb := range blocks {
+			deltaX = entityBBox.XOffset(bb, deltaX)
+		}
+		entityBBox = entityBBox.Translate(mgl64.Vec3{deltaX})
+	}
+	if !mgl64.FloatEqualThreshold(deltaZ, 0, epsilon) {
+		for _, bb := range blocks {
+			deltaZ = entityBBox.ZOffset(bb, deltaZ)
+		}
+	}
+	return mgl64.Vec3{deltaX, deltaY, deltaZ}
 }
 
 // Position returns the current position of the player. It may be changed as the player moves or is moved
@@ -773,6 +905,34 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 func (p *Player) movementChunkReady(pos cube.Pos) bool {
 	_, ready := p.tx.ChunkState(world.ChunkPosition(pos))
 	return ready
+}
+
+// movementChunkAreaReady reports whether none of the tracked chunks overlapping
+// the player's collision probe area are still generating.
+func (p *Player) movementChunkAreaReady(pos, vel mgl64.Vec3) bool {
+	if p.tx == nil || !finiteVec3(pos) || !finiteVec3(vel) {
+		return false
+	}
+	if math.Abs(pos[0]) > 3e7 || math.Abs(pos[2]) > 3e7 {
+		return false
+	}
+	probeVel := mgl64.Vec3{
+		max(-16, min(16, vel[0])),
+		max(-16, min(16, vel[1])),
+		max(-16, min(16, vel[2])),
+	}
+	box := Type.BBox(p).Translate(pos).Extend(probeVel).Grow(1)
+	lo, hi := box.Min(), box.Max()
+	minCX, maxCX := int32(math.Floor(lo[0]))>>4, int32(math.Floor(hi[0]))>>4
+	minCZ, maxCZ := int32(math.Floor(lo[2]))>>4, int32(math.Floor(hi[2]))>>4
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			if loaded, ready := p.tx.ChunkState(world.ChunkPos{cx, cz}); loaded && !ready {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // checkEntitySteppers checks if the player is standing on any EntityStepper blocks.

@@ -155,7 +155,7 @@ func (r *Rabbit) Dead() bool { return r.behaviour().dead || r.Health() <= 0 }
 // Panicking reports whether the rabbit runs from danger.
 func (r *Rabbit) Panicking() bool { return r.behaviour().panicking() }
 func (r *Rabbit) Hurt(v float64, src world.DamageSource) (float64, bool) {
-	if r.Dead() || v <= 0 {
+	if r.Dead() || v < 0 {
 		return 0, false
 	}
 	b := r.behaviour()

@@ -197,7 +197,7 @@ func (c *Cow) Panicking() bool { return c.behaviour().panicking() }
 
 // Hurt damages the cow and kills it if its health is exhausted.
 func (c *Cow) Hurt(damage float64, src world.DamageSource) (float64, bool) {
-	if c.Dead() || damage <= 0 || (src.Fire() && c.hasEffect(effect.FireResistance)) {
+	if c.Dead() || damage < 0 || (src.Fire() && c.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	b := c.behaviour()

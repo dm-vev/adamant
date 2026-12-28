@@ -349,16 +349,17 @@ func (p *Player) ReleaseItem() {
 		return
 	}
 	dur := p.useDuration()
-	p.cancelItemUse()
 	if _, kinetic := i.Item().(item.KineticWeapon); kinetic {
 		ctx := NewEventContext(p.tx, p)
 		if p.Handler().HandleItemRelease(ctx, i, dur); ctx.Cancelled() {
+			p.cancelItemUse()
 			p.resyncInventory()
 			return
 		}
 		p.completeItemUse()
 		return
 	}
+	p.cancelItemUse()
 	if !p.canRelease() || !p.GameMode().AllowsInteraction() {
 		p.resyncInventory()
 		return
@@ -504,9 +505,10 @@ func (p *Player) canRelease() bool {
 
 // handleUseContext handles the item.UseContext after the item has been used.
 func (p *Player) handleUseContext(ctx *item.UseContext) {
-	i, left := p.HeldItems()
-
-	p.SetHeldItems(p.subtractItem(p.damageItem(i, ctx.Damage), ctx.CountSub), left)
+	if ctx.Damage != 0 || ctx.CountSub != 0 {
+		i, left := p.HeldItems()
+		p.SetHeldItems(p.subtractItem(p.damageItem(i, ctx.Damage), ctx.CountSub), left)
+	}
 	p.addNewItem(ctx)
 	for _, it := range ctx.ConsumedItems {
 		_, offHand := p.HeldItems()
@@ -851,7 +853,7 @@ func (p *Player) useContext() *item.UseContext {
 			if err := callInventorySlotHandler(ctx, dst, srcIt, dstInv.Handler().HandlePlace); err == nil {
 				_ = srcInv.SetItem(src, dstIt)
 				_ = dstInv.SetItem(dst, srcIt)
-				p.PlaySound(sound.EquipItem{Item: srcIt.Item()})
+				p.tx.PlaySound(entity.EyePosition(p), sound.EquipItem{Item: srcIt.Item()})
 			}
 		},
 		FirstFunc: func(comparable func(item.Stack) bool) (item.Stack, bool) {

@@ -399,7 +399,7 @@ func (w *Wolf) Dead() bool             { return w.behaviour().dead || w.Health()
 func (w *Wolf) Panicking() bool { return w.behaviour().panicking() }
 func (w *Wolf) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 	b := w.behaviour()
-	if w.Dead() || damage <= 0 || (src.Fire() && w.hasEffect(effect.FireResistance)) {
+	if w.Dead() || damage < 0 || (src.Fire() && w.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	damage, ok := b.ai.DamageCooldown(w.tx, damage)

@@ -184,6 +184,7 @@ func (s *Session) CloseMenu(_ *menu.Menu, clientRequested bool) {
 	ex.lecternBook = item.Stack{}
 	ex.merchantOffers = nil
 	ex.selectedTrade = 0
+	ex.merchantOffers = nil
 	ex.selectedStonecutter = 0
 	ex.selectedLoom = -1
 	ex.mu.Unlock()
@@ -335,6 +336,11 @@ func (s *Session) ViewEnchantmentOptions(options [3]menu.EnchantmentOption) {
 
 // ViewTrades sends villager/merchant offers for the currently open merchant screen.
 func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []entity.MerchantOffer) {
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.merchantOffers = slices.Clone(offers)
+	ex.mu.Unlock()
+
 	s.menuMu.Lock()
 	cid := s.menuContainerID
 	s.menuMu.Unlock()
@@ -368,10 +374,20 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 		})
 	}
 	level := int32(1)
-	if merchant != nil && merchant.MerchantLevel() > 0 {
-		level = int32(merchant.MerchantLevel())
+	villagerXP := int32(0)
+	showProgress, canRestock := true, true
+	if merchant != nil {
+		if merchant.MerchantLevel() > 0 {
+			level = int32(merchant.MerchantLevel())
+		}
+		if xp, ok := merchant.(interface{ MerchantXP() int }); ok {
+			villagerXP = int32(xp.MerchantXP())
+		}
+		if sp, ok := merchant.(interface{ ShowTradeProgress() bool }); ok && !sp.ShowTradeProgress() {
+			showProgress, canRestock = false, false
+		}
 	}
-	ex := s.extras()
+	ex = s.extras()
 	ex.mu.Lock()
 	ex.merchantOffers = slices.Clone(offers)
 	ex.mu.Unlock()
@@ -379,8 +395,9 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 		ContainerID:   cid,
 		Offers:        wireOffers,
 		VillagerLevel: level,
-		ShowProgress:  true,
-		CanRestock:    true,
+		VillagerXP:    villagerXP,
+		ShowProgress:  showProgress,
+		CanRestock:    canRestock,
 	})
 }
 
@@ -560,6 +577,15 @@ func resolveJavaMenuSpec(m *menu.Menu, tx *world.Tx) (typeName string, slots int
 	case menu.Smithing:
 		return "minecraft:smithing", 4, orTitle(title, "Upgrade Gear")
 	case menu.Merchant:
+		if title == "" && tx != nil {
+			if _, merchant, err := m.Merchant(tx); err == nil {
+				if mt, ok := merchant.(interface{ MerchantTitle() string }); ok && mt.MerchantTitle() != "" {
+					title = mt.MerchantTitle()
+				} else if merchant.MerchantName() == "entity.wandering_trader.name" {
+					title = "Wandering Trader"
+				}
+			}
+		}
 		return "minecraft:merchant", 3, orTitle(title, "Villager")
 	case menu.Lectern:
 		return "minecraft:lectern", 1, orTitle(title, "Lectern")

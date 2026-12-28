@@ -73,6 +73,7 @@ func (r RespawnAnchor) Activate(pos cube.Pos, clickedFace cube.Face, tx *world.T
 			if previousSpawn == pos {
 				return true
 			}
+			tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.respawn_anchor.set_spawn", Volume: 1, Pitch: 1})
 			sleeper.Messaget(chat.MessageRespawnPointSet)
 			return true
 		}

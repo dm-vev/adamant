@@ -61,7 +61,9 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	blockPos := mc.BlockPos{int32(pos[0]), int32(pos[1]), int32(pos[2])}
 	switch t := a.(type) {
 	case block.BellRingAction:
-		s.enqueueBellRingUpdate(pos, t.Bell)
+		if t.Redstone {
+			s.enqueueBellRingUpdate(pos, t.Bell)
+		}
 	case block.BellUseRejectedAction:
 		s.enqueueBellUseRejection(pos, t.Bell)
 	case block.MovingBlockUpdateAction:

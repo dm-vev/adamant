@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -307,6 +308,9 @@ func (m *blockMap) mapBlock(b world.Block) int32 {
 	if b == nil {
 		return 0
 	}
+	if p, ok := b.(block.Piston); ok {
+		return mapPistonState(m.meta.data, p)
+	}
 	if cs, ok := b.(interface{ CanonicalState() world.BlockState }); ok {
 		st := cs.CanonicalState()
 		return lookupJavaState(m.meta.data, st.Name, st.Properties, false)
@@ -314,6 +318,31 @@ func (m *blockMap) mapBlock(b world.Block) int32 {
 	rid := m.reg.BlockRuntimeID(b)
 	if int(rid) < len(m.dry) {
 		return m.dry[rid]
+	}
+	return 0
+}
+
+// mapPistonState maps block.Piston to its exact Java piston/sticky_piston state
+// including extended=true/false (which EncodeBlock omits on Bedrock).
+func mapPistonState(data *javadata.Table, p block.Piston) int32 {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	name := "minecraft:piston"
+	if p.Sticky {
+		name = "minecraft:sticky_piston"
+	}
+	extended := "false"
+	// pistonStateExtending == 1, pistonStateExtended == 2 (retracted == 0, retracting == 3).
+	if p.State == 1 || p.State == 2 {
+		extended = "true"
+	}
+	props := map[string]string{
+		"facing":   p.Facing.String(),
+		"extended": extended,
+	}
+	if id, _, _, ok := data.ResolveBlockState(name, props); ok {
+		return id
 	}
 	return 0
 }

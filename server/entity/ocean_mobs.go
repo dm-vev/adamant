@@ -709,7 +709,7 @@ func (m *oceanMob) SetMaxHealth(h float64) { m.b().health.SetMaxHealth(h) }
 func (m *oceanMob) Dead() bool             { return m.b().dead || m.Health() <= 0 }
 func (m *oceanMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := m.b()
-	if m.Dead() || d <= 0 || (src.Fire() && m.hasEffect(effect.FireResistance)) {
+	if m.Dead() || d < 0 || (src.Fire() && m.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	if b.kind == oceanGuardian || b.kind == oceanElderGuardian {

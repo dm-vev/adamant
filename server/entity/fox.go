@@ -215,7 +215,7 @@ func (f *Fox) Dead() bool             { return f.b().dead || f.Health() <= 0 }
 // Panicking reports whether the fox runs from danger.
 func (f *Fox) Panicking() bool { return f.b().panicking() }
 func (f *Fox) Hurt(d float64, src world.DamageSource) (float64, bool) {
-	if f.Dead() || d <= 0 {
+	if f.Dead() || d < 0 {
 		return 0, false
 	}
 	s := f.b()

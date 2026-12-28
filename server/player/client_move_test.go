@@ -49,7 +49,10 @@ func TestMoveTooFarIsRefused(t *testing.T) {
 		}
 		// Gliding with a usable elytra, Java allows 17 blocks.
 		p.Armour().SetChestplate(item.NewStack(item.Elytra{}, 1))
-		p.gliding = true
+		p.StartGliding()
+		if !p.Gliding() {
+			t.Fatalf("player did not start gliding with elytra equipped")
+		}
 		if got := p.ClientMove(client.Move{Position: p.Position().Add(mgl64.Vec3{15, 0, 0})}); got != client.MoveApplied {
 			t.Fatalf("a glide of 15 blocks: %v", got)
 		}

@@ -224,6 +224,77 @@ func TestMoveBundles(t *testing.T) {
 	})
 }
 
+func TestExtractFromBundleAndSelectBundleItem(t *testing.T) {
+	inTx(t, func(tx *world.Tx) {
+		b, inv := ownerBatch(tx, nil, &fakeOwner{mode: world.GameModeSurvival})
+		bundle := item.NewStack(item.Bundle{}, 1)
+		bundle, _ = item.Bundle{}.Insert(bundle, apples(3), 3)
+		bundle, _ = item.Bundle{}.Insert(bundle, stone(4), 4)
+		// Insert prepends, so contents are [stone(4), apples(3)].
+		_ = inv.Main.SetItem(0, bundle)
+		_ = inv.Main.SetItem(1, apples(62))
+		_ = inv.Main.SetItem(2, item.NewStack(item.Diamond{}, 1))
+		_ = inv.Main.SetItem(3, apples(64))
+
+		bRef := ref(inv.Main, 0, 0)
+		// SelectBundleItem rejects non-bundle slots.
+		if err := b.SelectBundleItem(ref(inv.Main, 2, 2), 0); err == nil {
+			t.Fatal("SelectBundleItem accepted a non-bundle slot")
+		}
+		// Select apples (index 1).
+		if err := b.SelectBundleItem(bRef, 1); err != nil {
+			t.Fatalf("SelectBundleItem(1): %v", err)
+		}
+		if got := (item.Bundle{}).Contents(slotOf(inv.Main, 0)).Selected; got != 1 {
+			t.Fatalf("selected = %d, want 1", got)
+		}
+		// Extract into incomparable slot fails without mutating.
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 2, 2)); err == nil {
+			t.Fatal("ExtractFromBundle succeeded onto incomparable diamond")
+		}
+		// Extract into full comparable slot fails without mutating.
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 3, 3)); err == nil {
+			t.Fatal("ExtractFromBundle succeeded onto full apples stack")
+		}
+		if got := (item.Bundle{}).Contents(slotOf(inv.Main, 0)); len(got.Items) != 2 || got.Selected != 1 {
+			t.Fatalf("failed extracts mutated bundle: %+v", got)
+		}
+		// Extract selected apples(3) onto apples(62): only 2 fit, 1 remains in bundle.
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 1, 1)); err != nil {
+			t.Fatalf("ExtractFromBundle onto partial apples: %v", err)
+		}
+		if got := slotOf(inv.Main, 1); !got.Equal(apples(64)) {
+			t.Fatalf("dest apples = %v, want 64", got)
+		}
+		// Now extract into an empty slot: no selection, so top stack (stone(4)) comes out.
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 4, 4)); err != nil {
+			t.Fatalf("ExtractFromBundle into empty slot: %v", err)
+		}
+		if got := slotOf(inv.Main, 4); !got.Equal(stone(4)) {
+			t.Fatalf("empty slot received %v, want stone(4)", got)
+		}
+		// Remaining stack in bundle is apples(1).
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 5, 5)); err != nil {
+			t.Fatalf("ExtractFromBundle final stack: %v", err)
+		}
+		if got := slotOf(inv.Main, 5); !got.Equal(apples(1)) {
+			t.Fatalf("final slot received %v, want apples(1)", got)
+		}
+		// Extracting from empty bundle fails.
+		if err := b.ExtractFromBundle(bRef, ref(inv.Main, 6, 6)); err == nil {
+			t.Fatal("ExtractFromBundle succeeded on empty bundle")
+		}
+		// Out-of-range SelectBundleItem resets selection to -1.
+		_ = inv.Main.SetItem(7, bundle)
+		if err := b.SelectBundleItem(ref(inv.Main, 7, 7), 99); err != nil {
+			t.Fatalf("SelectBundleItem(99): %v", err)
+		}
+		if got := (item.Bundle{}).Contents(slotOf(inv.Main, 7)).Selected; got != -1 {
+			t.Fatalf("out-of-range selected = %d, want -1", got)
+		}
+	})
+}
+
 // cancelling is an inventory.Handler that logs its calls and cancels those
 // named in cancel, as "take 3".
 type cancelling struct {

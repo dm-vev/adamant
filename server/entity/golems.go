@@ -255,7 +255,7 @@ func (m golemLiving) MaxHealth() float64     { return m.b.health.MaxHealth() }
 func (m golemLiving) SetMaxHealth(h float64) { m.b.health.SetMaxHealth(h) }
 func (m golemLiving) Dead() bool             { return m.b.dead || m.Health() <= 0 }
 func (m golemLiving) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if m.Dead() || d <= 0 {
+	if m.Dead() || d < 0 {
 		return 0, false
 	}
 	d, ok := m.b.ai.DamageCooldown(m.tx, d)

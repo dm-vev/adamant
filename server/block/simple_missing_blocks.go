@@ -34,6 +34,10 @@ func (HoneyBlock) EntityLand(_ cube.Pos, _ *world.Tx, e world.Entity, distance *
 
 // EntityStepOn follows HoneyBlock::onStandOn separately from inside contacts.
 func (HoneyBlock) EntityStepOn(_ cube.Pos, _ *world.Tx, e world.Entity) {
+	if _, isPlayer := e.(interface{ GameMode() world.GameMode }); isPlayer {
+		// Players move themselves; honey slowing them runs on the client.
+		return
+	}
 	if v, ok := e.(velocityEntity); ok {
 		sneaking := false
 		if s, ok := e.(interface{ Sneaking() bool }); ok {
@@ -68,7 +72,9 @@ func (HoneyBlock) EntityInside(pos cube.Pos, _ *world.Tx, e world.Entity) {
 		width = size.CollisionWidth()
 	}
 	velocity, resetFall := honeyContactVelocity(pos, origin, v.Velocity(), width)
-	v.SetVelocity(velocity)
+	if _, isPlayer := e.(interface{ GameMode() world.GameMode }); !isPlayer {
+		v.SetVelocity(velocity)
+	}
 	if fall, ok := e.(interface{ ResetFallDistance() }); ok && resetFall {
 		fall.ResetFallDistance()
 	}

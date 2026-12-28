@@ -51,7 +51,7 @@ func (EnderEye) Use(tx *world.Tx, user User, ctx *UseContext) bool {
 	if create == nil || tx.World().Dimension() != world.Overworld {
 		return false
 	}
-	loc, ok, err := tx.World().FindNearestMapFeature("minecraft:eye_of_ender_located", cube.PosFromVec3(user.Position()), 100, false)
+	loc, ok, err := tx.World().FindNearestMapFeature("#minecraft:eye_of_ender_located", cube.PosFromVec3(user.Position()), 100, false)
 	if err != nil || !ok {
 		return false
 	}

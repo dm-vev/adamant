@@ -188,3 +188,60 @@ func TestSulfurCubesHoldingTNTExplode(t *testing.T) {
 		}
 	})
 }
+
+// TestSulfurCubeMaxFuse verifies MaxFuse before priming, while primed/counting
+// down, when spawned with an existing fuse (e.g. loaded from NBT), and after
+// detonation resets the fuse to -1.
+func TestSulfurCubeMaxFuse(t *testing.T) {
+	t.Parallel()
+	w := wolfTestWorld(t)
+	var cube *world.EntityHandle
+	<-w.Exec(func(tx *world.Tx) {
+		p := addSurvivalPlayer(tx, mgl64.Vec3{8.5, 64, .5})
+		cube = addSulfurCube(tx, mgl64.Vec3{.5, 64, .5}, block.TNT{})
+		c := sulfurCubeOf(tx, cube)
+		if got := c.MaxFuse(); got != -1 {
+			t.Fatalf("MaxFuse before priming = %d, want -1", got)
+		}
+		p.SetHeldItems(item.NewStack(item.FlintAndSteel{}, 1), item.Stack{})
+		if !c.Interact(tx, p, &item.UseContext{}) || !c.Primed() {
+			t.Fatal("flint and steel did not prime the sulfur cube holding TNT")
+		}
+		if got := c.MaxFuse(); got != 120 {
+			t.Fatalf("MaxFuse after priming = %d, want 120", got)
+		}
+	})
+	stepWorld(t, w, 20)
+	<-w.Exec(func(tx *world.Tx) {
+		c := sulfurCubeOf(tx, cube)
+		if c == nil {
+			t.Fatal("primed sulfur cube disappeared after 20 ticks")
+		}
+		if got := c.MaxFuse(); got != 120 {
+			t.Fatalf("MaxFuse while burning = %d, want 120", got)
+		}
+	})
+	var detonated *entity.SulfurCube
+	<-w.Exec(func(tx *world.Tx) {
+		h := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 64, .5}}.New(entity.SulfurCubeType, entity.SulfurCubeBehaviourConfig{
+			Size:     2,
+			BodyItem: item.NewStack(block.TNT{}, 1),
+			Fuse:     60,
+		})).H()
+		c := sulfurCubeOf(tx, h)
+		if got := c.MaxFuse(); got != 60 {
+			t.Fatalf("MaxFuse from config fuse = %d, want 60", got)
+		}
+		detonated = sulfurCubeOf(tx, tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{4.5, 64, .5}}.New(entity.SulfurCubeType, entity.SulfurCubeBehaviourConfig{
+			Size:     2,
+			BodyItem: item.NewStack(block.TNT{}, 1),
+			Fuse:     1,
+		})).H())
+	})
+	stepWorld(t, w, 1)
+	<-w.Exec(func(tx *world.Tx) {
+		if got := detonated.MaxFuse(); got != -1 {
+			t.Fatalf("MaxFuse after detonation = %d, want -1", got)
+		}
+	})
+}

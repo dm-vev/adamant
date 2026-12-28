@@ -263,7 +263,22 @@ func (p Piston) doMove(pos cube.Pos, tx *world.Tx, extending bool) bool {
 		return false
 	}
 	p.store(pos, tx)
+	p.emitPistonAction(pos, tx, extending, false)
 	return true
+}
+
+func (p Piston) emitPistonAction(pos cube.Pos, tx *world.Tx, extending, finished bool) {
+	viewers := tx.Viewers(pos.Vec3())
+	action := PistonAction{
+		Facing:    p.Facing,
+		Sticky:    p.Sticky,
+		Extending: extending,
+		Finished:  finished,
+	}
+	for _, v := range viewers {
+		v.ViewBlockAction(pos, action)
+	}
+	tx.ReleaseViewers(viewers)
 }
 
 func (p *Piston) startMove(extending bool, blocks []cube.Pos) {
@@ -306,6 +321,7 @@ func (p *Piston) finishMove(pos cube.Pos, tx *world.Tx) {
 	p.Moving = false
 	p.Attached = nil
 	p.store(pos, tx)
+	p.emitPistonAction(pos, tx, p.Extending, true)
 }
 
 func (p Piston) restoreMovingBlocks(pistonPos cube.Pos, direction cube.Face, tx *world.Tx) {

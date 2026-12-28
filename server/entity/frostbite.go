@@ -304,7 +304,7 @@ func (f *Frostbite) Tick(tx *world.Tx, current int64) {
 }
 
 func (f *Frostbite) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if f.Dead() || d <= 0 || (s.Fire() && f.hasEffect(effect.FireResistance)) {
+	if f.Dead() || d < 0 || (s.Fire() && f.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	b := f.state()

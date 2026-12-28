@@ -100,3 +100,64 @@ func TestBellRingsWhenPowered(t *testing.T) {
 		}
 	})
 }
+
+type bellActionRecorder struct {
+	world.NopViewer
+	actions []block.BellRingAction
+}
+
+func (r *bellActionRecorder) ViewBlockAction(_ cube.Pos, a world.BlockAction) {
+	if ba, ok := a.(block.BellRingAction); ok {
+		r.actions = append(r.actions, ba)
+	}
+}
+
+func TestBellRingActionEmittedForAllRingsAndExposesDirection(t *testing.T) {
+	t.Parallel()
+	w, pos := bellTestWorld(t)
+	rec := &bellActionRecorder{}
+	<-w.Exec(func(tx *world.Tx) {
+		l := world.NewLoader(1, w, rec)
+		l.Move(tx, pos.Vec3())
+		l.Load(tx, 9)
+	})
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		// Unrung bell falls back to its Facing direction.
+		if got := tx.Block(pos).(block.Bell).RingDirection(); got != cube.FaceSouth {
+			t.Fatalf("unrung bell RingDirection() = %v, want %v", got, cube.FaceSouth)
+		}
+
+		// Non-redstone Ring emits BellRingAction with Redstone=false and recorded RingDirection.
+		if !tx.Block(pos).(block.Bell).Ring(pos, tx, cube.FaceNorth) {
+			t.Fatal("standing bell did not ring north")
+		}
+		if len(rec.actions) != 1 {
+			t.Fatalf("got %d BellRingActions after Ring, want 1", len(rec.actions))
+		}
+		if rec.actions[0].Redstone {
+			t.Fatal("Ring emitted BellRingAction with Redstone=true, want false")
+		}
+		if got := rec.actions[0].Bell.RingDirection(); got != cube.FaceNorth {
+			t.Fatalf("BellRingAction.Bell.RingDirection() = %v, want %v", got, cube.FaceNorth)
+		}
+	})
+
+	// Redstone ring emits BellRingAction with Redstone=true.
+	rec.actions = nil
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(pos.Side(cube.FaceEast), block.RedstoneBlock{}, nil)
+	})
+	for range 4 {
+		w.AdvanceTick()
+	}
+	if len(rec.actions) != 1 {
+		t.Fatalf("got %d BellRingActions after redstone ring, want 1", len(rec.actions))
+	}
+	if !rec.actions[0].Redstone {
+		t.Fatal("redstone ring emitted BellRingAction with Redstone=false, want true")
+	}
+	if got := rec.actions[0].Bell.RingDirection(); got != cube.FaceSouth {
+		t.Fatalf("redstone BellRingAction.Bell.RingDirection() = %v, want %v", got, cube.FaceSouth)
+	}
+}

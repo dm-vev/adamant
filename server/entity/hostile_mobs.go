@@ -712,7 +712,7 @@ func (m *hostileMob) MaxHealth() float64     { return m.state().health.MaxHealth
 func (m *hostileMob) SetMaxHealth(v float64) { m.state().health.SetMaxHealth(v) }
 func (m *hostileMob) Dead() bool             { return m.state().dead || m.Health() <= 0 }
 func (m *hostileMob) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if m.Dead() || d <= 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.state().kind == "minecraft:wither_skeleton")) {
+	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.state().kind == "minecraft:wither_skeleton")) {
 		return 0, false
 	}
 	b := m.state()

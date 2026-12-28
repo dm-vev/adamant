@@ -1,6 +1,7 @@
 package v777
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -243,7 +244,16 @@ func asTyped[T any](w *java.Writer, v any, name string) (T, bool) {
 	return val, true
 }
 
-func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp func(int32) int32) {
+const (
+	maxBundleDepth = 4
+	maxBundleItems = 256
+)
+
+// ErrMaxBundleDepth is returned when decoding nested minecraft:bundle_contents
+// exceeds maxBundleDepth levels.
+var ErrMaxBundleDepth = errors.New("v777: bundle_contents recursion depth exceeded")
+
+func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp func(int32) int32, depth int) {
 	if raw != nil && val == nil {
 		w.Bytes(raw)
 		return
@@ -267,6 +277,12 @@ func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp
 		}
 	case ComponentDyedColor:
 		w.Int32(asInt32(w, val))
+	case ComponentChargedProjectiles:
+		items := asComponentSlice[ItemStack](w, val, "charged_projectiles")
+		encodeBundleContents(w, items, mapComp, depth)
+	case ComponentBundleContents:
+		items := asComponentSlice[ItemStack](w, val, "bundle_contents")
+		encodeBundleContents(w, items, mapComp, depth)
 	case ComponentPotionContents:
 		if pc, ok := asTyped[PotionContents](w, val, "PotionContents"); ok {
 			pc.encode(w)
@@ -288,6 +304,26 @@ func encodeComponentValue(w *java.Writer, id int32, val any, raw []byte, mapComp
 	}
 }
 
+func encodeBundleContents(w *java.Writer, items []ItemStack, mapComp func(int32) int32, depth int) {
+	if depth >= maxBundleDepth {
+		w.Fail(ErrMaxBundleDepth)
+		return
+	}
+	java.WriteSlice(w, items, func(w *java.Writer, s ItemStack) {
+		encodeItemStackTemplateWith(w, s, mapComp, depth+1)
+	})
+}
+
+func decodeBundleContents(r *java.Reader, mapComp func(int32) int32, depth int) []ItemStack {
+	if depth >= maxBundleDepth {
+		r.Fail(ErrMaxBundleDepth)
+		return nil
+	}
+	return java.ReadSlice(r, maxBundleItems, func(r *java.Reader) ItemStack {
+		return decodeItemStackTemplateWith(r, mapComp, depth+1)
+	})
+}
+
 func asInt32(w *java.Writer, v any) int32 {
 	switch n := v.(type) {
 	case int32:
@@ -300,7 +336,7 @@ func asInt32(w *java.Writer, v any) int32 {
 	}
 }
 
-func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int32) (any, bool) {
+func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int32, depth int) (any, bool) {
 	switch mapIDOrSelf(id, mapComp) {
 	case ComponentMaxDamage, ComponentDamage, ComponentMapID:
 		return r.VarInt(), true
@@ -316,6 +352,8 @@ func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int
 		return decodeTooltipDisplay(r), true
 	case ComponentDyedColor:
 		return r.Int32(), true
+	case ComponentChargedProjectiles, ComponentBundleContents:
+		return decodeBundleContents(r, mapComp, depth), true
 	case ComponentPotionContents:
 		return decodePotionContents(r), true
 	case ComponentWritableBookContent:
@@ -330,12 +368,12 @@ func decodeKnownComponentValue(r *java.Reader, id int32, mapComp func(int32) int
 // EncodeDataComponentValueWith encodes a single DataComponent value using an
 // optional component-ID mapper into w.
 func EncodeDataComponentValueWith(w *java.Writer, c DataComponent, mapComp func(int32) int32) {
-	encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp)
+	encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp, 0)
 }
 
-func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int32) int32) DataComponent {
+func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int32) int32, depth int) DataComponent {
 	if !delimited {
-		v, ok := decodeKnownComponentValue(r, id, mapComp)
+		v, ok := decodeKnownComponentValue(r, id, mapComp, depth)
 		if !ok {
 			r.Failf("v777: unknown non-delimited data component %d", id)
 			return DataComponent{TypeID: id}
@@ -347,7 +385,7 @@ func decodeComponent(r *java.Reader, id int32, delimited bool, mapComp func(int3
 		return DataComponent{TypeID: id}
 	}
 	sub := r.SubReader(raw)
-	if v, ok := decodeKnownComponentValue(sub, id, mapComp); ok {
+	if v, ok := decodeKnownComponentValue(sub, id, mapComp, depth); ok {
 		if sub.Err() != nil {
 			r.Fail(sub.Err())
 			return DataComponent{TypeID: id}
@@ -372,20 +410,24 @@ func (p DataComponentPatch) encode(w *java.Writer, delimited bool) {
 }
 
 func (p DataComponentPatch) encodeWith(w *java.Writer, delimited bool, mapComp func(int32) int32) {
+	p.encodeWithDepth(w, delimited, mapComp, 0)
+}
+
+func (p DataComponentPatch) encodeWithDepth(w *java.Writer, delimited bool, mapComp func(int32) int32, depth int) {
 	w.VarInt(int32(len(p.Added)))
 	w.VarInt(int32(len(p.Removed)))
 	for _, c := range p.Added {
 		w.VarInt(c.TypeID)
 		if delimited {
 			var sub java.Writer
-			encodeComponentValue(&sub, c.TypeID, c.Value, c.Raw, mapComp)
+			encodeComponentValue(&sub, c.TypeID, c.Value, c.Raw, mapComp, depth)
 			if sub.Err() != nil {
 				w.Fail(sub.Err())
 				return
 			}
 			w.ByteArray(sub.B)
 		} else {
-			encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp)
+			encodeComponentValue(w, c.TypeID, c.Value, c.Raw, mapComp, depth)
 		}
 	}
 	for _, id := range p.Removed {
@@ -398,6 +440,10 @@ func decodeDataComponentPatch(r *java.Reader, delimited bool) DataComponentPatch
 }
 
 func decodeDataComponentPatchWith(r *java.Reader, delimited bool, mapComp func(int32) int32) DataComponentPatch {
+	return decodeDataComponentPatchWithDepth(r, delimited, mapComp, 0)
+}
+
+func decodeDataComponentPatchWithDepth(r *java.Reader, delimited bool, mapComp func(int32) int32, depth int) DataComponentPatch {
 	addedCount := r.Count(256)
 	removedCount := r.Count(256)
 	if r.Err() != nil {
@@ -407,7 +453,7 @@ func decodeDataComponentPatchWith(r *java.Reader, delimited bool, mapComp func(i
 	if addedCount > 0 {
 		added = make([]DataComponent, addedCount)
 		for i := range added {
-			added[i] = decodeComponent(r, r.VarInt(), delimited, mapComp)
+			added[i] = decodeComponent(r, r.VarInt(), delimited, mapComp, depth)
 			if r.Err() != nil {
 				return DataComponentPatch{}
 			}
@@ -429,6 +475,45 @@ type ItemStack struct {
 	Count  int32
 	ItemID int32
 	Patch  DataComponentPatch
+}
+
+// EncodeItemStackTemplateWith encodes s using Java 26.1+ ItemStackTemplate.STREAM_CODEC
+// wire layout (VarInt ItemID, VarInt Count, non-delimited DataComponentPatch).
+// Count must be positive (empty stacks are invalid in ItemStackTemplate).
+func EncodeItemStackTemplateWith(w *java.Writer, s ItemStack, mapComp func(int32) int32) {
+	encodeItemStackTemplateWith(w, s, mapComp, 0)
+}
+
+func encodeItemStackTemplateWith(w *java.Writer, s ItemStack, mapComp func(int32) int32, depth int) {
+	if s.Count <= 0 {
+		w.Fail(fmt.Errorf("v777: item stack template count must be positive, got %d", s.Count))
+		return
+	}
+	w.VarInt(s.ItemID)
+	w.VarInt(s.Count)
+	s.Patch.encodeWithDepth(w, false, mapComp, depth)
+}
+
+// DecodeItemStackTemplateWith decodes a Java 26.1+ ItemStackTemplate.
+func DecodeItemStackTemplateWith(r *java.Reader, mapComp func(int32) int32) ItemStack {
+	return decodeItemStackTemplateWith(r, mapComp, 0)
+}
+
+func decodeItemStackTemplateWith(r *java.Reader, mapComp func(int32) int32, depth int) ItemStack {
+	itemID := r.VarInt()
+	count := r.VarInt()
+	if r.Err() != nil {
+		return ItemStack{}
+	}
+	if count <= 0 {
+		r.Failf("v777: item stack template count must be positive, got %d", count)
+		return ItemStack{}
+	}
+	return ItemStack{
+		ItemID: itemID,
+		Count:  count,
+		Patch:  decodeDataComponentPatchWithDepth(r, false, mapComp, depth),
+	}
 }
 
 // EncodeItemStackWith encodes s using an optional component-ID mapper to
@@ -528,7 +613,7 @@ func EncodeItemCostWith(w *java.Writer, c ItemCost, mapComp func(int32) int32) {
 	w.VarInt(c.Count)
 	java.WriteSlice(w, c.Components, func(w *java.Writer, comp DataComponent) {
 		w.VarInt(comp.TypeID)
-		encodeComponentValue(w, comp.TypeID, comp.Value, comp.Raw, mapComp)
+		encodeComponentValue(w, comp.TypeID, comp.Value, comp.Raw, mapComp, 0)
 	})
 }
 
@@ -541,7 +626,7 @@ func decodeItemCost(r *java.Reader) ItemCost {
 		ItemID: r.VarInt(),
 		Count:  r.VarInt(),
 		Components: java.ReadSlice(r, 256, func(r *java.Reader) DataComponent {
-			return decodeComponent(r, r.VarInt(), false, nil)
+			return decodeComponent(r, r.VarInt(), false, nil, 0)
 		}),
 	}
 }

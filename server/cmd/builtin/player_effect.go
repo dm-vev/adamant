@@ -20,22 +20,22 @@ type effectCommand struct {
 	gameMaster
 	Give      cmd.SubCommand       `cmd:"give"`
 	Targets   cmd.Entities         `cmd:"targets"`
-	Effect    string               `cmd:"effect"`
+	Effect    effectNameEnum       `cmd:"effect"`
 	Duration  cmd.Optional[string] `cmd:"seconds"`
 	Amplifier cmd.Optional[int]    `cmd:"amplifier"`
 	Hide      cmd.Optional[bool]   `cmd:"hideParticles"`
 }
 type clearEffectCommand struct {
 	gameMaster
-	Clear   cmd.SubCommand             `cmd:"clear"`
-	Targets cmd.Optional[cmd.Entities] `cmd:"targets"`
-	Effect  cmd.Optional[string]       `cmd:"effect"`
+	Clear   cmd.SubCommand               `cmd:"clear"`
+	Targets cmd.Optional[cmd.Entities]   `cmd:"targets"`
+	Effect  cmd.Optional[effectNameEnum] `cmd:"effect"`
 }
 type enchantCommand struct {
 	worldOpCommand
-	Targets     cmd.Entities      `cmd:"targets"`
-	Enchantment string            `cmd:"enchantment"`
-	Level       cmd.Optional[int] `cmd:"level"`
+	Targets     cmd.Entities        `cmd:"targets"`
+	Enchantment enchantmentNameEnum `cmd:"enchantment"`
+	Level       cmd.Optional[int]   `cmd:"level"`
 }
 
 func registerPlayerEffectCommands(srv serverAdapter) {
@@ -49,9 +49,9 @@ func effectType(name string) effect.Type {
 }
 
 func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	t := effectType(c.Effect)
+	t := effectType(string(c.Effect))
 	if t == nil {
-		o.Errort(cmd.MessageParameterInvalid, c.Effect)
+		o.Errort(cmd.MessageParameterInvalid, string(c.Effect))
 		return
 	}
 	lt, lasting := t.(effect.LastingType)
@@ -92,7 +92,7 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if hide {
 		eff = eff.WithoutParticles()
 	}
-	effectName := c.Effect
+	effectName := string(c.Effect)
 	cmd.ForEach(src, o, tx, c.Targets,
 		func(_ *world.Tx, target cmd.Target) int {
 			l, ok := target.(entity.Living)
@@ -116,9 +116,9 @@ func (c effectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 func (c clearEffectCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	var t effect.Type
 	if name, ok := c.Effect.Load(); ok {
-		t = effectType(name)
+		t = effectType(string(name))
 		if t == nil {
-			o.Errort(cmd.MessageParameterInvalid, name)
+			o.Errort(cmd.MessageParameterInvalid, string(name))
 			return
 		}
 	}
@@ -202,9 +202,9 @@ func applyEnchantTarget(target cmd.Target, e item.EnchantmentType, level int) en
 // commands.enchant.failed ("Nothing changed. Targets either have no item in
 // their hands or the enchantment could not be applied") if no target took it.
 func (c enchantCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	e := enchantmentType(c.Enchantment)
+	e := enchantmentType(string(c.Enchantment))
 	if e == nil {
-		o.Errort(cmd.MessageParameterInvalid, c.Enchantment)
+		o.Errort(cmd.MessageParameterInvalid, string(c.Enchantment))
 		return
 	}
 	level, ok := c.Level.Load()

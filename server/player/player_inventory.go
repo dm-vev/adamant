@@ -413,6 +413,9 @@ func (p *Player) OpenMerchant(e world.Entity, merchant entity.Merchant, tx *worl
 		p.Message("Merchant offers are temporarily unavailable.")
 		return
 	}
+	if len(offers) == 0 {
+		return
+	}
 	p.closeMenu(tx, false)
 	m, ok := menu.OpenMerchant(e, merchant, p.H())
 	if !ok {

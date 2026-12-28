@@ -147,7 +147,7 @@ func (o *Ocelot) Heal(h float64, _ world.HealingSource) float64 {
 }
 func (o *Ocelot) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	b := o.b()
-	if o.Dead() || d <= 0 || (s.Fire() && o.hasEffect(effect.FireResistance)) {
+	if o.Dead() || d < 0 || (s.Fire() && o.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
 	d, ok := b.ai.DamageCooldown(o.tx, d)

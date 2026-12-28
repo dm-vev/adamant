@@ -396,15 +396,15 @@ func TestAuditFixesActionSwapCursorShieldAndFrostbite(t *testing.T) {
 	}
 
 	// Abort/Stop destroy out of reach still clear breaking and call AbortBreaking.
-	s.breaking = true
+	s.setBreaking(cube.Pos{1, 64, 1}, cube.FaceUp)
 	_ = s.handlePlayerAction(&v777.PlayC2SPlayerActionPacket{Action: v777.ActionAbortDestroyBlock, Pos: java.Position{X: 999, Y: 64, Z: 999}}, nil, c)
-	if s.breaking || c.aborted != 1 {
-		t.Fatalf("AbortDestroyBlock out of reach failed: breaking=%v aborted=%d", s.breaking, c.aborted)
+	if s.isBreaking() || c.aborted != 1 {
+		t.Fatalf("AbortDestroyBlock out of reach failed: breaking=%v aborted=%d", s.isBreaking(), c.aborted)
 	}
-	s.breaking = true
+	s.setBreaking(cube.Pos{1, 64, 1}, cube.FaceUp)
 	_ = s.handlePlayerAction(&v777.PlayC2SPlayerActionPacket{Action: v777.ActionStopDestroyBlock, Pos: java.Position{X: 999, Y: 64, Z: 999}}, nil, c)
-	if s.breaking || c.aborted != 2 {
-		t.Fatalf("StopDestroyBlock out of reach failed: breaking=%v aborted=%d", s.breaking, c.aborted)
+	if s.isBreaking() || c.aborted != 2 {
+		t.Fatalf("StopDestroyBlock out of reach failed: breaking=%v aborted=%d", s.isBreaking(), c.aborted)
 	}
 
 	// Cursor bounds accept vanilla slack [-0.5000001, 1.5000001] and reject outside.

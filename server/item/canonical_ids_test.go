@@ -29,9 +29,8 @@ func TestStackFromCanonicalNBTResolvesRenamedItems(t *testing.T) {
 			banner, ok := got.(block.Banner)
 			return ok && banner.Colour == item.ColourLightGrey()
 		}},
-		// Bedrock has no spectral arrows; its loot gives plain arrows.
-		{map[string]any{"id": "minecraft:spectral_arrow"}, is(item.Arrow{})},
 		{map[string]any{"id": "minecraft:tipped_arrow", "components": map[string]any{"minecraft:potion_contents": map[string]any{"potion": "minecraft:strong_poison"}}}, is(item.Arrow{Tip: potion.StrongPoison()})},
+		{map[string]any{"id": "minecraft:spectral_arrow"}, is(item.Arrow{})},
 		{map[string]any{"id": "minecraft:splash_potion", "components": map[string]any{"minecraft:potion_contents": "minecraft:long_slow_falling"}}, is(item.SplashPotion{Type: potion.LongSlowFalling()})},
 	}
 	for _, c := range cases {
@@ -42,5 +41,18 @@ func TestStackFromCanonicalNBTResolvesRenamedItems(t *testing.T) {
 		if !c.check(got.Item()) {
 			t.Fatalf("%v decoded to %#v", c.data["id"], got.Item())
 		}
+	}
+}
+
+func TestCanonicalItemStonecutterResolvesToStonecutterBlock(t *testing.T) {
+	got, ok := item.CanonicalItem("minecraft:stonecutter")
+	if !ok {
+		t.Fatal("minecraft:stonecutter resolved to no item")
+	}
+	if _, isStonecutter := got.(block.Stonecutter); !isStonecutter {
+		t.Fatalf("minecraft:stonecutter resolved to %#v, want block.Stonecutter", got)
+	}
+	if name, _ := got.EncodeItem(); name != "minecraft:stonecutter_block" {
+		t.Fatalf("minecraft:stonecutter encoded to %q, want %q", name, "minecraft:stonecutter_block")
 	}
 }

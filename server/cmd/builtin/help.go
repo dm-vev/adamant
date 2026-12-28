@@ -9,7 +9,7 @@ import (
 )
 
 type helpCommand struct {
-	Command cmd.Optional[string] `cmd:"command"`
+	Command cmd.Optional[commandNameEnum] `cmd:"command"`
 }
 
 func newHelpCommand() cmd.Command {
@@ -18,7 +18,7 @@ func newHelpCommand() cmd.Command {
 
 func (h helpCommand) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 	if commandName, ok := h.Command.Load(); ok {
-		name := strings.ToLower(strings.TrimPrefix(commandName, "/"))
+		name := strings.ToLower(strings.TrimPrefix(string(commandName), "/"))
 		command, found := cmd.ByAlias(name)
 		if !found || len(command.Runnables(src)) == 0 {
 			o.Errort(cmd.MessageUnknown, name)

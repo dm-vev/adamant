@@ -495,7 +495,7 @@ protocol/java/session	type	Controllable	interface{Absorption() float64; Effects(
 protocol/java/session	type	ListenConfig	struct{Log *log/slog.Logger; AuthEnabled bool; CompressionThreshold int; MaxPlayers int; MaxChunkRadius int; Allower server.Allower; StatusProvider func() github.com/dm-vev/adamant/net/java.Status; Blocks server/world.BlockRegistry; SessionServerURL string; SessionHTTPClient *net/http.Client; Primary *protocol/java/internal/versions.Protocol; Allowed []*protocol/java/internal/versions.Protocol}
 protocol/java/session	type	Listener	struct{jl *github.com/dm-vev/adamant/net/java.Listener; conf protocol/java/session.ListenConfig; key *github.com/dm-vev/adamant/net/java.ServerKey; x25519Key *github.com/dm-vev/adamant/net/java.X25519ServerKey; sessions *github.com/dm-vev/adamant/net/java.SessionClient; ctx context.Context; cancel context.CancelFunc; ready chan server/client.Join; done chan struct{}; once sync.Once; wg sync.WaitGroup; slotsMu sync.Mutex; activeSlots int; handshakeSem chan struct{}; loginIPMu sync.Mutex; loginByIP map[string]int; hasJoinedMu sync.Mutex; hasJoinedGlob protocol/java/session.tokenBucket; hasJoinedIP map[string]*protocol/java/session.ipRateBucket; hasJoinedLastSweep time.Time}
 protocol/java/session	type	Options	struct{Identity server/client.Identity; Profile server/client.Profile; Properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; Skin server/player/skin.Skin; Locale golang.org/x/text/language.Tag; ViewDistance int32; MainHand int32; SkinParts uint8; HasClientInfo bool; Protocol *protocol/java/internal/versions.Protocol}
-protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; clientInfoLimit protocol/java/session.tokenBucket; bookEditLimit protocol/java/session.tokenBucket; creativeDropLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn sync/atomic.Int32; titleStay sync/atomic.Int32; titleFadeOut sync/atomic.Int32; breakingPos server/block/cube.Pos; breakingFace server/block/cube.Face; breaking bool; blockingShield sync/atomic.Bool; blockingOffhand sync/atomic.Bool; shieldForcedSneak sync/atomic.Bool; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
+protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockUpdatesLayer0 map[server/block/cube.Pos]struct{}; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; clientInfoLimit protocol/java/session.tokenBucket; bookEditLimit protocol/java/session.tokenBucket; creativeDropLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn sync/atomic.Int32; titleStay sync/atomic.Int32; titleFadeOut sync/atomic.Int32; breaking sync/atomic.Pointer[protocol/java/session.breakingState]; blockingShield sync/atomic.Bool; blockingOffhand sync/atomic.Bool; shieldForcedSneak sync/atomic.Bool; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
 protocol/java/text	func	AppendJSON	func(dst []byte, t server/text.Text) []byte
 protocol/java/text	func	JSON	func(t server/text.Text) string
 protocol/java/text	func	MarshalNBT	func(t server/text.Text) ([]byte, error)
@@ -1373,6 +1373,7 @@ server/block	method	Bell.ProjectileHit	func(pos server/block/cube.Pos, tx *serve
 server/block	method	Bell.RedstoneCircuit	func() server/world.RedstoneCircuitState
 server/block	method	Bell.RedstoneCircuitOutput	func(server/world.Block) server/world.Block
 server/block	method	Bell.Ring	func(pos server/block/cube.Pos, tx *server/world.Tx, face server/block/cube.Face) bool
+server/block	method	Bell.RingDirection	func() server/block/cube.Face
 server/block	method	Bell.RingFacing	func(pos server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	Bell.SideClosed	func(server/block/cube.Pos, server/block/cube.Pos, *server/world.Tx) bool
 server/block	method	Bell.Tick	func(current int64, pos server/block/cube.Pos, tx *server/world.Tx)
@@ -3939,6 +3940,7 @@ server/block	method	Piston.Removed	func(pos server/block/cube.Pos, tx *server/wo
 server/block	method	Piston.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
 server/block	method	Piston.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	Piston.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
+server/block	method	PistonAction.BlockAction	func()
 server/block	method	PistonHead.BreakInfo	func() server/block.BreakInfo
 server/block	method	PistonHead.EncodeBlock	func() (string, map[string]any)
 server/block	method	PistonHead.Hash	func() (uint64, uint64)
@@ -5498,7 +5500,7 @@ server/block	type	Beehive	struct{server/block.solid; Facing server/block/cube.Di
 server/block	type	BeetrootSeeds	struct{server/block.crop}
 server/block	type	Bell	struct{server/block.transparent; server/block.sourceWaterDisplacer; Attach server/block.BellAttachment; Facing server/block/cube.Direction; Powered bool; ringing bool; ticks int; ringDirection server/block/cube.Face; redstonePowered bool; ringUpdate bool}
 server/block	type	BellAttachment	struct{server/block.bellAttachment}
-server/block	type	BellRingAction	struct{server/block.action; Bell server/block.Bell}
+server/block	type	BellRingAction	struct{server/block.action; Bell server/block.Bell; Redstone bool}
 server/block	type	BellUseRejectedAction	struct{server/block.action; Bell server/block.Bell}
 server/block	type	BigDripleaf	struct{server/block.transparent; server/block.sourceWaterDisplacer; Facing server/block/cube.Direction; Head bool; Tilt server/block.DripleafTilt}
 server/block	type	Blackstone	struct{server/block.solid; server/block.bassDrum; Type server/block.BlackstoneType}
@@ -5790,6 +5792,7 @@ server/block	type	PetrifiedOak	struct{server/block.solid}
 server/block	type	Pickable	interface{Pick() server/item.Stack}
 server/block	type	PinkPetals	struct{server/block.empty; server/block.transparent; AdditionalCount int; Facing server/block/cube.Direction}
 server/block	type	Piston	struct{server/block.solid; Facing server/block/cube.Face; Sticky bool; Moving bool; Powered bool; Extending bool; Progress float32; LastProgress float32; State uint8; NewState uint8; Attached []server/block/cube.Pos; requestedState uint8; hasRequest bool; previousState uint8; legacyFacing bool}
+server/block	type	PistonAction	struct{server/block.action; Facing server/block/cube.Face; Sticky bool; Extending bool; Finished bool}
 server/block	type	PistonHead	struct{server/block.solid; server/block.transparent; Facing server/block/cube.Face; Sticky bool}
 server/block	type	PitcherCrop	struct{server/block.transparent; Growth int; UpperPart bool}
 server/block	type	PitcherPlant	struct{server/block.transparent; server/block.empty; UpperPart bool}
@@ -8402,6 +8405,7 @@ server/entity	method	EffectManager.Effect	func(e server/entity/effect.Type) (ser
 server/entity	method	EffectManager.Effects	func() []server/entity/effect.Effect
 server/entity	method	EffectManager.Remove	func(e server/entity/effect.Type, entity server/entity.Living)
 server/entity	method	EffectManager.Tick	func(entity server/entity.Living, tx *server/world.Tx)
+server/entity	method	EffectManager.TickWithExpire	func(entity server/entity.Living, tx *server/world.Tx, onExpire func(server/entity/effect.Type))
 server/entity	method	EnchantedHitAction.EntityAction	func()
 server/entity	method	EndCrystal.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
 server/entity	method	EndCrystal.AddGoal	func(priority int, g server/entity.Goal)
@@ -11251,6 +11255,7 @@ server/entity	method	SulfurCube.IsPreventingPlayerRest	func(player server/world.
 server/entity	method	SulfurCube.KnockBack	func(src github.com/go-gl/mathgl/mgl64.Vec3, force float64, height float64)
 server/entity	method	SulfurCube.LeashEnt	func() *server/entity.Ent
 server/entity	method	SulfurCube.LoadFromBucket	func(stack server/item.Stack)
+server/entity	method	SulfurCube.MaxFuse	func() int
 server/entity	method	SulfurCube.MaxHealth	func() float64
 server/entity	method	SulfurCube.MobAI	func() *server/entity.MobAI
 server/entity	method	SulfurCube.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
@@ -11675,6 +11680,7 @@ server/entity	method	Villager.MerchantName	func() string
 server/entity	method	Villager.MerchantOffers	func() ([]server/entity.MerchantOffer, error)
 server/entity	method	Villager.MerchantOffersFor	func(user server/world.Entity) ([]server/entity.MerchantOffer, error)
 server/entity	method	Villager.MerchantProfession	func() string
+server/entity	method	Villager.MerchantXP	func() int
 server/entity	method	Villager.MobAI	func() *server/entity.MobAI
 server/entity	method	Villager.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
 server/entity	method	Villager.MoveByPiston	func(delta github.com/go-gl/mathgl/mgl64.Vec3, source server/world.BlockSource)
@@ -11717,6 +11723,7 @@ server/entity	method	Villager.SetRiderSeat	func(s server/world.RiderSeat)
 server/entity	method	Villager.SetRiding	func(r *server/world.EntityHandle)
 server/entity	method	Villager.SetSpeed	func(speed float64)
 server/entity	method	Villager.SetVelocity	func(v github.com/go-gl/mathgl/mgl64.Vec3)
+server/entity	method	Villager.ShowTradeProgress	func() bool
 server/entity	method	Villager.SleepFacing	func() server/block/cube.Direction
 server/entity	method	Villager.Sleeping	func() (server/block/cube.Pos, bool)
 server/entity	method	Villager.Speed	func() float64
@@ -14370,12 +14377,14 @@ server/menu	method	Tx.Cut	func(r server/item/recipe.Recipe, times int) error
 server/menu	method	Tx.Destroy	func(from server/menu.Ref, count int) error
 server/menu	method	Tx.Drop	func(from server/menu.Ref, count int) error
 server/menu	method	Tx.Enchant	func(option int) error
+server/menu	method	Tx.ExtractFromBundle	func(from server/menu.Ref, to server/menu.Ref) error
 server/menu	method	Tx.Grind	func() error
 server/menu	method	Tx.Item	func(s server/menu.Slot) (server/item.Stack, error)
 server/menu	method	Tx.Move	func(from server/menu.Ref, to server/menu.Ref, count int) error
 server/menu	method	Tx.PayBeacon	func(primary server/entity/effect.LastingType, secondary server/entity/effect.LastingType) error
 server/menu	method	Tx.Repair	func(name *string) (err error)
 server/menu	method	Tx.Rollback	func()
+server/menu	method	Tx.SelectBundleItem	func(slot server/menu.Ref, index int) error
 server/menu	method	Tx.Smith	func(craft server/item/recipe.Recipe) error
 server/menu	method	Tx.Swap	func(a server/menu.Ref, b server/menu.Ref) error
 server/menu	method	Tx.TakeResult	func(i int) error
@@ -14804,6 +14813,7 @@ server/player	method	Player.Message	func(a ...any)
 server/player	method	Player.Messagef	func(f string, a ...any)
 server/player	method	Player.Messaget	func(t server/player/chat.Translation, a ...any)
 server/player	method	Player.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
+server/player	method	Player.MoveByPiston	func(delta github.com/go-gl/mathgl/mgl64.Vec3, source server/world.BlockSource)
 server/player	method	Player.MoveItemsToInventory	func()
 server/player	method	Player.Movement	func() server/player.MovementFacet
 server/player	method	Player.Name	func() string
@@ -18039,6 +18049,7 @@ server/world/particle	method	Flame.Spawn	func(*server/world.World, github.com/go
 server/world/particle	method	HugeExplosion.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
 server/world/particle	method	Lava.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
 server/world/particle	method	LavaDrip.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
+server/world/particle	method	MaceSmash.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
 server/world/particle	method	MobGrowth.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
 server/world/particle	method	Note.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
 server/world/particle	method	PointedDripstoneLand.Spawn	func(*server/world.World, github.com/go-gl/mathgl/mgl64.Vec3)
@@ -18085,6 +18096,7 @@ server/world/particle	type	Flame	struct{server/world/particle.particle; Colour i
 server/world/particle	type	HugeExplosion	struct{server/world/particle.particle}
 server/world/particle	type	Lava	struct{server/world/particle.particle}
 server/world/particle	type	LavaDrip	struct{server/world/particle.particle}
+server/world/particle	type	MaceSmash	struct{server/world/particle.particle; Power int}
 server/world/particle	type	MobGrowth	struct{server/world/particle.particle; Paused bool}
 server/world/particle	type	Note	struct{server/world/particle.particle; Instrument server/world/sound.Instrument; Pitch int}
 server/world/particle	type	PointedDripstoneLand	struct{server/world/particle.particle}
