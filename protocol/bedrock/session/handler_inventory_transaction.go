@@ -58,16 +58,25 @@ func (h *InventoryTransactionHandler) Handle(p proto.Packet, s *Session, tx *wor
 		h.resendInventories(s)
 		return
 	case *mc.UseItemOnEntityTransactionData:
+		if data.HotBarSlot < 0 || data.HotBarSlot > 8 {
+			return fmt.Errorf("slot exceeds hotbar range 0-8: slot is %v", data.HotBarSlot)
+		}
 		if err = s.VerifyAndSetHeldSlot(int(data.HotBarSlot), stackToItem(s.tables(), data.HeldItem.Stack), c); err != nil {
 			return
 		}
 		return h.handleUseItemOnEntityTransaction(data, s, tx, c)
 	case *mc.UseItemTransactionData:
+		if data.HotBarSlot < 0 || data.HotBarSlot > 8 {
+			return fmt.Errorf("slot exceeds hotbar range 0-8: slot is %v", data.HotBarSlot)
+		}
 		if err = s.VerifyAndSetHeldSlot(int(data.HotBarSlot), stackToItem(s.tables(), data.HeldItem.Stack), c); err != nil {
 			return
 		}
 		return h.handleUseItemTransaction(data, s, c)
 	case *mc.ReleaseItemTransactionData:
+		if data.HotBarSlot < 0 || data.HotBarSlot > 8 {
+			return fmt.Errorf("slot exceeds hotbar range 0-8: slot is %v", data.HotBarSlot)
+		}
 		if err = s.VerifyAndSetHeldSlot(int(data.HotBarSlot), stackToItem(s.tables(), data.HeldItem.Stack), c); err != nil {
 			return
 		}

@@ -337,6 +337,12 @@ func (l *Listener) Close() error {
 
 func (l *Listener) accept() {
 	defer l.wg.Done()
+	defer func() {
+		if v := recover(); v != nil {
+			faultcheck.Report("netconn accept", v)
+			l.cfg.Log.Error("accept loop panicked", "panic", v)
+		}
+	}()
 	for {
 		nn, err := l.nn.AcceptConn()
 		if err != nil {
@@ -363,6 +369,12 @@ func (l *Listener) ServeProxy(ln *proxy.Listener) error {
 
 func (l *Listener) refreshStatus() {
 	defer l.wg.Done()
+	defer func() {
+		if v := recover(); v != nil {
+			faultcheck.Report("netconn refresh status", v)
+			l.cfg.Log.Error("status refresh panicked", "panic", v)
+		}
+	}()
 	t := time.NewTicker(statusInterval)
 	defer t.Stop()
 	for {
@@ -777,31 +789,99 @@ func (l *Listener) packsInfo() *mc.ResourcePacksInfoPacket {
 	return pk
 }
 
+type packStage uint8
+
+const (
+	packStageAwaitingResponse packStage = iota
+	packStageSendingChunks
+	packStageAwaitingCompleted
+)
+
+type packTransfer struct {
+	c       *Conn
+	stage   packStage
+	queue   []*resource.Pack
+	current *resource.Pack
+	offset  uint64
+	buf     []byte
+}
+
+func (p *packTransfer) next() error {
+	if len(p.queue) == 0 {
+		return errors.New("netconn: no resource pack left to send")
+	}
+	p.current, p.offset, p.queue = p.queue[0], 0, p.queue[1:]
+	checksum := p.current.Checksum()
+	_ = p.c.WritePacket(&mc.ResourcePackDataInfoPacket{
+		UUID:          p.current.UUID().String() + "_" + p.current.Version(),
+		DataChunkSize: packChunkSize,
+		ChunkCount:    uint32(p.current.DataChunkCount(packChunkSize)),
+		Size:          uint64(p.current.Len()),
+		Hash:          checksum[:],
+		PackType:      packType(p.current),
+	})
+	return p.c.Flush()
+}
+
+func (p *packTransfer) handleResponse(pk *mc.ResourcePackClientResponsePacket) (done bool, err error) {
+	switch pk.Response {
+	case mc.PackResponseRefused:
+		return false, DisconnectError("refused the resource packs")
+	case mc.PackResponseSendPacks:
+		if p.stage != packStageAwaitingResponse {
+			return false, errors.New("netconn: repeated resource pack download request")
+		}
+		if p.queue, err = p.c.l.packs(pk.PacksToDownload); err != nil {
+			return false, err
+		}
+		p.stage = packStageSendingChunks
+		return false, p.next()
+	case mc.PackResponseAllPacksDownloaded:
+		if p.stage == packStageAwaitingCompleted {
+			return false, errors.New("netconn: repeated resource pack downloaded response")
+		}
+		if p.stage == packStageSendingChunks && (p.current == nil || p.offset < uint64(p.current.Len()) || len(p.queue) > 0) {
+			return false, errors.New("netconn: client declared packs downloaded before transfer finished")
+		}
+		p.stage = packStageAwaitingCompleted
+		_ = p.c.WritePacket(p.c.l.packStack(p.c.proto))
+		return false, p.c.Flush()
+	case mc.PackResponseCompleted:
+		if p.stage != packStageAwaitingCompleted {
+			return false, errors.New("netconn: premature resource pack completion")
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("netconn: unknown resource pack response %d", pk.Response)
+	}
+}
+
+func (p *packTransfer) handleChunk(pk *mc.ResourcePackChunkRequestPacket) error {
+	id, _, _ := strings.Cut(pk.UUID, "_")
+	if p.stage != packStageSendingChunks || pk.ChunkIndex < 0 || p.current == nil || p.current.UUID().String() != id || uint64(pk.ChunkIndex)*packChunkSize != p.offset {
+		return fmt.Errorf("netconn: unexpected request for chunk %d of resource pack %s", pk.ChunkIndex, pk.UUID)
+	}
+	if p.buf == nil {
+		p.buf = make([]byte, packChunkSize)
+	}
+	n, err := p.current.ReadAt(p.buf, int64(p.offset))
+	if err != nil && n == 0 {
+		return fmt.Errorf("netconn: read resource pack: %w", err)
+	}
+	_ = p.c.WritePacket(&mc.ResourcePackChunkDataPacket{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: p.offset, Data: p.buf[:n]})
+	if err := p.c.Flush(); err != nil {
+		return err
+	}
+	if p.offset += uint64(n); p.offset >= uint64(p.current.Len()) && len(p.queue) > 0 {
+		return p.next()
+	}
+	return nil
+}
+
 // sendPacks hands the client the resource packs it asks for, then the
 // stack of packs, until it completes the login.
 func (c *Conn) sendPacks() error {
-	var (
-		queue   []*resource.Pack
-		current *resource.Pack
-		offset  uint64
-		buf     []byte
-	)
-	next := func() error {
-		if len(queue) == 0 {
-			return errors.New("netconn: no resource pack left to send")
-		}
-		current, offset, queue = queue[0], 0, queue[1:]
-		checksum := current.Checksum()
-		_ = c.WritePacket(&mc.ResourcePackDataInfoPacket{
-			UUID:          current.UUID().String() + "_" + current.Version(),
-			DataChunkSize: packChunkSize,
-			ChunkCount:    uint32(current.DataChunkCount(packChunkSize)),
-			Size:          uint64(current.Len()),
-			Hash:          checksum[:],
-			PackType:      packType(current),
-		})
-		return c.Flush()
-	}
+	tr := packTransfer{c: c}
 	for {
 		pk, err := c.read(mc.IDResourcePackClientResponse, mc.IDClientCacheStatus, mc.IDResourcePackChunkRequest)
 		if err != nil {
@@ -811,46 +891,13 @@ func (c *Conn) sendPacks() error {
 		case *mc.ClientCacheStatusPacket:
 			c.cacheEnabled.Store(pk.Enabled)
 		case *mc.ResourcePackClientResponsePacket:
-			switch pk.Response {
-			case mc.PackResponseRefused:
-				return DisconnectError("refused the resource packs")
-			case mc.PackResponseSendPacks:
-				if queue, err = c.l.packs(pk.PacksToDownload); err != nil {
-					return err
-				}
-				if err := next(); err != nil {
-					return err
-				}
-			case mc.PackResponseAllPacksDownloaded:
-				_ = c.WritePacket(c.l.packStack(c.proto))
-				if err := c.Flush(); err != nil {
-					return err
-				}
-			case mc.PackResponseCompleted:
-				return nil
-			default:
-				return fmt.Errorf("netconn: unknown resource pack response %d", pk.Response)
-			}
-		case *mc.ResourcePackChunkRequestPacket:
-			id, _, _ := strings.Cut(pk.UUID, "_")
-			if pk.ChunkIndex < 0 || current == nil || current.UUID().String() != id || uint64(pk.ChunkIndex)*packChunkSize != offset {
-				return fmt.Errorf("netconn: unexpected request for chunk %d of resource pack %s", pk.ChunkIndex, pk.UUID)
-			}
-			if buf == nil {
-				buf = make([]byte, packChunkSize)
-			}
-			n, err := current.ReadAt(buf, int64(offset))
-			if err != nil && n == 0 {
-				return fmt.Errorf("netconn: read resource pack: %w", err)
-			}
-			_ = c.WritePacket(&mc.ResourcePackChunkDataPacket{UUID: pk.UUID, ChunkIndex: uint32(pk.ChunkIndex), DataOffset: offset, Data: buf[:n]})
-			if err := c.Flush(); err != nil {
+			done, err := tr.handleResponse(pk)
+			if err != nil || done {
 				return err
 			}
-			if offset += uint64(n); offset >= uint64(current.Len()) && len(queue) > 0 {
-				if err := next(); err != nil {
-					return err
-				}
+		case *mc.ResourcePackChunkRequestPacket:
+			if err := tr.handleChunk(pk); err != nil {
+				return err
 			}
 		}
 	}

@@ -21,13 +21,14 @@ import (
 // client that asks without end cannot grow the queue: the send buffer of
 // the connection bounds it then.
 const (
-	chunkTick              = time.Second / 20
-	chunkCompression       = 3
-	maxQueuedSubChunks     = 16 << 10
-	maxHardQueuedSubChunks = 32 << 10
-	maxSubChunkQueueLen    = 256
-	maxSubChunkPerTick     = 4 * maxSubChunkOffsets
-	maxChunkTransactions   = 8
+	chunkTick               = time.Second / 20
+	chunkCompression        = 3
+	maxQueuedSubChunks      = 16 << 10
+	maxHardQueuedSubChunks  = 32 << 10
+	maxSubChunkQueueLen     = 256
+	maxSubChunkPerTick      = 2048
+	maxSubChunkBytesPerTick = 2 << 20
+	maxChunkTransactions    = 8
 )
 
 // sendQueue is a connection that tells what it queued for its client: the
@@ -70,12 +71,11 @@ func (s *Session) chunkRoom(room int) int {
 }
 
 // sendSubChunks answers the sub-chunk requests queued, oldest first, while
-// the chunks of the tick leave room, and past maxQueuedSubChunks whatever
-// the room, bounded per tick and by maxChunkTransactions when caching.
+// the connection has room and within per-tick offset and byte budgets.
 func (s *Session) sendSubChunks(tx *world.Tx, room int) {
 	answered := 0
 	cacheEnabled := s.conn.ClientCacheEnabled()
-	for len(s.subChunkQueue) > 0 && answered < maxSubChunkPerTick {
+	for len(s.subChunkQueue) > 0 && answered < maxSubChunkPerTick && s.chunkBytes < maxSubChunkBytesPerTick {
 		if cacheEnabled {
 			s.blobMu.Lock()
 			openTx := len(s.openChunkTransactions)
@@ -84,7 +84,7 @@ func (s *Session) sendSubChunks(tx *world.Tx, room int) {
 				break
 			}
 		}
-		if s.subChunkOffsets <= maxQueuedSubChunks && s.chunkRoom(room) <= 0 {
+		if s.chunkRoom(room) <= 0 {
 			break
 		}
 		pk := s.subChunkQueue[0]

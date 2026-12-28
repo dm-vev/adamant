@@ -215,9 +215,9 @@ func TestConnRoom(t *testing.T) {
 	}
 }
 
-// TestSubChunkQueueBounded asks for more sub-chunks than a session holds
-// for a client whose queue is full, 16 Ki: the oldest requests are
-// answered, in order, until those left are within the bound.
+// TestSubChunkQueueBounded verifies that a congested client cannot bypass
+// chunkRoom backpressure by queueing many sub-chunk requests, and that
+// requests past maxHardQueuedSubChunks are dropped.
 func TestSubChunkQueueBounded(t *testing.T) {
 	t.Parallel()
 	w := world.Config{Synchronous: true}.New()
@@ -227,8 +227,11 @@ func TestSubChunkQueueBounded(t *testing.T) {
 	queued.Store(1 << 20)
 	s.conn = queueConn{testConn: s.conn.(testConn), queued: queued}
 	offsets := make([]mc.SubChunkOffset, 1024)
+	for i := range offsets {
+		offsets[i] = mc.SubChunkOffset{int8(i & 0x1f), int8((i >> 5) & 0x1f), 0}
+	}
 	do(t, w, func(tx *world.Tx) {
-		for i := range 18 {
+		for i := range 40 {
 			pk := &mc.SubChunkRequestPacket{Position: mc.SubChunkPos{int32(i), 0, 0}, Offsets: offsets}
 			if err := (&SubChunkRequestHandler{}).Handle(pk, s, tx, nil); err != nil {
 				t.Fatal(err)
@@ -236,36 +239,38 @@ func TestSubChunkQueueBounded(t *testing.T) {
 		}
 		s.loadChunks(tx)
 	})
-	for i := range int32(2) {
-		if sub, ok := s.testPacket().(*mc.SubChunkPacket); !ok || sub.Position[0] != i {
-			t.Fatalf("answered %+v, want request %d", sub, i)
-		}
-	}
 	if pk := s.testPacket(); pk != nil {
-		t.Fatalf("%T sent with the requests left within the bound", packetOf(pk))
+		t.Fatalf("%T sent while connection queue is full", packetOf(pk))
+	}
+	if s.subChunkOffsets > maxHardQueuedSubChunks {
+		t.Fatalf("queued offsets = %d, exceeds hard cap %d", s.subChunkOffsets, maxHardQueuedSubChunks)
 	}
 }
 
-// TestSubChunkRequestInParts asks for more sub-chunks than an answer
-// holds, as a client that sees far does: they are answered in order, in
-// parts of maxSubChunkOffsets, each its own packet, and none is left out.
+// TestSubChunkRequestInParts asks for more distinct sub-chunks than one tick's
+// part holds: they are answered in order, in parts of maxSubChunkPart, across
+// ticks without dropping any.
 func TestSubChunkRequestInParts(t *testing.T) {
 	t.Parallel()
 	w := world.Config{Synchronous: true}.New()
 	t.Cleanup(func() { _ = w.Close() })
 	s, _ := gatedSession(t, w, []world.ChunkPos{{0, 0}})
-	pk := &mc.SubChunkRequestPacket{Offsets: make([]mc.SubChunkOffset, 2*maxSubChunkOffsets+1)}
+	pk := &mc.SubChunkRequestPacket{Offsets: make([]mc.SubChunkOffset, 2*maxSubChunkPart+1)}
 	for i := range pk.Offsets {
-		// The parts ask for columns 0, 1 and 2 east.
-		pk.Offsets[i] = mc.SubChunkOffset{int8(i / maxSubChunkOffsets), 0, 0}
+		part := i / maxSubChunkPart
+		rem := i % maxSubChunkPart
+		pk.Offsets[i] = mc.SubChunkOffset{int8(part), int8(rem & 0x1f), int8(rem >> 5)}
 	}
 	do(t, w, func(tx *world.Tx) {
 		if err := (&SubChunkRequestHandler{}).Handle(pk, s, tx, nil); err != nil {
 			t.Fatal(err)
 		}
-		s.sendSubChunks(tx, math.MaxInt32)
 	})
-	for part, want := range []int{maxSubChunkOffsets, maxSubChunkOffsets, 1} {
+	for part, want := range []int{maxSubChunkPart, maxSubChunkPart, 1} {
+		do(t, w, func(tx *world.Tx) {
+			s.chunkBytes = 0
+			s.sendSubChunks(tx, math.MaxInt32)
+		})
 		got := s.testPacket()
 		sub, ok := got.(*mc.SubChunkPacket)
 		if !ok {

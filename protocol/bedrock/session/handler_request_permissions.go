@@ -42,7 +42,7 @@ func (s *Session) playerOfUniqueID(id int64, c Controllable) (uuid.UUID, bool) {
 		return uuid.UUID{}, false
 	}
 	for _, p := range s.conf.Roster.Players() {
-		if p.Handle.UniqueID() == id {
+		if p.Handle != nil && p.Handle.UniqueID() == id {
 			return p.Handle.UUID(), true
 		}
 	}

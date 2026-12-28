@@ -39,6 +39,12 @@ func (s *Session) EnableInstantRespawn(enable bool) {
 func (s *Session) ShowHudElement(e hud.Element) {
 	s.hudMu.Lock()
 	defer s.hudMu.Unlock()
+	if s.closing.Load() {
+		return
+	}
+	if s.hudUpdates == nil {
+		s.hudUpdates = make(map[hud.Element]bool)
+	}
 
 	if _, ok := s.hiddenHud[e]; ok {
 		s.hudUpdates[e] = true
@@ -52,6 +58,12 @@ func (s *Session) ShowHudElement(e hud.Element) {
 func (s *Session) HideHudElement(e hud.Element) {
 	s.hudMu.Lock()
 	defer s.hudMu.Unlock()
+	if s.closing.Load() {
+		return
+	}
+	if s.hudUpdates == nil {
+		s.hudUpdates = make(map[hud.Element]bool)
+	}
 
 	if _, ok := s.hiddenHud[e]; !ok {
 		s.hudUpdates[e] = false
@@ -76,9 +88,12 @@ func (s *Session) HudElementHidden(e hud.Element) bool {
 // of packets being sent. Up to 2 packets will be sent, one for showing elements and one for hiding elements.
 func (s *Session) SendHudUpdates() {
 	s.hudMu.Lock()
-	if len(s.hudUpdates) == 0 {
+	if s.closing.Load() || len(s.hudUpdates) == 0 {
 		s.hudMu.Unlock()
 		return
+	}
+	if s.hiddenHud == nil {
+		s.hiddenHud = make(map[hud.Element]struct{})
 	}
 	var show, hide []int32
 	for e, vis := range s.hudUpdates {
@@ -148,9 +163,12 @@ func (s *Session) SendDebugShapes(dim world.Dimension) {
 	}
 	s.debugShapesMu.Lock()
 	updates := s.debugShapeUpdates
-	if len(updates) == 0 {
+	if s.closing.Load() || len(updates) == 0 {
 		s.debugShapesMu.Unlock()
 		return
+	}
+	if s.debugShapes == nil {
+		s.debugShapes = make(map[int]debug.Shape)
 	}
 
 	shapes := make([]mc.PrimitiveShape, 0, len(updates))

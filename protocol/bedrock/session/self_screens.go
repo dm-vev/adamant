@@ -5,6 +5,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/dm-vev/adamant/internal/faultcheck"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	bedrocktext "github.com/dm-vev/adamant/protocol/bedrock/text"
@@ -43,10 +44,19 @@ func (s *Session) Disconnect(message text.Text) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			if v := recover(); v != nil {
+				faultcheck.Report("session disconnect write", v)
+				if s.conf.Log != nil {
+					s.conf.Log.Error("panic writing disconnect packet", "panic", v)
+				}
+				s.CloseConnection()
+			}
+		}()
 		s.connWriteMu.Lock()
+		defer s.connWriteMu.Unlock()
 		_ = s.conn.WritePacket(pk)
 		_ = s.conn.Flush()
-		s.connWriteMu.Unlock()
 	}()
 	timer := time.NewTimer(disconnectWriteTimeout)
 	defer timer.Stop()

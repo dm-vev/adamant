@@ -554,6 +554,16 @@ func (s *Session) connClosed(err error) {
 // readPackets reads the packets of a Conn that hands them to nothing into
 // the inbox. Such a Conn tells no cost of them: the count bounds them.
 func (s *Session) readPackets() {
+	defer func() {
+		if v := recover(); v != nil {
+			faultcheck.Report("session read packets", v)
+			if s.conf.Log != nil {
+				s.conf.Log.Error("panic reading session packets", "panic", v)
+			}
+			s.connClosed(fmt.Errorf("read packet panic: %v", v))
+			s.CloseConnection()
+		}
+	}()
 	for {
 		pk, err := s.conn.ReadPacket()
 		if err != nil {
@@ -637,7 +647,6 @@ func (s *Session) clearState(run func(func())) {
 	run(func() {
 		s.blobMu.Lock()
 		clear(s.blobs)
-		s.blobs = nil
 		clear(s.openChunkTransactions)
 		s.openChunkTransactions = nil
 		s.blobMu.Unlock()
@@ -662,15 +671,12 @@ func (s *Session) clearState(run func(func())) {
 	run(func() {
 		s.hudMu.Lock()
 		clear(s.hudUpdates)
-		s.hudUpdates = nil
 		clear(s.hiddenHud)
-		s.hiddenHud = nil
 		s.hudMu.Unlock()
 	})
 	run(func() {
 		s.debugShapesMu.Lock()
 		clear(s.debugShapes)
-		s.debugShapes = nil
 		clear(s.debugShapeUpdates)
 		s.debugShapeUpdates = nil
 		s.debugShapesMu.Unlock()
@@ -704,6 +710,8 @@ func (s *Session) clearHandlerState() {
 		h.changes = nil
 		clear(h.responseChanges)
 		h.responseChanges = nil
+		clear(h.pendingSlotReqs)
+		h.pendingSlotReqs = nil
 		clear(h.recordedResp)
 		h.recordedResp = nil
 	}
@@ -728,7 +736,6 @@ func (s *Session) clearHandlerState() {
 		h.sent = nil
 		h.mu.Unlock()
 	}
-	clear(s.handlers)
 }
 
 // controlled returns the Controllable the inventories of the session were
@@ -839,7 +846,7 @@ func (s *Session) Control(tx *world.Tx, e world.Entity) {
 	s.windows.tick()
 	packets, closed := s.takeInbox()
 	failed, left := s.handleInbox(packets, tx, c)
-	s.inboxSpare = packets[:0]
+	s.putInboxSpare(packets[:0])
 	if left {
 		return
 	}
@@ -944,6 +951,15 @@ func (s *Session) takeInbox() (packets []received, closed bool) {
 	s.inbox, s.inboxCost = s.inboxSpare, 0
 	s.inboxSpare = nil
 	return packets, closed
+}
+
+// putInboxSpare keeps a cleared inbox slice for reuse while the inbox stays open.
+func (s *Session) putInboxSpare(spare []received) {
+	s.inboxMu.Lock()
+	if !s.inboxClosed {
+		s.inboxSpare = spare
+	}
+	s.inboxMu.Unlock()
 }
 
 // requeue puts packets back at the front of the inbox.
@@ -1123,14 +1139,17 @@ func (s *Session) handleWorldSwitch(w *world.World, tx *world.Tx, c Controllable
 func (s *Session) changeDimension(dim int32, silent bool, c Controllable) {
 	s.changingDimension.Store(true)
 	s.resetInventory("dimension change")
-	h := s.handlers[mc.IDServerBoundLoadingScreen].(*ServerBoundLoadingScreenHandler)
-	id := h.currentID.Add(1)
-	h.expectedID.Store(id)
+	var loadingScreenID proto.Optional[uint32]
+	if h, ok := s.handlers[mc.IDServerBoundLoadingScreen].(*ServerBoundLoadingScreenHandler); ok && h != nil {
+		id := h.currentID.Add(1)
+		h.expectedID.Store(id)
+		loadingScreenID = proto.Some(id)
+	}
 
 	s.writePacket(&mc.ChangeDimensionPacket{
 		Dimension:       dim,
 		Position:        vec64To32(entityNetworkPosition(c, c.Position())),
-		LoadingScreenID: proto.Some(id),
+		LoadingScreenID: loadingScreenID,
 	})
 	s.writePacket(&mc.StopSoundPacket{StopAll: silent})
 	s.writePacket(&mc.PlayStatusPacket{Status: mc.PlayStatusPlayerSpawn})

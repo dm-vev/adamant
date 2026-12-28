@@ -1,14 +1,18 @@
 package session
 
 import (
+	"fmt"
+
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/world"
 )
 
+const maxSubChunkPart = min(maxSubChunkOffsets, maxSubChunkPerTick)
+
 // SubChunkRequestHandler handles sub-chunk requests from the client. The server will respond with a packet containing
 // the requested sub-chunks, once the connection has room for them: see loadChunks. A request for more than
-// maxSubChunkOffsets sub-chunks is answered in parts of as many, each with a packet of its own.
+// maxSubChunkPart sub-chunks is answered in parts of as many, each with a packet of its own.
 type SubChunkRequestHandler struct{}
 
 // Handle ...
@@ -17,6 +21,9 @@ func (*SubChunkRequestHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, _
 	if len(pk.Offsets) == 0 {
 		return nil
 	}
+	if len(pk.Offsets) > maxHardQueuedSubChunks {
+		return fmt.Errorf("too many sub-chunk offsets: %d", len(pk.Offsets))
+	}
 	remaining := maxHardQueuedSubChunks - s.subChunkOffsets
 	if remaining <= 0 || len(s.subChunkQueue) >= maxSubChunkQueueLen {
 		if s.conf.Log != nil {
@@ -24,20 +31,20 @@ func (*SubChunkRequestHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, _
 		}
 		return nil
 	}
-	offsets := pk.Offsets
+	offsets := dedupeSubChunkOffsets(pk.Offsets)
 	if len(offsets) > remaining {
 		offsets = offsets[:remaining]
 	}
-	parts := (len(offsets) + maxSubChunkOffsets - 1) / maxSubChunkOffsets
+	parts := (len(offsets) + maxSubChunkPart - 1) / maxSubChunkPart
 	if avail := maxSubChunkQueueLen - len(s.subChunkQueue); parts > avail {
-		offsets = offsets[:avail*maxSubChunkOffsets]
+		offsets = offsets[:avail*maxSubChunkPart]
 	}
 	cur := *pk
 	cur.Offsets = offsets
 	pk = &cur
-	for len(pk.Offsets) > maxSubChunkOffsets {
+	for len(pk.Offsets) > maxSubChunkPart {
 		part, rest := *pk, *pk
-		part.Offsets, rest.Offsets = pk.Offsets[:maxSubChunkOffsets:maxSubChunkOffsets], pk.Offsets[maxSubChunkOffsets:]
+		part.Offsets, rest.Offsets = pk.Offsets[:maxSubChunkPart:maxSubChunkPart], pk.Offsets[maxSubChunkPart:]
 		s.subChunkQueue = append(s.subChunkQueue, &part)
 		s.subChunkOffsets += len(part.Offsets)
 		pk = &rest
@@ -45,6 +52,22 @@ func (*SubChunkRequestHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, _
 	s.subChunkQueue = append(s.subChunkQueue, pk)
 	s.subChunkOffsets += len(pk.Offsets)
 	return nil
+}
+
+func dedupeSubChunkOffsets(offsets []mc.SubChunkOffset) []mc.SubChunkOffset {
+	if len(offsets) <= 1 {
+		return offsets
+	}
+	seen := make(map[mc.SubChunkOffset]struct{}, len(offsets))
+	out := make([]mc.SubChunkOffset, 0, len(offsets))
+	for _, off := range offsets {
+		if _, dup := seen[off]; dup {
+			continue
+		}
+		seen[off] = struct{}{}
+		out = append(out, off)
+	}
+	return out
 }
 
 // answerSubChunks answers a sub-chunk request of the client with the

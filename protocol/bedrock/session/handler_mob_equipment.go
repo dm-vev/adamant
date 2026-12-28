@@ -23,6 +23,9 @@ func (*MobEquipmentHandler) Handle(p proto.Packet, s *Session, tx *world.Tx, c C
 		// This window ID is expected, but we don't handle it.
 		return nil
 	case mc.WindowIDInventory:
+		if pk.InventorySlot > 8 {
+			return fmt.Errorf("slot exceeds hotbar range 0-8: slot is %v", pk.InventorySlot)
+		}
 		return s.VerifyAndSetHeldSlot(int(pk.InventorySlot), stackToItem(s.tables(), pk.NewItem.Stack), c)
 	default:
 		return fmt.Errorf("only main inventory should be involved in slot change, got window ID %v", pk.WindowID)

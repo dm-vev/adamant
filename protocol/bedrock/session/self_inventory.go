@@ -306,15 +306,16 @@ func stackToItem(w *wireTables, it mc.ItemStack) item.Stack {
 			}
 		}
 	}
+	nbtData := sanitizeClientItemNBT(it.NBTData)
 	//noinspection SpellCheckingInspection
 	if compass, ok := t.(item.Compass); ok {
 		// Decode even without NBT so the lodestone-compass registry variant cannot leak its registration handle.
-		t = compass.DecodeNBT(it.NBTData).(world.Item)
-	} else if nbter, ok := t.(world.NBTer); ok && len(it.NBTData) != 0 {
-		t = world.DecodeNBT(nbter, it.NBTData, br).(world.Item)
+		t = compass.DecodeNBT(nbtData).(world.Item)
+	} else if nbter, ok := t.(world.NBTer); ok && len(nbtData) != 0 {
+		t = world.DecodeNBT(nbter, nbtData, br).(world.Item)
 	}
 	s := item.NewStack(t, int(it.Count))
-	return readNetworkItemNBT(it.NBTData, s)
+	return readNetworkItemNBT(nbtData, s)
 }
 
 // instanceFromItem converts an item.Stack to its network ItemInstance representation.
