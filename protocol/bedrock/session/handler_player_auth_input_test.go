@@ -197,10 +197,10 @@ type unchangedControllable struct {
 	move     func(mgl64.Vec3)
 	// moves are the moves the game was handed, steered whether the session
 	// steered what the controllable rides.
-	moves           []client.Move
-	steered         bool
-	steerStrafe     float64
-	steerForward    float64
+	moves        []client.Move
+	steered      bool
+	steerStrafe  float64
+	steerForward float64
 	// result is what ClientMove returns of a move it applies.
 	result client.MoveResult
 }

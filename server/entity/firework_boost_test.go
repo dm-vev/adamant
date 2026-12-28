@@ -26,7 +26,7 @@ func TestFireworkZeroDurationNeverBecomesImmortal(t *testing.T) {
 	defer w.Close()
 
 	var (
-		ownerH *world.EntityHandle
+		ownerH  *world.EntityHandle
 		rockets []*world.EntityHandle
 	)
 	<-w.Exec(func(tx *world.Tx) {
@@ -42,7 +42,9 @@ func TestFireworkZeroDurationNeverBecomesImmortal(t *testing.T) {
 	for step := range 30 {
 		<-w.Exec(func(tx *world.Tx) {
 			if owner, ok := ownerH.Entity(tx); ok {
-				if mover, ok := owner.(interface{ Move(mgl64.Vec3, float64, float64) }); ok {
+				if mover, ok := owner.(interface {
+					Move(mgl64.Vec3, float64, float64)
+				}); ok {
 					mover.Move(mgl64.Vec3{1.5, 0, 0}, 0, 0)
 				}
 			}
