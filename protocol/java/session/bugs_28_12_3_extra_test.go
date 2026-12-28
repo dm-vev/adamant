@@ -619,21 +619,54 @@ func tracePacketName(id int32) string {
 func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 	var mu sync.Mutex
 	var events []rawS2CEvent
-	drainEvents := func() []rawS2CEvent {
-		mu.Lock()
-		defer mu.Unlock()
-		out := events
-		events = nil
-		return out
-	}
+	var barrierSeq int64
+	var barrierID int64
+	var barrierCh chan struct{}
 
 	s, _ := newRawPacketSession(t, func(id int32, body []byte) v777.Packet {
+		if id == v777.PlayS2CKeepAlive {
+			var ka v777.PlayS2CKeepAlivePacket
+			ka.Decode(java.NewReader(body))
+			mu.Lock()
+			if barrierCh != nil && ka.KeepAliveID == barrierID {
+				ch := barrierCh
+				barrierCh = nil
+				mu.Unlock()
+				close(ch)
+				return nil
+			}
+			mu.Unlock()
+		}
 		pk := decodeTraceS2C(id, body)
 		mu.Lock()
 		events = append(events, rawS2CEvent{id: id, size: len(body), pk: pk})
 		mu.Unlock()
 		return nil
 	})
+	drainEvents := func() []rawS2CEvent {
+		barrierSeq++
+		id := int64(0x7F000000) + barrierSeq
+		ch := make(chan struct{})
+		mu.Lock()
+		barrierID = id
+		barrierCh = ch
+		mu.Unlock()
+
+		// Let flushLoop drain in strict FIFO order so all prior packets arrive
+		// and are decoded before the KeepAlive barrier is processed.
+		s.writePacket(&v777.PlayS2CKeepAlivePacket{KeepAliveID: id})
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for packet barrier %d", id)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		out := events
+		events = nil
+		return out
+	}
 	s.conf.BlockRegistry = world.DefaultBlockRegistry
 
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
@@ -666,7 +699,6 @@ func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 		p.StartFlying()
 	})
 	w.AdvanceTick()
-	s.flushPendingNow(t)
 	drainEvents()
 
 	// Switch Creative (flying) -> Survival and inspect exact packets (should have NO duplicate GameEvent).
@@ -675,7 +707,6 @@ func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 		ent, _ := pH.Entity(tx)
 		ent.(*player.Player).SetGameMode(world.GameModeSurvival)
 	})
-	s.flushPendingNow(t)
 	for _, ev := range drainEvents() {
 		t.Logf("[SetGameMode->Survival] %s (id=0x%02X, size=%d): %+v", tracePacketName(ev.id), ev.id, ev.size, ev.pk)
 		if ev.id == v777.PlayS2CGameEvent {
@@ -705,7 +736,6 @@ func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 			t.Fatalf("StartDestroyBlock: %v", err)
 		}
 	})
-	s.flushPendingNow(t)
 	for _, ev := range drainEvents() {
 		t.Logf("[start] %s (id=0x%02X, size=%d): %+v", tracePacketName(ev.id), ev.id, ev.size, ev.pk)
 	}
@@ -738,7 +768,6 @@ func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 			}
 		})
 		w.AdvanceTick()
-		s.flushPendingNow(t)
 		for _, ev := range drainEvents() {
 			if ev.id == v777.PlayS2CLevelEvent {
 				le := ev.pk.(*v777.PlayS2CLevelEventPacket)
@@ -779,7 +808,6 @@ func TestSurvivalOakLogBreaking60TickTrace(t *testing.T) {
 			t.Fatalf("StopDestroyBlock: %v", err)
 		}
 	})
-	s.flushPendingNow(t)
 	var afterBlock world.Block
 	<-w.Exec(func(tx *world.Tx) {
 		afterBlock = tx.Block(logPos)
