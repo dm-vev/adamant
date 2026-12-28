@@ -262,15 +262,15 @@ func TestRound3ShiftClickMultiCraftFailureRollsBack(t *testing.T) {
 				if tc.seedResult {
 					// Iteration 0 moved the pre-existing UIResult cleanly in its own committed batch;
 					// iteration 1 rolled back the partial mutation (book & feather untouched).
-					if got := slotItemOrEmpty(s.inv, 0); got.Count() != 1 {
-						t.Fatalf("inv[0] = %v, want Sugar x1 from committed iteration 0", got)
+					if got := slotItemOrEmpty(s.inv, 8); got.Count() != 1 {
+						t.Fatalf("inv[8] = %v, want Sugar x1 from committed iteration 0", got)
 					}
 					if got := slotItemOrEmpty(s.ui, menu.UIResult); !got.Empty() {
 						t.Fatalf("UIResult = %v, want empty after committed iteration 0", got)
 					}
 				} else {
-					if got := slotItemOrEmpty(s.inv, 0); !got.Empty() {
-						t.Fatalf("inv[0] = %v, want empty after rollback", got)
+					if got := slotItemOrEmpty(s.inv, 8); !got.Empty() {
+						t.Fatalf("inv[8] = %v, want empty after rollback", got)
 					}
 				}
 			})

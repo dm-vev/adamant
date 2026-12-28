@@ -33,6 +33,8 @@ type sessionExtras struct {
 	swingingArm          atomic.Bool
 	placingBlock         atomic.Bool
 	selfEquipping        atomic.Bool
+	showingCredits       atomic.Bool
+	seenCredits          atomic.Bool
 	lastSelfEquipNano    atomic.Int64
 	lastHealth           float64
 	lastAbsorption       float64
@@ -41,6 +43,13 @@ type sessionExtras struct {
 	foodSent             bool
 	lastXP               float32
 	lastLevel            int32
+	armorAttrsSent       bool
+	lastArmor            float64
+	lastToughness        float64
+	lastKnockbackRes     float64
+	selfCtrl             Controllable
+	speedSent            bool
+	lastBaseSpeed        float64
 	prevInputFlags       uint8
 	menuSlotCount        int
 	anvilName            string
@@ -117,6 +126,7 @@ func (s *Session) ViewInventories(_ *world.Tx, c Controllable, inv menu.Inventor
 				return
 			}
 			s.sendPlayerSlot(int16(5+slot), after)
+			s.sendArmorAttributes(false)
 		},
 	}
 }
@@ -514,6 +524,7 @@ func (s *Session) flushResyncInventory() {
 	if m := s.menu.Load(); m != nil {
 		s.sendMenuContent(m)
 	}
+	s.sendArmorAttributes(false)
 }
 
 func (s *Session) currentCursor() item.Stack {

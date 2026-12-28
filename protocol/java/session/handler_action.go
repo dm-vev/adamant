@@ -138,6 +138,90 @@ func (s *Session) withBreakingAt(pos cube.Pos, face cube.Face, fn func()) {
 	fn()
 }
 
+func isLoadedFire(tx *world.Tx, pos cube.Pos) bool {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	_, isFire := b.(block.Fire)
+	return isFire
+}
+
+func isLoadedAir(tx *world.Tx, pos cube.Pos) bool {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	_, isAir := b.(block.Air)
+	return isAir
+}
+
+func sameBlockRID(reg world.BlockRegistry, a, b world.Block) bool {
+	if reg == nil {
+		return false
+	}
+	return reg.BlockRuntimeID(a) == reg.BlockRuntimeID(b)
+}
+
+func isBlockPlaceableItem(it world.Item) bool {
+	if it == nil {
+		return false
+	}
+	if _, ok := it.(world.Block); ok {
+		return true
+	}
+	_, ok := it.(item.UsableOnBlock)
+	return ok
+}
+
+func (s *Session) handleStartDestroyBlock(pk *v777.PlayC2SPlayerActionPacket, tx *world.Tx, c Controllable, pos cube.Pos, face cube.Face) {
+	if !c.CanReach(pos.Vec3Middle()) {
+		if s.isBreaking() {
+			s.clearBreaking()
+			c.AbortBreaking()
+		}
+		s.ackBlockChange(pk.Sequence)
+		return
+	}
+	if tx != nil && (isLoadedFire(tx, pos) || isLoadedFire(tx, pos.Side(face))) {
+		ex := s.extras()
+		ex.swingingArm.Store(true)
+		defer ex.swingingArm.Store(false)
+		s.clearBreaking()
+		c.StartBreaking(pos, face)
+		s.ackBlockChange(pk.Sequence)
+		return
+	}
+	if c.GameMode().CreativeInventory() {
+		held, _ := c.HeldItems()
+		if cannotBreakInCreative(held.Item()) {
+			s.clearBreaking()
+			c.AbortBreaking()
+		} else {
+			s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
+		}
+		s.ackBlockChange(pk.Sequence)
+		return
+	}
+	if isInstantBreakBlock(tx, c, pos) {
+		s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
+		s.ackBlockChange(pk.Sequence)
+		return
+	}
+	if tx != nil && isLoadedAir(tx, pos) {
+		s.clearBreaking()
+		c.AbortBreaking()
+		s.ackBlockChange(pk.Sequence)
+		return
+	}
+	s.setBreaking(pos, face)
+	ex := s.extras()
+	ex.swingingArm.Store(true)
+	defer ex.swingingArm.Store(false)
+	c.StartBreaking(pos, face)
+	s.ackBlockChange(pk.Sequence)
+}
+
 func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *world.Tx, c Controllable) error {
 	if c == nil {
 		return nil
@@ -147,41 +231,15 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 
 	switch pk.Action {
 	case v777.ActionStartDestroyBlock:
-		if !c.CanReach(pos.Vec3Middle()) {
-			s.ackBlockChange(pk.Sequence)
-			return nil
+		s.handleStartDestroyBlock(pk, tx, c, pos, face)
+	case v777.ActionChangeDestroyDir:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			s.setBreaking(pos, face)
+			ex := s.extras()
+			ex.swingingArm.Store(true)
+			defer ex.swingingArm.Store(false)
+			c.StartBreaking(pos, face)
 		}
-		if tx != nil {
-			if adj, loaded := tx.BlockLoaded(pos.Side(face)); loaded {
-				if _, isFire := adj.(block.Fire); isFire {
-					s.clearBreaking()
-					c.StartBreaking(pos, face)
-					s.ackBlockChange(pk.Sequence)
-					return nil
-				}
-			}
-		}
-		if c.GameMode().CreativeInventory() {
-			held, _ := c.HeldItems()
-			if cannotBreakInCreative(held.Item()) {
-				s.clearBreaking()
-				c.AbortBreaking()
-			} else {
-				s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
-			}
-			s.ackBlockChange(pk.Sequence)
-			return nil
-		}
-		if isInstantBreakBlock(tx, c, pos) {
-			s.withBreakingAt(pos, face, func() { c.DestroyBlock(pos) })
-			s.ackBlockChange(pk.Sequence)
-			return nil
-		}
-		s.setBreaking(pos, face)
-		ex := s.extras()
-		ex.swingingArm.Store(true)
-		defer ex.swingingArm.Store(false)
-		c.StartBreaking(pos, face)
 		s.ackBlockChange(pk.Sequence)
 	case v777.ActionAbortDestroyBlock:
 		s.clearBreaking()
@@ -221,26 +279,35 @@ func (s *Session) handlePlayerAction(pk *v777.PlayC2SPlayerActionPacket, tx *wor
 	return nil
 }
 
-func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, _ *world.Tx, c Controllable) error {
+func (s *Session) resendHeldSlotIfNonEmpty(_ Controllable) {
+	if s.inv == nil {
+		return
+	}
+	slot := s.currentHeldSlotIndex()
+	if held := slotItemOrEmpty(s.inv, slot); !held.Empty() {
+		s.sendPlayerSlot(int16(36+slot), held)
+	}
+}
+
+func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, tx *world.Tx, c Controllable) error {
 	if c == nil {
 		return nil
 	}
 	if pk.Hand == v777.HandMain {
 		pos := cube.Pos{int(pk.Hit.Pos.X), int(pk.Hit.Pos.Y), int(pk.Hit.Pos.Z)}
 		if !c.CanReach(pos.Vec3Middle()) {
+			s.resendHeldSlotIfNonEmpty(c)
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
 		if !validCursorCoord(pk.Hit.CursorX) || !validCursorCoord(pk.Hit.CursorY) || !validCursorCoord(pk.Hit.CursorZ) {
+			s.resendHeldSlotIfNonEmpty(c)
 			s.ackBlockChange(pk.Sequence)
 			return nil
 		}
 		face := cube.Face(max(0, min(pk.Hit.Direction, 5)))
 		clickPos := mgl64.Vec3{float64(pk.Hit.CursorX), float64(pk.Hit.CursorY), float64(pk.Hit.CursorZ)}
-		ex := s.extras()
-		ex.placingBlock.Store(true)
-		defer ex.placingBlock.Store(false)
-		c.UseItemOnBlock(pos, face, clickPos)
+		s.useItemOnMainHand(tx, c, pos, face, clickPos)
 	} else if pk.Hand == v777.HandOff && !c.Dead() && c.GameMode().AllowsInteraction() && !c.UsingItem() {
 		if _, offHand := c.HeldItems(); offHand.Item() != nil {
 			if _, isShield := offHand.Item().(item.Shield); isShield {
@@ -250,6 +317,45 @@ func (s *Session) handleUseItemOn(pk *v777.PlayC2SUseItemOnPacket, _ *world.Tx, 
 	}
 	s.ackBlockChange(pk.Sequence)
 	return nil
+}
+
+func (s *Session) useItemOnMainHand(tx *world.Tx, c Controllable, pos cube.Pos, face cube.Face, clickPos mgl64.Vec3) {
+	slot := s.currentHeldSlotIndex()
+	beforeHeld := slotItemOrEmpty(s.inv, slot)
+	sidePos := pos.Side(face)
+	var beforePos, beforeSide world.Block
+	var hasBeforePos, hasBeforeSide bool
+	if tx != nil {
+		beforePos, hasBeforePos = tx.BlockLoaded(pos)
+		beforeSide, hasBeforeSide = tx.BlockLoaded(sidePos)
+	}
+	ex := s.extras()
+	ex.placingBlock.Store(true)
+	defer ex.placingBlock.Store(false)
+	c.UseItemOnBlock(pos, face, clickPos)
+
+	if c.GameMode().CreativeInventory() || beforeHeld.Empty() || !isBlockPlaceableItem(beforeHeld.Item()) {
+		return
+	}
+	afterHeld := slotItemOrEmpty(s.inv, slot)
+	if !beforeHeld.Equal(afterHeld) {
+		return
+	}
+	s.sendPlayerSlot(int16(36+slot), afterHeld)
+	if tx == nil {
+		return
+	}
+	reg := s.blockRegistry()
+	if hasBeforePos {
+		if curPos, ok := tx.BlockLoaded(pos); ok && sameBlockRID(reg, beforePos, curPos) {
+			s.ViewBlockUpdate(pos, curPos, 0)
+		}
+	}
+	if hasBeforeSide {
+		if curSide, ok := tx.BlockLoaded(sidePos); ok && sameBlockRID(reg, beforeSide, curSide) {
+			s.ViewBlockUpdate(sidePos, curSide, 0)
+		}
+	}
 }
 
 func (s *Session) handleUseItem(pk *v777.PlayC2SUseItemPacket, _ *world.Tx, c Controllable) error {
@@ -263,10 +369,6 @@ func (s *Session) handleUseItem(pk *v777.PlayC2SUseItemPacket, _ *world.Tx, c Co
 			if _, isShield := mainHand.Item().(item.Shield); isShield {
 				s.startShieldBlock(c, false)
 			} else {
-				ex := s.extras()
-				ex.selfEquipping.Store(true)
-				ex.lastSelfEquipNano.Store(time.Now().UnixNano())
-				defer ex.selfEquipping.Store(false)
 				c.UseItem()
 			}
 		case v777.HandOff:

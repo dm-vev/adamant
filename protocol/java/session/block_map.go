@@ -10,6 +10,7 @@ import (
 
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -345,6 +346,56 @@ func mapPistonState(data *javadata.Table, p block.Piston) int32 {
 		return id
 	}
 	return 0
+}
+
+func chestBlockInfo(b world.Block) (name string, facing cube.Direction, pairedWith func(cube.Pos) (cube.Pos, bool), ok bool) {
+	switch c := b.(type) {
+	case block.Chest:
+		name, _ = c.EncodeBlock()
+		return name, c.Facing, c.PairedWith, true
+	case block.TrappedChest:
+		name, _ = c.EncodeBlock()
+		return name, c.Facing, c.PairedWith, true
+	case block.CopperChest:
+		name, _ = c.EncodeBlock()
+		return name, c.Facing, c.PairedWith, true
+	default:
+		return "", 0, nil, false
+	}
+}
+
+func (m *blockMap) mapChestState(pos cube.Pos, b world.Block, waterlogged bool) (int32, bool) {
+	return mapChestBlockState(m.meta.data, pos, b, waterlogged)
+}
+
+func mapChestBlockState(data *javadata.Table, pos cube.Pos, b world.Block, waterlogged bool) (int32, bool) {
+	name, facing, pairedWith, ok := chestBlockInfo(b)
+	if !ok {
+		return 0, false
+	}
+	pairPos, paired := pairedWith(pos)
+	if !paired {
+		return 0, false
+	}
+	var chestType string
+	switch pairPos {
+	case pos.Side(facing.RotateRight().Face()):
+		chestType = "left"
+	case pos.Side(facing.RotateLeft().Face()):
+		chestType = "right"
+	default:
+		return 0, false
+	}
+	if data == nil {
+		data = javadata.Latest()
+	}
+	props := map[string]string{
+		"facing":      facing.String(),
+		"type":        chestType,
+		"waterlogged": strconv.FormatBool(waterlogged),
+	}
+	id, _, _, resolved := data.ResolveBlockState(name, props)
+	return id, resolved
 }
 
 // mapWaterloggedBlock returns the Java block state ID for a primary block plus water layer.

@@ -178,15 +178,6 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 		c.StopGliding()
 	}
 
-	sprint := pk.Flags&v777.InputSprint != 0
-	if prevSprint := prev&v777.InputSprint != 0; sprint != prevSprint {
-		if sprint && !c.Sprinting() {
-			c.StartSprinting()
-		} else if !sprint && c.Sprinting() {
-			c.StopSprinting()
-		}
-	}
-
 	jump := pk.Flags&v777.InputJump != 0
 	if jump && prev&v777.InputJump == 0 {
 		c.Jump()
@@ -246,8 +237,15 @@ func (s *Session) handleClientCommand(pk *v777.PlayC2SClientCommandPacket, _ *wo
 	if c == nil {
 		return nil
 	}
-	if pk.Action == v777.ClientCmdPerformRespawn && c.Dead() {
-		c.Respawn()
+	if pk.Action == v777.ClientCmdPerformRespawn {
+		if c.Dead() {
+			c.Respawn()
+		} else if s.extras().showingCredits.CompareAndSwap(true, false) {
+			s.ViewEntityTeleport(c, c.Position())
+			s.SendPermissions(c)
+			s.sendArmorAttributes(true)
+			s.ResyncInventory()
+		}
 	}
 	return nil
 }
