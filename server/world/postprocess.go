@@ -161,7 +161,7 @@ func (w *World) postProcessGeneration(tx *Tx, pos ChunkPos, col *Column) {
 			if name == "water" || name == "lava" {
 				tickLiquidBlock(&context, state)
 			} else if updated := context.updateFromNeighbourShapes(state); updated != state {
-				context.set(context.pos, updated, 276)
+				context.set(context.pos, updated, 278)
 			}
 		}
 		col.postProcessing[section] = nil

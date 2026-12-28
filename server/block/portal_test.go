@@ -54,3 +54,17 @@ func TestPortalRuntimeIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestPortalProjectileBBoxEmpty(t *testing.T) {
+	t.Parallel()
+	for _, axis := range []cube.Axis{cube.X, cube.Z} {
+		p := Portal{Axis: axis}
+		collider, ok := world.Block(p).(world.ProjectileCollider)
+		if !ok {
+			t.Fatalf("Portal{Axis: %v} does not implement world.ProjectileCollider", axis)
+		}
+		if boxes := collider.ProjectileBBox(cube.Pos{}, nil, nil); len(boxes) != 0 {
+			t.Fatalf("Portal{Axis: %v}.ProjectileBBox() = %v, want empty", axis, boxes)
+		}
+	}
+}

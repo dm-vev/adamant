@@ -14,7 +14,7 @@ func (e EnderPearl) Use(tx *world.Tx, user User, ctx *UseContext) bool {
 	create := tx.World().EntityRegistry().Config().EnderPearl
 	opts := throwOpts(user, 0, 1.5, 1)
 	tx.AddEntity(create(opts, user))
-	tx.PlaySound(user.Position(), sound.ItemThrow{})
+	tx.PlaySound(user.Position(), sound.Custom{Name: "entity.ender_pearl.throw", Volume: 0.5, Pitch: 0.4})
 
 	ctx.SubtractFromCount(1)
 	return true

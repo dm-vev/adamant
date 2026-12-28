@@ -180,3 +180,107 @@ func TestGenerateEndSpawnPlatformClearsThreeLayers(t *testing.T) {
 		}
 	})
 }
+
+func TestDeactivateEndPortal(t *testing.T) {
+	center := cube.Pos{8, 10, 8}
+	setup := func(t *testing.T, tx *world.Tx) []ringFrame {
+		t.Helper()
+		buildEndPortalRing(tx, center)
+		frames := endPortalRingFrames(center)
+		if !portal.ActivateEndPortal(tx, frames[0].pos) {
+			t.Fatal("ActivateEndPortal() = false, want true")
+		}
+		return frames
+	}
+
+	t.Run("intact_portal_preserved", func(t *testing.T) {
+		w := world.New()
+		t.Cleanup(func() { _ = w.Close() })
+		mustDo(t, w, func(tx *world.Tx) {
+			setup(t, tx)
+			if portal.DeactivateEndPortal(tx, center) {
+				t.Fatal("DeactivateEndPortal() = true on intact portal, want false")
+			}
+			for _, p := range interiorPositions(center) {
+				if _, ok := tx.Block(p).(block.EndPortal); !ok {
+					t.Fatalf("interior block at %v = %T, want block.EndPortal", p, tx.Block(p))
+				}
+			}
+		})
+	})
+
+	t.Run("broken_frame_deactivates_all", func(t *testing.T) {
+		w := world.New()
+		t.Cleanup(func() { _ = w.Close() })
+		mustDo(t, w, func(tx *world.Tx) {
+			frames := setup(t, tx)
+			tx.SetBlock(frames[1].pos, nil, nil)
+			if !portal.DeactivateEndPortal(tx, frames[1].pos) {
+				t.Fatal("DeactivateEndPortal() = false with missing frame, want true")
+			}
+			for _, p := range interiorPositions(center) {
+				if _, ok := tx.Block(p).(block.EndPortal); ok {
+					t.Fatalf("interior block at %v remained EndPortal after frame break", p)
+				}
+			}
+		})
+	})
+
+	t.Run("broken_interior_deactivates_remaining", func(t *testing.T) {
+		w := world.New()
+		t.Cleanup(func() { _ = w.Close() })
+		mustDo(t, w, func(tx *world.Tx) {
+			setup(t, tx)
+			tx.SetBlock(center, nil, nil)
+			if !portal.DeactivateEndPortal(tx, center) {
+				t.Fatal("DeactivateEndPortal() = false with broken interior, want true")
+			}
+			for _, p := range interiorPositions(center) {
+				if _, ok := tx.Block(p).(block.EndPortal); ok {
+					t.Fatalf("interior block at %v remained EndPortal after interior break", p)
+				}
+			}
+		})
+	})
+}
+
+func TestDeactivateEndPortalPreservesEndExitFountain(t *testing.T) {
+	w := world.Config{Dim: world.End, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	origin := cube.Pos{0, 64, 0}
+	var portalBlocks []cube.Pos
+	mustDo(t, w, func(tx *world.Tx) {
+		for z := -4; z <= 4; z++ {
+			for x := -4; x <= 4; x++ {
+				distance := float64(x*x + z*z)
+				inside := distance < 2.5*2.5
+				if !inside && distance >= 3.5*3.5 {
+					continue
+				}
+				pos := origin.Add(cube.Pos{x, 0, z})
+				if !inside {
+					tx.SetBlock(pos, block.Bedrock{}, nil)
+				} else if x != 0 || z != 0 {
+					tx.SetBlock(pos, block.EndPortal{}, nil)
+					portalBlocks = append(portalBlocks, pos)
+				}
+			}
+		}
+		tx.SetBlock(origin, block.Bedrock{}, nil)
+		if len(portalBlocks) != 20 {
+			t.Fatalf("exit fountain has %d EndPortal blocks, want 20", len(portalBlocks))
+		}
+
+		for _, p := range portalBlocks {
+			if portal.DeactivateEndPortal(tx, p) {
+				t.Fatalf("DeactivateEndPortal(%v) = true on End exit fountain, want false", p)
+			}
+		}
+		for _, p := range portalBlocks {
+			if _, ok := tx.Block(p).(block.EndPortal); !ok {
+				t.Fatalf("exit fountain block at %v = %T, want block.EndPortal", p, tx.Block(p))
+			}
+		}
+	})
+}

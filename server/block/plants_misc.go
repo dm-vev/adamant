@@ -63,6 +63,13 @@ func (SeaGrass) SideClosed(cube.Pos, cube.Pos, *world.Tx) bool {
 	return false
 }
 
+// ReplaceableBy reports whether b may replace seagrass. Liquids are handled by
+// sourceWaterDisplacer so flowing water and lava do not displace the plant.
+func (SeaGrass) ReplaceableBy(b world.Block) bool {
+	_, liquid := b.(world.Liquid)
+	return !liquid
+}
+
 // NeighbourUpdateTick ...
 func (s SeaGrass) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
 	liquid, ok := tx.Liquid(pos)
@@ -224,7 +231,6 @@ func (t UnderwaterTorch) EncodeBlock() (name string, properties map[string]any) 
 // FireflyBush is a decorative plant.
 type FireflyBush struct {
 	transparent
-	replaceable
 	empty
 }
 
@@ -332,7 +338,6 @@ func (Bush) EncodeBlock() (string, map[string]any) {
 // CactusFlower is a decorative flower that can be placed on cactus or solid ground.
 type CactusFlower struct {
 	transparent
-	replaceable
 	empty
 }
 
@@ -548,6 +553,7 @@ func (TallDryGrass) EncodeBlock() (string, map[string]any) {
 type LeafLitter struct {
 	empty
 	transparent
+	replaceable
 
 	// AdditionalCount is the amount of additional litter.
 	AdditionalCount int
@@ -681,7 +687,6 @@ func (w Wildflowers) EncodeBlock() (string, map[string]any) {
 // PaleHangingMoss is a decorative hanging moss.
 type PaleHangingMoss struct {
 	transparent
-	replaceable
 	empty
 
 	Tip bool

@@ -59,8 +59,7 @@ func (EnderEye) Use(tx *world.Tx, user User, ctx *UseContext) bool {
 	pos := user.Position().Add(mgl64.Vec3{0, .9})
 	tx.AddEntity(create(tx, world.EntitySpawnOpts{Position: pos}, loc.Position.Vec3()))
 	tx.EmitGameEvent(world.GameEventProjectileShoot, pos, world.GameEventContext{Source: user})
-	// Bedrock has no ender_eye.launch sound and plays the throw sound.
-	tx.PlaySound(pos, sound.ItemThrow{})
+	tx.PlaySound(pos, sound.Custom{Name: "entity.ender_eye.launch", Volume: 0.5, Pitch: 0.4})
 	if creative, ok := user.(interface{ GameMode() world.GameMode }); !ok || !creative.GameMode().CreativeInventory() {
 		ctx.SubtractFromCount(1)
 	}

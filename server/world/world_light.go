@@ -6,6 +6,37 @@ import (
 	"github.com/dm-vev/adamant/server/world/chunk"
 )
 
+// lightViewer is an optional interface implemented by Viewers that want to be
+// notified when a loaded column's light values are updated by spreading or
+// relighting.
+type lightViewer interface {
+	ViewChunkLight(pos ChunkPos, dim Dimension, col *Column)
+}
+
+// notifyChunkLight invalidates col's cached keyed wire payloads and notifies
+// every viewer on col that implements lightViewer. It runs on the world owner.
+func (w *World) notifyChunkLight(pos ChunkPos, col *Column) {
+	if col == nil {
+		return
+	}
+	col.invalidateNetworkSubChunkPayloads()
+	dim := w.Dimension()
+	for viewer := range col.viewers {
+		if lv, ok := viewer.(lightViewer); ok {
+			w.view(viewer, func(Viewer) { lv.ViewChunkLight(pos, dim, col) })
+		}
+	}
+}
+
+// notifyLightCoords notifies every loaded chunk position in coords.
+func (w *World) notifyLightCoords(coords map[ChunkPos]struct{}) {
+	for p := range coords {
+		if col, ok := w.chunks[p]; ok {
+			w.notifyChunkLight(p, col)
+		}
+	}
+}
+
 // pendingChunkLight holds pending light-affecting block positions in a chunk
 // and whether skylight may also have been affected.
 type pendingChunkLight struct {
@@ -213,6 +244,7 @@ func (w *World) flushSpreads() {
 	}
 	w.pendingSpreads = nil
 	changed := make(map[ChunkPos]struct{})
+	var notified map[ChunkPos]struct{}
 	for round := 0; len(queued) > 0; round++ {
 		if round == maxSpreadRounds {
 			w.genLog.Debug("light spreading did not settle", "rounds", round, "areas", len(queued))
@@ -238,7 +270,12 @@ func (w *World) flushSpreads() {
 			for i, sp := range spreads {
 				for bit := range 9 {
 					if masks[i]&(1<<bit) != 0 {
-						changed[ChunkPos{sp.pos[0] + int32(bit%3) - 1, sp.pos[1] + int32(bit/3) - 1}] = struct{}{}
+						p := ChunkPos{sp.pos[0] + int32(bit%3) - 1, sp.pos[1] + int32(bit/3) - 1}
+						changed[p] = struct{}{}
+						if notified == nil {
+							notified = make(map[ChunkPos]struct{})
+						}
+						notified[p] = struct{}{}
 					}
 				}
 			}
@@ -261,6 +298,7 @@ func (w *World) flushSpreads() {
 			}
 		}
 	}
+	w.notifyLightCoords(notified)
 }
 
 // lightReadRadius is how far, in chunks, from a chunk whose light is read
