@@ -476,6 +476,10 @@ func TestLecternOpenBookAndButtonIDs(t *testing.T) {
 		_, ok := pk.(*v777.PlayS2CContainerSetContentPacket)
 		return ok
 	}, 1)
+	waitForMatchingPackets(t, cap, func(pk v777.Packet) bool {
+		d, ok := pk.(*v777.PlayS2CContainerSetDataPacket)
+		return ok && d.IDField == 0
+	}, 4)
 
 	var gotBookItem int32
 	var pageVals []int16

@@ -71,11 +71,18 @@ func nativeItemEjectionPosition(pos cube.Pos, face cube.Face) mgl64.Vec3 {
 }
 
 func ejectContainerItem(pos cube.Pos, face cube.Face, tx *world.Tx, stack item.Stack) {
+	create := tx.World().EntityRegistry().Config().Item
+	if create == nil {
+		return
+	}
 	// ItemActor construction draws a shared float for an internal actor flag
 	// before ejectItem assigns speed and Gaussian spread.
 	_ = tx.RandomFloat32()
 	opts := world.EntitySpawnOpts{Position: nativeItemEjectionPosition(pos, face), Velocity: nativeItemEjectionVelocity(face, tx)}
-	spawned := tx.AddEntity(tx.World().EntityRegistry().Config().Item(opts, stack))
+	spawned := tx.AddEntity(create(opts, stack))
+	if spawned == nil {
+		return
+	}
 	if item, ok := spawned.(interface{ SetItemPickupDelay(time.Duration) }); ok {
 		item.SetItemPickupDelay(0)
 	}

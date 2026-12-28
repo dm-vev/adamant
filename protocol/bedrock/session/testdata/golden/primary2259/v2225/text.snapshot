@@ -126,9 +126,6 @@
     {BossEntityUniqueID:1 EventType:2 BossBarTitle:"" FilteredBossBarTitle:"" HealthPercentage:0 Colour:0 Overlay:0}
     | 02020000000000000000
 == scoreboard set
->> RemoveObjective id=106 len=1
-    {ObjectiveName:""}
-    | 00
 >> SetDisplayObjective id=107 len=45
     {DisplaySlot:"sidebar" ObjectiveName:"§r§uBoard§r" DisplayName:"§r§uBoard§r" CriteriaName:"dummy" SortOrder:0}
     | 07736964656261720ec2a772c2a775426f617264c2a7720ec2a772c2a775426f
@@ -148,17 +145,13 @@
     | 2020202020202020202003106368616e676566616b65706c61796572060ec2a7
     | 72c2a775426f617264c2a772030000000f20c2a76b6f62667573636174656420
 == scoreboard changed
->> SetScore id=108 len=101
-    SetScorePacket
-      Entries: []v2225.ScoreboardEntry (4)
-        [0] {IdentityType:0 EntryID:0 ObjectiveName:"§r§uBoard§r" Score:0 EntityUniqueID:0 DisplayName:""}
-        [1] {IdentityType:0 EntryID:1 ObjectiveName:"§r§uBoard§r" Score:0 EntityUniqueID:0 DisplayName:""}
-        [2] {IdentityType:0 EntryID:2 ObjectiveName:"§r§uBoard§r" Score:0 EntityUniqueID:0 DisplayName:""}
-        [3] {IdentityType:0 EntryID:3 ObjectiveName:"§r§uBoard§r" Score:0 EntityUniqueID:0 DisplayName:""}
-    | 04000672656d6f766500010ec2a772c2a775426f617264c2a772000672656d6f
-    | 766502010ec2a772c2a775426f617264c2a772000672656d6f766504010ec2a7
-    | 72c2a775426f617264c2a772000672656d6f766506010ec2a772c2a775426f61
-    | 7264c2a772
+>> RemoveObjective id=106 len=15
+    {ObjectiveName:"§r§uBoard§r"}
+    | 0ec2a772c2a775426f617264c2a772
+>> SetDisplayObjective id=107 len=45
+    {DisplaySlot:"sidebar" ObjectiveName:"§r§uBoard§r" DisplayName:"§r§uBoard§r" CriteriaName:"dummy" SortOrder:1}
+    | 07736964656261720ec2a772c2a775426f617264c2a7720ec2a772c2a775426f
+    | 617264c2a7720564756d6d7902
 >> SetScore id=108 len=108
     SetScorePacket
       Entries: []v2225.ScoreboardEntry (2)

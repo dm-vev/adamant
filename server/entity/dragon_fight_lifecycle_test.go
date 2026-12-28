@@ -155,11 +155,12 @@ func TestEndFightNativeLifecycleAndMCDBRestart(t *testing.T) {
 		if _, ok := tx.Block(eggPos).(block.DragonEgg); !ok {
 			t.Fatalf("egg was lost or overwritten on restart: %T", tx.Block(eggPos))
 		}
-		// Dragon death XP can remain at the podium after restart and is a
-		// genuine placement blocker. Keep the lifecycle fixture's placement
-		// independent of those unrelated drops.
+		// Dragon death XP and wandering Endermen can remain at the podium
+		// after restart and are genuine placement blockers. Keep the lifecycle
+		// fixture's placement independent of those unrelated entities.
 		for e := range tx.EntitiesWithin(cube.Box(-5, -2, -5, 5, 6, 5).Translate(data.ExitPortal.Vec3())) {
-			if e.H().Type().EncodeEntity() == "minecraft:xp_orb" {
+			switch e.H().Type().EncodeEntity() {
+			case "minecraft:xp_orb", "minecraft:enderman":
 				tx.RemoveEntity(e)
 			}
 		}

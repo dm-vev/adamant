@@ -585,6 +585,9 @@
 == after death, tick 1
 == after death, tick 2
 == respawn
+>> Text id=9 len=29
+    {TextType:2 NeedsTranslation:true SourceName:"" Message:"§r%tile.bed.notValid" Parameters:[] XUID:"" PlatformChatID:"" FilteredMessage:none}
+    | 01020215c2a7722574696c652e6265642e6e6f7456616c696400000000
 >> UpdateAttributes id=29 len=91
     UpdateAttributesPacket
       EntityRuntimeID: 1
