@@ -688,6 +688,20 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 		return 0, true
 	}
 	before := d.Health()
+	// /kill (and other bypassesInvulnerability lethal hits) kill the dragon
+	// directly instead of clamping to 1 HP for the dying flight (Bedrock
+	// 0x5997148 cause == 0xD, Java EnderDragon.kill()).
+	if bypassesInvulnerability(src) && before-float64(damage) <= 0 {
+		d.viewAction(HurtAction{})
+		b.health.AddHealth(-b.health.Health())
+		b.dead = true
+		if b.fight != nil {
+			b.fight.UpdateDragon(d.tx, d)
+			b.fight.SetDragonKilled(d.tx, d)
+		}
+		_ = d.CloseIn(d.tx)
+		return before, true
+	}
 	if !b.reallyHurt(d, damage) {
 		return 0, true
 	}

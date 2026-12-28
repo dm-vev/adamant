@@ -665,15 +665,15 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	case block.PistonAction:
 		s.handlePistonAction(pos, jPos, t)
 	case block.StartCrackAction:
-		if bpos, brk := s.breakingAt(); t.BreakTime > 0 && !(brk && pos == bpos) {
+		if bpos, brk := s.breakingAt(); t.BreakTime > 0 && (!brk || pos != bpos) {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 0})
 		}
 	case block.ContinueCrackAction:
-		if bpos, brk := s.breakingAt(); t.BreakTime > 0 && !(brk && pos == bpos) {
+		if bpos, brk := s.breakingAt(); t.BreakTime > 0 && (!brk || pos != bpos) {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 4})
 		}
 	case block.StopCrackAction:
-		if bpos, brk := s.breakingAt(); !(brk && pos == bpos) {
+		if bpos, brk := s.breakingAt(); !brk || pos != bpos {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 255})
 		}
 	}

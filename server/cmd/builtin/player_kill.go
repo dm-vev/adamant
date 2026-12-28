@@ -275,7 +275,9 @@ func applyCommandDamage(src cmd.Source, o *cmd.Output, tx *world.Tx, targets cmd
 	cmd.ForEach(src, o, tx, targets,
 		func(rtx *world.Tx, target cmd.Target) int {
 			source, causer := resolveCommandDamageSource(rtx, name, baseSource, direct, cause)
-			if cd, ok := target.(interface{ HurtByCommand(float64, world.DamageSource) (float64, bool) }); ok {
+			if cd, ok := target.(interface {
+				HurtByCommand(float64, world.DamageSource) (float64, bool)
+			}); ok {
 				if n, vulnerable := cd.HurtByCommand(amount, source); vulnerable && n > 0 {
 					return 1
 				}

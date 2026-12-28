@@ -145,15 +145,15 @@ type dimSwitchControllable struct {
 	pos mgl64.Vec3
 }
 
-func (c *dimSwitchControllable) Position() mgl64.Vec3          { return c.pos }
-func (c *dimSwitchControllable) Flying() bool                  { return false }
-func (c *dimSwitchControllable) FlightSpeed() float64          { return 0.05 }
-func (c *dimSwitchControllable) Speed() float64                { return 0.1 }
-func (c *dimSwitchControllable) Health() float64               { return 18 }
-func (c *dimSwitchControllable) MaxHealth() float64            { return 20 }
-func (c *dimSwitchControllable) Absorption() float64           { return 0 }
-func (c *dimSwitchControllable) ExperienceProgress() float64   { return 0.5 }
-func (c *dimSwitchControllable) Effects() []effect.Effect      { return nil }
+func (c *dimSwitchControllable) Position() mgl64.Vec3        { return c.pos }
+func (c *dimSwitchControllable) Flying() bool                { return false }
+func (c *dimSwitchControllable) FlightSpeed() float64        { return 0.05 }
+func (c *dimSwitchControllable) Speed() float64              { return 0.1 }
+func (c *dimSwitchControllable) Health() float64             { return 18 }
+func (c *dimSwitchControllable) MaxHealth() float64          { return 20 }
+func (c *dimSwitchControllable) Absorption() float64         { return 0 }
+func (c *dimSwitchControllable) ExperienceProgress() float64 { return 0.5 }
+func (c *dimSwitchControllable) Effects() []effect.Effect    { return nil }
 
 func TestSwitchWorldDimensionResyncsInventoryAndHeldSlot(t *testing.T) {
 	w1 := world.Config{Dim: world.Overworld}.New()

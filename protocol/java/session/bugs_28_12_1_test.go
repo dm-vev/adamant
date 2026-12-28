@@ -245,12 +245,13 @@ func TestBugs28121DragonHurtSoundVolume(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if sp.Sound.ID == dragonHurtID {
+		switch sp.Sound.ID {
+		case dragonHurtID:
 			gotDragon = true
 			if sp.Volume != 5.0 {
 				t.Fatalf("dragon hurt sound volume = %v, want 5.0", sp.Volume)
 			}
-		} else if sp.Sound.ID == pigHurtID {
+		case pigHurtID:
 			gotPig = true
 			if sp.Volume != 1.0 {
 				t.Fatalf("pig hurt sound volume = %v, want 1.0", sp.Volume)

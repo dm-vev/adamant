@@ -123,10 +123,10 @@ type sulfurCubeBehaviour struct {
 	ai      MobAI
 	cubeAI
 	size, age, pickupTimer, pushSoundCooldown, fuse, maxFuse int
-	fromBucket, dead                                bool
-	bodyItem                                        item.Stack
-	archetype                                       *sulfurCubeArchetype
-	tempt                                           *temptGoal
+	fromBucket, dead                                         bool
+	bodyItem                                                 item.Stack
+	archetype                                                *sulfurCubeArchetype
+	tempt                                                    *temptGoal
 	// goalsRegistered reports if the cube has goals, which it drops while
 	// it holds a block.
 	goalsRegistered bool

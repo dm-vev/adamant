@@ -70,7 +70,8 @@ func DragonFlame(d *EnderDragon) *world.EntityHandle { return d.behaviour().ph.f
 
 // DragonFlameCount returns and SetDragonFlameCount sets how often the dragon
 // breathed since it landed.
-func DragonFlameCount(d *EnderDragon) int       { return d.behaviour().ph.flameCount }
+func DragonFlameCount(d *EnderDragon) int { return d.behaviour().ph.flameCount }
+
 // SetDragonFlameCount sets how often the dragon breathed since it landed.
 func SetDragonFlameCount(d *EnderDragon, n int) { d.behaviour().ph.flameCount = n }
 

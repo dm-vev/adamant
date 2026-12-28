@@ -165,13 +165,17 @@ func (testBlockEnum) Options(cmd.Source) []string { return []string{"stone", "di
 
 type testSetblockModeEnum string
 
-func (testSetblockModeEnum) Type() string                { return "SetblockMode" }
-func (testSetblockModeEnum) Options(cmd.Source) []string { return []string{"replace", "destroy", "keep"} }
+func (testSetblockModeEnum) Type() string { return "SetblockMode" }
+func (testSetblockModeEnum) Options(cmd.Source) []string {
+	return []string{"replace", "destroy", "keep"}
+}
 
 type testFillModeEnum string
 
-func (testFillModeEnum) Type() string                { return "FillMode" }
-func (testFillModeEnum) Options(cmd.Source) []string { return []string{"replace", "destroy", "hollow", "keep", "outline"} }
+func (testFillModeEnum) Type() string { return "FillMode" }
+func (testFillModeEnum) Options(cmd.Source) []string {
+	return []string{"replace", "destroy", "hollow", "keep", "outline"}
+}
 
 type testSetblockCmd struct {
 	Pos   mgl64.Vec3

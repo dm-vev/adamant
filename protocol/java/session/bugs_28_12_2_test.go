@@ -38,27 +38,29 @@ type testAliveControllable struct {
 	dead bool
 }
 
-func (c *testAliveControllable) Dead() bool                           { return c.dead }
-func (c *testAliveControllable) Flying() bool                         { return false }
-func (c *testAliveControllable) FlightSpeed() float64                 { return 0.05 }
-func (c *testAliveControllable) Speed() float64                       { return 0.1 }
-func (c *testAliveControllable) Health() float64                      { return 20 }
-func (c *testAliveControllable) MaxHealth() float64                   { return 20 }
-func (c *testAliveControllable) Absorption() float64                  { return 0 }
-func (c *testAliveControllable) ExperienceProgress() float64          { return 0 }
-func (c *testAliveControllable) Effects() []effect.Effect             { return nil }
-func (c *testAliveControllable) Invisible() bool                      { return false }
-func (c *testAliveControllable) OnFireDuration() time.Duration        { return 0 }
-func (c *testAliveControllable) Scale() float64                       { return 1 }
-func (c *testAliveControllable) Breathing() bool                      { return true }
-func (c *testAliveControllable) HeldItems() (item.Stack, item.Stack)  { return item.Stack{}, item.Stack{} }
-func (c *testAliveControllable) AirSupply() time.Duration             { return 15 * time.Second }
-func (c *testAliveControllable) MaxAirSupply() time.Duration          { return 15 * time.Second }
-func (c *testAliveControllable) UsingItem() bool                      { return false }
-func (c *testAliveControllable) OnGround() bool                       { return true }
-func (c *testAliveControllable) FallDistance() float64                { return 0 }
-func (c *testAliveControllable) Velocity() mgl64.Vec3                 { return mgl64.Vec3{} }
-func (c *testAliveControllable) FireProof() bool                      { return false }
+func (c *testAliveControllable) Dead() bool                    { return c.dead }
+func (c *testAliveControllable) Flying() bool                  { return false }
+func (c *testAliveControllable) FlightSpeed() float64          { return 0.05 }
+func (c *testAliveControllable) Speed() float64                { return 0.1 }
+func (c *testAliveControllable) Health() float64               { return 20 }
+func (c *testAliveControllable) MaxHealth() float64            { return 20 }
+func (c *testAliveControllable) Absorption() float64           { return 0 }
+func (c *testAliveControllable) ExperienceProgress() float64   { return 0 }
+func (c *testAliveControllable) Effects() []effect.Effect      { return nil }
+func (c *testAliveControllable) Invisible() bool               { return false }
+func (c *testAliveControllable) OnFireDuration() time.Duration { return 0 }
+func (c *testAliveControllable) Scale() float64                { return 1 }
+func (c *testAliveControllable) Breathing() bool               { return true }
+func (c *testAliveControllable) HeldItems() (item.Stack, item.Stack) {
+	return item.Stack{}, item.Stack{}
+}
+func (c *testAliveControllable) AirSupply() time.Duration    { return 15 * time.Second }
+func (c *testAliveControllable) MaxAirSupply() time.Duration { return 15 * time.Second }
+func (c *testAliveControllable) UsingItem() bool             { return false }
+func (c *testAliveControllable) OnGround() bool              { return true }
+func (c *testAliveControllable) FallDistance() float64       { return 0 }
+func (c *testAliveControllable) Velocity() mgl64.Vec3        { return mgl64.Vec3{} }
+func (c *testAliveControllable) FireProof() bool             { return false }
 
 func TestBugs28122DragonDeathNoEvent(t *testing.T) {
 	w := world.Config{Dim: world.End}.New()

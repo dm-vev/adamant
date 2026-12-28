@@ -308,8 +308,10 @@ func TestDragonSittingScanningNoYFilterAndTurnRate(t *testing.T) {
 
 type dragonTestPlayerType struct{}
 
-func (dragonTestPlayerType) EncodeEntity() string                        { return "minecraft:player" }
-func (dragonTestPlayerType) BBox(world.Entity) cube.BBox                 { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (dragonTestPlayerType) EncodeEntity() string { return "minecraft:player" }
+func (dragonTestPlayerType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
 func (dragonTestPlayerType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (dragonTestPlayerType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 func (dragonTestPlayerType) Open(tx *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {
@@ -318,22 +320,22 @@ func (dragonTestPlayerType) Open(tx *world.Tx, h *world.EntityHandle, data *worl
 
 type dragonTestPlayer struct{ *Ent }
 
-func (p *dragonTestPlayer) GameMode() world.GameMode                     { return world.GameModeSurvival }
-func (p *dragonTestPlayer) Name() string                                 { return "tester" }
-func (p *dragonTestPlayer) UUID() [16]byte                               { return [16]byte{} }
-func (p *dragonTestPlayer) Health() float64                              { return 20 }
-func (p *dragonTestPlayer) MaxHealth() float64                           { return 20 }
-func (p *dragonTestPlayer) SetMaxHealth(float64)                         {}
-func (p *dragonTestPlayer) Dead() bool                                   { return false }
+func (p *dragonTestPlayer) GameMode() world.GameMode                         { return world.GameModeSurvival }
+func (p *dragonTestPlayer) Name() string                                     { return "tester" }
+func (p *dragonTestPlayer) UUID() [16]byte                                   { return [16]byte{} }
+func (p *dragonTestPlayer) Health() float64                                  { return 20 }
+func (p *dragonTestPlayer) MaxHealth() float64                               { return 20 }
+func (p *dragonTestPlayer) SetMaxHealth(float64)                             {}
+func (p *dragonTestPlayer) Dead() bool                                       { return false }
 func (p *dragonTestPlayer) Hurt(float64, world.DamageSource) (float64, bool) { return 0, false }
-func (p *dragonTestPlayer) Heal(float64, world.HealingSource) float64    { return 0 }
-func (p *dragonTestPlayer) KnockBack(mgl64.Vec3, float64, float64)       {}
-func (p *dragonTestPlayer) AddEffect(effect.Effect)                      {}
-func (p *dragonTestPlayer) RemoveEffect(effect.Type)                     {}
-func (p *dragonTestPlayer) Effects() []effect.Effect                     { return nil }
-func (p *dragonTestPlayer) Speed() float64                               { return 0.1 }
-func (p *dragonTestPlayer) SetSpeed(float64)                             {}
-func (p *dragonTestPlayer) EyeHeight() float64                           { return 1.62 }
+func (p *dragonTestPlayer) Heal(float64, world.HealingSource) float64        { return 0 }
+func (p *dragonTestPlayer) KnockBack(mgl64.Vec3, float64, float64)           {}
+func (p *dragonTestPlayer) AddEffect(effect.Effect)                          {}
+func (p *dragonTestPlayer) RemoveEffect(effect.Type)                         {}
+func (p *dragonTestPlayer) Effects() []effect.Effect                         { return nil }
+func (p *dragonTestPlayer) Speed() float64                                   { return 0.1 }
+func (p *dragonTestPlayer) SetSpeed(float64)                                 {}
+func (p *dragonTestPlayer) EyeHeight() float64                               { return 1.62 }
 
 type dragonTestPlayerConfig struct{}
 
@@ -408,8 +410,10 @@ func TestDragonFightInitializesCrystalCountImmediately(t *testing.T) {
 
 type mutableDragonTestPlayerType struct{}
 
-func (mutableDragonTestPlayerType) EncodeEntity() string                        { return "minecraft:player" }
-func (mutableDragonTestPlayerType) BBox(world.Entity) cube.BBox                 { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (mutableDragonTestPlayerType) EncodeEntity() string { return "minecraft:player" }
+func (mutableDragonTestPlayerType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
 func (mutableDragonTestPlayerType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (mutableDragonTestPlayerType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 func (mutableDragonTestPlayerType) Open(tx *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {
@@ -423,7 +427,7 @@ type mutableDragonTestPlayer struct {
 }
 
 func (p *mutableDragonTestPlayer) GameMode() world.GameMode { return p.mode }
-func (p *mutableDragonTestPlayer) Dead() bool             { return p.dead }
+func (p *mutableDragonTestPlayer) Dead() bool               { return p.dead }
 
 func TestDragonStrafeAbortsWhenTargetInvalid(t *testing.T) {
 	t.Parallel()
@@ -545,8 +549,10 @@ func TestDragonStrafeFiresVisibleFireballThatSpawnsBreathCloud(t *testing.T) {
 
 type dragonRecordingPlayerType struct{}
 
-func (dragonRecordingPlayerType) EncodeEntity() string                        { return "minecraft:player" }
-func (dragonRecordingPlayerType) BBox(world.Entity) cube.BBox                 { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (dragonRecordingPlayerType) EncodeEntity() string { return "minecraft:player" }
+func (dragonRecordingPlayerType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
 func (dragonRecordingPlayerType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (dragonRecordingPlayerType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 func (dragonRecordingPlayerType) Open(tx *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {

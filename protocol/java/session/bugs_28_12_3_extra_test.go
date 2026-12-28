@@ -100,10 +100,10 @@ func TestBug1PunchBlockParticlesAndMiningSound(t *testing.T) {
 	// Other viewer receives face-centered coordinates with perpendicular spread for all 6 faces.
 	s.clearBreaking()
 	cases := []struct {
-		face          cube.Face
-		wantX, wantY  float64
-		wantZ         float64
-		dx, dy, dz    float32
+		face         cube.Face
+		wantX, wantY float64
+		wantZ        float64
+		dx, dy, dz   float32
 	}{
 		{cube.FaceDown, 10.5, 63.95, -4.5, 0.25, 0.05, 0.25},
 		{cube.FaceUp, 10.5, 65.05, -4.5, 0.25, 0.05, 0.25},
@@ -372,8 +372,8 @@ func (c *bug3SprintControllable) StopSprinting() {
 func (c *bug3SprintControllable) Effects() []effect.Effect {
 	return c.effectsList
 }
-func (c *bug3SprintControllable) Sneaking() bool                      { return false }
-func (c *bug3SprintControllable) Gliding() bool                       { return false }
+func (c *bug3SprintControllable) Sneaking() bool                           { return false }
+func (c *bug3SprintControllable) Gliding() bool                            { return false }
 func (c *bug3SprintControllable) SteerVehicle(float64, float64, bool) bool { return false }
 
 func TestBug3ToggleSprintAndBaseSpeed(t *testing.T) {
@@ -586,28 +586,28 @@ func decodeTraceS2C(id int32, body []byte) v777.Packet {
 
 func tracePacketName(id int32) string {
 	names := map[int32]string{
-		v777.PlayS2CBlockUpdate:        "BlockUpdate",
-		v777.PlayS2CBlockChangedAck:    "BlockChangedAck",
-		v777.PlayS2CBlockDestruction:   "BlockDestruction",
-		v777.PlayS2CContainerSetSlot:   "ContainerSetSlot",
-		v777.PlayS2CSetEntityData:      "SetEntityData",
-		v777.PlayS2CUpdateAttributes:   "UpdateAttributes",
-		v777.PlayS2CSound:              "Sound",
-		v777.PlayS2CStopSound:          "StopSound",
-		v777.PlayS2CLevelEvent:         "LevelEvent",
-		v777.PlayS2CLevelParticles:     "LevelParticles",
-		v777.PlayS2CSwingAnimation:     "SwingAnimation",
-		v777.PlayS2CGameEvent:          "GameEvent",
-		v777.PlayS2CPlayerAbilities:    "PlayerAbilities",
-		v777.PlayS2CSetTime:            "SetTime",
-		v777.PlayS2CSetHealth:          "SetHealth",
-		v777.PlayS2CSetHeldSlot:        "SetHeldSlot",
-		v777.PlayS2CSetPlayerInventory: "SetPlayerInventory",
-		v777.PlayS2CAddEntity:          "AddEntity",
-		v777.PlayS2CSetEntityMotion:    "SetEntityMotion",
+		v777.PlayS2CBlockUpdate:         "BlockUpdate",
+		v777.PlayS2CBlockChangedAck:     "BlockChangedAck",
+		v777.PlayS2CBlockDestruction:    "BlockDestruction",
+		v777.PlayS2CContainerSetSlot:    "ContainerSetSlot",
+		v777.PlayS2CSetEntityData:       "SetEntityData",
+		v777.PlayS2CUpdateAttributes:    "UpdateAttributes",
+		v777.PlayS2CSound:               "Sound",
+		v777.PlayS2CStopSound:           "StopSound",
+		v777.PlayS2CLevelEvent:          "LevelEvent",
+		v777.PlayS2CLevelParticles:      "LevelParticles",
+		v777.PlayS2CSwingAnimation:      "SwingAnimation",
+		v777.PlayS2CGameEvent:           "GameEvent",
+		v777.PlayS2CPlayerAbilities:     "PlayerAbilities",
+		v777.PlayS2CSetTime:             "SetTime",
+		v777.PlayS2CSetHealth:           "SetHealth",
+		v777.PlayS2CSetHeldSlot:         "SetHeldSlot",
+		v777.PlayS2CSetPlayerInventory:  "SetPlayerInventory",
+		v777.PlayS2CAddEntity:           "AddEntity",
+		v777.PlayS2CSetEntityMotion:     "SetEntityMotion",
 		v777.PlayS2CLevelChunkWithLight: "LevelChunkWithLight",
-		v777.PlayS2CChunkBatchStart:    "ChunkBatchStart",
-		v777.PlayS2CChunkBatchFinished: "ChunkBatchFinished",
+		v777.PlayS2CChunkBatchStart:     "ChunkBatchStart",
+		v777.PlayS2CChunkBatchFinished:  "ChunkBatchFinished",
 		v777.PlayS2CSetChunkCacheCenter: "SetChunkCacheCenter",
 	}
 	if n, ok := names[id]; ok {
@@ -803,14 +803,14 @@ type abortCountControllable struct {
 	sprint   bool
 }
 
-func (c *abortCountControllable) CanReach(mgl64.Vec3) bool  { return c.canReach }
-func (c *abortCountControllable) AbortBreaking()            { c.aborts++ }
-func (c *abortCountControllable) Speed() float64            { return c.speed }
-func (c *abortCountControllable) Sprinting() bool           { return c.sprint }
-func (c *abortCountControllable) Flying() bool              { return false }
-func (c *abortCountControllable) FlightSpeed() float64      { return 0.05 }
-func (c *abortCountControllable) Effects() []effect.Effect  { return nil }
-func (c *abortCountControllable) GameMode() world.GameMode  { return world.GameModeSurvival }
+func (c *abortCountControllable) CanReach(mgl64.Vec3) bool { return c.canReach }
+func (c *abortCountControllable) AbortBreaking()           { c.aborts++ }
+func (c *abortCountControllable) Speed() float64           { return c.speed }
+func (c *abortCountControllable) Sprinting() bool          { return c.sprint }
+func (c *abortCountControllable) Flying() bool             { return false }
+func (c *abortCountControllable) FlightSpeed() float64     { return 0.05 }
+func (c *abortCountControllable) Effects() []effect.Effect { return nil }
+func (c *abortCountControllable) GameMode() world.GameMode { return world.GameModeSurvival }
 
 func TestDesyncFixesAbortAndAbilitiesWalkSpeed(t *testing.T) {
 	s, pkts := newRawPacketSession(t, func(id int32, body []byte) v777.Packet {

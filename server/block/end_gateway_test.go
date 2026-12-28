@@ -50,8 +50,10 @@ type endGatewayPearlType struct{}
 func (endGatewayPearlType) Open(_ *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {
 	return &endGatewayPearlEntity{h: h, data: data, state: data.Data.(*endGatewayPearlState)}
 }
-func (endGatewayPearlType) EncodeEntity() string                        { return "minecraft:ender_pearl" }
-func (endGatewayPearlType) BBox(world.Entity) cube.BBox                 { return cube.Box(-0.125, 0, -0.125, 0.125, 0.25, 0.125) }
+func (endGatewayPearlType) EncodeEntity() string { return "minecraft:ender_pearl" }
+func (endGatewayPearlType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.125, 0, -0.125, 0.125, 0.25, 0.125)
+}
 func (endGatewayPearlType) DecodeNBT(map[string]any, *world.EntityData) {}
 func (endGatewayPearlType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
 
@@ -73,13 +75,18 @@ type endGatewayPearlEntity struct {
 	state *endGatewayPearlState
 }
 
-func (p *endGatewayPearlEntity) H() *world.EntityHandle                  { return p.h }
-func (p *endGatewayPearlEntity) Position() mgl64.Vec3                    { return p.data.Pos }
-func (p *endGatewayPearlEntity) Rotation() cube.Rotation                 { return p.data.Rot }
-func (p *endGatewayPearlEntity) Close() error                            { p.state.closed = true; return nil }
-func (p *endGatewayPearlEntity) CloseIn(tx *world.Tx) error              { p.state.closed = true; tx.RemoveEntity(p); _ = p.h.Close(); return nil }
-func (p *endGatewayPearlEntity) Teleport(mgl64.Vec3)                     { p.state.teleported = true }
-func (p *endGatewayPearlEntity) ProjectileOwner() *world.EntityHandle    { return p.state.owner }
+func (p *endGatewayPearlEntity) H() *world.EntityHandle  { return p.h }
+func (p *endGatewayPearlEntity) Position() mgl64.Vec3    { return p.data.Pos }
+func (p *endGatewayPearlEntity) Rotation() cube.Rotation { return p.data.Rot }
+func (p *endGatewayPearlEntity) Close() error            { p.state.closed = true; return nil }
+func (p *endGatewayPearlEntity) CloseIn(tx *world.Tx) error {
+	p.state.closed = true
+	tx.RemoveEntity(p)
+	_ = p.h.Close()
+	return nil
+}
+func (p *endGatewayPearlEntity) Teleport(mgl64.Vec3)                  { p.state.teleported = true }
+func (p *endGatewayPearlEntity) ProjectileOwner() *world.EntityHandle { return p.state.owner }
 
 type endGatewayOwnerType struct{}
 
