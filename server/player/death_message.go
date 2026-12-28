@@ -53,9 +53,77 @@ var (
 	deathSweetBerry   = deathTranslation("death.attack.sweetBerry", 1, "%s was poked to death by a sweet berry bush")
 	deathAnvil        = deathTranslation("death.attack.anvil", 1, "%s was squashed by a falling anvil")
 	deathFallingBlock = deathTranslation("death.attack.fallingBlock", 1, "%s was squashed by a falling block")
-	deathStalactite   = deathTranslation("death.attack.stalactite", 1, "%s was skewered by a falling stalactite")
-	deathStalagmite   = deathTranslation("death.attack.stalagmite", 1, "%s was impaled on a stalagmite")
+	deathStalactite      = deathTranslation("death.attack.stalactite", 1, "%s was skewered by a falling stalactite")
+	deathStalagmite      = deathTranslation("death.attack.stalagmite", 1, "%s was impaled on a stalagmite")
+	deathBadRespawnPoint = deathTranslation("death.attack.badRespawnPoint.message", 1, "%s was killed by [Intentional Game Design]")
+	deathGenericKill     = deathTranslation("death.attack.genericKill", 1, "%s was killed")
 )
+
+var deathByKey = map[string]chat.Translation{
+	"death.attack.generic":                 deathGeneric,
+	"death.attack.genericKill":             deathGenericKill,
+	"death.attack.fall":                    deathFall,
+	"death.attack.inFire":                  deathInFire,
+	"death.attack.onFire":                  deathOnFire,
+	"death.attack.lava":                    deathLava,
+	"death.attack.magma":                   deathMagma,
+	"death.attack.inWall":                  deathInWall,
+	"death.attack.drown":                   deathDrown,
+	"death.attack.outOfWorld":              deathOutOfWorld,
+	"death.attack.explosion":               deathExplosion,
+	"death.attack.fireworks":               deathFireworks,
+	"death.attack.magic":                   deathMagic,
+	"death.attack.wither":                  deathWither,
+	"death.attack.lightningBolt":           deathLightning,
+	"death.attack.flyIntoWall":             deathFlyIntoWall,
+	"death.attack.starve":                  deathStarve,
+	"death.attack.freeze":                  deathFreeze,
+	"death.attack.cactus":                  deathCactus,
+	"death.attack.sweetBerry":              deathSweetBerry,
+	"death.attack.anvil":                   deathAnvil,
+	"death.attack.fallingBlock":            deathFallingBlock,
+	"death.attack.stalactite":              deathStalactite,
+	"death.attack.stalagmite":              deathStalagmite,
+	"death.attack.badRespawnPoint.message": deathBadRespawnPoint,
+}
+
+var deathByKeyKiller = map[string]chat.Translation{
+	"death.attack.player":           deathPlayer,
+	"death.attack.mob":              deathMob,
+	"death.attack.arrow":            deathArrow,
+	"death.attack.trident":          deathTrident,
+	"death.attack.fireball":         deathFireball,
+	"death.attack.thrown":           deathThrown,
+	"death.attack.thorns":           deathThorns,
+	"death.attack.explosion":        deathExplosionBy,
+	"death.attack.explosion.player": deathExplosionBy,
+}
+
+// keyedDeathMessage resolves custom damage sources that declare a Bedrock
+// death.attack translation key via DeathMessageKey().
+func keyedDeathMessage(victim string, src world.DamageSource) (chat.Translation, []any, bool) {
+	keyed, ok := src.(interface{ DeathMessageKey() string })
+	if !ok {
+		return chat.Translation{}, nil, false
+	}
+	key := keyed.DeathMessageKey()
+	if key == "" {
+		return chat.Translation{}, nil, false
+	}
+	if killer := entity.DamageSourceKiller(src); killer != nil {
+		if t, known := deathByKeyKiller[key]; known {
+			return t, []any{victim, entityDisplayName(killer)}, true
+		}
+		return deathTranslation(key+".player", 2, "%s was killed by %s"), []any{victim, entityDisplayName(killer)}, true
+	}
+	if t, known := deathByKey[key]; known {
+		return t, []any{victim}, true
+	}
+	if key == "death.attack.fireball" {
+		return deathTranslation(key, 1, "%s was fireballed"), []any{victim}, true
+	}
+	return deathTranslation(key, 1, "%s died"), []any{victim}, true
+}
 
 // deathMessage ports DamageSource.getLocalizedDeathMessage onto the Bedrock
 // death.attack keys: attacker-based messages name the killer, others only the
@@ -150,6 +218,9 @@ func deathMessage(victim string, pos cube.Pos, src world.DamageSource, tx *world
 		return one(deathMagic)
 	case StarvationDamageSource:
 		return one(deathStarve)
+	}
+	if t, args, ok := keyedDeathMessage(victim, src); ok {
+		return t, args
 	}
 	return one(deathGeneric)
 }

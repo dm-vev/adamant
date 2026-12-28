@@ -95,7 +95,7 @@ func (srv *Server) Op(name string) (bool, error) {
 		return false, err
 	}
 	added, err := srv.operators.add(en)
-	if added {
+	if err == nil {
 		srv.refreshPlayerPermissions(en)
 	}
 	return added, err

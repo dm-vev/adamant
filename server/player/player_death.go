@@ -464,5 +464,9 @@ func (p *Player) spawnLocation() (playerSpawn cube.Pos, w *world.World, spawnBlo
 
 	def := w.DefaultWorld()
 	spawn := def.Spawn()
-	return spawn, def, p.hasRespawnPoint || playerSpawn != spawn, previousDimension, true, false
+	brokenDim := previousDimension
+	if p.hasRespawnPoint && p.respawnDimension != nil {
+		brokenDim = p.respawnDimension
+	}
+	return spawn, def, p.hasRespawnPoint || playerSpawn != w.Spawn(), brokenDim, true, false
 }

@@ -208,6 +208,9 @@ func (p *Player) groundWithin(pos mgl64.Vec3, margin, depth float64) bool {
 					continue
 				}
 				if b, ok := p.blockAtRID(bp, rid, flags, reg); ok {
+					if _, isPortal := b.(block.Portal); isPortal {
+						continue
+					}
 					for _, bb := range b.Model().BBox(bp, p.tx) {
 						if bb.Translate(bp.Vec3()).IntersectsWith(box) {
 							return true
@@ -659,7 +662,7 @@ func (p *Player) solidBoxes(box cube.BBox, f func(pos cube.Pos, bb cube.BBox) bo
 					continue
 				}
 				switch b.(type) {
-				case block.Scaffolding, block.MovingBlock:
+				case block.Scaffolding, block.MovingBlock, block.Portal:
 					continue
 				}
 				for _, bb := range b.Model().BBox(pos, p.tx) {
@@ -812,7 +815,7 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 				}
 				if b, ok := p.blockAtRID(bp, rid, flags, reg); ok {
 					switch b.(type) {
-					case block.Scaffolding, block.MovingBlock:
+					case block.Scaffolding, block.MovingBlock, block.Portal:
 						continue
 					}
 					for _, bb := range b.Model().BBox(bp, p.tx) {

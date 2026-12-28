@@ -7,10 +7,10 @@ import (
 
 type scoreboardSetDisplay struct {
 	gameMaster
-	Objectives cmd.SubCommand        `cmd:"objectives"`
-	SetDisplay cmd.SubCommand        `cmd:"setdisplay"`
-	Slot       scoreboardDisplaySlot `cmd:"slot"`
-	Objective  cmd.Optional[string]  `cmd:"objective"`
+	Objectives cmd.SubCommand                  `cmd:"objectives"`
+	SetDisplay cmd.SubCommand                  `cmd:"setdisplay"`
+	Slot       scoreboardDisplaySlot           `cmd:"slot"`
+	Objective  cmd.Optional[objectiveNameEnum] `cmd:"objective"`
 }
 type scoreboardDisplaySlot string
 
@@ -25,10 +25,11 @@ func (c scoreboardSetDisplay) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 		return
 	}
 	objective, _ := c.Objective.Load()
-	if err := m.SetDisplay(string(c.Slot), objective); err != nil {
+	name := string(objective)
+	if err := m.SetDisplay(string(c.Slot), name); err != nil {
 		o.Errorf("cannot set display: %v", err)
 		return
 	}
 	refreshScoreboard(tx, m)
-	o.Printf("Set %s display to %s.", c.Slot, objective)
+	o.Printf("Set %s display to %s.", c.Slot, name)
 }
