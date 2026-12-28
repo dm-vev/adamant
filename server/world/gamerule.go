@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -129,6 +130,7 @@ func (w *World) GameRule(name string) (any, bool) {
 	case "players_sleeping_percentage":
 		return int(w.PlayersSleepingPercentage()), true
 	case "random_tick_speed":
+		w.loadGameRules()
 		return max(int(w.randomTickSpeed.Load()), 0), true
 	case "spawn_monsters", "spawn_wardens", "water_source_conversion", "lava_source_conversion":
 		return w.nativeBoolRule(name), true
@@ -242,14 +244,14 @@ func (w *World) SetGameRule(name string, value any) error {
 		w.SetPlayersSleepingPercentage(int32(value.(int)))
 		return nil
 	case "random_tick_speed":
-		// Dragonfly disables random ticks with a negative speed.
-		speed := value.(int)
-		if speed == 0 {
-			speed = -1
-		}
-		w.randomTickSpeed.Store(int32(speed))
+		// Load persisted rules first so applying the new value cannot be
+		// overwritten by a lazy load immediately afterwards.
+		w.loadGameRules()
+		w.applyRandomTickSpeed(value.(int))
 	}
-	w.loadGameRules()
+	if name != "random_tick_speed" {
+		w.loadGameRules()
+	}
 	w.gameRulesMu.Lock()
 	w.gameRules[name] = value
 	data, err := json.Marshal(w.gameRules)
@@ -293,6 +295,9 @@ func (r gameRule) parse(value any) (any, error) {
 	case int64:
 		n = int(v)
 	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < float64(r.min) || v > float64(r.max) {
+			return nil, fmt.Errorf("integer must be between %d and %d", r.min, r.max)
+		}
 		n = int(v)
 	default:
 		return nil, fmt.Errorf("expected an integer")
@@ -330,8 +335,19 @@ func (w *World) loadGameRules() {
 		}
 		if parsed, err := rule.parse(value); err == nil {
 			w.gameRules[name] = parsed
+			if name == "random_tick_speed" {
+				w.applyRandomTickSpeed(parsed.(int))
+			}
 		}
 	}
+}
+
+func (w *World) applyRandomTickSpeed(speed int) {
+	// Dragonfly disables random ticks with a negative speed.
+	if speed <= 0 {
+		speed = -1
+	}
+	w.randomTickSpeed.Store(int32(speed))
 }
 
 // WeatherCycleEnabled reports whether the weather cycle is enabled.

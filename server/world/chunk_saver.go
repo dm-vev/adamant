@@ -600,6 +600,25 @@ func (s *chunkSaver) materializePending(p pendingColumn) (*chunk.Column, error) 
 	return col, nil
 }
 
+// materializeFailed returns an independent copy of a failed full-block save
+// for pos while leaving the failed entry queued for retry on the next save.
+func (s *chunkSaver) materializeFailed(pos ChunkPos) (*chunk.Column, bool, error) {
+	s.mu.Lock()
+	f, ok := s.failed[pos]
+	s.mu.Unlock()
+	if !ok || !f.hasBlocks() {
+		return nil, false, nil
+	}
+	col, err := s.materializePending(f)
+	if err != nil {
+		return nil, true, err
+	}
+	if f.enc == nil && col != nil {
+		col = cloneCommittedColumn(col)
+	}
+	return col, true, nil
+}
+
 // idle reports whether the saver holds nothing of the column at pos that the
 // provider does not: no save of it waiting, being written or failed, no
 // staged column, and no write in a commit not yet committed.

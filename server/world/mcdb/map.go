@@ -528,7 +528,7 @@ func mapDataToNBT(root map[string]any, data world.MapData) error {
 			native = map[string]any{}
 		}
 		details, ok := native["data"].(map[string]any)
-		if !ok {
+		if !ok || details == nil {
 			details = map[string]any{}
 		} else {
 			details = cloneCompound(details)
@@ -537,7 +537,7 @@ func mapDataToNBT(root map[string]any, data world.MapData) error {
 		details["x"], details["y"] = int32(d.X), int32(d.Z)
 		native["data"] = details
 		key, ok := native["key"].(map[string]any)
-		if !ok {
+		if !ok || key == nil {
 			key = map[string]any{}
 		} else {
 			key = cloneCompound(key)

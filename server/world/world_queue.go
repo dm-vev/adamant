@@ -34,7 +34,7 @@ type txQueue struct {
 func (w *World) lockSync() {
 	id := goroutineID()
 	w.syncMu.Lock()
-	for w.syncDepth > 0 && (id == 0 || w.syncOwner != id) {
+	for w.syncDepth > 0 && w.syncOwner != id {
 		if w.syncCond == nil {
 			w.syncCond = sync.NewCond(&w.syncMu)
 		}
@@ -87,7 +87,7 @@ func (w *World) resumeSync(depth int) {
 	}
 	id := goroutineID()
 	w.syncMu.Lock()
-	for w.syncDepth > 0 && (id == 0 || w.syncOwner != id) {
+	for w.syncDepth > 0 && w.syncOwner != id {
 		if w.syncCond == nil {
 			w.syncCond = sync.NewCond(&w.syncMu)
 		}
@@ -166,27 +166,31 @@ func (w *World) weakExec(valid func() bool, cond *sync.Cond, f execFunc, allowCl
 		// holding lockSync may also need cond.L.
 		cond.L.Unlock()
 		w.lockSync()
-		run := (!w.closed.Load() || w.closeAcceptingEntityTasks.Load() || allowClosed) && (valid == nil || valid())
-		if run {
-			tx := newTx(w)
-			func() {
-				defer func() {
-					tx.close()
-					if r := recover(); r != nil {
-						flt := newFault(FaultTransaction, r)
-						flt.Type = panicSite()
-						w.reportFault(flt, quarantineKey{})
-					}
-				}()
-				f(tx)
-				tx.close()
-				tx.runDeferred()
+		run := false
+		func() {
+			defer func() {
+				w.unlockSync()
+				cond.L.Lock()
+				c <- run
+				cond.Broadcast()
 			}()
-		}
-		w.unlockSync()
-		cond.L.Lock()
-		c <- run
-		cond.Broadcast()
+			run = (!w.closed.Load() || w.closeAcceptingEntityTasks.Load() || allowClosed) && (valid == nil || valid())
+			if !run {
+				return
+			}
+			tx := newTx(w)
+			defer func() {
+				tx.close()
+				if r := recover(); r != nil {
+					flt := newFault(FaultTransaction, r)
+					flt.Type = panicSite()
+					w.reportFault(flt, quarantineKey{})
+				}
+			}()
+			f(tx)
+			tx.close()
+			tx.runDeferred()
+		}()
 		return c
 	}
 	w.scheduleMu.Lock()

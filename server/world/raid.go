@@ -277,7 +277,9 @@ func (h RaidTransaction) RegisterRaider(raidID int64, e Entity) bool {
 	id := e.H().UUID()
 	var maxHealth float64
 	if health, ok := e.(interface{ MaxHealth() float64 }); ok {
-		maxHealth = health.MaxHealth()
+		if h := health.MaxHealth(); isFiniteFloat64(h) && h > 0 {
+			maxHealth = h
+		}
 	}
 	r.mu.Lock()
 	if !r.active || r.status != RaidOngoing {
@@ -326,7 +328,7 @@ func (h RaidTransaction) RaiderDied(e Entity) {
 		}
 	}
 	raid.mu.Lock()
-	if hasHealth {
+	if hasHealth && isFiniteFloat64(remaining) && remaining > 0 {
 		raid.totalHealth = max(0.0, raid.totalHealth-remaining)
 	}
 	delete(raid.members, id)
@@ -735,7 +737,7 @@ func (tx *Tx) raidSpawnPosition(r *Raid) (cube.Pos, bool) {
 	r.mu.RLock()
 	cooldown, center := r.cooldown, r.center
 	r.mu.RUnlock()
-	seconds := cooldown / 20
+	seconds := min(max(cooldown/20, 0), 15)
 	distanceScale := max(0.0, 0.22*float64(seconds)-0.24)
 	angle := tx.World().r.Float64() * 2 * math.Pi
 	for attempt := range 8 {
@@ -765,15 +767,20 @@ func (tx *Tx) updateRaidBar(r *Raid) {
 			continue
 		}
 		if health, ok := entity.(interface{ Health() float64 }); ok {
-			currentHealth += max(0.0, health.Health())
+			if h := health.Health(); isFiniteFloat64(h) && h > 0 {
+				currentHealth += h
+			}
 		}
 	}
 	r.mu.RLock()
 	totalHealth, status, center := r.totalHealth, r.status, r.center
 	r.mu.RUnlock()
 	percentage := 1.0
-	if totalHealth > 0 {
+	if totalHealth > 0 && isFiniteFloat64(totalHealth) {
 		percentage = currentHealth / totalHealth
+	}
+	if !isFiniteFloat64(percentage) {
+		percentage = 0
 	}
 	percentage = max(0.0, min(1.0, percentage))
 	text := "Raid"
@@ -902,11 +909,18 @@ func (w *World) loadRaids() {
 		return
 	}
 	for _, saved := range records {
+		if saved.ID <= 0 {
+			continue
+		}
+		totalHealth := saved.TotalHealth
+		if !isFiniteFloat64(totalHealth) || totalHealth < 0 {
+			totalHealth = 0
+		}
 		raid := &Raid{
 			id: saved.ID, center: saved.Center, status: saved.Status, active: saved.Active,
-			started: saved.Started, ticksActive: saved.TicksActive, omenLevel: saved.OmenLevel,
-			groupsSpawned: saved.GroupsSpawned, groupCount: saved.GroupCount, cooldown: saved.Cooldown,
-			postRaidTicks: saved.PostRaidTicks, celebrationTicks: saved.CelebrationTicks, spawnFailures: saved.SpawnFailures, totalHealth: saved.TotalHealth,
+			started: saved.Started, ticksActive: saved.TicksActive, omenLevel: min(5, max(0, saved.OmenLevel)),
+			groupsSpawned: saved.GroupsSpawned, groupCount: saved.GroupCount, cooldown: min(max(saved.Cooldown, -1), raidWaveCooldown),
+			postRaidTicks: saved.PostRaidTicks, celebrationTicks: saved.CelebrationTicks, spawnFailures: saved.SpawnFailures, totalHealth: totalHealth,
 			members: make(map[uuid.UUID]struct{}, len(saved.Members)), heroes: make(map[uuid.UUID]struct{}, len(saved.Heroes)),
 		}
 		for _, member := range saved.Members {
@@ -933,6 +947,9 @@ func (w *World) encodeRaids() ([]byte, error) {
 	records := make([]raidSave, 0, len(ids))
 	for _, id := range ids {
 		raid := w.raids[id]
+		if raid == nil {
+			continue
+		}
 		raid.mu.RLock()
 		members := make([]uuid.UUID, 0, len(raid.members))
 		for member := range raid.members {

@@ -193,6 +193,18 @@ func (w *World) scheduleStructureAnimation(steps [][]structurePlacement, interva
 	if len(steps) == 0 || w.closed.Load() {
 		return
 	}
+	if interval <= 0 {
+		w.DoAfter(0, func(tx *Tx) {
+			for _, step := range steps {
+				if w.closed.Load() {
+					return
+				}
+				tx.placeStructureBlocks(step, knownShape)
+			}
+			placeEntities(tx)
+		})
+		return
+	}
 	w.DoAfter(interval, func(tx *Tx) {
 		tx.placeStructureBlocks(steps[0], knownShape)
 		if len(steps) == 1 {

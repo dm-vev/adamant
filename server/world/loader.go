@@ -340,7 +340,7 @@ func (l *Loader) detach(tx *Tx, w *World, loaded map[ChunkPos]*Column, released 
 		l.changing = l.detaching != 0
 		l.mu.Unlock()
 	}
-	if tx.World() == w {
+	if tx != nil && tx.World() == w {
 		defer finish()
 		remove(tx)
 		return
@@ -432,10 +432,11 @@ func (l *Loader) awaits(w *World, pos ChunkPos) bool {
 // withinLoadRadius checks if a chunk position is within the Loader's radius.
 func (l *Loader) withinLoadRadius(pos ChunkPos) bool {
 	if l.square {
-		dx, dz := pos[0]-l.pos[0], pos[1]-l.pos[1]
-		return max(dx, -dx, dz, -dz) <= int32(l.r)
+		dx, dz := int64(pos[0])-int64(l.pos[0]), int64(pos[1])-int64(l.pos[1])
+		return max(dx, -dx, dz, -dz) <= int64(l.r)
 	}
-	return chunkDistance(pos, l.pos) <= int32(l.r)
+	diffX, diffZ := float64(pos[0])-float64(l.pos[0]), float64(pos[1])-float64(l.pos[1])
+	return math.Round(math.Sqrt(diffX*diffX+diffZ*diffZ)) <= float64(l.r)
 }
 
 // chunkDistance returns the rounded distance between two chunk positions.
