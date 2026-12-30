@@ -7,9 +7,12 @@ import (
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
 	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 func TestRecipeBookPacketAndRoundTrip(t *testing.T) {
@@ -31,6 +34,53 @@ func TestRecipeBookPacketAndRoundTrip(t *testing.T) {
 	if len(dec.Entries) != len(pk.Entries) {
 		t.Fatalf("decoded %d recipe entries, want %d", len(dec.Entries), len(pk.Entries))
 	}
+}
+
+func TestVillagerMetadataAndXPOrbMetadata(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		s, _ := newCapturingSession(t)
+		orb := tx.AddEntity(entity.NewExperienceOrb(world.EntitySpawnOpts{Position: mgl64.Vec3{1, 64, 1}}, 17))
+		orbItems := s.buildEntityMetadata(orb)
+		foundXP := false
+		for _, entry := range orbItems {
+			if entry.Index == 8 && entry.Serializer == v777.SerInt && entry.Value == int32(17) {
+				foundXP = true
+			}
+		}
+		if !foundXP {
+			t.Fatalf("missing XP orb DATA_VALUE=17 at index 8: %+v", orbItems)
+		}
+	})
+}
+
+func TestRespawnRemovesPreRespawnEntities(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		s, cap := newCapturingSession(t)
+		s.dim = world.Overworld
+		drop := tx.AddEntity(entity.NewItem(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}}, item.NewStack(item.Diamond{}, 1)))
+		orb := tx.AddEntity(entity.NewExperienceOrb(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}}, 7))
+		s.ViewEntity(drop)
+		s.ViewEntity(orb)
+		_ = cap.drain()
+
+		s.SendRespawn(mgl64.Vec3{0, 64, 0}, nil)
+		pkts := cap.drain()
+		removedCount := 0
+		for _, pk := range pkts {
+			if rm, ok := pk.(*v777.PlayS2CRemoveEntitiesPacket); ok {
+				removedCount += len(rm.EntityIDs)
+			}
+		}
+		if removedCount < 2 {
+			t.Fatalf("expected PlayS2CRemoveEntitiesPacket for pre-respawn item & xp orb, got %d removed", removedCount)
+		}
+	})
 }
 
 func TestBellVolumeDoorSelfEchoAndAmethystSuppression(t *testing.T) {

@@ -132,6 +132,12 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		})
 	case "minecraft:boat", "minecraft:chest_boat":
 		entries = appendBoatMetadata(entries, beh)
+	case "minecraft:xp_orb":
+		if orb, ok := beh.(*entity.ExperienceOrbBehaviour); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 8, Serializer: v777.SerInt, Value: int32(max(0, orb.Experience())),
+			})
+		}
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)

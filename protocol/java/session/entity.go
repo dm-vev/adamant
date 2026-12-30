@@ -861,6 +861,8 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 19})
 	case entity.SilverfishMergeAction:
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 20})
+	case entity.ItemStackSizeAction:
+		s.ViewEntityState(e)
 	}
 }
 
