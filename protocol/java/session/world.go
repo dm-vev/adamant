@@ -992,6 +992,9 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 	if !ok {
 		return
 	}
+	if _, isBell := t.(sound.BellRing); isBell {
+		pos = cube.PosFromVec3(pos).Vec3Centre()
+	}
 	s.writePacket(&v777.PlayS2CSoundPacket{
 		Sound:  holder,
 		Source: source,
@@ -1032,6 +1035,8 @@ func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHo
 		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), v777.SoundSourceRecords, 3.0, notePitchMultiplier(so.Pitch), true
 	case sound.MusicDiscPlay:
 		return soundHolderByName(data, "minecraft:music_disc."+so.DiscType.String()), v777.SoundSourceRecords, 4.0, 1.0, true
+	case sound.BellRing:
+		return soundHolderByName(data, "minecraft:block.bell.use"), v777.SoundSourceBlocks, 2.0, 1.0, true
 	case sound.Event:
 		name, src, vol, pit := mapJavaEventSound(so)
 		if name == "" {

@@ -169,6 +169,12 @@ func TestRespawnRemovesPreRespawnEntities(t *testing.T) {
 func TestBellVolumeDoorSelfEchoAndAmethystSuppression(t *testing.T) {
 	s, cap := newCapturingSession(t)
 
+	// Bell sound volume must be 2.0.
+	_, _, vol, _, ok := mapJavaSound(s.table(), sound.BellRing{})
+	if !ok || vol != 2.0 {
+		t.Fatalf("BellRing volume = %v (ok=%v), want 2.0", vol, ok)
+	}
+
 	// Door open sound suppressed when placingBlock is set (local JE client already plays it).
 	s.extras().placingBlock.Store(true)
 	s.emitSoundPacket(sound.DoorOpen{Block: block.WoodDoor{}}, mgl64.Vec3{0.5, 64.5, 0.5})
