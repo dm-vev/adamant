@@ -210,7 +210,11 @@ func (s *Sheep) Shear(_ *world.Tx) item.Stack {
 	if err != nil || len(stacks) == 0 {
 		return item.Stack{}
 	}
-	return stacks[0]
+	total := 0
+	for _, st := range stacks {
+		total += st.Count()
+	}
+	return stacks[0].Grow(total - stacks[0].Count())
 }
 
 // Interact feeds the sheep wheat to breed it or let a lamb grow up faster,

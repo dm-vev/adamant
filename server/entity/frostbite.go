@@ -369,7 +369,7 @@ func (f *Frostbite) dropDeathLoot(src world.DamageSource) {
 	tx := f.tx
 	recordDeath(tx, f)
 	supportKiller(tx, f, src)
-	killer, player := deathCredit(tx, src)
+	killer, player := deathCredit(tx, f, src)
 	if player != nil && killer == player {
 		if named, ok := player.(interface{ Name() string }); ok {
 			tx.World().Scoreboard().AddCriteria(scoreboard.TotalKillCount, named.Name(), 1)
