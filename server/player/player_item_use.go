@@ -591,7 +591,9 @@ func (p *Player) useOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3, i
 		p.emitGameEvent(world.GameEventItemInteractFinish, p.Position(), nil)
 	}
 	p.SwingArm()
-	p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
+	if useCtx.Damage != 0 || useCtx.CountSub != 0 {
+		p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
+	}
 	p.addNewItem(useCtx)
 }
 

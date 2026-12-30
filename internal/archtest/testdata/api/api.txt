@@ -14772,6 +14772,7 @@ server/player	method	Player.Blocking	func() (holding bool, using bool)
 server/player	method	Player.BlockingDelay	func() time.Duration
 server/player	method	Player.BreakBlock	func(pos server/block/cube.Pos)
 server/player	method	Player.Breathing	func() bool
+server/player	method	Player.BrushTarget	func(tx *server/world.Tx) (server/block/cube.Pos, server/block/cube.Face, bool)
 server/player	method	Player.CanCollectExperience	func() bool
 server/player	method	Player.CanReach	func(pos github.com/go-gl/mathgl/mgl64.Vec3) bool
 server/player	method	Player.CanUseGameMasterBlocks	func() bool
@@ -14792,6 +14793,7 @@ server/player	method	Player.CommandTags	func() []string
 server/player	method	Player.Components	func() *server/ecs.Bag
 server/player	method	Player.ContinueBreaking	func(face server/block/cube.Face)
 server/player	method	Player.Crawling	func() bool
+server/player	method	Player.DamageItem	func(s server/item.Stack, d int) server/item.Stack
 server/player	method	Player.DashVehicle	func() bool
 server/player	method	Player.Data	func() server/player.Config
 server/player	method	Player.Dead	func() bool
@@ -14995,6 +14997,7 @@ server/player	method	Player.Speed	func() float64
 server/player	method	Player.Splash	func(*server/world.Tx, github.com/go-gl/mathgl/mgl64.Vec3)
 server/player	method	Player.Sprinting	func() bool
 server/player	method	Player.StartBreaking	func(pos server/block/cube.Pos, face server/block/cube.Face)
+server/player	method	Player.StartBrushUse	func() bool
 server/player	method	Player.StartCrawling	func()
 server/player	method	Player.StartFishing	func(tx *server/world.Tx, rod server/item.Stack) bool
 server/player	method	Player.StartFlying	func()

@@ -813,6 +813,18 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		}
 	case "minecraft:campfire":
 		translateCampfireNBT(raw, out)
+	case "minecraft:brushable_block":
+		if dirVal, hasDir := raw["brush_direction"]; hasDir {
+			if dir := toIntValue(dirVal); dir >= 0 && dir <= 5 {
+				out["hit_direction"] = byte(dir)
+			}
+		}
+		if itemMap, ok := raw["item"].(map[string]any); ok {
+			if entry := translateContainerItemEntry(itemMap, 0); entry != nil {
+				delete(entry, "Slot")
+				out["item"] = entry
+			}
+		}
 	}
 	return out
 }

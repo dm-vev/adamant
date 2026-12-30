@@ -219,6 +219,17 @@ func TestViewLightUpdateAndBrushableNBT(t *testing.T) {
 			t.Fatalf("expected PlayS2CLightUpdatePacket from ViewLightUpdate, got %#v", pkts)
 		}
 	})
+
+	nbt := translateBlockEntityNBT("minecraft:brushable_block", map[string]any{
+		"brush_direction": byte(1),
+		"item":            map[string]any{"Name": "minecraft:diamond", "Count": byte(1)},
+	})
+	if dir, ok := nbt["hit_direction"].(byte); !ok || dir != 1 {
+		t.Fatalf("brushable_block hit_direction = %#v, want byte(1)", nbt["hit_direction"])
+	}
+	if _, ok := nbt["item"].(map[string]any); !ok {
+		t.Fatalf("brushable_block missing translated item tag: %#v", nbt)
+	}
 }
 
 func TestFishingHookSpawnDataAndWardenJavaProtocol(t *testing.T) {
