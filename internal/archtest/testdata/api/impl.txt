@@ -4107,6 +4107,7 @@ server/entity.Boat	server/block.velocityEntity	value
 server/entity.Boat	server/cmd.Target	value
 server/entity.Boat	server/cmd/builtin.tagTarget	value
 server/entity.Boat	server/entity.Attackable	value
+server/entity.Boat	server/entity.BoatPaddler	*
 server/entity.Boat	server/entity.Destructible	*
 server/entity.Boat	server/entity.Flammable	value
 server/entity.Boat	server/entity.Interactable	*
@@ -4118,6 +4119,7 @@ server/entity.Boat	server/entity.Rider	value
 server/entity.Boat	server/entity.Traveller	value
 server/entity.Boat	server/entity.VehicleController	*
 server/entity.Boat	server/entity.VehicleInput	*
+server/entity.Boat	server/entity.VehicleMover	*
 server/entity.Boat	server/entity.knockBackable	value
 server/entity.Boat	server/entity.mobPersistenceRequired	value
 server/entity.Boat	server/entity.moveTracked	value
@@ -4331,6 +4333,7 @@ server/entity.ChestBoat	server/block.velocityEntity	value
 server/entity.ChestBoat	server/cmd.Target	value
 server/entity.ChestBoat	server/cmd/builtin.tagTarget	value
 server/entity.ChestBoat	server/entity.Attackable	value
+server/entity.ChestBoat	server/entity.BoatPaddler	value
 server/entity.ChestBoat	server/entity.Destructible	*
 server/entity.ChestBoat	server/entity.Flammable	value
 server/entity.ChestBoat	server/entity.Interactable	*
@@ -4342,6 +4345,7 @@ server/entity.ChestBoat	server/entity.Rider	value
 server/entity.ChestBoat	server/entity.Traveller	value
 server/entity.ChestBoat	server/entity.VehicleController	value
 server/entity.ChestBoat	server/entity.VehicleInput	value
+server/entity.ChestBoat	server/entity.VehicleMover	value
 server/entity.ChestBoat	server/entity.knockBackable	value
 server/entity.ChestBoat	server/entity.mobPersistenceRequired	value
 server/entity.ChestBoat	server/entity.moveTracked	value

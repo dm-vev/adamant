@@ -49,6 +49,8 @@ type Mover interface {
 	StopGliding()
 
 	SteerVehicle(strafe, forward float64, jumping bool) (riding bool)
+	MoveVehicle(pos mgl64.Vec3, rot cube.Rotation, onGround bool) (mgl64.Vec3, cube.Rotation, bool)
+	PaddleBoat(left, right bool)
 	DashVehicle() bool
 	RideJump() bool
 	DismountVehicle() bool

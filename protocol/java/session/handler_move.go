@@ -93,6 +93,57 @@ func (s *Session) handleMovePlayerStatusOnly(pk *v777.PlayC2SMovePlayerStatusOnl
 	return s.applyPlayerMove(c, false, mgl64.Vec3{}, false, cube.Rotation{}, pk.Flags)
 }
 
+func (s *Session) handleMoveVehicle(pk *v777.PlayC2SMoveVehiclePacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	if !validMovePos(pk.PosRot.Pos.X, pk.PosRot.Pos.Y, pk.PosRot.Pos.Z) || !validMoveRot(pk.PosRot.Yaw, pk.PosRot.Pitch) {
+		return fmt.Errorf("invalid vehicle move position or rotation")
+	}
+	if !isRidingEntity(c) {
+		return nil
+	}
+	s.teleportMu.Lock()
+	awaiting := s.awaitingTeleport
+	s.teleportMu.Unlock()
+	if awaiting {
+		return nil
+	}
+	pos := mgl64.Vec3{pk.PosRot.Pos.X, pk.PosRot.Pos.Y, pk.PosRot.Pos.Z}
+	rot := cube.Rotation{normalizeYaw(float64(pk.PosRot.Yaw)), float64(pk.PosRot.Pitch)}
+
+	s.moving.Store(true)
+	authPos, authRot, ok := c.MoveVehicle(pos, rot, pk.OnGround)
+	s.moving.Store(false)
+
+	if !ok {
+		if isRidingEntity(c) {
+			s.writePacket(&v777.PlayS2CMoveVehiclePacket{
+				PosRot: v777.PositionAndRotation{
+					Pos:   v777.Vec3{X: authPos[0], Y: authPos[1], Z: authPos[2]},
+					Yaw:   float32(authRot.Yaw()),
+					Pitch: float32(authRot.Pitch()),
+				},
+			})
+		}
+		return nil
+	}
+	s.teleportMu.Lock()
+	if !s.awaitingTeleport {
+		s.lastPos = c.Position()
+	}
+	s.teleportMu.Unlock()
+	return nil
+}
+
+func (s *Session) handlePaddleBoat(pk *v777.PlayC2SPaddleBoatPacket, _ *world.Tx, c Controllable) error {
+	if c == nil {
+		return nil
+	}
+	c.PaddleBoat(pk.Left, pk.Right)
+	return nil
+}
+
 func (s *Session) applyPlayerMove(c Controllable, hasPos bool, newPos mgl64.Vec3, hasRot bool, newRot cube.Rotation, flags uint8) error {
 	if c == nil {
 		return nil
@@ -206,7 +257,13 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 		forward -= 1
 	}
 	if riding := c.SteerVehicle(strafe, forward, jump); riding && shift {
-		c.DismountVehicle()
+		if c.DismountVehicle() {
+			s.teleportMu.Lock()
+			if !s.awaitingTeleport {
+				s.lastPos = c.Position()
+			}
+			s.teleportMu.Unlock()
+		}
 	}
 	return nil
 }

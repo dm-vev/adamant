@@ -31,19 +31,22 @@ func TestTickStateOfAStuckOwner(t *testing.T) {
 	})
 	<-held
 	var stuck world.TickState
+	var observedAt time.Time
+waitStuck:
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if stuck = w.TickState(); stuck.Running {
-			break
+		s := w.TickState()
+		switch {
+		case !s.Running:
+			stuck = world.TickState{}
+		case !stuck.Running || !s.Started.Equal(stuck.Started):
+			stuck, observedAt = s, time.Now()
+		case time.Since(observedAt) >= 200*time.Millisecond:
+			break waitStuck
 		}
 		if time.Now().After(deadline) {
 			close(release)
-			t.Fatal("no tick ran while the owner was held")
+			t.Fatalf("held owner: no tick stayed running for 200ms (last: %+v)", s)
 		}
-	}
-	time.Sleep(200 * time.Millisecond)
-	if s := w.TickState(); !s.Running || !s.Started.Equal(stuck.Started) {
-		close(release)
-		t.Fatalf("held owner: %+v, want running since %v", s, stuck.Started)
 	}
 	close(release)
 

@@ -60,6 +60,10 @@ var playHandlers = map[int32]rawPacketHandler{
 		(*Session).handleMovePlayerRot),
 	v777.PlayC2SMovePlayerStatusOnly: decodePlay(func() *v777.PlayC2SMovePlayerStatusOnlyPacket { return new(v777.PlayC2SMovePlayerStatusOnlyPacket) },
 		(*Session).handleMovePlayerStatusOnly),
+	v777.PlayC2SMoveVehicle: decodePlay(func() *v777.PlayC2SMoveVehiclePacket { return new(v777.PlayC2SMoveVehiclePacket) },
+		(*Session).handleMoveVehicle),
+	v777.PlayC2SPaddleBoat: decodePlay(func() *v777.PlayC2SPaddleBoatPacket { return new(v777.PlayC2SPaddleBoatPacket) },
+		(*Session).handlePaddleBoat),
 	v777.PlayC2SPlayerInput: decodePlay(func() *v777.PlayC2SPlayerInputPacket { return new(v777.PlayC2SPlayerInputPacket) },
 		(*Session).handlePlayerInput),
 	v777.PlayC2SPlayerCommand: decodePlay(func() *v777.PlayC2SPlayerCommandPacket { return new(v777.PlayC2SPlayerCommandPacket) },
@@ -179,6 +183,10 @@ func (s *Session) dispatchPlayPacket(pk v777.Packet, tx *world.Tx, c Controllabl
 		return s.handleMovePlayerRot(p, tx, c)
 	case *v777.PlayC2SMovePlayerStatusOnlyPacket:
 		return s.handleMovePlayerStatusOnly(p, tx, c)
+	case *v777.PlayC2SMoveVehiclePacket:
+		return s.handleMoveVehicle(p, tx, c)
+	case *v777.PlayC2SPaddleBoatPacket:
+		return s.handlePaddleBoat(p, tx, c)
 	case *v777.PlayC2SPlayerInputPacket:
 		return s.handlePlayerInput(p, tx, c)
 	case *v777.PlayC2SPlayerCommandPacket:

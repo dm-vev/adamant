@@ -27,6 +27,9 @@ func newFirework(opts world.EntitySpawnOpts, firework item.Firework, owner world
 	conf.UpwardsAcceleration = upwardsAcceleration
 	conf.Firework = firework
 	conf.ExistenceDuration = firework.RandomisedDuration()
+	if conf.ExistenceDuration <= 0 {
+		conf.ExistenceDuration = time.Second / 20
+	}
 	conf.Attached = attached
 	if attached {
 		conf.Owner = ownerHandle(owner)

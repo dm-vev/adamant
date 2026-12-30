@@ -258,6 +258,37 @@ func (h *e2eTestHandler) HandleQuit(*player.Player) {
 	close(h.ev.quit)
 }
 
+func waitForE2EChunks(t *testing.T, cli *e2eJavaClient, loaded map[world.ChunkPos]struct{}, want ...world.ChunkPos) {
+	t.Helper()
+	allLoaded := func() bool {
+		for _, cp := range want {
+			if _, ok := loaded[cp]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	for !allLoaded() && time.Now().Before(deadline) {
+		pid, pbody := cli.read()
+		switch pid {
+		case v777.PlayS2CLevelChunkWithLight:
+			var pk v777.PlayS2CLevelChunkWithLightPacket
+			decodeStrictE2E(t, &pk, pbody)
+			loaded[world.ChunkPos{pk.X, pk.Z}] = struct{}{}
+		case v777.PlayS2CChunkBatchFinished:
+			cli.write(&v777.PlayC2SChunkBatchReceivedPacket{DesiredChunksPerTick: 16})
+		case v777.PlayS2CKeepAlive:
+			var pk v777.PlayS2CKeepAlivePacket
+			decodeStrictE2E(t, &pk, pbody)
+			cli.write(&v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
+		}
+	}
+	if !allLoaded() {
+		t.Fatalf("timed out waiting for chunks %v (loaded %d chunks)", want, len(loaded))
+	}
+}
+
 func TestE2EOfflineFullFlow(t *testing.T) {
 	conf, _, _, _ := newE2EFlatConfig(t, t.TempDir(), false)
 	var addr string
@@ -334,6 +365,7 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 
 	// Drain initial Play bootstrap packets.
 	seen := map[int32]int{}
+	loadedChunks := map[world.ChunkPos]struct{}{}
 	var spawnPos v777.PositionAndRotation
 	var gotChunkStart, gotChunk, gotChunkEnd, gotCommands, gotSelfInfo, gotSpawnPos bool
 	var overworldChunkCount int
@@ -387,6 +419,7 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 			if _, err := v777.DecodeChunkSections(pk.ChunkData.Data, 24); err != nil {
 				t.Fatalf("DecodeChunkSections(overworld): %v", err)
 			}
+			loadedChunks[world.ChunkPos{pk.X, pk.Z}] = struct{}{}
 			gotChunk = true
 			overworldChunkCount++
 		case v777.PlayS2CChunkBatchFinished:
@@ -413,13 +446,6 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 
 	h := <-joinedHandle
 
-	// Move, chat, command, place block, dig block, switch slot & container click.
-	cli.write(&v777.PlayC2SMovePlayerPosPacket{
-		X: spawnPos.Pos.X + 0.25, Y: spawnPos.Pos.Y, Z: spawnPos.Pos.Z, Flags: 0,
-	})
-	cli.write(&v777.PlayC2SChatPacket{Message: "e2e chat hello"})
-	cli.write(&v777.PlayC2SChatCommandPacket{Command: "list"})
-
 	bx := int32(spawnPos.Pos.X)
 	if spawnPos.Pos.X < 0 {
 		bx--
@@ -428,8 +454,17 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 	if spawnPos.Pos.Z < 0 {
 		bz--
 	}
+	spawnChunk := world.ChunkPos{bx >> 4, bz >> 4}
 	bx += 2
 	targetPlace := java.Position{X: bx, Y: -60, Z: bz}
+	waitForE2EChunks(t, cli, loadedChunks, spawnChunk, world.ChunkPos{bx >> 4, bz >> 4})
+
+	// Move, chat, command, place block, dig block, switch slot & container click.
+	cli.write(&v777.PlayC2SMovePlayerPosPacket{
+		X: spawnPos.Pos.X + 0.25, Y: spawnPos.Pos.Y, Z: spawnPos.Pos.Z, Flags: 0,
+	})
+	cli.write(&v777.PlayC2SChatPacket{Message: "e2e chat hello"})
+	cli.write(&v777.PlayC2SChatCommandPacket{Command: "list"})
 	cli.write(&v777.PlayC2SUseItemOnPacket{
 		Hand: v777.HandMain,
 		Hit: v777.BlockHitResult{
@@ -545,10 +580,10 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var sawNetherRespawn, sawNetherChunk bool
+	var sawNetherRespawn, sawNetherChunk, sawNetherInv, sawNetherHeld bool
 	inNether := false
 	deadline = time.Now().Add(6 * time.Second)
-	for time.Now().Before(deadline) && (!sawNetherRespawn || !sawNetherChunk) {
+	for time.Now().Before(deadline) && (!sawNetherRespawn || !sawNetherChunk || !sawNetherInv || !sawNetherHeld) {
 		pid, pbody := cli.read()
 		switch pid {
 		case v777.PlayS2CRespawn:
@@ -560,6 +595,25 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 				}
 				sawNetherRespawn = true
 				inNether = true
+			}
+		case v777.PlayS2CContainerSetContent:
+			if !inNether {
+				continue
+			}
+			var pk v777.PlayS2CContainerSetContentPacket
+			decodeStrictE2E(t, &pk, pbody)
+			// Hotbar slot 1 maps to player container slot 37 (36 + 1) and must still hold Stone.
+			if pk.ContainerID == 0 && len(pk.Items) == 46 && pk.Items[37].Count > 0 {
+				sawNetherInv = true
+			}
+		case v777.PlayS2CSetHeldSlot:
+			if !inNether {
+				continue
+			}
+			var pk v777.PlayS2CSetHeldSlotPacket
+			decodeStrictE2E(t, &pk, pbody)
+			if pk.Slot == 1 {
+				sawNetherHeld = true
 			}
 		case v777.PlayS2CPlayerPosition:
 			var pk v777.PlayS2CPlayerPositionPacket
@@ -588,8 +642,8 @@ func TestE2EOfflineFullFlow(t *testing.T) {
 			cli.write(&v777.PlayC2SKeepAlivePacket{KeepAliveID: pk.KeepAliveID})
 		}
 	}
-	if !sawNetherRespawn || !sawNetherChunk {
-		t.Fatalf("missing Nether transfer verification: respawn=%t chunk=%t", sawNetherRespawn, sawNetherChunk)
+	if !sawNetherRespawn || !sawNetherChunk || !sawNetherInv || !sawNetherHeld {
+		t.Fatalf("missing Nether transfer verification: respawn=%t chunk=%t inv=%t held=%t", sawNetherRespawn, sawNetherChunk, sawNetherInv, sawNetherHeld)
 	}
 
 	ev.mu.Lock()

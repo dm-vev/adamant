@@ -85,13 +85,7 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	s.ViewEntityTeleport(c, pos)
 	if c != nil && c.H() != nil {
-		s.SendAbilities(c)
-		s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
-		s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
-		for _, ef := range c.Effects() {
-			s.SendEffect(ef)
-		}
-		s.ViewEntityState(c)
+		s.resyncPlayerStateAfterRespawn(c)
 	}
 }
 

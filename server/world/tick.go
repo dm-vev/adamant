@@ -1551,7 +1551,7 @@ func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref e
 	if chunkPos != ref.pos {
 		waiting = active && !w.entityTickingReady(chunkPos)
 	}
-	if waiting && !state.isPlayer {
+	if waiting && !state.isPlayer && !state.isFirework {
 		// Java ticks the entities of a chunk only once the chunks within two
 		// chunks of it are generated: until then they keep still and do not
 		// age, and never stall the tick reading a chunk still generating.

@@ -488,6 +488,31 @@ func (s *Session) ViewEntityGameMode(e world.Entity) {
 	s.ViewEntityState(e)
 }
 
+func isClientAuthoritativeVehicle(e world.Entity) bool {
+	if _, ok := e.(entity.VehicleMover); ok {
+		return true
+	}
+	if e != nil && e.H() != nil && e.H().Type() != nil {
+		switch e.H().Type().EncodeEntity() {
+		case "minecraft:boat", "minecraft:chest_boat":
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) isControllingClientVehicle(e world.Entity, id int32) bool {
+	if !isClientAuthoritativeVehicle(e) {
+		return false
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	passengers := ex.passengers[id]
+	controlling := len(passengers) > 0 && passengers[0] == selfEntityID
+	ex.mu.Unlock()
+	return controlling
+}
+
 // ViewEntityMovement sends an incremental or absolute movement update for e.
 func (s *Session) ViewEntityMovement(e world.Entity, pos mgl64.Vec3, rot cube.Rotation, onGround bool) {
 	if e == nil || s.entityHidden(e) {
@@ -498,6 +523,10 @@ func (s *Session) ViewEntityMovement(e world.Entity, pos mgl64.Vec3, rot cube.Ro
 		return
 	}
 	if id == selfEntityID && s.moving.Load() {
+		return
+	}
+	if s.isControllingClientVehicle(e, id) {
+		s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: entityHeadYawVal(e, rot.Yaw()), onGround: onGround})
 		return
 	}
 	s.sendEntityMovement(id, pos, rot, entityHeadYawVal(e, rot.Yaw()), onGround, false)
@@ -602,6 +631,9 @@ func (s *Session) ViewEntityVelocity(e world.Entity, vel mgl64.Vec3) {
 	if !ok {
 		return
 	}
+	if s.isControllingClientVehicle(e, id) {
+		return
+	}
 	s.writePacket(&v777.PlayS2CSetEntityMotionPacket{
 		EntityID: id,
 		Movement: v777.Vec3{X: vel[0], Y: vel[1], Z: vel[2]},
@@ -618,6 +650,10 @@ func (s *Session) ViewEntityMove(e world.Entity, m *world.EntityMove) {
 		return
 	}
 	if id == selfEntityID && s.moving.Load() {
+		return
+	}
+	if s.isControllingClientVehicle(e, id) {
+		s.setTrackedPos(id, trackedEntityState{pos: m.Pos, rot: m.Rot, headYaw: m.HeadYaw, onGround: m.OnGround})
 		return
 	}
 	if m.Changed&world.MoveVelocity != 0 {
