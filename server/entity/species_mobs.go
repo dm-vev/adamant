@@ -405,7 +405,10 @@ func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 		return 0, false
 	}
 	if _, ok := src.(LightningDamageSource); ok && s.kind == creeperSpecies {
-		s.charged = true
+		if !s.charged {
+			s.charged = true
+			m.updateState()
+		}
 	}
 	if s.kind == endermanSpecies {
 		after, ok := m.endermanHurt(src)
@@ -426,6 +429,9 @@ func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	}
 	d, ok := s.ai.DamageCooldown(m.tx, d)
 	if !ok {
+		return 0, false
+	}
+	if d, ok = mobEffectDamage(s.effects, d, src); !ok {
 		return 0, false
 	}
 	s.health.AddHealth(-d)

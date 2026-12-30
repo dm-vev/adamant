@@ -168,7 +168,7 @@ func TestShulkersTeleportWhenHurt(t *testing.T) {
 		mob := tx.AddEntity(entity.NewShulker(world.EntitySpawnOpts{Position: start}, entity.ShulkerBehaviourConfig{})).(*entity.Shulker)
 		shulker = mob.H()
 		// The closed shell takes the hit down to 6 of its 30 health.
-		mob.Hurt(30, entity.GenericDamageSource{})
+		mob.Hurt(30, entity.AttackDamageSource{})
 	})
 	for range 80 {
 		// Hits more than half a second apart all land.

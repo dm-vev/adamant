@@ -712,7 +712,7 @@ func (m *hostileMob) MaxHealth() float64     { return m.state().health.MaxHealth
 func (m *hostileMob) SetMaxHealth(v float64) { m.state().health.SetMaxHealth(v) }
 func (m *hostileMob) Dead() bool             { return m.state().dead || m.Health() <= 0 }
 func (m *hostileMob) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.state().kind == "minecraft:wither_skeleton")) {
+	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.FireImmune())) {
 		return 0, false
 	}
 	b := m.state()
@@ -770,7 +770,7 @@ func (m *hostileMob) KnockBack(src mgl64.Vec3, f, h float64) {
 }
 func (m *hostileMob) AddEffect(e effect.Effect) {
 	b := m.state()
-	if (e.Type() == effect.Poison || e.Type() == effect.FatalPoison) && hostileUndead(b.kind) {
+	if (e.Type() == effect.Poison || e.Type() == effect.FatalPoison || e.Type() == effect.Regeneration) && hostileUndead(b.kind) {
 		return
 	}
 	if b.kind == "minecraft:parched" && e.Type() == effect.Weakness {
@@ -780,7 +780,11 @@ func (m *hostileMob) AddEffect(e effect.Effect) {
 }
 func hostileUndead(kind string) bool {
 	switch kind {
-	case "minecraft:zombie", "minecraft:zombie_villager", "minecraft:husk", "minecraft:skeleton", "minecraft:wither_skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:parched", "minecraft:vex", "minecraft:drowned":
+	case "minecraft:zombie", "minecraft:zombie_villager", "minecraft:husk", "minecraft:skeleton",
+		"minecraft:wither_skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:parched",
+		"minecraft:drowned", "minecraft:frostbite", "minecraft:zombified_piglin",
+		"minecraft:phantom", "minecraft:wither", "minecraft:zoglin",
+		"minecraft:zombie_horse", "minecraft:skeleton_horse", "minecraft:zombie_nautilus", "minecraft:camel_husk":
 		return true
 	}
 	return false

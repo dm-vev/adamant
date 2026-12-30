@@ -165,6 +165,11 @@ func (w *witch) Hurt(d float64, s world.DamageSource) (float64, bool) {
 		return 0, false
 	}
 	b := w.behaviour()
+	if s.Fire() {
+		if _, ok := b.effects.Effect(effect.FireResistance); ok {
+			return 0, false
+		}
+	}
 	d, ok := b.ai.DamageCooldown(w.tx, d)
 	if !ok {
 		return 0, false

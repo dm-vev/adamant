@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -36,6 +37,43 @@ func TestMooshroomShearDropsAllFiveAndSheepVaries(t *testing.T) {
 		}
 		if len(seenCounts) < 2 {
 			t.Fatalf("sheep shear counts had no variation across 30 shears: %v", seenCounts)
+		}
+	})
+}
+
+func TestUndeadInversionFireImmunityAndSculkShriekerSlab(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		// InstantHealth damages undead (zombie), InstantDamage heals undead.
+		z := tx.AddEntity(entity.NewZombie(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 64, 2.5}})).(entity.Living)
+		before := z.Health()
+		z.AddEffect(effect.NewInstant(effect.InstantHealth, 1))
+		if z.Health() >= before {
+			t.Fatalf("InstantHealth did not damage zombie: before=%v after=%v", before, z.Health())
+		}
+		hurtHP := z.Health()
+		z.AddEffect(effect.NewInstant(effect.InstantDamage, 1))
+		if z.Health() <= hurtHP {
+			t.Fatalf("InstantDamage did not heal zombie: before=%v after=%v", hurtHP, z.Health())
+		}
+
+		// Ghast & Shulker are fire-immune.
+		gh := tx.AddEntity(entity.NewGhast(world.EntitySpawnOpts{Position: mgl64.Vec3{5, 70, 5}})).(entity.Living)
+		if _, hurt := gh.Hurt(4, block.FireDamageSource{}); hurt {
+			t.Fatal("Ghast should be immune to fire damage")
+		}
+		sh := tx.AddEntity(entity.NewShulker(world.EntitySpawnOpts{Position: mgl64.Vec3{8, 64, 8}}, entity.ShulkerBehaviourConfig{})).(entity.Living)
+		if _, hurt := sh.Hurt(4, block.FireDamageSource{}); hurt {
+			t.Fatal("Shulker should be immune to fire damage")
+		}
+
+		// Phantom BBox is 0.9 wide x 0.5 tall.
+		ph := tx.AddEntity(entity.NewPhantom(world.EntitySpawnOpts{Position: mgl64.Vec3{10, 70, 10}}))
+		pbox := ph.H().Type().BBox(ph)
+		if pbox.Width() != 0.9 || pbox.Height() != 0.5 {
+			t.Fatalf("Phantom BBox = %vx%v, want 0.9x0.5", pbox.Width(), pbox.Height())
 		}
 	})
 }

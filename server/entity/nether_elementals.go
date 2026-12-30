@@ -263,11 +263,14 @@ func (s *netherState) Hurt(e *Ent, self world.Entity, d float64, src world.Damag
 	if s.dead || d < 0 {
 		return 0, false
 	}
-	if src.Fire() && (s.kind == blazeKind || s.kind == magmaKind) {
+	if src.Fire() && e.FireImmune() {
 		return 0, false
 	}
 	d, ok := s.ai.DamageCooldown(e.tx, d)
 	if !ok {
+		return 0, false
+	}
+	if d, ok = mobEffectDamage(s.effects, d, src); !ok {
 		return 0, false
 	}
 	if s.kind == magmaKind {
