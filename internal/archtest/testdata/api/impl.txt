@@ -11064,6 +11064,7 @@ server/player.Player	protocol/bedrock/session.sneaker	*
 server/player.Player	protocol/bedrock/session.sprinter	*
 server/player.Player	protocol/bedrock/session.swimmer	*
 server/player.Player	protocol/bedrock/session.using	*
+server/player.Player	protocol/java/session.offHandUser	*
 server/player.Player	server/block.ContainerOpener	*
 server/player.Player	server/block.ExplodableEntity	*
 server/player.Player	server/block.Placer	*

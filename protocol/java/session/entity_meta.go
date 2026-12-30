@@ -314,12 +314,6 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 			handStates |= 0x02
 		}
 	}
-	if e.H() == s.ent && s.blockingShield.Load() {
-		handStates |= 0x01
-		if s.blockingOffhand.Load() {
-			handStates |= 0x02
-		}
-	}
 	health := float32(living.Health())
 	if living.Dead() || health < 0 {
 		health = 0

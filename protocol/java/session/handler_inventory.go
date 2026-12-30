@@ -53,9 +53,6 @@ func (s *Session) handleSetCarriedItem(pk *v777.PlayC2SSetCarriedItemPacket, _ *
 		return nil
 	}
 	ex := s.extras()
-	if s.blockingShield.Load() && !s.blockingOffhand.Load() {
-		s.stopShieldBlock(c)
-	}
 	ex.changingHeldSlot.Store(true)
 	defer ex.changingHeldSlot.Store(false)
 	_ = c.SetHeldSlot(int(pk.Slot))

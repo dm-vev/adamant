@@ -9,7 +9,6 @@ import (
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
-	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"golang.org/x/text/language"
 )
@@ -279,16 +278,6 @@ func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {
 	}
 	if s.commandsDirty.CompareAndSwap(true, false) {
 		s.sendCommands(tx, c)
-	}
-	if s.blockingShield.Load() && c != nil {
-		mainHand, offHand := c.HeldItems()
-		held := mainHand
-		if s.blockingOffhand.Load() {
-			held = offHand
-		}
-		if _, isShield := held.Item().(item.Shield); !isShield || c.Dead() {
-			s.stopShieldBlock(c)
-		}
 	}
 	return nil
 }
