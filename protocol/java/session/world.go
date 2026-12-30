@@ -985,11 +985,8 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 			return
 		}
 	}
-	if bp, ok := t.(sound.BlockPlace); ok && s.extras().placingBlock.Load() {
-		if _, isFrame := bp.Block.(block.ItemFrame); !isFrame {
-			// Suppress self-echo: the Java client already plays the placed block's sound locally.
-			return
-		}
+	if s.extras().placingBlock.Load() && suppressSelfInteractSound(t) {
+		return
 	}
 	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
@@ -1036,11 +1033,11 @@ func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHo
 	case sound.MusicDiscPlay:
 		return soundHolderByName(data, "minecraft:music_disc."+so.DiscType.String()), v777.SoundSourceRecords, 4.0, 1.0, true
 	case sound.Event:
-		name := so.Name
+		name, src, vol, pit := mapJavaEventSound(so)
 		if name == "" {
 			return v777.SoundEventHolder{}, 0, 0, 0, false
 		}
-		return soundHolderByName(data, name), v777.SoundSourceBlocks, volume, pitch, true
+		return soundHolderByName(data, name), src, vol, pit, true
 	}
 
 	name, src := mapTypedSoundName(t)
@@ -1091,17 +1088,17 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 	case sound.ShulkerBoxClose:
 		return "minecraft:block.shulker_box.close", v777.SoundSourceBlocks
 	case sound.DoorOpen:
-		return "minecraft:block.wooden_door.open", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.DoorClose:
-		return "minecraft:block.wooden_door.close", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.TrapdoorOpen:
-		return "minecraft:block.wooden_trapdoor.open", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.TrapdoorClose:
-		return "minecraft:block.wooden_trapdoor.close", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.FenceGateOpen:
-		return "minecraft:block.fence_gate.open", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.FenceGateClose:
-		return "minecraft:block.fence_gate.close", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.PistonIn:
 		return "minecraft:block.piston.contract", v777.SoundSourceBlocks
 	case sound.PistonOut:

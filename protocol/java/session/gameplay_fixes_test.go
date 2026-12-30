@@ -14,6 +14,7 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
 	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -147,6 +148,14 @@ func TestRespawnRemovesPreRespawnEntities(t *testing.T) {
 
 func TestBellVolumeDoorSelfEchoAndAmethystSuppression(t *testing.T) {
 	s, cap := newCapturingSession(t)
+
+	// Door open sound suppressed when placingBlock is set (local JE client already plays it).
+	s.extras().placingBlock.Store(true)
+	s.emitSoundPacket(sound.DoorOpen{Block: block.WoodDoor{}}, mgl64.Vec3{0.5, 64.5, 0.5})
+	s.extras().placingBlock.Store(false)
+	if len(cap.drain()) != 0 {
+		t.Fatal("expected DoorOpen self-echo to be suppressed while placingBlock=true")
+	}
 
 	// Amethyst cluster crack overlay and punch particles suppressed for breaking player.
 	bp := cube.Pos{1, 64, 1}
