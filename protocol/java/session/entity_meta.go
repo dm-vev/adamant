@@ -51,6 +51,12 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 					return id
 				}
 			}
+		default:
+			if fh, ok := ent.Behaviour().(*entity.FishingHookBehaviour); ok && fh.Owner() != nil {
+				if id, ok := s.lookupEntityID(fh.Owner()); ok {
+					return id
+				}
+			}
 		}
 	}
 	if p, ok := e.(*entity.Painting); ok {
@@ -132,6 +138,25 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		})
 	case "minecraft:boat", "minecraft:chest_boat":
 		entries = appendBoatMetadata(entries, beh)
+	case "minecraft:xp_orb":
+		if orb, ok := beh.(*entity.ExperienceOrbBehaviour); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 8, Serializer: v777.SerInt, Value: int32(max(0, orb.Experience())),
+			})
+		}
+	case "minecraft:fishing_hook":
+		if fh, ok := beh.(*entity.FishingHookBehaviour); ok {
+			var hookedID int32
+			if h := fh.HookedIn(); h != nil {
+				if id, found := s.lookupEntityID(h); found {
+					hookedID = id + 1
+				}
+			}
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: hookedID},
+				v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: fh.Biting()},
+			)
+		}
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)
@@ -280,6 +305,21 @@ func entityPose(e world.Entity) int32 {
 	if living, ok := e.(entity.Living); ok && living.Dead() {
 		return v777.PoseDying
 	}
+	if wp, ok := e.(interface {
+		WardenPose() (emerging, digging, roaring, sniffing, sonicBoom bool)
+	}); ok {
+		emerging, digging, roaring, sniffing, _ := wp.WardenPose()
+		switch {
+		case emerging:
+			return v777.PoseEmerging
+		case digging:
+			return v777.PoseDigging
+		case roaring:
+			return v777.PoseRoaring
+		case sniffing:
+			return v777.PoseSniffing
+		}
+	}
 	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
 		if _, ok := sl.Sleeping(); ok {
 			return v777.PoseSleeping
@@ -305,12 +345,6 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 	if us, ok := e.(interface{ UsingItem() bool }); ok && us.UsingItem() {
 		handStates |= 0x01
 		if uo, ok := e.(interface{ UsingOffHand() bool }); ok && uo.UsingOffHand() {
-			handStates |= 0x02
-		}
-	}
-	if e.H() == s.ent && s.blockingShield.Load() {
-		handStates |= 0x01
-		if s.blockingOffhand.Load() {
 			handStates |= 0x02
 		}
 	}
@@ -445,6 +479,65 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 			v777.EntityDataEntry{Index: 19, Serializer: v777.SerInt, Value: int32(sc.MaxFuse())},
 			v777.EntityDataEntry{Index: 20, Serializer: v777.SerBoolean, Value: sc.FromBucket()},
 		)
+	}
+	if wireID == "minecraft:warden" {
+		if wa, ok := e.(interface{ ClientAnger() int }); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerInt, Value: int32(wa.ClientAnger()),
+			})
+		}
+	}
+	entries = appendVillagerMetadata(data, entries, wireID, e)
+	return entries
+}
+
+func resolveVillagerData(data *javadata.Table, vType, prof string, level int) v777.EntityVillagerData {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	typeID, ok := data.VillagerTypeID(vType)
+	if !ok {
+		typeID, _ = data.VillagerTypeID("minecraft:plains")
+	}
+	profID, ok := data.VillagerProfessionID(prof)
+	if !ok {
+		profID, _ = data.VillagerProfessionID("minecraft:none")
+	}
+	if level < 1 {
+		level = 1
+	}
+	return v777.EntityVillagerData{
+		TypeID:       typeID,
+		ProfessionID: profID,
+		Level:        int32(level),
+	}
+}
+
+func appendVillagerMetadata(data *javadata.Table, entries []v777.EntityDataEntry, wireID string, e world.Entity) []v777.EntityDataEntry {
+	switch wireID {
+	case "minecraft:villager":
+		if v, ok := e.(*entity.Villager); ok {
+			vd := resolveVillagerData(data, v.Variant(), v.Profession(), v.MerchantLevel())
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
+	case "minecraft:zombie_villager":
+		if zv, ok := e.(interface{ VillagerData() (string, string) }); ok {
+			prof, vType := zv.VillagerData()
+			converting := false
+			if cv, ok := e.(interface{ Converting() bool }); ok {
+				converting = cv.Converting()
+			}
+			vd := resolveVillagerData(data, vType, prof, 1)
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 17, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerBoolean, Value: false},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerBoolean, Value: converting},
+				v777.EntityDataEntry{Index: 20, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
 	}
 	return entries
 }

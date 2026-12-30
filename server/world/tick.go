@@ -1560,27 +1560,7 @@ func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref e
 	}
 
 	if !active {
-		// Sleeping entities are only maintained intermittently. Rather than ticking behavioural logic
-		// every frame we only advance bookkeeping values (age, fire) and run clean-up such as despawning
-		// expired items. This keeps dormant areas cheap to maintain while ensuring that, once a viewer
-		// arrives, the entity state can immediately catch up from the persisted counters.
-		if state.nextPassiveTick == 0 {
-			state.nextPassiveTick = tick + passiveMaintenanceInterval
-		}
-		if tick < state.nextPassiveTick {
-			return
-		}
-		w.agePassively(handle, state, tick)
-		state.nextPassiveTick = tick + passiveMaintenanceInterval
-		if state.isItem && handle.data.Age >= 5*time.Minute {
-			if entity == nil {
-				entity = state.entity(tx, handle)
-			}
-			if entity != nil {
-				ent := entity
-				_ = ent.Close()
-			}
-		}
+		w.maintainSleepingEntity(tx, handle, state, entity, tick)
 		return
 	}
 
@@ -1616,6 +1596,34 @@ func (t ticker) tickEntityHandle(tx *Tx, tick int64, handle *EntityHandle, ref e
 		g.ticking = handle
 		state.ticker.Tick(tx, tick)
 		g.ticking = prev
+	}
+}
+
+func (w *World) maintainSleepingEntity(tx *Tx, handle *EntityHandle, state *entityState, entity Entity, tick int64) {
+	if state.nextPassiveTick == 0 {
+		state.nextPassiveTick = tick + passiveMaintenanceInterval
+	}
+	if tick < state.nextPassiveTick {
+		return
+	}
+	w.agePassively(handle, state, tick)
+	state.nextPassiveTick = tick + passiveMaintenanceInterval
+	if state.isItem && handle.data.Age >= 5*time.Minute {
+		if entity == nil {
+			entity = state.entity(tx, handle)
+		}
+		if entity != nil {
+			_ = entity.Close()
+		}
+		return
+	}
+	if !state.isPlayer && !state.isItem {
+		if entity == nil {
+			entity = state.entity(tx, handle)
+		}
+		if d, ok := entity.(interface{ DespawnCheck(*Tx) bool }); ok {
+			d.DespawnCheck(tx)
+		}
 	}
 }
 

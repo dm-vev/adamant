@@ -527,18 +527,25 @@ func (s *Session) resetClientWorldState() {
 	s.knownWeatherRain.Store(false)
 	s.knownWeatherThunder.Store(false)
 	s.entityMu.Lock()
+	var removeIDs []int32
 	for h, id := range s.entityRuntimeIDs {
 		if h != s.ent {
+			removeIDs = append(removeIDs, id)
 			delete(s.entityRuntimeIDs, h)
 			delete(s.entities, id)
 			delete(s.entityUUIDs, h)
 		}
 	}
 	s.entityMu.Unlock()
+	if len(removeIDs) > 0 {
+		s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: removeIDs})
+	}
+	s.clearVirtualItemFrames()
 	s.clearTrackedPositions()
 	ex := s.extras()
 	ex.mu.Lock()
 	clear(ex.passengers)
+	clear(ex.wardenSonicBoom)
 	ex.foodSent = false
 	ex.mu.Unlock()
 }

@@ -143,12 +143,22 @@ func decodeCapturedS2C(id int32, body []byte) v777.Packet {
 		pk = new(v777.PlayS2CHurtAnimationPacket)
 	case v777.PlayS2CSound:
 		pk = new(v777.PlayS2CSoundPacket)
+	case v777.PlayS2CLevelParticles:
+		pk = new(v777.PlayS2CLevelParticlesPacket)
 	case v777.PlayS2CEntityEvent:
 		pk = new(v777.PlayS2CEntityEventPacket)
 	case v777.PlayS2CPlayerPosition:
 		pk = new(v777.PlayS2CPlayerPositionPacket)
 	case v777.PlayS2CSetPassengers:
 		pk = new(v777.PlayS2CSetPassengersPacket)
+	case v777.PlayS2CLightUpdate:
+		pk = new(v777.PlayS2CLightUpdatePacket)
+	case v777.PlayS2CRecipeBookAdd:
+		pk = new(v777.PlayS2CRecipeBookAddPacket)
+	case v777.PlayS2CRecipeBookSettings:
+		pk = new(v777.PlayS2CRecipeBookSettingsPacket)
+	case v777.PlayS2CPlaceGhostRecipe:
+		pk = new(v777.PlayS2CPlaceGhostRecipePacket)
 	default:
 		return nil
 	}

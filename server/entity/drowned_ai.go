@@ -36,6 +36,9 @@ func (b *oceanBehaviour) aiTickDrowned(e *Ent, tx *world.Tx) *Movement {
 			}
 		} else if _, durable := b.head.Item().(item.Durable); durable {
 			b.head = b.head.Damage(randInt(random, 2))
+			if b.head.Empty() {
+				viewEquipment(tx, self)
+			}
 		}
 	}
 	mov := ai.Tick(e, self, b.registerDrownedGoals)

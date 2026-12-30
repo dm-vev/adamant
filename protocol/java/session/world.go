@@ -625,14 +625,23 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	case block.PistonAction:
 		s.handlePistonAction(pos, jPos, t)
 	case block.StartCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 0})
 		}
 	case block.ContinueCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 4})
 		}
 	case block.StopCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 255})
 	}
 }
@@ -801,10 +810,17 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 		pk.Count = 16
 	case particle.PunchBlock:
+		if bpos, ok := s.breakingAt(); ok && cube.PosFromVec3(pos) == bpos {
+			return nil, false
+		}
 		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
+		center := cube.PosFromVec3(pos).Vec3Centre()
+		faceOff := cube.Pos{}.Side(pa.Face).Vec3().Mul(0.4)
+		pk.X, pk.Y, pk.Z = center[0]+faceOff[0], center[1]+faceOff[1], center[2]+faceOff[2]
+		pk.XDist, pk.YDist, pk.ZDist = 0.2, 0.2, 0.2
 		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 	case particle.Dust:
 		id, _, _, ok := data.ResolveParticleType("minecraft:dust")
@@ -833,6 +849,18 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		pk.Count = 0
 		pk.XDist = float32(pa.Pitch) / 24.0
 		pk.XMaxSpeed = 1.0
+	case particle.VibrationSignal:
+		id, _, _, ok := data.ResolveParticleType("minecraft:vibration")
+		if !ok {
+			return nil, false
+		}
+		dst := cube.PosFromVec3(pa.Destination)
+		pk.Particle = v777.ParticleOptions{
+			TypeID:           id,
+			VibrationPosType: 0,
+			VibrationPos:     java.Position{X: int32(dst[0]), Y: int32(dst[1]), Z: int32(dst[2])},
+			ArrivalInTicks:   int32(max(1, pa.TravelTicks)),
+		}
 	default:
 		name, ok := mapSimpleParticleName(p)
 		if !ok {
@@ -969,15 +997,15 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 			return
 		}
 	}
-	if bp, ok := t.(sound.BlockPlace); ok && s.extras().placingBlock.Load() {
-		if _, isFrame := bp.Block.(block.ItemFrame); !isFrame {
-			// Suppress self-echo: the Java client already plays the placed block's sound locally.
-			return
-		}
+	if s.extras().placingBlock.Load() && suppressSelfInteractSound(t) {
+		return
 	}
 	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
 		return
+	}
+	if _, isBell := t.(sound.BellRing); isBell {
+		pos = cube.PosFromVec3(pos).Vec3Centre()
 	}
 	s.writePacket(&v777.PlayS2CSoundPacket{
 		Sound:  holder,
@@ -989,6 +1017,25 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 		Pitch:  pitch,
 		Seed:   rand.Int64(),
 	})
+	if sc, ok := t.(sound.Custom); ok && sc.Name == "block.sculk_shrieker.shriek" {
+		s.emitShriekRingParticles(pos)
+	}
+}
+
+func (s *Session) emitShriekRingParticles(pos mgl64.Vec3) {
+	id, _, _, ok := s.table().ResolveParticleType("minecraft:shriek")
+	if !ok {
+		return
+	}
+	for i := range int32(10) {
+		s.writePacket(&v777.PlayS2CLevelParticlesPacket{
+			Particle: v777.ParticleOptions{TypeID: id, Delay: i * 5},
+			X:        pos[0],
+			Y:        pos[1] + 0.5,
+			Z:        pos[2],
+			Count:    1,
+		})
+	}
 }
 
 // StopSound stops a playing sound by identifier or all sounds.
@@ -1019,12 +1066,14 @@ func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHo
 		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), v777.SoundSourceRecords, 3.0, notePitchMultiplier(so.Pitch), true
 	case sound.MusicDiscPlay:
 		return soundHolderByName(data, "minecraft:music_disc."+so.DiscType.String()), v777.SoundSourceRecords, 4.0, 1.0, true
+	case sound.BellRing:
+		return soundHolderByName(data, "minecraft:block.bell.use"), v777.SoundSourceBlocks, 2.0, 1.0, true
 	case sound.Event:
-		name := so.Name
+		name, src, vol, pit := mapJavaEventSound(so)
 		if name == "" {
 			return v777.SoundEventHolder{}, 0, 0, 0, false
 		}
-		return soundHolderByName(data, name), v777.SoundSourceBlocks, volume, pitch, true
+		return soundHolderByName(data, name), src, vol, pit, true
 	}
 
 	name, src := mapTypedSoundName(t)
@@ -1075,17 +1124,17 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 	case sound.ShulkerBoxClose:
 		return "minecraft:block.shulker_box.close", v777.SoundSourceBlocks
 	case sound.DoorOpen:
-		return "minecraft:block.wooden_door.open", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.DoorClose:
-		return "minecraft:block.wooden_door.close", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.TrapdoorOpen:
-		return "minecraft:block.wooden_trapdoor.open", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.TrapdoorClose:
-		return "minecraft:block.wooden_trapdoor.close", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.FenceGateOpen:
-		return "minecraft:block.fence_gate.open", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.FenceGateClose:
-		return "minecraft:block.fence_gate.close", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.PistonIn:
 		return "minecraft:block.piston.contract", v777.SoundSourceBlocks
 	case sound.PistonOut:
@@ -1135,10 +1184,24 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 }
 
 func blockPlaceSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block." + strings.TrimPrefix(name, "minecraft:") + ".place"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".place"
 }
 
 func blockHitSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block.amethyst_cluster.hit"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".hit"
 }
 

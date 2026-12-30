@@ -209,13 +209,10 @@ func (s *Session) handlePlayerInput(pk *v777.PlayC2SPlayerInputPacket, _ *world.
 	}
 	shift := pk.Flags&v777.InputShift != 0
 	if shift {
-		s.shieldForcedSneak.Store(false)
 		if !c.Sneaking() {
 			c.StartSneaking()
 		}
-	} else if s.blockingShield.Load() {
-		s.shieldForcedSneak.Store(true)
-	} else if !s.shieldForcedSneak.Load() && c.Sneaking() {
+	} else if c.Sneaking() {
 		c.StopSneaking()
 	}
 

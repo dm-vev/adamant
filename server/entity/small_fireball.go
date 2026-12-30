@@ -24,16 +24,27 @@ var smallFireballConf = ProjectileBehaviourConfig{
 	Hit:          smallFireballHit,
 }
 
-func smallFireballHit(_ *Ent, tx *world.Tx, target trace.Result) {
+func smallFireballHit(e *Ent, tx *world.Tx, target trace.Result) {
 	switch target := target.(type) {
 	case trace.EntityResult:
 		living, ok := target.Entity().(Living)
 		if !ok {
 			return
 		}
-		living.Hurt(5, block.FireDamageSource{})
-		if flammable, ok := living.(Flammable); ok {
-			flammable.SetOnFire(5 * time.Second)
+		var owner world.Entity
+		if e != nil {
+			if oh := e.ProjectileOwner(); oh != nil {
+				owner, _ = oh.Entity(tx)
+			}
+		}
+		var proj world.Entity
+		if e != nil {
+			proj = e
+		}
+		if _, hurt := living.Hurt(5, ProjectileDamageSource{Projectile: proj, Owner: owner, Burning: true}); hurt {
+			if flammable, ok := living.(Flammable); ok {
+				flammable.SetOnFire(5 * time.Second)
+			}
 		}
 	case trace.BlockResult:
 		block.Fire{}.Start(tx, target.BlockPosition().Side(target.Face()))

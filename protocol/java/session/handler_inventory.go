@@ -53,9 +53,6 @@ func (s *Session) handleSetCarriedItem(pk *v777.PlayC2SSetCarriedItemPacket, _ *
 		return nil
 	}
 	ex := s.extras()
-	if s.blockingShield.Load() && !s.blockingOffhand.Load() {
-		s.stopShieldBlock(c)
-	}
 	ex.changingHeldSlot.Store(true)
 	defer ex.changingHeldSlot.Store(false)
 	_ = c.SetHeldSlot(int(pk.Slot))
@@ -580,6 +577,8 @@ func (s *Session) applyContainerClick(bPtr **menu.Tx, pk *v777.PlayC2SContainerC
 		return s.applyQuickMoveClick(bPtr, m, c, int(pk.SlotNum), targetRef)
 	case v777.ContainerInputSwap:
 		return s.applySwapClick(b, pk.ButtonNum, targetRef)
+	case v777.ContainerInputClone:
+		return s.applyCloneClick(b, c, targetRef, cursorRef)
 	case v777.ContainerInputThrow:
 		return s.applyThrowClick(b, m, c, pk.ButtonNum, targetRef)
 	case v777.ContainerInputPickupAll:
@@ -587,6 +586,47 @@ func (s *Session) applyContainerClick(bPtr **menu.Tx, pk *v777.PlayC2SContainerC
 	default:
 		return fmt.Errorf("unsupported container input %d", pk.ContainerIn)
 	}
+}
+
+func (s *Session) applyCloneClick(b *menu.Tx, c Controllable, targetRef, cursorRef menu.Ref) error {
+	if c == nil || !c.GameMode().CreativeInventory() {
+		return nil
+	}
+	cursorStack, err := b.Item(cursorRef.Slot)
+	if err != nil || !cursorStack.Empty() {
+		return nil
+	}
+	targetStack, err := b.Item(targetRef.Slot)
+	if err != nil || targetStack.Empty() {
+		return nil
+	}
+	maxCount := targetStack.MaxCount()
+	if maxCount <= 0 {
+		maxCount = targetStack.Count()
+	}
+	cloned := targetStack.Grow(maxCount - targetStack.Count())
+
+	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
+	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
+	if prevRes, err := b.Item(resSlot); err == nil && !prevRes.Empty() {
+		if err := b.Destroy(resRef, prevRes.Count()); err != nil {
+			return err
+		}
+	}
+	if err := b.CreateCreativeStack(cloned); err != nil {
+		return err
+	}
+	created, err := b.Item(resSlot)
+	if err != nil || created.Empty() {
+		return nil
+	}
+	if err := b.Move(resRef, cursorRef, created.Count()); err != nil {
+		return err
+	}
+	if rem, err := b.Item(resSlot); err == nil && !rem.Empty() {
+		_ = b.Destroy(resRef, rem.Count())
+	}
+	return nil
 }
 
 func (s *Session) applyOutsideClick(b *menu.Tx, pk *v777.PlayC2SContainerClickPacket, cursorRef menu.Ref) error {

@@ -1,6 +1,8 @@
 package item
 
 import (
+	"math/rand/v2"
+
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 )
@@ -28,13 +30,19 @@ func (FishingRod) Use(tx *world.Tx, user User, ctx *UseContext) bool {
 	if !ok {
 		return false
 	}
+	pitch := 0.4 / (rand.Float64()*0.4 + 0.8)
 	if fisher.IsFishing() {
 		ctx.DamageItem(fisher.StopFishing(tx, true))
+		tx.PlaySound(user.Position(), sound.Custom{Name: "entity.fishing_bobber.retrieve", Volume: 1.0, Pitch: pitch})
 		return true
 	}
-	main, _ := user.HeldItems()
-	if fisher.StartFishing(tx, main) {
-		tx.PlaySound(user.Position(), sound.ItemThrow{})
+	main, off := user.HeldItems()
+	rod := main
+	if _, ok := rod.Item().(FishingRod); !ok {
+		rod = off
+	}
+	if fisher.StartFishing(tx, rod) {
+		tx.PlaySound(user.Position(), sound.Custom{Name: "entity.fishing_bobber.throw", Volume: 0.5, Pitch: pitch})
 		return true
 	}
 	return false

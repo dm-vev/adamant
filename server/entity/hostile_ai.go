@@ -119,8 +119,10 @@ func (b *hostileState) registerGoals(m *Mob) {
 // override of WitherSkeleton, which also targets piglins.
 func registerSkeletonGoals(m *Mob, b *hostileState) {
 	ai := m.AI
-	ai.Goals.Add(2, &restrictSunGoal{})
-	ai.Goals.Add(3, newFleeSunGoal(1))
+	if b.kind != "minecraft:wither_skeleton" && b.kind != "minecraft:parched" {
+		ai.Goals.Add(2, &restrictSunGoal{})
+		ai.Goals.Add(3, newFleeSunGoal(1))
+	}
 	ai.Goals.Add(3, newAvoidEntityTypesGoal(entityTypes{"minecraft:wolf"}, 6, 1, 1.2))
 	ai.Goals.Add(5, newWaterAvoidingRandomStrollGoal(1))
 	ai.Goals.Add(6, newLookAtPlayerGoal(8))

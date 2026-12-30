@@ -91,6 +91,9 @@ func (tx *Tx) TryWarnWarden(pos cube.Pos, trigger Entity) (int, bool) {
 	if trigger == nil || tx.hasNearbyWarden(pos) {
 		return 0, false
 	}
+	if tp, ok := asWardenPlayer(trigger); ok && (tp.Dead() || tp.WardenSpectator()) {
+		return 0, false
+	}
 	triggerTracker, ok := wardenTrackerOf(trigger)
 	if !ok {
 		return 0, false

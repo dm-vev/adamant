@@ -78,7 +78,7 @@ func canFreeze(e world.Entity) bool {
 	}
 	switch e.H().Type().EncodeEntity() {
 	// FREEZE_IMMUNE_ENTITY_TYPES; skeletons convert into strays instead.
-	case "minecraft:stray", "minecraft:polar_bear", "minecraft:snow_golem", "minecraft:wither", "minecraft:skeleton":
+	case "minecraft:stray", "minecraft:polar_bear", "minecraft:snow_golem", "minecraft:wither", "minecraft:skeleton", "minecraft:frostbite":
 		return false
 	}
 	if f, ok := e.(freezable); ok && !f.canFreeze() {

@@ -248,9 +248,10 @@ func buildBlockMap(pm *protoMeta, reg world.BlockRegistry) *blockMap {
 		rid := uint32(i)
 		kind, _, _ := reg.LiquidInfo(rid)
 		isLiq := reg.LiquidBlock(rid)
-		m.isWater[i] = kind == 1
-		m.isLiquid[i] = isLiq
 		dryID := resolveNativeBlockState(pm.data, reg, world.NativeState{Block: rid, Liquid: airRID}, false)
+		intrinsicFluid := isIntrinsicFluidState(pm.data, dryID)
+		m.isWater[i] = kind == 1
+		m.isLiquid[i] = isLiq || intrinsicFluid
 		m.dry[i] = dryID
 		m.dryHM[i] = heightmapFlagsForState(pm, dryID, isLiq)
 		if hasWater {
@@ -266,6 +267,21 @@ func buildBlockMap(pm *protoMeta, reg world.BlockRegistry) *blockMap {
 		}
 	}
 	return m
+}
+
+func isIntrinsicFluidState(data *javadata.Table, stateID int32) bool {
+	if data == nil || stateID <= 0 {
+		return false
+	}
+	name, _, ok := data.BlockStateByID(stateID)
+	if !ok {
+		return false
+	}
+	switch name {
+	case "minecraft:seagrass", "minecraft:tall_seagrass", "minecraft:kelp", "minecraft:kelp_plant", "minecraft:bubble_column":
+		return true
+	}
+	return false
 }
 
 func heightmapFlagsForState(pm *protoMeta, stateID int32, isLiquid bool) uint8 {

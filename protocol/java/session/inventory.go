@@ -59,6 +59,7 @@ type sessionExtras struct {
 	debugShapes          map[debug.Shape]struct{}
 	inputLocks           map[input.Lock]bool
 	passengers           map[int32][]int32
+	wardenSonicBoom      map[int32]bool
 	dyingEntities        map[int32]int
 	dyingCount           atomic.Int32
 	animatingPistons     map[cube.Pos]*animatingPistonState
@@ -80,6 +81,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
 		s.extrasState.passengers = make(map[int32][]int32)
+		s.extrasState.wardenSonicBoom = make(map[int32]bool)
 		s.extrasState.dyingEntities = make(map[int32]int)
 		s.extrasState.animatingPistons = make(map[cube.Pos]*animatingPistonState)
 		s.extrasState.animatingPistonHeads = make(map[cube.Pos]cube.Pos)

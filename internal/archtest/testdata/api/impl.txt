@@ -113,6 +113,7 @@ protocol/java/session.Session	server/player/input.Restricter	*
 protocol/java/session.Session	server/world.BatchViewer	*
 protocol/java/session.Session	server/world.Controller	*
 protocol/java/session.Session	server/world.FailingViewer	*
+protocol/java/session.Session	server/world.LightViewer	*
 protocol/java/session.Session	server/world.ViewLayerUpdater	*
 protocol/java/session.Session	server/world.Viewer	*
 protocol/java/session.Session	server/world.viewLayerViewer	*
@@ -2602,15 +2603,18 @@ server/block.SculkSensor	server/world.VibrationListener	value
 server/block.SculkSensor	server/world.VibrationUser	value
 server/block.SculkShrieker	server/block.Breakable	value
 server/block.SculkShrieker	server/block.EntityStepper	value
+server/block.SculkShrieker	server/block.LightDiffuser	value
 server/block.SculkShrieker	server/item.UsableOnBlock	value
 server/block.SculkShrieker	server/world.Block	value
 server/block.SculkShrieker	server/world.BlockRemovalHandler	value
 server/block.SculkShrieker	server/world.Item	value
+server/block.SculkShrieker	server/world.LiquidDisplacer	value
 server/block.SculkShrieker	server/world.NBTer	value
 server/block.SculkShrieker	server/world.ScheduledTicker	value
 server/block.SculkShrieker	server/world.TickerBlock	value
 server/block.SculkShrieker	server/world.VibrationListener	value
 server/block.SculkShrieker	server/world.VibrationUser	value
+server/block.SculkShrieker	server/world.lightDiffuser	value
 server/block.SculkVein	server/block.Breakable	value
 server/block.SculkVein	server/block.LightDiffuser	value
 server/block.SculkVein	server/block.Replaceable	value
@@ -5164,6 +5168,8 @@ server/entity.Ocelot	server/world.Entity	value
 server/entity.Ocelot	server/world.Prefetcher	value
 server/entity.Ocelot	server/world.TickerEntity	*
 server/entity.OfferFlowerAction	server/world.EntityAction	value
+server/entity.OnFireDamageSource	server/item/enchantment.AffectedDamageSource	value
+server/entity.OnFireDamageSource	server/world.DamageSource	value
 server/entity.Painting	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.Painting	protocol/bedrock/session.behaviourHolder	value
 server/entity.Painting	protocol/bedrock/session.freezingMeta	value
@@ -6926,6 +6932,7 @@ server/entity.creeper	server/entity.PassengerDismounter	value
 server/entity.creeper	server/entity.Rider	value
 server/entity.creeper	server/entity.RiderSeater	value
 server/entity.creeper	server/entity.Traveller	value
+server/entity.creeper	server/entity.chargedSkullDropper	*
 server/entity.creeper	server/entity.dismounter	value
 server/entity.creeper	server/entity.knockBackable	value
 server/entity.creeper	server/entity.mobPassengerSeater	value
@@ -11060,6 +11067,7 @@ server/player.Player	protocol/bedrock/session.sneaker	*
 server/player.Player	protocol/bedrock/session.sprinter	*
 server/player.Player	protocol/bedrock/session.swimmer	*
 server/player.Player	protocol/bedrock/session.using	*
+server/player.Player	protocol/java/session.offHandUser	*
 server/player.Player	server/block.ContainerOpener	*
 server/player.Player	server/block.ExplodableEntity	*
 server/player.Player	server/block.Placer	*

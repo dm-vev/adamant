@@ -587,7 +587,7 @@ func (z *zoglin) SetMaxHealth(v float64) { z.beast().health.SetMaxHealth(v) }
 func (h *hoglin) Dead() bool             { return h.beast().dead || h.Health() <= 0 }
 func (z *zoglin) Dead() bool             { return z.beast().dead || z.Health() <= 0 }
 func beastHurt(e *Ent, self world.Entity, b *netherBeastState, d float64, src world.DamageSource) (float64, bool) {
-	if d < 0 || b.dead {
+	if d < 0 || b.dead || (src.Fire() && e.FireImmune()) {
 		return 0, false
 	}
 	var ok bool

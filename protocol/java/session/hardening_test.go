@@ -349,13 +349,16 @@ func TestMiscPlayValidationAndRateLimit(t *testing.T) {
 
 type shieldTestControllable struct {
 	stubControllable
-	mainHand item.Stack
-	offHand  item.Stack
-	sneaking bool
-	usedMain int
-	released int
-	aborted  int
-	swapped  int
+	mainHand      item.Stack
+	offHand       item.Stack
+	sneaking      bool
+	usedMain      int
+	usedOff       int
+	usedOffBlock  int
+	usedOffEntity int
+	released      int
+	aborted       int
+	swapped       int
 }
 
 func (c *shieldTestControllable) HeldItems() (item.Stack, item.Stack) { return c.mainHand, c.offHand }
@@ -363,10 +366,18 @@ func (c *shieldTestControllable) SetHeldItems(m, o item.Stack) {
 	c.swapped++
 	c.mainHand, c.offHand = m, o
 }
-func (c *shieldTestControllable) Sneaking() bool           { return c.sneaking }
-func (c *shieldTestControllable) StartSneaking()           { c.sneaking = true }
-func (c *shieldTestControllable) StopSneaking()            { c.sneaking = false }
-func (c *shieldTestControllable) UseItem()                 { c.usedMain++ }
+func (c *shieldTestControllable) Sneaking() bool  { return c.sneaking }
+func (c *shieldTestControllable) StartSneaking()  { c.sneaking = true }
+func (c *shieldTestControllable) StopSneaking()   { c.sneaking = false }
+func (c *shieldTestControllable) UseItem()        { c.usedMain++ }
+func (c *shieldTestControllable) UseOffHandItem() { c.usedOff++ }
+func (c *shieldTestControllable) UseOffHandItemOnBlock(cube.Pos, cube.Face, mgl64.Vec3) {
+	c.usedOffBlock++
+}
+func (c *shieldTestControllable) UseOffHandItemOnEntity(world.Entity) bool {
+	c.usedOffEntity++
+	return true
+}
 func (c *shieldTestControllable) UsingItem() bool          { return false }
 func (c *shieldTestControllable) ReleaseItem()             { c.released++ }
 func (c *shieldTestControllable) AbortBreaking()           { c.aborted++ }
@@ -419,28 +430,30 @@ func TestAuditFixesActionSwapCursorShieldAndFrostbite(t *testing.T) {
 		}
 	}
 
-	// Off-hand shield blocking raises shield without calling main-hand UseItem.
+	// Off-hand shield blocking delegates to UseOffHandItem without forcing sneak.
 	c.mainHand = item.Stack{}
 	c.offHand = shield
 	_ = s.handleUseItem(&v777.PlayC2SUseItemPacket{Hand: v777.HandOff}, nil, c)
-	if !s.blockingShield.Load() || !s.blockingOffhand.Load() || !c.sneaking || c.usedMain != 0 {
-		t.Fatalf("off-hand shield block failed: shield=%v off=%v sneak=%v usedMain=%d",
-			s.blockingShield.Load(), s.blockingOffhand.Load(), c.sneaking, c.usedMain)
+	if c.usedOff != 1 || c.sneaking || c.usedMain != 0 {
+		t.Fatalf("off-hand shield block failed: usedOff=%d sneak=%v usedMain=%d",
+			c.usedOff, c.sneaking, c.usedMain)
 	}
 	_ = s.handlePlayerAction(&v777.PlayC2SPlayerActionPacket{Action: v777.ActionReleaseUseItem}, nil, c)
-	if s.blockingShield.Load() || c.sneaking {
-		t.Fatalf("releasing off-hand shield left state active: shield=%v sneak=%v", s.blockingShield.Load(), c.sneaking)
+	if c.released != 1 || c.sneaking {
+		t.Fatalf("releasing off-hand shield failed: released=%d sneak=%v", c.released, c.sneaking)
 	}
 
-	// Main-hand shield blocking also avoids UseItem (so Player.Blocking() stays active).
+	// Main-hand shield blocking delegates to UseItem without forcing sneak.
 	c.mainHand = shield
 	c.offHand = item.Stack{}
 	_ = s.handleUseItem(&v777.PlayC2SUseItemPacket{Hand: v777.HandMain}, nil, c)
-	if !s.blockingShield.Load() || s.blockingOffhand.Load() || !c.sneaking || c.usedMain != 0 {
-		t.Fatalf("main-hand shield block failed: shield=%v off=%v sneak=%v usedMain=%d",
-			s.blockingShield.Load(), s.blockingOffhand.Load(), c.sneaking, c.usedMain)
+	if c.usedMain != 1 || c.sneaking {
+		t.Fatalf("main-hand shield block failed: usedMain=%d sneak=%v", c.usedMain, c.sneaking)
 	}
 	_ = s.handlePlayerAction(&v777.PlayC2SPlayerActionPacket{Action: v777.ActionReleaseUseItem}, nil, c)
+	if c.released != 2 {
+		t.Fatalf("releasing main-hand shield failed: released=%d", c.released)
+	}
 
 	// Frostbite baby metadata ID is registered.
 	if _, ok := zombieLikeBabyIDs["minecraft:frostbite"]; !ok {

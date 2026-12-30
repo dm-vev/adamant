@@ -56,7 +56,12 @@ func tickLiquid(b world.Liquid, pos cube.Pos, tx *world.Tx) {
 
 	canFlowBelow := canFlowInto(b, tx, pos.Side(cube.FaceDown), false)
 	if b.LiquidFalling() && !canFlowBelow {
-		b = b.WithDepth(8, true)
+		aboveLiquid, hasAbove := tx.Liquid(pos.Side(cube.FaceUp))
+		if hasAbove && aboveLiquid.LiquidType() == b.LiquidType() {
+			b = b.WithDepth(8, true)
+		} else {
+			b = b.WithDepth(b.LiquidDepth(), false)
+		}
 	} else if canFlowBelow {
 		below := pos.Side(cube.FaceDown)
 		if displacer == nil || !displacer.SideClosed(pos, below, tx) {
