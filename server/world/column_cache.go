@@ -120,6 +120,25 @@ func (c *ColumnCache) invalidateSubChunk(subIdx int16) int64 {
 	return freed
 }
 
+// invalidateFullChunkCaches clears cached full-chunk network payloads on the
+// column (for example after lighting changes without block changes).
+func (c *Column) invalidateFullChunkCaches() {
+	var freed int64
+	if c.ownCache.full.ready {
+		freed += int64(len(c.ownCache.full.payload))
+		c.ownCache.full = cachedBlockEntityPayload{}
+	}
+	for _, cache := range c.caches {
+		if cache.full.ready {
+			freed += int64(len(cache.full.payload))
+			cache.full = cachedBlockEntityPayload{}
+		}
+	}
+	if freed > 0 {
+		c.recordWireDelta(-freed)
+	}
+}
+
 // invalidate clears the payload of the chunk, and those of the sub-chunks
 // if subChunks is set, returning the total payload bytes freed.
 func (c *ColumnCache) invalidate(subChunks bool) int64 {

@@ -155,12 +155,21 @@ type pendingSpread struct {
 func (w *World) spreadFar(pos ChunkPos) bool {
 	for dx := int32(-3); dx <= 3; dx++ {
 		for dz := int32(-3); dz <= 3; dz++ {
-			if c, ok := w.chunks[ChunkPos{pos[0] + dx, pos[1] + dz}]; ok && w.entitiesTick(c) {
+			if c, ok := w.chunks[ChunkPos{pos[0] + dx, pos[1] + dz}]; ok && (w.entitiesTick(c) || hasLightViewer(c)) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+func hasLightViewer(c *Column) bool {
+	for v := range c.viewers {
+		if _, ok := v.(LightViewer); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // undeferSpreadsNear queues the spreads of light deferred around the chunks
@@ -213,6 +222,7 @@ func (w *World) flushSpreads() {
 	}
 	w.pendingSpreads = nil
 	changed := make(map[ChunkPos]struct{})
+	allChanged := make(map[ChunkPos]struct{})
 	for round := 0; len(queued) > 0; round++ {
 		if round == maxSpreadRounds {
 			w.genLog.Debug("light spreading did not settle", "rounds", round, "areas", len(queued))
@@ -238,7 +248,9 @@ func (w *World) flushSpreads() {
 			for i, sp := range spreads {
 				for bit := range 9 {
 					if masks[i]&(1<<bit) != 0 {
-						changed[ChunkPos{sp.pos[0] + int32(bit%3) - 1, sp.pos[1] + int32(bit/3) - 1}] = struct{}{}
+						cp := ChunkPos{sp.pos[0] + int32(bit%3) - 1, sp.pos[1] + int32(bit/3) - 1}
+						changed[cp] = struct{}{}
+						allChanged[cp] = struct{}{}
 					}
 				}
 			}
@@ -260,6 +272,9 @@ func (w *World) flushSpreads() {
 				}
 			}
 		}
+	}
+	for pos := range allChanged {
+		w.notifyLightChanged(pos)
 	}
 }
 

@@ -238,6 +238,33 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	s.chunkBatchPending.Store(true)
 }
 
+// ViewLightUpdate implements world.LightViewer, sending a Java PlayS2CLightUpdatePacket
+// whenever block edits or cross-chunk light spreading modify a loaded chunk's light.
+func (s *Session) ViewLightUpdate(pos world.ChunkPos, dim world.Dimension, col *world.Column) {
+	if s == nil || s.closing.Load() || col == nil || col.Chunk == nil {
+		return
+	}
+	s.dimMu.RLock()
+	curDim := s.dim
+	s.dimMu.RUnlock()
+	if curDim != nil && dim != nil && dim != curDim {
+		return
+	}
+	s.loadedChunksMu.Lock()
+	_, loaded := s.loadedChunks[pos]
+	s.loadedChunksMu.Unlock()
+	if !loaded {
+		return
+	}
+	srcSections, targetSections, _, _, hasSky := dimensionChunkLayout(dim)
+	ld := encodeChunkLight(col.Chunk, srcSections, targetSections, hasSky)
+	s.writePacket(&v777.PlayS2CLightUpdatePacket{
+		X:         pos.X(),
+		Z:         pos.Z(),
+		LightData: ld,
+	})
+}
+
 func chunkPosFromVec(pos mgl64.Vec3) world.ChunkPos {
 	bp := cube.PosFromVec3(pos)
 	return world.ChunkPos{int32(bp[0] >> 4), int32(bp[2] >> 4)}

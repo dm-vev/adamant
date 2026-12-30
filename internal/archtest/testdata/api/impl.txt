@@ -113,6 +113,7 @@ protocol/java/session.Session	server/player/input.Restricter	*
 protocol/java/session.Session	server/world.BatchViewer	*
 protocol/java/session.Session	server/world.Controller	*
 protocol/java/session.Session	server/world.FailingViewer	*
+protocol/java/session.Session	server/world.LightViewer	*
 protocol/java/session.Session	server/world.ViewLayerUpdater	*
 protocol/java/session.Session	server/world.Viewer	*
 protocol/java/session.Session	server/world.viewLayerViewer	*

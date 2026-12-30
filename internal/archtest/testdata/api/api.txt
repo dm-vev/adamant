@@ -468,6 +468,7 @@ protocol/java/session	method	Session.ViewInventories	func(_ *server/world.Tx, c 
 protocol/java/session	method	Session.ViewItemCooldown	func(it server/world.Item, duration time.Duration)
 protocol/java/session	method	Session.ViewLayer	func() *server/world.ViewLayer
 protocol/java/session	method	Session.ViewLayerEntityChanged	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewLightUpdate	func(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)
 protocol/java/session	method	Session.ViewMapData	func(data server/world.MapData) error
 protocol/java/session	method	Session.ViewNameTag	func(e server/world.Entity, nameTag server/text.Text)
 protocol/java/session	method	Session.ViewNamedParticle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, name string, _ server/world.Dimension)
@@ -16703,6 +16704,7 @@ server/world	type	Handler	interface{HandleBlockBurn(ctx *server/world.Context, p
 server/world	type	HealingSource	interface{HealingSource()}
 server/world	type	IndirectShaper	interface{ShapesIndirectNeighbours() bool}
 server/world	type	Item	interface{EncodeItem() (name string, meta int16)}
+server/world	type	LightViewer	interface{ViewLightUpdate(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)}
 server/world	type	Liquid	interface{BlastResistance() float64; Harden(pos server/block/cube.Pos, tx *server/world.Tx, flownIntoBy *server/block/cube.Pos) bool; LiquidDepth() int; LiquidFalling() bool; LiquidRemoveBlock(pos server/block/cube.Pos, tx *server/world.Tx, removed server/world.Block); LiquidType() string; SpreadDecay() int; WithDepth(depth int, falling bool) server/world.Liquid; server/world.Block}
 server/world	type	LiquidDisplacer	interface{CanDisplace(b server/world.Liquid) bool; SideClosed(pos server/block/cube.Pos, side server/block/cube.Pos, tx *server/world.Tx) bool}
 server/world	type	LiquidPlacementHandler	interface{LiquidPlaced(pos server/block/cube.Pos, tx *server/world.Tx)}
