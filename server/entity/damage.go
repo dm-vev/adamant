@@ -60,6 +60,9 @@ type (
 		// Projectile and Owner are the world.Entity that dealt the damage and
 		// the one that fired the projectile respectively.
 		Projectile, Owner world.Entity
+		// Burning marks incendiary projectiles (such as Blaze small fireballs)
+		// that count as both projectile and fire damage.
+		Burning bool
 	}
 
 	// ExplosionDamageSource is used for damage caused by an explosion.
@@ -159,9 +162,9 @@ func (DrowningDamageSource) Fire() bool                   { return false }
 func (DrowningDamageSource) IgnoreTotem() bool            { return false }
 func (ProjectileDamageSource) ReducedByResistance() bool  { return true }
 func (ProjectileDamageSource) ReducedByArmour() bool      { return true }
-func (ProjectileDamageSource) Fire() bool                 { return false }
-func (ProjectileDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
-	return e == enchantment.ProjectileProtection
+func (s ProjectileDamageSource) Fire() bool               { return s.Burning }
+func (s ProjectileDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
+	return e == enchantment.ProjectileProtection || (s.Burning && e == enchantment.FireProtection)
 }
 func (ProjectileDamageSource) IgnoreTotem() bool        { return false }
 func (ExplosionDamageSource) ReducedByResistance() bool { return true }
