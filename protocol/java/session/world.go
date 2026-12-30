@@ -625,14 +625,23 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 	case block.PistonAction:
 		s.handlePistonAction(pos, jPos, t)
 	case block.StartCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 0})
 		}
 	case block.ContinueCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 4})
 		}
 	case block.StopCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 255})
 	}
 }
@@ -801,10 +810,17 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 		pk.Count = 16
 	case particle.PunchBlock:
+		if bpos, ok := s.breakingAt(); ok && cube.PosFromVec3(pos) == bpos {
+			return nil, false
+		}
 		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
+		center := cube.PosFromVec3(pos).Vec3Centre()
+		faceOff := cube.Pos{}.Side(pa.Face).Vec3().Mul(0.4)
+		pk.X, pk.Y, pk.Z = center[0]+faceOff[0], center[1]+faceOff[1], center[2]+faceOff[2]
+		pk.XDist, pk.YDist, pk.ZDist = 0.2, 0.2, 0.2
 		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
 	case particle.Dust:
 		id, _, _, ok := data.ResolveParticleType("minecraft:dust")
@@ -1135,10 +1151,24 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 }
 
 func blockPlaceSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block." + strings.TrimPrefix(name, "minecraft:") + ".place"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".place"
 }
 
 func blockHitSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block.amethyst_cluster.hit"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".hit"
 }
 
