@@ -796,20 +796,7 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 			Duration:    6,
 		})
 	case entity.HurtAction:
-		s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
-		if holder, source, ok := entityHurtSound(s.table(), e); ok {
-			pos := e.Position()
-			s.writePacket(&v777.PlayS2CSoundPacket{
-				Sound:  holder,
-				Source: source,
-				X:      int32(pos[0] * 8),
-				Y:      int32(pos[1] * 8),
-				Z:      int32(pos[2] * 8),
-				Volume: 1.0,
-				Pitch:  float32(0.8 + rand.Float64()*0.4),
-				Seed:   rand.Int64(),
-			})
-		}
+		s.sendEntityHurt(e, id)
 	case entity.CriticalHitAction:
 		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 1})
 	case entity.EnchantedHitAction:
@@ -863,7 +850,43 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 20})
 	case entity.ItemStackSizeAction:
 		s.ViewEntityState(e)
+	case entity.FishHookBubbleAction:
+		s.emitHookParticle(e.Position(), "minecraft:bubble", 4)
+	case entity.FishHookTeaseAction:
+		s.emitHookParticle(e.Position(), "minecraft:fishing", 3)
+	case entity.FishHookBiteAction:
+		s.emitHookParticle(e.Position(), "minecraft:splash", 8)
 	}
+}
+
+func (s *Session) sendEntityHurt(e world.Entity, id int32) {
+	s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
+	if holder, source, ok := entityHurtSound(s.table(), e); ok {
+		pos := e.Position()
+		s.writePacket(&v777.PlayS2CSoundPacket{
+			Sound:  holder,
+			Source: source,
+			X:      int32(pos[0] * 8),
+			Y:      int32(pos[1] * 8),
+			Z:      int32(pos[2] * 8),
+			Volume: 1.0,
+			Pitch:  float32(0.8 + rand.Float64()*0.4),
+			Seed:   rand.Int64(),
+		})
+	}
+}
+
+func (s *Session) emitHookParticle(pos mgl64.Vec3, name string, count int32) {
+	opts, ok := resolveSimpleParticleOptions(s.table(), name)
+	if !ok {
+		return
+	}
+	s.writePacket(&v777.PlayS2CLevelParticlesPacket{
+		Particle: opts,
+		X:        pos[0], Y: pos[1] + 0.1, Z: pos[2],
+		XDist: 0.25, YDist: 0.1, ZDist: 0.25,
+		Count: count,
+	})
 }
 
 // ViewEntityState sends the current Java metadata entries for e.

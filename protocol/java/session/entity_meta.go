@@ -51,6 +51,12 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 					return id
 				}
 			}
+		default:
+			if fh, ok := ent.Behaviour().(*entity.FishingHookBehaviour); ok && fh.Owner() != nil {
+				if id, ok := s.lookupEntityID(fh.Owner()); ok {
+					return id
+				}
+			}
 		}
 	}
 	if p, ok := e.(*entity.Painting); ok {
@@ -137,6 +143,19 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 			entries = append(entries, v777.EntityDataEntry{
 				Index: 8, Serializer: v777.SerInt, Value: int32(max(0, orb.Experience())),
 			})
+		}
+	case "minecraft:fishing_hook":
+		if fh, ok := beh.(*entity.FishingHookBehaviour); ok {
+			var hookedID int32
+			if h := fh.HookedIn(); h != nil {
+				if id, found := s.lookupEntityID(h); found {
+					hookedID = id + 1
+				}
+			}
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: hookedID},
+				v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: fh.Biting()},
+			)
 		}
 	default:
 		if living, ok := e.(entity.Living); ok {

@@ -220,3 +220,20 @@ func TestViewLightUpdateAndBrushableNBT(t *testing.T) {
 		}
 	})
 }
+
+func TestFishingHookSpawnDataAndWardenJavaProtocol(t *testing.T) {
+	w := world.Config{Synchronous: true, Entities: entity.DefaultRegistry}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		s, _ := newCapturingSession(t)
+		owner := tx.AddEntity(entity.NewVillager(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}}))
+		s.ViewEntity(owner)
+		ownerID, _ := s.lookupEntityID(owner.H())
+
+		hook := tx.AddEntity(tx.World().EntityRegistry().Config().FishingHook(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 65, 0}}, owner, item.NewStack(item.FishingRod{}, 1)))
+		if got := s.entitySpawnData(hook); got != ownerID {
+			t.Fatalf("fishing hook entitySpawnData = %d, want ownerID %d", got, ownerID)
+		}
+	})
+}

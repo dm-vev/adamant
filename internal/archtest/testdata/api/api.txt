@@ -8701,6 +8701,7 @@ server/entity	method	FishHookBiteAction.EntityAction	func()
 server/entity	method	FishHookBubbleAction.EntityAction	func()
 server/entity	method	FishHookTeaseAction.EntityAction	func()
 server/entity	method	FishingHookBehaviour.Biting	func() bool
+server/entity	method	FishingHookBehaviour.HookedIn	func() *server/world.EntityHandle
 server/entity	method	FishingHookBehaviour.Owner	func() *server/world.EntityHandle
 server/entity	method	FishingHookBehaviour.Retrieve	func(e *server/entity.Ent, tx *server/world.Tx) (int, error)
 server/entity	method	FishingHookBehaviour.Tick	func(e *server/entity.Ent, tx *server/world.Tx) *server/entity.Movement

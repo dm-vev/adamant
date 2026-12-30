@@ -143,6 +143,8 @@ func decodeCapturedS2C(id int32, body []byte) v777.Packet {
 		pk = new(v777.PlayS2CHurtAnimationPacket)
 	case v777.PlayS2CSound:
 		pk = new(v777.PlayS2CSoundPacket)
+	case v777.PlayS2CLevelParticles:
+		pk = new(v777.PlayS2CLevelParticlesPacket)
 	case v777.PlayS2CEntityEvent:
 		pk = new(v777.PlayS2CEntityEventPacket)
 	case v777.PlayS2CPlayerPosition:
