@@ -446,6 +446,58 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 			v777.EntityDataEntry{Index: 20, Serializer: v777.SerBoolean, Value: sc.FromBucket()},
 		)
 	}
+	entries = appendVillagerMetadata(data, entries, wireID, e)
+	return entries
+}
+
+func resolveVillagerData(data *javadata.Table, vType, prof string, level int) v777.EntityVillagerData {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	typeID, ok := data.VillagerTypeID(vType)
+	if !ok {
+		typeID, _ = data.VillagerTypeID("minecraft:plains")
+	}
+	profID, ok := data.VillagerProfessionID(prof)
+	if !ok {
+		profID, _ = data.VillagerProfessionID("minecraft:none")
+	}
+	if level < 1 {
+		level = 1
+	}
+	return v777.EntityVillagerData{
+		TypeID:       typeID,
+		ProfessionID: profID,
+		Level:        int32(level),
+	}
+}
+
+func appendVillagerMetadata(data *javadata.Table, entries []v777.EntityDataEntry, wireID string, e world.Entity) []v777.EntityDataEntry {
+	switch wireID {
+	case "minecraft:villager":
+		if v, ok := e.(*entity.Villager); ok {
+			vd := resolveVillagerData(data, v.Variant(), v.Profession(), v.MerchantLevel())
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
+	case "minecraft:zombie_villager":
+		if zv, ok := e.(interface{ VillagerData() (string, string) }); ok {
+			prof, vType := zv.VillagerData()
+			converting := false
+			if cv, ok := e.(interface{ Converting() bool }); ok {
+				converting = cv.Converting()
+			}
+			vd := resolveVillagerData(data, vType, prof, 1)
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 17, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerBoolean, Value: false},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerBoolean, Value: converting},
+				v777.EntityDataEntry{Index: 20, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
+	}
 	return entries
 }
 

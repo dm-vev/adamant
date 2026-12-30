@@ -105,6 +105,26 @@ func TestVillagerMetadataAndXPOrbMetadata(t *testing.T) {
 
 	<-w.Exec(func(tx *world.Tx) {
 		s, _ := newCapturingSession(t)
+		v := tx.AddEntity(entity.NewVillager(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64, 0.5}})).(*entity.Villager)
+		v.SetProfession("minecraft:librarian")
+		items := s.buildEntityMetadata(v)
+
+		var gotVD *v777.EntityVillagerData
+		for _, entry := range items {
+			if entry.Index == 19 && entry.Serializer == v777.SerVillagerData {
+				if vd, ok := entry.Value.(v777.EntityVillagerData); ok {
+					gotVD = &vd
+				}
+			}
+		}
+		if gotVD == nil {
+			t.Fatalf("missing VillagerData metadata at index 19: %+v", items)
+		}
+		wantProf, _ := s.table().VillagerProfessionID("minecraft:librarian")
+		if gotVD.ProfessionID != wantProf {
+			t.Fatalf("VillagerData.ProfessionID = %d, want %d (librarian)", gotVD.ProfessionID, wantProf)
+		}
+
 		orb := tx.AddEntity(entity.NewExperienceOrb(world.EntitySpawnOpts{Position: mgl64.Vec3{1, 64, 1}}, 17))
 		orbItems := s.buildEntityMetadata(orb)
 		foundXP := false
