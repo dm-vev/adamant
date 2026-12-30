@@ -252,7 +252,11 @@ func (s *Session) HideEntity(e world.Entity) {
 	}
 	s.deleteTrackedPos(id)
 	s.removeEntityPassengers(id)
-	if ex := s.extras(); ex.dyingCount.Load() > 0 {
+	ex := s.extras()
+	ex.mu.Lock()
+	delete(ex.wardenSonicBoom, id)
+	ex.mu.Unlock()
+	if ex.dyingCount.Load() > 0 {
 		ex.mu.Lock()
 		_, dying := ex.dyingEntities[id]
 		ex.mu.Unlock()
@@ -789,6 +793,10 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		if id == selfEntityID && s.extras().swingingArm.Load() {
 			return
 		}
+		if e.H().Type().EncodeEntity() == "minecraft:warden" {
+			s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 4})
+			return
+		}
 		s.writePacket(&v777.PlayS2CSwingAnimationPacket{
 			EntityID:    id,
 			Hand:        v777.HandMain,
@@ -856,6 +864,8 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.emitHookParticle(e.Position(), "minecraft:fishing", 3)
 	case entity.FishHookBiteAction:
 		s.emitHookParticle(e.Position(), "minecraft:splash", 8)
+	case entity.VibrationDetectedAction:
+		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 61})
 	}
 }
 
@@ -902,6 +912,23 @@ func (s *Session) ViewEntityState(e world.Entity) {
 		EntityID: id,
 		Items:    s.buildEntityMetadata(e),
 	})
+	if wp, ok := e.(interface {
+		WardenPose() (emerging, digging, roaring, sniffing, sonicBoom bool)
+	}); ok {
+		_, _, _, _, sonicBoom := wp.WardenPose()
+		ex := s.extras()
+		ex.mu.Lock()
+		prev := ex.wardenSonicBoom[id]
+		if sonicBoom {
+			ex.wardenSonicBoom[id] = true
+		} else {
+			delete(ex.wardenSonicBoom, id)
+		}
+		ex.mu.Unlock()
+		if sonicBoom && !prev {
+			s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 62})
+		}
+	}
 }
 
 // ViewEntityAnimation is a Bedrock resource-pack feature; Java uses entity events/animations.

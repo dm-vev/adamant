@@ -305,6 +305,21 @@ func entityPose(e world.Entity) int32 {
 	if living, ok := e.(entity.Living); ok && living.Dead() {
 		return v777.PoseDying
 	}
+	if wp, ok := e.(interface {
+		WardenPose() (emerging, digging, roaring, sniffing, sonicBoom bool)
+	}); ok {
+		emerging, digging, roaring, sniffing, _ := wp.WardenPose()
+		switch {
+		case emerging:
+			return v777.PoseEmerging
+		case digging:
+			return v777.PoseDigging
+		case roaring:
+			return v777.PoseRoaring
+		case sniffing:
+			return v777.PoseSniffing
+		}
+	}
 	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
 		if _, ok := sl.Sleeping(); ok {
 			return v777.PoseSleeping
@@ -464,6 +479,13 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 			v777.EntityDataEntry{Index: 19, Serializer: v777.SerInt, Value: int32(sc.MaxFuse())},
 			v777.EntityDataEntry{Index: 20, Serializer: v777.SerBoolean, Value: sc.FromBucket()},
 		)
+	}
+	if wireID == "minecraft:warden" {
+		if wa, ok := e.(interface{ ClientAnger() int }); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerInt, Value: int32(wa.ClientAnger()),
+			})
+		}
 	}
 	entries = appendVillagerMetadata(data, entries, wireID, e)
 	return entries

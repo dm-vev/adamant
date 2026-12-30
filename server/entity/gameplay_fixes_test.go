@@ -46,6 +46,14 @@ func TestUndeadInversionFireImmunityAndSculkShriekerSlab(t *testing.T) {
 	defer w.Close()
 
 	<-w.Exec(func(tx *world.Tx) {
+		// Sculk Shrieker has bottom half-slab collision (height 0.5), not full cube.
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos, block.SculkShrieker{}, nil)
+		boxes := tx.Block(pos).Model().BBox(pos, tx)
+		if len(boxes) != 1 || boxes[0].Max()[1] != 0.5 {
+			t.Fatalf("SculkShrieker BBox = %+v, want bottom slab [0..0.5]", boxes)
+		}
+
 		// InstantHealth damages undead (zombie), InstantDamage heals undead.
 		z := tx.AddEntity(entity.NewZombie(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, 64, 2.5}})).(entity.Living)
 		before := z.Health()

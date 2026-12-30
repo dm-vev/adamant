@@ -4481,6 +4481,7 @@ server/block	method	SculkSensor.VibrationUser	func() server/world.VibrationUser
 server/block	method	SculkSensor.WithPower	func(power int) server/block.SculkSensor
 server/block	method	SculkSensorPhase.String	func() string
 server/block	method	SculkShrieker.BreakInfo	func() server/block.BreakInfo
+server/block	method	SculkShrieker.CanDisplace	func(b server/world.Liquid) bool
 server/block	method	SculkShrieker.CanReceiveVibration	func(_ *server/world.Tx, _ server/block/cube.Pos, _ server/block/cube.Pos, _ server/world.GameEvent, context server/world.GameEventContext) bool
 server/block	method	SculkShrieker.DecodeNBT	func(m map[string]any) any
 server/block	method	SculkShrieker.EncodeBlock	func() (string, map[string]any)
@@ -4489,12 +4490,14 @@ server/block	method	SculkShrieker.EncodeNBT	func() map[string]any
 server/block	method	SculkShrieker.EntityStepOn	func(pos server/block/cube.Pos, tx *server/world.Tx, e server/world.Entity)
 server/block	method	SculkShrieker.Hash	func() (uint64, uint64)
 server/block	method	SculkShrieker.InitialiseVibrationListener	func() server/world.Block
+server/block	method	SculkShrieker.LightDiffusionLevel	func() uint8
 server/block	method	SculkShrieker.ListensToGameEvent	func(event server/world.GameEvent) bool
 server/block	method	SculkShrieker.Model	func() server/world.BlockModel
 server/block	method	SculkShrieker.ReceiveVibration	func(tx *server/world.Tx, listenerPos server/block/cube.Pos, _ server/block/cube.Pos, info server/world.VibrationInfo, _ float32)
 server/block	method	SculkShrieker.Removed	func(pos server/block/cube.Pos, tx *server/world.Tx, replacement server/world.Block)
 server/block	method	SculkShrieker.RequiresAdjacentChunksToBeTicking	func() bool
 server/block	method	SculkShrieker.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
+server/block	method	SculkShrieker.SideClosed	func(pos server/block/cube.Pos, side server/block/cube.Pos, _ *server/world.Tx) bool
 server/block	method	SculkShrieker.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	SculkShrieker.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	SculkShrieker.VibrationData	func() *server/world.VibrationData
@@ -5859,7 +5862,7 @@ server/block	type	Sculk	struct{server/block.solid; server/block.bassDrum}
 server/block	type	SculkCatalyst	struct{server/block.solid; Bloom bool; spreader *server/block.sculkSpreader}
 server/block	type	SculkSensor	struct{server/block.sourceWaterDisplacer; Phase server/block.SculkSensorPhase; data *server/block.sculkSensorData}
 server/block	type	SculkSensorPhase	uint8
-server/block	type	SculkShrieker	struct{server/block.solid; WarningLevel int; CanSummon bool; Shrieking bool; listener *server/world.VibrationData; shriekerState map[string]any; nativeVibrationListener map[string]any}
+server/block	type	SculkShrieker	struct{server/block.sourceWaterDisplacer; WarningLevel int; CanSummon bool; Shrieking bool; listener *server/world.VibrationData; shriekerState map[string]any; nativeVibrationListener map[string]any}
 server/block	type	SculkVein	struct{server/block.transparent; server/block.empty; server/block.sourceWaterDisplacer; Faces server/block.MultiFace}
 server/block	type	SeaGrass	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Type server/block.SeaGrassType}
 server/block	type	SeaGrassType	struct{server/block.seaGrass}

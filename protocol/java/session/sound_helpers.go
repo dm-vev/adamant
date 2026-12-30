@@ -128,6 +128,20 @@ func mapJavaRedstoneSwitchSound(b world.Block, on bool) (string, int32, float32,
 
 func mapJavaEntityEventSound(entityType, eventName string) (string, int32, float32, float32) {
 	ent := strings.TrimPrefix(entityType, "minecraft:")
+	if ent == "warden" {
+		switch eventName {
+		case "attack":
+			return "minecraft:entity.warden.attack_impact", v777.SoundSourceHostile, 1.0, 1.0
+		case "sonic_charge", "sonic_boom", "roar":
+			return "minecraft:entity.warden." + eventName, v777.SoundSourceHostile, 3.0, 1.0
+		case "emerge", "dig", "sniff":
+			return "minecraft:entity.warden." + eventName, v777.SoundSourceHostile, 5.0, 1.0
+		case "agitated", "ambient", "angry", "death", "heartbeat", "hurt",
+			"listening", "listening_angry", "nearby_close", "nearby_closer",
+			"nearby_closest", "step", "tendril_clicks":
+			return "minecraft:entity.warden." + eventName, v777.SoundSourceHostile, 1.0, 1.0
+		}
+	}
 	if strings.Contains(eventName, ".") {
 		return eventName, v777.SoundSourceNeutral, 1.0, 1.0
 	}

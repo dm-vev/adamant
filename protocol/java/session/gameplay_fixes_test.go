@@ -237,7 +237,7 @@ func TestFishingHookSpawnDataAndWardenJavaProtocol(t *testing.T) {
 	defer w.Close()
 
 	<-w.Exec(func(tx *world.Tx) {
-		s, _ := newCapturingSession(t)
+		s, cap := newCapturingSession(t)
 		owner := tx.AddEntity(entity.NewVillager(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}}))
 		s.ViewEntity(owner)
 		ownerID, _ := s.lookupEntityID(owner.H())
@@ -245,6 +245,28 @@ func TestFishingHookSpawnDataAndWardenJavaProtocol(t *testing.T) {
 		hook := tx.AddEntity(tx.World().EntityRegistry().Config().FishingHook(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 65, 0}}, owner, item.NewStack(item.FishingRod{}, 1)))
 		if got := s.entitySpawnData(hook); got != ownerID {
 			t.Fatalf("fishing hook entitySpawnData = %d, want ownerID %d", got, ownerID)
+		}
+
+		// Warden sound.Event mapping & shriek ring particles.
+		name, src, vol, _ := mapJavaEventSound(sound.Event{Name: "sonic_boom", Entity: "minecraft:warden"})
+		if name != "minecraft:entity.warden.sonic_boom" || src != v777.SoundSourceHostile || vol != 3.0 {
+			t.Fatalf("warden sonic_boom mapping = (%q, %d, %v)", name, src, vol)
+		}
+		atkName, _, _, _ := mapJavaEventSound(sound.Event{Name: "attack", Entity: "minecraft:warden"})
+		if atkName != "minecraft:entity.warden.attack_impact" {
+			t.Fatalf("warden attack mapping = %q, want entity.warden.attack_impact", atkName)
+		}
+
+		_ = cap.drain()
+		s.emitSoundPacket(sound.Custom{Name: "block.sculk_shrieker.shriek", Volume: 2, Pitch: 0.8}, mgl64.Vec3{0.5, 64.5, 0.5})
+		shriekParticles := 0
+		for _, pk := range cap.drain() {
+			if _, ok := pk.(*v777.PlayS2CLevelParticlesPacket); ok {
+				shriekParticles++
+			}
+		}
+		if shriekParticles != 10 {
+			t.Fatalf("expected 10 shriek ring particles, got %d", shriekParticles)
 		}
 	})
 }

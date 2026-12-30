@@ -849,6 +849,18 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		pk.Count = 0
 		pk.XDist = float32(pa.Pitch) / 24.0
 		pk.XMaxSpeed = 1.0
+	case particle.VibrationSignal:
+		id, _, _, ok := data.ResolveParticleType("minecraft:vibration")
+		if !ok {
+			return nil, false
+		}
+		dst := cube.PosFromVec3(pa.Destination)
+		pk.Particle = v777.ParticleOptions{
+			TypeID:           id,
+			VibrationPosType: 0,
+			VibrationPos:     java.Position{X: int32(dst[0]), Y: int32(dst[1]), Z: int32(dst[2])},
+			ArrivalInTicks:   int32(max(1, pa.TravelTicks)),
+		}
 	default:
 		name, ok := mapSimpleParticleName(p)
 		if !ok {
@@ -1005,6 +1017,25 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 		Pitch:  pitch,
 		Seed:   rand.Int64(),
 	})
+	if sc, ok := t.(sound.Custom); ok && sc.Name == "block.sculk_shrieker.shriek" {
+		s.emitShriekRingParticles(pos)
+	}
+}
+
+func (s *Session) emitShriekRingParticles(pos mgl64.Vec3) {
+	id, _, _, ok := s.table().ResolveParticleType("minecraft:shriek")
+	if !ok {
+		return
+	}
+	for i := range int32(10) {
+		s.writePacket(&v777.PlayS2CLevelParticlesPacket{
+			Particle: v777.ParticleOptions{TypeID: id, Delay: i * 5},
+			X:        pos[0],
+			Y:        pos[1] + 0.5,
+			Z:        pos[2],
+			Count:    1,
+		})
+	}
 }
 
 // StopSound stops a playing sound by identifier or all sounds.
