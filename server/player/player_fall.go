@@ -39,7 +39,7 @@ func (p *Player) updateFallState(distanceThisTick float64) {
 	if !finiteFloat(distanceThisTick) {
 		return
 	}
-	if p.hasEffect(effect.SlowFalling) || p.hasEffect(effect.Levitation) {
+	if p.hasEffect(effect.SlowFalling) || p.hasEffect(effect.Levitation) || p.Flying() || !p.GameMode().AllowsTakingDamage() {
 		p.ResetFallDistance()
 		return
 	}
