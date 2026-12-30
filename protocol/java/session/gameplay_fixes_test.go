@@ -9,6 +9,8 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
+	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
 	"github.com/dm-vev/adamant/server/world/particle"
@@ -34,6 +36,66 @@ func TestRecipeBookPacketAndRoundTrip(t *testing.T) {
 	if len(dec.Entries) != len(pk.Entries) {
 		t.Fatalf("decoded %d recipe entries, want %d", len(dec.Entries), len(pk.Entries))
 	}
+}
+
+type creativeCloneControllable struct {
+	round2Controllable
+}
+
+func (*creativeCloneControllable) GameMode() world.GameMode { return world.GameModeCreative }
+func (c *creativeCloneControllable) BeginMenu(namer menu.Namer) *menu.Tx {
+	return menu.Begin(menu.Opts{
+		Tx:     c.tx,
+		Owner:  c,
+		Inv:    menu.Inventories{Main: c.inv, OffHand: c.offHand, Armour: c.armour, UI: c.ui},
+		Menu:   c.menu,
+		Viewer: c.s,
+		Name:   namer,
+	})
+}
+
+func TestCreativeCloneClickInChest(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos, block.NewChest(), nil)
+
+		s, _ := newCapturingSession(t)
+		s.inv = inventory.New(36, nil)
+		s.ui = inventory.New(54, nil)
+		m := menu.OpenBlock(tx, pos, s, nil)
+		_ = m.Inventory().SetItem(0, item.NewStack(item.Diamond{}, 3))
+		s.menu.Store(m)
+		s.menuMu.Lock()
+		s.menuContainerID = 5
+		s.menuMu.Unlock()
+
+		c := &creativeCloneControllable{
+			round2Controllable: round2Controllable{
+				stubControllable: stubControllable{s: s, inv: s.inv, ui: s.ui},
+				tx:               tx,
+				menu:             m,
+			},
+		}
+		err := s.handleContainerClick(&v777.PlayC2SContainerClickPacket{
+			ContainerID: 5,
+			SlotNum:     0,
+			ButtonNum:   2,
+			ContainerIn: v777.ContainerInputClone,
+		}, tx, c)
+		if err != nil {
+			t.Fatalf("handleContainerClick clone: %v", err)
+		}
+		cur, _ := s.ui.Item(menu.UICursor)
+		if cur.Empty() || cur.Count() != 64 {
+			t.Fatalf("cursor after creative clone = %v (count %d), want 64 diamonds", cur, cur.Count())
+		}
+		if _, ok := cur.Item().(item.Diamond); !ok {
+			t.Fatalf("cursor item = %T, want item.Diamond", cur.Item())
+		}
+	})
 }
 
 func TestVillagerMetadataAndXPOrbMetadata(t *testing.T) {
