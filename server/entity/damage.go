@@ -82,6 +82,9 @@ type (
 	GenericDamageSource struct{}
 	// DryOutDamageSource is the damage a dolphin takes drying out on land.
 	DryOutDamageSource struct{}
+	// OnFireDamageSource is the periodic damage of burning on fire
+	// (DamageTypes.ON_FIRE), which bypasses armour unlike walking into a fire block.
+	OnFireDamageSource struct{}
 	// IndirectMagicDamageSource is magic damage dealt through something,
 	// such as the beam of a guardian.
 	IndirectMagicDamageSource struct {
@@ -98,10 +101,17 @@ type (
 	}
 )
 
-func (DryOutDamageSource) ReducedByArmour() bool      { return false }
-func (DryOutDamageSource) ReducedByResistance() bool  { return true }
-func (DryOutDamageSource) Fire() bool                 { return false }
-func (DryOutDamageSource) IgnoreTotem() bool          { return false }
+func (DryOutDamageSource) ReducedByArmour() bool     { return false }
+func (DryOutDamageSource) ReducedByResistance() bool { return true }
+func (DryOutDamageSource) Fire() bool                { return false }
+func (DryOutDamageSource) IgnoreTotem() bool         { return false }
+func (OnFireDamageSource) ReducedByArmour() bool     { return false }
+func (OnFireDamageSource) ReducedByResistance() bool { return true }
+func (OnFireDamageSource) Fire() bool                { return true }
+func (OnFireDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
+	return e == enchantment.FireProtection
+}
+func (OnFireDamageSource) IgnoreTotem() bool          { return false }
 func (GenericDamageSource) ReducedByArmour() bool     { return false }
 func (GenericDamageSource) ReducedByResistance() bool { return true }
 func (GenericDamageSource) Fire() bool                { return false }

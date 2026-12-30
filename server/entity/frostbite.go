@@ -242,18 +242,18 @@ type frostbiteState struct {
 	mc      *MovementComputer
 	random  vanilla.Random
 
-	randomSeeded                           bool
-	speed, attack                          float64
-	dead                                   bool
-	baby, canBreakDoors, canPickupLoot     bool
-	inWaterTime, drownedConversionTime     int
-	drownedConverting                      bool
-	isRanged                               bool
-	main, off, feet, legs, chest, head     item.Stack
-	dropChances                            map[int]float32
-	attrs                                  mobAttributes
-	spawnData                              map[string]any
-	ai                                     MobAI
+	randomSeeded                       bool
+	speed, attack                      float64
+	dead                               bool
+	baby, canBreakDoors, canPickupLoot bool
+	inWaterTime, drownedConversionTime int
+	drownedConverting                  bool
+	isRanged                           bool
+	main, off, feet, legs, chest, head item.Stack
+	dropChances                        map[int]float32
+	attrs                              mobAttributes
+	spawnData                          map[string]any
+	ai                                 MobAI
 }
 
 // Frostbite is the Deep Freeze ranged zombie mob (minecraft:frostbite).
@@ -267,12 +267,12 @@ func NewFrostbite(opts world.EntitySpawnOpts) *world.EntityHandle {
 func (f *Frostbite) SpeciesType() world.EntityType { return FrostbiteType }
 func (f *Frostbite) state() *frostbiteState        { return f.Behaviour().(*frostbiteState) }
 
-func (f *Frostbite) Baby() bool        { return f.state().baby }
-func (f *Frostbite) Shaking() bool     { return f.state().drownedConverting }
-func (f *Frostbite) Aggressive() bool  { return f.state().ai.aggressive }
-func (f *Frostbite) IsRanged() bool    { return f.state().isRanged }
-func (f *Frostbite) canFreeze() bool   { return false }
-func (f *Frostbite) Speed() float64    { return f.state().speed }
+func (f *Frostbite) Baby() bool         { return f.state().baby }
+func (f *Frostbite) Shaking() bool      { return f.state().drownedConverting }
+func (f *Frostbite) Aggressive() bool   { return f.state().ai.aggressive }
+func (f *Frostbite) IsRanged() bool     { return f.state().isRanged }
+func (f *Frostbite) canFreeze() bool    { return false }
+func (f *Frostbite) Speed() float64     { return f.state().speed }
 func (f *Frostbite) SetSpeed(v float64) { f.state().speed = v }
 
 func (f *Frostbite) HeldItems() (item.Stack, item.Stack) {
@@ -455,11 +455,11 @@ func (f *Frostbite) FinalizeSpawn(reason string, r *vanilla.Random) {
 	_ = special
 }
 
-func (b *frostbiteState) mobAI() *MobAI            { return &b.ai }
+func (b *frostbiteState) mobAI() *MobAI                 { return &b.ai }
 func (b *frostbiteState) effectManager() *EffectManager { return b.effects }
-func (b *frostbiteState) headEmpty() bool          { return b.head.Empty() }
-func (b *frostbiteState) canPickUpLoot() bool      { return b.canPickupLoot }
-func (b *frostbiteState) setCanPickUpLoot(v bool)  { b.canPickupLoot = v }
+func (b *frostbiteState) headEmpty() bool               { return b.head.Empty() }
+func (b *frostbiteState) canPickUpLoot() bool           { return b.canPickupLoot }
+func (b *frostbiteState) setCanPickUpLoot(v bool)       { b.canPickupLoot = v }
 
 // experienceEquipment counts the worn items that may drop, which
 // Mob.getBaseExperienceReward rewards.
@@ -492,6 +492,13 @@ func (b *frostbiteState) setDropChance(slot int, chance float32) {
 }
 
 func (b *frostbiteState) Tick(e *Ent, tx *world.Tx) *Movement {
+	ai := &b.ai
+	if b.baby {
+		ai.EyeHeight = frostbiteBabyEyeHeight
+	} else {
+		ai.EyeHeight = frostbiteEyeHeight
+	}
+	self := &Frostbite{Ent: e}
 	if sunBurnTick(e, tx) {
 		if b.head.Empty() {
 			if e.OnFireDuration() < 8*time.Second {
@@ -499,20 +506,16 @@ func (b *frostbiteState) Tick(e *Ent, tx *world.Tx) *Movement {
 			}
 		} else if _, durable := b.head.Item().(item.Durable); durable {
 			b.head = b.head.Damage(randInt(entRandom(tx, e), 2))
+			if b.head.Empty() {
+				viewEquipment(tx, self)
+			}
 		}
 	}
-	self := &Frostbite{Ent: e}
 	if b.tickDrowning(e, tx, self) {
 		return nil
 	}
-	ai := &b.ai
 	ai.MovementSpeed = b.speed
 	ai.FollowRange = frostbiteFollowRange
-	if b.baby {
-		ai.EyeHeight = frostbiteBabyEyeHeight
-	} else {
-		ai.EyeHeight = frostbiteEyeHeight
-	}
 	if a, ok := b.attrs["minecraft:follow_range"]; ok {
 		a.Base = ai.FollowRange
 		ai.FollowRange = a.value(0, 2048)

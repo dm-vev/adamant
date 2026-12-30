@@ -5165,6 +5165,8 @@ server/entity.Ocelot	server/world.Entity	value
 server/entity.Ocelot	server/world.Prefetcher	value
 server/entity.Ocelot	server/world.TickerEntity	*
 server/entity.OfferFlowerAction	server/world.EntityAction	value
+server/entity.OnFireDamageSource	server/item/enchantment.AffectedDamageSource	value
+server/entity.OnFireDamageSource	server/world.DamageSource	value
 server/entity.Painting	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.Painting	protocol/bedrock/session.behaviourHolder	value
 server/entity.Painting	protocol/bedrock/session.freezingMeta	value

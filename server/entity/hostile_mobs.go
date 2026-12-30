@@ -922,6 +922,9 @@ func (b *hostileState) burnUndead(e *Ent, tx *world.Tx) {
 	}
 	if _, durable := b.head.Item().(item.Durable); durable {
 		b.head = b.head.Damage(randInt(entRandom(tx, e), 2))
+		if b.head.Empty() {
+			viewEquipment(tx, e.living())
+		}
 	}
 }
 
@@ -932,17 +935,32 @@ func sunBurnTick(e *Ent, tx *world.Tx) bool {
 	if tx.World().Dimension() != world.Overworld || tx.IsDarkOutside() {
 		return false
 	}
-	eye := cube.PosFromVec3(EyePosition(e))
-	brightness := float32(max(int(tx.SkyLight(eye))-tx.SkyDarken(), int(tx.Light(eye)))) / 15
+	pos := e.Position()
+	eye := cube.PosFromVec3(mgl64.Vec3{pos[0], entityEyeY(e.living()), pos[2]})
+	brightness := float32(tx.RawBrightness(eye)) / 15
 	brightness /= 4 - 3*brightness
 	if brightness <= 0.5 || entRandom(tx, e).NextFloat()*30 >= (brightness-0.4)*2 {
 		return false
 	}
-	feet := cube.PosFromVec3(e.Position())
-	if liquid, ok := tx.Liquid(feet); ok && liquid.LiquidType() == "water" || tx.RainingAt(feet) || e.data.InPowderSnow || e.data.WasInPowderSnow {
+	if e.inRain(tx) || sunBurnInWater(tx, e) || e.data.InPowderSnow || e.data.WasInPowderSnow {
 		return false
 	}
 	return tx.SkyLight(eye) >= 15
+}
+
+func sunBurnInWater(tx *world.Tx, e *Ent) bool {
+	box := e.H().Type().BBox(e.living()).Translate(e.Position()).Grow(-0.001)
+	minP, maxP := cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())
+	for x := minP[0]; x <= maxP[0]; x++ {
+		for y := minP[1]; y <= maxP[1]; y++ {
+			for z := minP[2]; z <= maxP[2]; z++ {
+				if liquid, ok := tx.Liquid(cube.Pos{x, y, z}); ok && liquid.LiquidType() == "water" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 func (m *hostileMob) convertVillager(tx *world.Tx, target world.Entity) {
 	if target.H().Type().EncodeEntity() != "minecraft:villager" {

@@ -9762,6 +9762,11 @@ server/entity	method	Ocelot.TravelThroughPortal	func(tx *server/world.Tx, target
 server/entity	method	Ocelot.Trusting	func() bool
 server/entity	method	Ocelot.Velocity	func() github.com/go-gl/mathgl/mgl64.Vec3
 server/entity	method	OfferFlowerAction.EntityAction	func()
+server/entity	method	OnFireDamageSource.AffectedByEnchantment	func(e server/item.EnchantmentType) bool
+server/entity	method	OnFireDamageSource.Fire	func() bool
+server/entity	method	OnFireDamageSource.IgnoreTotem	func() bool
+server/entity	method	OnFireDamageSource.ReducedByArmour	func() bool
+server/entity	method	OnFireDamageSource.ReducedByResistance	func() bool
 server/entity	method	Painting.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
 server/entity	method	Painting.AddGoal	func(priority int, g server/entity.Goal)
 server/entity	method	Painting.AddTargetGoal	func(priority int, g server/entity.Goal)
@@ -12527,6 +12532,7 @@ server/entity	type	Movement	struct{v []server/world.Viewer; releaseTx *server/wo
 server/entity	type	MovementComputer	struct{Gravity float64; Drag float64; DragBeforeGravity bool; DragAfterMovement bool; NoBlockCollisions bool; onGround bool; collidedHorizontally bool; collidedVertically bool; CollideEntities bool; blockSource server/world.BlockSource; nativeCollisions bool; nativeMobMovement bool; nativeItemMovement bool; nativeLastDelta github.com/go-gl/mathgl/mgl64.Vec3; depenetrationBits uint8; skipMovement bool; nativeBox server/block/cube.BBox32; nativeBoxPosition github.com/go-gl/mathgl/mgl64.Vec3; nativeBoxSet bool; lastMovement server/entity.Movement}
 server/entity	type	Ocelot	struct{*server/entity.Ent}
 server/entity	type	OfferFlowerAction	struct{server/entity.action}
+server/entity	type	OnFireDamageSource	struct{}
 server/entity	type	Painting	struct{*server/entity.Ent}
 server/entity	type	PaintingMotive	struct{Name string; Width int; Height int}
 server/entity	type	Panda	struct{*server/entity.Ent}
