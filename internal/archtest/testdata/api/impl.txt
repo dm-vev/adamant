@@ -6926,6 +6926,7 @@ server/entity.creeper	server/entity.PassengerDismounter	value
 server/entity.creeper	server/entity.Rider	value
 server/entity.creeper	server/entity.RiderSeater	value
 server/entity.creeper	server/entity.Traveller	value
+server/entity.creeper	server/entity.chargedSkullDropper	*
 server/entity.creeper	server/entity.dismounter	value
 server/entity.creeper	server/entity.knockBackable	value
 server/entity.creeper	server/entity.mobPassengerSeater	value
