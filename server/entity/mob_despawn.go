@@ -16,7 +16,7 @@ var notInPeaceful = func() map[string]bool {
 	for _, id := range []string{"blaze", "bogged", "breeze", "cave_spider", "creaking", "creeper", "drowned", "elder_guardian", "enderman",
 		"endermite", "evoker", "ghast", "giant", "guardian", "hoglin", "husk", "illusioner", "magma_cube", "parched", "phantom", "piglin_brute",
 		"pillager", "ravager", "silverfish", "skeleton", "slime", "spider", "stray", "vex", "vindicator", "warden", "witch", "wither",
-		"wither_skeleton", "zoglin", "zombie", "zombie_villager", "zombified_piglin"} {
+		"wither_skeleton", "zoglin", "zombie", "zombie_nautilus", "zombie_villager", "zombified_piglin"} {
 		m["minecraft:"+id] = true
 	}
 	return m
@@ -249,6 +249,18 @@ func discardMob(m *Mob) {
 func (e *Ent) PersistenceRequired() bool {
 	ai, _ := e.mobAI()
 	return ai != nil && ai.persistent
+}
+
+// DespawnCheck runs Mob.checkDespawn for a sleeping mob outside the active
+// tick range so distant mobs beyond the despawn sphere (or on Peaceful) leave
+// the world instead of permanently holding mob-cap slots.
+func (e *Ent) DespawnCheck(tx *world.Tx) bool {
+	ai, _ := e.mobAI()
+	if ai == nil {
+		return false
+	}
+	e.tx = tx
+	return ai.checkDespawn(ai.Mob(e, e.living()))
 }
 
 // SetPersistenceRequired makes the mob stay in the world however far it is

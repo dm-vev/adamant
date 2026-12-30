@@ -7027,6 +7027,7 @@ server/entity	method	Armadillo.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Armadillo.CommandTags	func() []string
 server/entity	method	Armadillo.Components	func() *server/ecs.Bag
 server/entity	method	Armadillo.Dead	func() bool
+server/entity	method	Armadillo.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Armadillo.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Armadillo.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Armadillo.Effects	func() []server/entity/effect.Effect
@@ -7126,6 +7127,7 @@ server/entity	method	Axolotl.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Axolotl.CommandTags	func() []string
 server/entity	method	Axolotl.Components	func() *server/ecs.Bag
 server/entity	method	Axolotl.Dead	func() bool
+server/entity	method	Axolotl.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Axolotl.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Axolotl.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Axolotl.Effects	func() []server/entity/effect.Effect
@@ -7219,6 +7221,7 @@ server/entity	method	Bee.CommandAttributeModifier	func(attribute string, id stri
 server/entity	method	Bee.CommandTags	func() []string
 server/entity	method	Bee.Components	func() *server/ecs.Bag
 server/entity	method	Bee.Dead	func() bool
+server/entity	method	Bee.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Bee.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Bee.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Bee.Effects	func() []server/entity/effect.Effect
@@ -7309,6 +7312,7 @@ server/entity	method	Boat.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Boat.CommandTags	func() []string
 server/entity	method	Boat.Components	func() *server/ecs.Bag
 server/entity	method	Boat.ControlsVehicle	func(passenger server/world.Entity) bool
+server/entity	method	Boat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Boat.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, causer server/world.Entity) bool
 server/entity	method	Boat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Boat.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -7393,6 +7397,7 @@ server/entity	method	Bogged.CommandTags	func() []string
 server/entity	method	Bogged.Components	func() *server/ecs.Bag
 server/entity	method	Bogged.CrossbowCharged	func() bool
 server/entity	method	Bogged.Dead	func() bool
+server/entity	method	Bogged.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Bogged.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Bogged.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Bogged.Effects	func() []server/entity/effect.Effect
@@ -7498,6 +7503,7 @@ server/entity	method	Camel.Components	func() *server/ecs.Bag
 server/entity	method	Camel.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Camel.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	Camel.Dead	func() bool
+server/entity	method	Camel.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Camel.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Camel.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Camel.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -7616,6 +7622,7 @@ server/entity	method	CamelHusk.Components	func() *server/ecs.Bag
 server/entity	method	CamelHusk.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	CamelHusk.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	CamelHusk.Dead	func() bool
+server/entity	method	CamelHusk.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	CamelHusk.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	CamelHusk.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	CamelHusk.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -7730,6 +7737,7 @@ server/entity	method	Cat.CommandTags	func() []string
 server/entity	method	Cat.Components	func() *server/ecs.Bag
 server/entity	method	Cat.Crouching	func() bool
 server/entity	method	Cat.Dead	func() bool
+server/entity	method	Cat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cat.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Cat.Effects	func() []server/entity/effect.Effect
@@ -7828,6 +7836,7 @@ server/entity	method	ChestBoat.CommandAttributeModifier	func(attribute string, i
 server/entity	method	ChestBoat.CommandTags	func() []string
 server/entity	method	ChestBoat.Components	func() *server/ecs.Bag
 server/entity	method	ChestBoat.ControlsVehicle	func(passenger server/world.Entity) bool
+server/entity	method	ChestBoat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ChestBoat.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, causer server/world.Entity) bool
 server/entity	method	ChestBoat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ChestBoat.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -7935,6 +7944,7 @@ server/entity	method	Chicken.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Chicken.CommandTags	func() []string
 server/entity	method	Chicken.Components	func() *server/ecs.Bag
 server/entity	method	Chicken.Dead	func() bool
+server/entity	method	Chicken.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Chicken.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Chicken.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Chicken.Effects	func() []server/entity/effect.Effect
@@ -8026,6 +8036,7 @@ server/entity	method	CopperGolem.CommandAttributeModifier	func(attribute string,
 server/entity	method	CopperGolem.CommandTags	func() []string
 server/entity	method	CopperGolem.Components	func() *server/ecs.Bag
 server/entity	method	CopperGolem.Dead	func() bool
+server/entity	method	CopperGolem.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	CopperGolem.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	CopperGolem.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	CopperGolem.Effects	func() []server/entity/effect.Effect
@@ -8120,6 +8131,7 @@ server/entity	method	Cow.CommandAttributeModifier	func(attribute string, id stri
 server/entity	method	Cow.CommandTags	func() []string
 server/entity	method	Cow.Components	func() *server/ecs.Bag
 server/entity	method	Cow.Dead	func() bool
+server/entity	method	Cow.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cow.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cow.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Cow.Effects	func() []server/entity/effect.Effect
@@ -8219,6 +8231,7 @@ server/entity	method	Cushion.Color	func() uint8
 server/entity	method	Cushion.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Cushion.CommandTags	func() []string
 server/entity	method	Cushion.Components	func() *server/ecs.Bag
+server/entity	method	Cushion.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cushion.Destroy	func(tx *server/world.Tx, _ server/world.DamageSource, _ server/world.Entity) bool
 server/entity	method	Cushion.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cushion.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -8313,6 +8326,7 @@ server/entity	method	Drowned.ControlsVehicle	func(passenger server/world.Entity)
 server/entity	method	Drowned.Dash	func(tx *server/world.Tx, rider server/world.Entity) bool
 server/entity	method	Drowned.Dashing	func() bool
 server/entity	method	Drowned.Dead	func() bool
+server/entity	method	Drowned.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Drowned.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Drowned.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Drowned.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -8432,6 +8446,7 @@ server/entity	method	EndCrystal.CollectItemInto	func(tx *server/world.Tx, inv *s
 server/entity	method	EndCrystal.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	EndCrystal.CommandTags	func() []string
 server/entity	method	EndCrystal.Components	func() *server/ecs.Bag
+server/entity	method	EndCrystal.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	EndCrystal.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, _ server/world.Entity) bool
 server/entity	method	EndCrystal.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	EndCrystal.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -8512,6 +8527,7 @@ server/entity	method	Enderman.CommandTags	func() []string
 server/entity	method	Enderman.Components	func() *server/ecs.Bag
 server/entity	method	Enderman.CubeSize	func() int
 server/entity	method	Enderman.Dead	func() bool
+server/entity	method	Enderman.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Enderman.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Enderman.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Enderman.DismountAll	func(_ *server/entity.Ent, tx *server/world.Tx)
@@ -8604,6 +8620,7 @@ server/entity	method	Ent.CollectItemInto	func(tx *server/world.Tx, inv *server/i
 server/entity	method	Ent.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Ent.CommandTags	func() []string
 server/entity	method	Ent.Components	func() *server/ecs.Bag
+server/entity	method	Ent.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Ent.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Ent.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Ent.EnterPowderSnow	func()
@@ -8710,6 +8727,7 @@ server/entity	method	Fox.CommandTags	func() []string
 server/entity	method	Fox.Components	func() *server/ecs.Bag
 server/entity	method	Fox.Crouching	func() bool
 server/entity	method	Fox.Dead	func() bool
+server/entity	method	Fox.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Fox.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Fox.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Fox.Effects	func() []server/entity/effect.Effect
@@ -8807,6 +8825,7 @@ server/entity	method	Frostbite.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Frostbite.CommandTags	func() []string
 server/entity	method	Frostbite.Components	func() *server/ecs.Bag
 server/entity	method	Frostbite.Dead	func() bool
+server/entity	method	Frostbite.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Frostbite.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Frostbite.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Frostbite.Effects	func() []server/entity/effect.Effect
@@ -8910,6 +8929,7 @@ server/entity	method	Goat.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Goat.CommandTags	func() []string
 server/entity	method	Goat.Components	func() *server/ecs.Bag
 server/entity	method	Goat.Dead	func() bool
+server/entity	method	Goat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Goat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Goat.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Goat.Effects	func() []server/entity/effect.Effect
@@ -9006,6 +9026,7 @@ server/entity	method	HappyGhast.CommandTags	func() []string
 server/entity	method	HappyGhast.Components	func() *server/ecs.Bag
 server/entity	method	HappyGhast.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	HappyGhast.Dead	func() bool
+server/entity	method	HappyGhast.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	HappyGhast.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	HappyGhast.Dismount	func(tx *server/world.Tx, p server/world.Entity)
 server/entity	method	HappyGhast.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -9115,6 +9136,7 @@ server/entity	method	Husk.CommandTags	func() []string
 server/entity	method	Husk.Components	func() *server/ecs.Bag
 server/entity	method	Husk.CrossbowCharged	func() bool
 server/entity	method	Husk.Dead	func() bool
+server/entity	method	Husk.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Husk.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Husk.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Husk.Effects	func() []server/entity/effect.Effect
@@ -9235,6 +9257,7 @@ server/entity	method	MagmaCube.CommandTags	func() []string
 server/entity	method	MagmaCube.Components	func() *server/ecs.Bag
 server/entity	method	MagmaCube.CubeSize	func() int
 server/entity	method	MagmaCube.Dead	func() bool
+server/entity	method	MagmaCube.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	MagmaCube.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	MagmaCube.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	MagmaCube.Effects	func() []server/entity/effect.Effect
@@ -9323,6 +9346,7 @@ server/entity	method	Mob.CollectItemInto	func(tx *server/world.Tx, inv *server/i
 server/entity	method	Mob.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Mob.CommandTags	func() []string
 server/entity	method	Mob.Components	func() *server/ecs.Bag
+server/entity	method	Mob.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mob.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mob.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Mob.DistanceToSqr	func(e server/world.Entity) float64
@@ -9448,6 +9472,7 @@ server/entity	method	Mooshroom.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Mooshroom.CommandTags	func() []string
 server/entity	method	Mooshroom.Components	func() *server/ecs.Bag
 server/entity	method	Mooshroom.Dead	func() bool
+server/entity	method	Mooshroom.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mooshroom.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mooshroom.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Mooshroom.Effects	func() []server/entity/effect.Effect
@@ -9546,6 +9571,7 @@ server/entity	method	Mount.Components	func() *server/ecs.Bag
 server/entity	method	Mount.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Mount.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	Mount.Dead	func() bool
+server/entity	method	Mount.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mount.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mount.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Mount.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -9668,6 +9694,7 @@ server/entity	method	Ocelot.CommandTags	func() []string
 server/entity	method	Ocelot.Components	func() *server/ecs.Bag
 server/entity	method	Ocelot.Crouching	func() bool
 server/entity	method	Ocelot.Dead	func() bool
+server/entity	method	Ocelot.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Ocelot.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Ocelot.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Ocelot.Effects	func() []server/entity/effect.Effect
@@ -9752,6 +9779,7 @@ server/entity	method	Painting.CollectItemInto	func(tx *server/world.Tx, inv *ser
 server/entity	method	Painting.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Painting.CommandTags	func() []string
 server/entity	method	Painting.Components	func() *server/ecs.Bag
+server/entity	method	Painting.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Painting.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Painting.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Painting.EnterPowderSnow	func()
@@ -9827,6 +9855,7 @@ server/entity	method	Panda.CommandAttributeModifier	func(attribute string, id st
 server/entity	method	Panda.CommandTags	func() []string
 server/entity	method	Panda.Components	func() *server/ecs.Bag
 server/entity	method	Panda.Dead	func() bool
+server/entity	method	Panda.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Panda.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Panda.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Panda.Eating	func() bool
@@ -9929,6 +9958,7 @@ server/entity	method	Parched.CommandTags	func() []string
 server/entity	method	Parched.Components	func() *server/ecs.Bag
 server/entity	method	Parched.CrossbowCharged	func() bool
 server/entity	method	Parched.Dead	func() bool
+server/entity	method	Parched.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Parched.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Parched.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Parched.Effects	func() []server/entity/effect.Effect
@@ -10026,6 +10056,7 @@ server/entity	method	Parrot.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Parrot.CommandTags	func() []string
 server/entity	method	Parrot.Components	func() *server/ecs.Bag
 server/entity	method	Parrot.Dead	func() bool
+server/entity	method	Parrot.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Parrot.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Parrot.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Parrot.Effects	func() []server/entity/effect.Effect
@@ -10154,6 +10185,7 @@ server/entity	method	Pig.CommandTags	func() []string
 server/entity	method	Pig.Components	func() *server/ecs.Bag
 server/entity	method	Pig.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Pig.Dead	func() bool
+server/entity	method	Pig.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Pig.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Pig.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Pig.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -10253,6 +10285,7 @@ server/entity	method	Piglin.CommandTags	func() []string
 server/entity	method	Piglin.Components	func() *server/ecs.Bag
 server/entity	method	Piglin.CrossbowCharged	func() bool
 server/entity	method	Piglin.Dead	func() bool
+server/entity	method	Piglin.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Piglin.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Piglin.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Piglin.Effects	func() []server/entity/effect.Effect
@@ -10349,6 +10382,7 @@ server/entity	method	PiglinBrute.CommandTags	func() []string
 server/entity	method	PiglinBrute.Components	func() *server/ecs.Bag
 server/entity	method	PiglinBrute.CrossbowCharged	func() bool
 server/entity	method	PiglinBrute.Dead	func() bool
+server/entity	method	PiglinBrute.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	PiglinBrute.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	PiglinBrute.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	PiglinBrute.Effects	func() []server/entity/effect.Effect
@@ -10443,6 +10477,7 @@ server/entity	method	Pillager.CommandTags	func() []string
 server/entity	method	Pillager.Components	func() *server/ecs.Bag
 server/entity	method	Pillager.CrossbowCharged	func() bool
 server/entity	method	Pillager.Dead	func() bool
+server/entity	method	Pillager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Pillager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Pillager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Pillager.Effects	func() []server/entity/effect.Effect
@@ -10541,6 +10576,7 @@ server/entity	method	PolarBear.CommandAttributeModifier	func(attribute string, i
 server/entity	method	PolarBear.CommandTags	func() []string
 server/entity	method	PolarBear.Components	func() *server/ecs.Bag
 server/entity	method	PolarBear.Dead	func() bool
+server/entity	method	PolarBear.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	PolarBear.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	PolarBear.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	PolarBear.Effects	func() []server/entity/effect.Effect
@@ -10643,6 +10679,7 @@ server/entity	method	Rabbit.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Rabbit.CommandTags	func() []string
 server/entity	method	Rabbit.Components	func() *server/ecs.Bag
 server/entity	method	Rabbit.Dead	func() bool
+server/entity	method	Rabbit.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Rabbit.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Rabbit.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Rabbit.Effects	func() []server/entity/effect.Effect
@@ -10737,6 +10774,7 @@ server/entity	method	Salmon.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Salmon.CommandTags	func() []string
 server/entity	method	Salmon.Components	func() *server/ecs.Bag
 server/entity	method	Salmon.Dead	func() bool
+server/entity	method	Salmon.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Salmon.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Salmon.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Salmon.Effects	func() []server/entity/effect.Effect
@@ -10826,6 +10864,7 @@ server/entity	method	Sheep.CommandAttributeModifier	func(attribute string, id st
 server/entity	method	Sheep.CommandTags	func() []string
 server/entity	method	Sheep.Components	func() *server/ecs.Bag
 server/entity	method	Sheep.Dead	func() bool
+server/entity	method	Sheep.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Sheep.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Sheep.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Sheep.Effects	func() []server/entity/effect.Effect
@@ -10918,6 +10957,7 @@ server/entity	method	Shulker.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Shulker.CommandTags	func() []string
 server/entity	method	Shulker.Components	func() *server/ecs.Bag
 server/entity	method	Shulker.Dead	func() bool
+server/entity	method	Shulker.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Shulker.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Shulker.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Shulker.Effects	func() []server/entity/effect.Effect
@@ -11004,6 +11044,7 @@ server/entity	method	Slime.CommandTags	func() []string
 server/entity	method	Slime.Components	func() *server/ecs.Bag
 server/entity	method	Slime.CubeSize	func() int
 server/entity	method	Slime.Dead	func() bool
+server/entity	method	Slime.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Slime.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Slime.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Slime.DismountAll	func(_ *server/entity.Ent, tx *server/world.Tx)
@@ -11128,6 +11169,7 @@ server/entity	method	Stray.CommandTags	func() []string
 server/entity	method	Stray.Components	func() *server/ecs.Bag
 server/entity	method	Stray.CrossbowCharged	func() bool
 server/entity	method	Stray.Dead	func() bool
+server/entity	method	Stray.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Stray.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Stray.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Stray.Effects	func() []server/entity/effect.Effect
@@ -11237,6 +11279,7 @@ server/entity	method	SulfurCube.CommandAttributeModifier	func(attribute string, 
 server/entity	method	SulfurCube.CommandTags	func() []string
 server/entity	method	SulfurCube.Components	func() *server/ecs.Bag
 server/entity	method	SulfurCube.Dead	func() bool
+server/entity	method	SulfurCube.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	SulfurCube.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	SulfurCube.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	SulfurCube.Effects	func() []server/entity/effect.Effect
@@ -11344,6 +11387,7 @@ server/entity	method	TraderLlama.Components	func() *server/ecs.Bag
 server/entity	method	TraderLlama.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	TraderLlama.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	TraderLlama.Dead	func() bool
+server/entity	method	TraderLlama.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	TraderLlama.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	TraderLlama.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	TraderLlama.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -11461,6 +11505,7 @@ server/entity	method	TropicalFish.CommandAttributeModifier	func(attribute string
 server/entity	method	TropicalFish.CommandTags	func() []string
 server/entity	method	TropicalFish.Components	func() *server/ecs.Bag
 server/entity	method	TropicalFish.Dead	func() bool
+server/entity	method	TropicalFish.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	TropicalFish.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	TropicalFish.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	TropicalFish.Effects	func() []server/entity/effect.Effect
@@ -11552,6 +11597,7 @@ server/entity	method	Turtle.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Turtle.CommandTags	func() []string
 server/entity	method	Turtle.Components	func() *server/ecs.Bag
 server/entity	method	Turtle.Dead	func() bool
+server/entity	method	Turtle.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Turtle.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Turtle.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Turtle.Effects	func() []server/entity/effect.Effect
@@ -11651,6 +11697,7 @@ server/entity	method	Villager.CommandTags	func() []string
 server/entity	method	Villager.CompleteMerchantTrade	func(tx *server/world.Tx, user server/world.Entity, index int) (bool, error)
 server/entity	method	Villager.Components	func() *server/ecs.Bag
 server/entity	method	Villager.Dead	func() bool
+server/entity	method	Villager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Villager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Villager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Villager.EatAndDigestFood	func()
@@ -11770,6 +11817,7 @@ server/entity	method	Vindicator.CommandTags	func() []string
 server/entity	method	Vindicator.Components	func() *server/ecs.Bag
 server/entity	method	Vindicator.CrossbowCharged	func() bool
 server/entity	method	Vindicator.Dead	func() bool
+server/entity	method	Vindicator.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Vindicator.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Vindicator.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Vindicator.Effects	func() []server/entity/effect.Effect
@@ -11883,6 +11931,7 @@ server/entity	method	WitherSkeleton.CommandTags	func() []string
 server/entity	method	WitherSkeleton.Components	func() *server/ecs.Bag
 server/entity	method	WitherSkeleton.CrossbowCharged	func() bool
 server/entity	method	WitherSkeleton.Dead	func() bool
+server/entity	method	WitherSkeleton.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	WitherSkeleton.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	WitherSkeleton.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	WitherSkeleton.Effects	func() []server/entity/effect.Effect
@@ -11988,6 +12037,7 @@ server/entity	method	Wolf.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Wolf.CommandTags	func() []string
 server/entity	method	Wolf.Components	func() *server/ecs.Bag
 server/entity	method	Wolf.Dead	func() bool
+server/entity	method	Wolf.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Wolf.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Wolf.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Wolf.Effects	func() []server/entity/effect.Effect
@@ -12099,6 +12149,7 @@ server/entity	method	ZombieNautilus.ControlsVehicle	func(passenger server/world.
 server/entity	method	ZombieNautilus.Dash	func(tx *server/world.Tx, rider server/world.Entity) bool
 server/entity	method	ZombieNautilus.Dashing	func() bool
 server/entity	method	ZombieNautilus.Dead	func() bool
+server/entity	method	ZombieNautilus.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombieNautilus.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombieNautilus.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	ZombieNautilus.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -12206,6 +12257,7 @@ server/entity	method	ZombieVillager.CommandTags	func() []string
 server/entity	method	ZombieVillager.Components	func() *server/ecs.Bag
 server/entity	method	ZombieVillager.CrossbowCharged	func() bool
 server/entity	method	ZombieVillager.Dead	func() bool
+server/entity	method	ZombieVillager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombieVillager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombieVillager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	ZombieVillager.Effects	func() []server/entity/effect.Effect
@@ -12305,6 +12357,7 @@ server/entity	method	ZombifiedPiglin.CommandAttributeModifier	func(attribute str
 server/entity	method	ZombifiedPiglin.CommandTags	func() []string
 server/entity	method	ZombifiedPiglin.Components	func() *server/ecs.Bag
 server/entity	method	ZombifiedPiglin.Dead	func() bool
+server/entity	method	ZombifiedPiglin.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombifiedPiglin.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombifiedPiglin.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	ZombifiedPiglin.Effects	func() []server/entity/effect.Effect
