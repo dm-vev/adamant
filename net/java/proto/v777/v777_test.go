@@ -1099,6 +1099,55 @@ func TestUpdateRecipesPacketRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRecipeBookAddSlotDisplayTagHolderSet(t *testing.T) {
+	pk := &PlayS2CRecipeBookAddPacket{
+		Entries: []RecipeBookEntry{
+			{
+				Contents: RecipeDisplayEntry{
+					ID: 1,
+					Display: RecipeDisplay{
+						TypeID: RecipeDisplayCraftingShapeless,
+						Ingredients: []SlotDisplay{
+							{TypeID: SlotDisplayTag, Tag: "minecraft:planks"},
+							{TypeID: SlotDisplayComposite, Contents: []SlotDisplay{
+								{TypeID: SlotDisplayItem, ItemID: 12},
+								{TypeID: SlotDisplayTag, Tag: "minecraft:logs"},
+							}},
+						},
+						Result:          SlotDisplay{TypeID: SlotDisplayItem, ItemID: 20},
+						CraftingStation: SlotDisplay{TypeID: SlotDisplayItem, ItemID: 30},
+					},
+					Category:             RecipeBookCatCraftingBuildingBlocks,
+					CraftingRequirements: java.Some([]RecipeIngredient{{Items: []int32{1, 2}}}),
+				},
+			},
+		},
+		Replace: true,
+	}
+	assertPacketRT(t, pk)
+
+	// Verify SlotDisplayTag encodes ByteBufCodecs.holderSet named-tag prefix (0) before Identifier.
+	var w java.Writer
+	(SlotDisplay{TypeID: SlotDisplayTag, Tag: "minecraft:planks"}).encodeWith(&w, nil)
+	if w.Err() != nil {
+		t.Fatalf("encode SlotDisplayTag: %v", w.Err())
+	}
+	if len(w.B) < 3 || w.B[0] != byte(SlotDisplayTag) || w.B[1] != 0 {
+		t.Fatalf("SlotDisplayTag wire prefix = %x, want [%02x 00 ...]", w.B, SlotDisplayTag)
+	}
+
+	// Non-zero holderSet prefix must fail cleanly on decode.
+	var bad java.Writer
+	bad.VarInt(SlotDisplayTag)
+	bad.VarInt(2)
+	bad.VarInt(10)
+	r := java.NewReader(bad.B)
+	_ = decodeSlotDisplayWith(r, nil)
+	if r.Err() == nil {
+		t.Fatal("expected error decoding SlotDisplayTag with non-zero holder set prefix")
+	}
+}
+
 func TestEntityPositionSyncV777OmitsYHeadRot(t *testing.T) {
 	pk := &PlayS2CEntityPositionSyncPacket{
 		EntityID: 77,

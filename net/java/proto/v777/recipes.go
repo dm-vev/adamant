@@ -106,6 +106,9 @@ func (d SlotDisplay) encodeWith(w *java.Writer, mapComp func(int32) int32) {
 	case SlotDisplayItemStack:
 		EncodeItemStackTemplateWith(w, d.Stack, mapComp)
 	case SlotDisplayTag:
+		// TagSlotDisplay uses ByteBufCodecs.holderSet(Registries.ITEM):
+		// VarInt(0) marks a named tag followed by its Identifier.
+		w.VarInt(0)
 		w.String(d.Tag)
 	case SlotDisplayComposite:
 		java.WriteSlice(w, d.Contents, func(w *java.Writer, child SlotDisplay) {
@@ -129,6 +132,10 @@ func decodeSlotDisplayWith(r *java.Reader, mapComp func(int32) int32) SlotDispla
 	case SlotDisplayItemStack:
 		return SlotDisplay{TypeID: typeID, Stack: decodeItemStackTemplateWith(r, mapComp, 0)}
 	case SlotDisplayTag:
+		if n := r.VarInt(); n != 0 {
+			r.Failf("v777: expected named tag holder set (0) for SlotDisplayTag, got %d", n)
+			return SlotDisplay{TypeID: typeID}
+		}
 		return SlotDisplay{TypeID: typeID, Tag: r.String()}
 	case SlotDisplayComposite:
 		contents := java.ReadSlice(r, maxSlotDisplays, func(r *java.Reader) SlotDisplay {
