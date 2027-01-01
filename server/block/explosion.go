@@ -191,9 +191,7 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 		if sourceHandle != nil && e.H() == sourceHandle {
 			continue
 		}
-		pos := e.Position()
-		dist := pos.Sub(explosionPos).Len()
-		if dist > d {
+		if e.Position().Sub(explosionPos).Len() > d {
 			continue
 		}
 
@@ -254,6 +252,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 				dropItem(tx, drop, pos.Vec3Centre())
 			}
 			removeDependents(pos, tx, blast)
+		} else if _, ok := bl.(Fire); ok {
+			tx.SetBlock(pos, nil, nil)
 		}
 	}
 
@@ -331,8 +331,15 @@ func explosionRayBlocks(tx *world.Tx, explosionPos mgl64.Vec3, size float64, r *
 				} else if i, ok := currentBlock.(Breakable); ok {
 					info.resistance = i.BreakInfo().BlastResistance
 					info.flags = explosionBlockResists
-				} else if _, ok = currentBlock.(Air); !ok {
-					info.flags = explosionBlockStopsRay
+				} else {
+					switch currentBlock.(type) {
+					case Fire:
+						info.resistance = 0
+						info.flags = explosionBlockResists
+					case Air, Light, StructureVoid:
+					default:
+						info.flags = explosionBlockStopsRay
+					}
 				}
 				if loaded && immune != nil && immune(currentBlock) {
 					info.resistance, info.flags = 3600000, explosionBlockResists

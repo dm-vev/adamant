@@ -309,7 +309,7 @@ func (w *World) finishGeneration(tx *Tx, c *Column) {
 	if result.PostProcessing != nil {
 		c.postProcessing = result.PostProcessing
 	}
-	w.decodeBlockEntities(c, result.BlockEntities)
+	w.decodeGeneratedBlockEntities(c, result.BlockEntities)
 	for _, update := range result.ScheduledTicks {
 		w.scheduleGeneratedTick(update)
 	}

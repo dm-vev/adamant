@@ -1,6 +1,7 @@
 package session
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/text"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // javaEntityTypeID resolves the protocol-aware numeric minecraft:entity_type registry ID for e.
@@ -37,6 +39,20 @@ func javaEntityTypeID(data *javadata.Table, e world.Entity) int32 {
 	return 0
 }
 
+// isHurtingProjectile reports whether e is a vanilla AbstractHurtingProjectile
+// whose spawn packet encodes the owner entity ID and is followed by ProjectilePower.
+func isHurtingProjectile(e world.Entity) bool {
+	if e == nil || e.H() == nil || e.H().Type() == nil {
+		return false
+	}
+	switch world.CanonicalEntityTypeID(e.H().Type().EncodeEntity()) {
+	case "minecraft:dragon_fireball", "minecraft:fireball", "minecraft:small_fireball", "minecraft:wither_skull":
+		return true
+	default:
+		return false
+	}
+}
+
 // entitySpawnData computes the VarInt data field for PlayS2CAddEntityPacket.
 func (s *Session) entitySpawnData(e world.Entity) int32 {
 	if ent, ok := e.(*entity.Ent); ok {
@@ -48,6 +64,19 @@ func (s *Session) entitySpawnData(e world.Entity) int32 {
 		case entity.ArrowType:
 			if owner := ent.ProjectileOwner(); owner != nil {
 				if id, ok := s.lookupEntityID(owner); ok {
+					return id
+				}
+			}
+		default:
+			if isHurtingProjectile(e) {
+				if owner := ent.ProjectileOwner(); owner != nil {
+					if id, ok := s.lookupEntityID(owner); ok {
+						return id
+					}
+				}
+			}
+			if fh, ok := ent.Behaviour().(*entity.FishingHookBehaviour); ok && fh.Owner() != nil {
+				if id, ok := s.lookupEntityID(fh.Owner()); ok {
 					return id
 				}
 			}
@@ -126,10 +155,33 @@ func (s *Session) buildEntityMetadata(e world.Entity) []v777.EntityDataEntry {
 		entries = s.appendFireworkMetadata(data, entries, beh)
 	case "minecraft:painting":
 		entries = appendPaintingMetadata(data, entries, e)
+	case "minecraft:ender_crystal":
+		entries = appendEndCrystalMetadata(entries, e)
 	case "minecraft:eye_of_ender_signal":
 		entries = append(entries, v777.EntityDataEntry{
 			Index: 8, Serializer: v777.SerItemStack, Value: encodeItemStack(data, item.NewStack(item.EnderEye{}, 1)),
 		})
+	case "minecraft:boat", "minecraft:chest_boat":
+		entries = appendBoatMetadata(entries, beh)
+	case "minecraft:xp_orb":
+		if orb, ok := beh.(*entity.ExperienceOrbBehaviour); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 8, Serializer: v777.SerInt, Value: int32(max(0, orb.Experience())),
+			})
+		}
+	case "minecraft:fishing_hook":
+		if fh, ok := beh.(*entity.FishingHookBehaviour); ok {
+			var hookedID int32
+			if h := fh.HookedIn(); h != nil {
+				if id, found := s.lookupEntityID(h); found {
+					hookedID = id + 1
+				}
+			}
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: hookedID},
+				v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: fh.Biting()},
+			)
+		}
 	default:
 		if living, ok := e.(entity.Living); ok {
 			entries = s.appendLivingMetadata(entries, e, living)
@@ -278,6 +330,21 @@ func entityPose(e world.Entity) int32 {
 	if living, ok := e.(entity.Living); ok && living.Dead() {
 		return v777.PoseDying
 	}
+	if wp, ok := e.(interface {
+		WardenPose() (emerging, digging, roaring, sniffing, sonicBoom bool)
+	}); ok {
+		emerging, digging, roaring, sniffing, _ := wp.WardenPose()
+		switch {
+		case emerging:
+			return v777.PoseEmerging
+		case digging:
+			return v777.PoseDigging
+		case roaring:
+			return v777.PoseRoaring
+		case sniffing:
+			return v777.PoseSniffing
+		}
+	}
 	if sl, ok := e.(interface{ Sleeping() (cube.Pos, bool) }); ok {
 		if _, ok := sl.Sleeping(); ok {
 			return v777.PoseSleeping
@@ -306,12 +373,6 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 			handStates |= 0x02
 		}
 	}
-	if e.H() == s.ent && s.blockingShield.Load() {
-		handStates |= 0x01
-		if s.blockingOffhand.Load() {
-			handStates |= 0x02
-		}
-	}
 	health := float32(living.Health())
 	if living.Dead() || health < 0 {
 		health = 0
@@ -335,7 +396,7 @@ func (s *Session) appendLivingMetadata(entries []v777.EntityDataEntry, e world.E
 	if _, isPlayer := e.(Controllable); isPlayer || e.H().Type().EncodeEntity() == "minecraft:player" {
 		return s.appendPlayerMetadata(entries, e)
 	}
-	return appendMobMetadata(s.table(), entries, e)
+	return appendMobMetadata(s.table(), s.blockRegistry(), entries, e)
 }
 
 func (s *Session) appendPlayerMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
@@ -383,7 +444,7 @@ var zombieLikeBabyIDs = map[string]struct{}{
 	"minecraft:frostbite": {},
 }
 
-func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+func appendMobMetadata(data *javadata.Table, reg world.BlockRegistry, entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
 	if data == nil {
 		data = javadata.Latest()
 	}
@@ -402,6 +463,34 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 	} else if _, resolved, _, ok := data.ResolveEntityType(world.CanonicalEntityTypeID(e.H().Type().EncodeEntity())); ok && resolved != "" {
 		wireID = resolved
 	}
+	if wireID == "minecraft:ender_dragon" {
+		if dp, ok := e.(interface{ DragonPhaseID() int32 }); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerInt, Value: dp.DragonPhaseID(),
+			})
+		}
+	}
+	if wireID == "minecraft:enderman" {
+		entries = appendEndermanMetadata(data, reg, entries, e)
+	}
+	if wireID == "minecraft:ghast" {
+		if ch, ok := e.(interface{ Charging() bool }); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerBoolean, Value: ch.Charging(),
+			})
+		}
+	}
+	if wireID == "minecraft:blaze" {
+		if br, ok := e.(interface{ Burning() bool }); ok {
+			var flags byte
+			if br.Burning() {
+				flags |= 0x01
+			}
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerByte, Value: flags,
+			})
+		}
+	}
 	if wireID == "minecraft:witch" {
 		drinking := false
 		if us, ok := e.(interface{ UsingItem() bool }); ok {
@@ -412,28 +501,16 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: drinking},
 		)
 	}
-	if baby, ok := e.(interface{ Baby() bool }); ok {
-		switch {
-		case wireID == "minecraft:piglin":
-			entries = append(entries,
-				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: false},
-				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: baby.Baby()},
-			)
-		case func() bool { _, ok := zombieLikeBabyIDs[wireID]; return ok }():
-			entries = append(entries, v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()})
-		case func() bool { _, ok := ageableMobIDs[wireID]; return ok }():
-			entries = append(entries,
-				v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
-				v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
-			)
-		}
-	}
+	entries = appendAgeableMobMetadata(entries, wireID, e)
 	if sh, ok := e.(*entity.Sheep); ok && wireID == "minecraft:sheep" {
 		wool := byte(sh.WoolColor() & 0x0F)
 		if sh.Sheared() {
 			wool |= 0x10
 		}
 		entries = append(entries, v777.EntityDataEntry{Index: 18, Serializer: v777.SerByte, Value: wool})
+	}
+	if wireID == "minecraft:shulker" {
+		entries = appendShulkerMetadata(entries, e)
 	}
 	if sc, ok := e.(*entity.SulfurCube); ok && wireID == "minecraft:sulfur_cube" {
 		entries = append(entries,
@@ -444,7 +521,134 @@ func appendMobMetadata(data *javadata.Table, entries []v777.EntityDataEntry, e w
 			v777.EntityDataEntry{Index: 20, Serializer: v777.SerBoolean, Value: sc.FromBucket()},
 		)
 	}
+	if wireID == "minecraft:warden" {
+		if wa, ok := e.(interface{ ClientAnger() int }); ok {
+			entries = append(entries, v777.EntityDataEntry{
+				Index: 16, Serializer: v777.SerInt, Value: int32(wa.ClientAnger()),
+			})
+		}
+	}
+	entries = appendVillagerMetadata(data, entries, wireID, e)
 	return entries
+}
+
+func appendAgeableMobMetadata(entries []v777.EntityDataEntry, wireID string, e world.Entity) []v777.EntityDataEntry {
+	baby, ok := e.(interface{ Baby() bool })
+	if !ok {
+		return entries
+	}
+	switch {
+	case wireID == "minecraft:piglin":
+		entries = append(entries,
+			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: false},
+			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: baby.Baby()},
+		)
+	case func() bool { _, ok := zombieLikeBabyIDs[wireID]; return ok }():
+		entries = append(entries, v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()})
+	case func() bool { _, ok := ageableMobIDs[wireID]; return ok }():
+		entries = append(entries,
+			v777.EntityDataEntry{Index: 16, Serializer: v777.SerBoolean, Value: baby.Baby()},
+			v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: false},
+		)
+	}
+	return entries
+}
+
+func resolveVillagerData(data *javadata.Table, vType, prof string, level int) v777.EntityVillagerData {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	typeID, ok := data.VillagerTypeID(vType)
+	if !ok {
+		typeID, _ = data.VillagerTypeID("minecraft:plains")
+	}
+	profID, ok := data.VillagerProfessionID(prof)
+	if !ok {
+		profID, _ = data.VillagerProfessionID("minecraft:none")
+	}
+	if level < 1 {
+		level = 1
+	}
+	return v777.EntityVillagerData{
+		TypeID:       typeID,
+		ProfessionID: profID,
+		Level:        int32(level),
+	}
+}
+
+func appendVillagerMetadata(data *javadata.Table, entries []v777.EntityDataEntry, wireID string, e world.Entity) []v777.EntityDataEntry {
+	switch wireID {
+	case "minecraft:villager":
+		if v, ok := e.(*entity.Villager); ok {
+			vd := resolveVillagerData(data, v.Variant(), v.Profession(), v.MerchantLevel())
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
+	case "minecraft:zombie_villager":
+		if zv, ok := e.(interface{ VillagerData() (string, string) }); ok {
+			prof, vType := zv.VillagerData()
+			converting := false
+			if cv, ok := e.(interface{ Converting() bool }); ok {
+				converting = cv.Converting()
+			}
+			vd := resolveVillagerData(data, vType, prof, 1)
+			entries = append(entries,
+				v777.EntityDataEntry{Index: 17, Serializer: v777.SerInt, Value: int32(0)},
+				v777.EntityDataEntry{Index: 18, Serializer: v777.SerBoolean, Value: false},
+				v777.EntityDataEntry{Index: 19, Serializer: v777.SerBoolean, Value: converting},
+				v777.EntityDataEntry{Index: 20, Serializer: v777.SerVillagerData, Value: vd},
+			)
+		}
+	}
+	return entries
+}
+
+func appendShulkerMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	sh, ok := e.(interface {
+		AttachFace() cube.Face
+		Peek() uint8
+		Color() uint8
+	})
+	if !ok {
+		return entries
+	}
+	col := sh.Color()
+	if col <= 15 {
+		col = 15 - col
+	} else {
+		col = 16
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 16, Serializer: v777.SerDirection, Value: int32(sh.AttachFace())},
+		v777.EntityDataEntry{Index: 17, Serializer: v777.SerByte, Value: byte(sh.Peek())},
+		v777.EntityDataEntry{Index: 18, Serializer: v777.SerByte, Value: byte(col)},
+	)
+}
+
+func appendEndermanMetadata(data *javadata.Table, reg world.BlockRegistry, entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	carryOpt := java.None[int32]()
+	if cb, ok := e.(interface{ CarriedBlock() (world.Block, bool) }); ok {
+		if b, has := cb.CarriedBlock(); has && b != nil {
+			if sid := blockToJavaStateID(data, reg, b); sid > 0 {
+				carryOpt = java.Some(sid)
+			}
+		}
+	}
+	creepy := false
+	if a, ok := e.(interface{ Angry() bool }); ok {
+		creepy = a.Angry()
+	}
+	staredAt := false
+	if st, ok := e.(interface{ StaredAt() bool }); ok {
+		staredAt = st.StaredAt()
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 16, Serializer: v777.SerOptionalBlockState, Value: carryOpt},
+		v777.EntityDataEntry{Index: 17, Serializer: v777.SerBoolean, Value: creepy},
+		v777.EntityDataEntry{Index: 18, Serializer: v777.SerBoolean, Value: staredAt},
+	)
 }
 
 func livingEffectParticles(data *javadata.Table, effects []effect.Effect) ([]v777.ParticleOptions, bool) {
@@ -475,6 +679,36 @@ func livingEffectParticles(data *javadata.Table, effects []effect.Effect) ([]v77
 		return nil, false
 	}
 	return list, allAmbient
+}
+
+func appendBoatMetadata(entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
+	var hurtTime, hurtDir int32
+	var damage float32
+	var paddleLeft, paddleRight bool
+	if b, ok := beh.(interface {
+		RollingAmplitude() int
+		RollingDirection() int
+		Damage() float64
+	}); ok {
+		hurtTime = int32(b.RollingAmplitude())
+		hurtDir = int32(b.RollingDirection())
+		damage = float32(b.Damage())
+	}
+	if p, ok := beh.(interface {
+		PaddleLeft() bool
+		PaddleRight() bool
+	}); ok {
+		paddleLeft = p.PaddleLeft()
+		paddleRight = p.PaddleRight()
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerInt, Value: hurtTime},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerInt, Value: hurtDir},
+		v777.EntityDataEntry{Index: 10, Serializer: v777.SerFloat, Value: damage},
+		v777.EntityDataEntry{Index: 11, Serializer: v777.SerBoolean, Value: paddleLeft},
+		v777.EntityDataEntry{Index: 12, Serializer: v777.SerBoolean, Value: paddleRight},
+		v777.EntityDataEntry{Index: 13, Serializer: v777.SerInt, Value: int32(0)},
+	)
 }
 
 func appendTNTMetadata(data *javadata.Table, reg world.BlockRegistry, entries []v777.EntityDataEntry, beh entity.Behaviour) []v777.EntityDataEntry {
@@ -516,7 +750,11 @@ func appendCloudMetadata(data *javadata.Table, entries []v777.EntityDataEntry, b
 	var particle v777.ParticleOptions
 	if ab, ok := beh.(*entity.AreaEffectCloudBehaviour); ok {
 		radius = float32(ab.Radius())
-		if pid, _, _, ok := data.ResolveParticleType("minecraft:entity_effect"); ok {
+		if ab.Particle() == entity.CloudParticleDragonBreath {
+			if pid, _, _, ok := data.ResolveParticleType("minecraft:dragon_breath"); ok {
+				particle = v777.ParticleOptions{TypeID: pid, Power: 1.0}
+			}
+		} else if pid, _, _, ok := data.ResolveParticleType("minecraft:entity_effect"); ok {
 			particle = v777.ParticleOptions{TypeID: pid, Color: -1}
 			if effects := ab.Effects(); len(effects) > 0 {
 				c := effects[0].Type().RGBA()
@@ -572,6 +810,28 @@ func appendPaintingMetadata(data *javadata.Table, entries []v777.EntityDataEntry
 	return append(entries,
 		v777.EntityDataEntry{Index: 8, Serializer: v777.SerDirection, Value: dir},
 		v777.EntityDataEntry{Index: 9, Serializer: v777.SerPaintingVariant, Value: v777.PaintingVariantHolder{ID: variantID}},
+	)
+}
+
+func appendEndCrystalMetadata(entries []v777.EntityDataEntry, e world.Entity) []v777.EntityDataEntry {
+	var beamOpt java.Optional[java.Position]
+	var showBottom bool
+	if ec, ok := e.(interface {
+		ShowBase() bool
+		BeamTarget() (mgl64.Vec3, bool)
+	}); ok {
+		showBottom = ec.ShowBase()
+		if target, ok := ec.BeamTarget(); ok {
+			beamOpt = java.Some(java.Position{
+				X: int32(math.Floor(target[0])),
+				Y: int32(math.Floor(target[1])),
+				Z: int32(math.Floor(target[2])),
+			})
+		}
+	}
+	return append(entries,
+		v777.EntityDataEntry{Index: 8, Serializer: v777.SerOptionalBlockPos, Value: beamOpt},
+		v777.EntityDataEntry{Index: 9, Serializer: v777.SerBoolean, Value: showBottom},
 	)
 }
 

@@ -230,7 +230,11 @@ func (m *Mooshroom) Shear(tx *world.Tx) item.Stack {
 	if err != nil || len(stacks) == 0 {
 		return item.Stack{}
 	}
-	return stacks[0]
+	total := 0
+	for _, st := range stacks {
+		total += st.Count()
+	}
+	return stacks[0].Grow(total - stacks[0].Count())
 }
 
 // FinalizeSpawn chooses Java's rare brown mushroom-cow variant.

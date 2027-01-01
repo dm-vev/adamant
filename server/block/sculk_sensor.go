@@ -178,7 +178,8 @@ func (s SculkSensor) receiveVibration(tx *world.Tx, pos cube.Pos, info world.Vib
 	tx.ScheduleBlockUpdate(pos, state, time.Duration(activeTicks)*time.Second/20)
 	s.tryResonate(pos, tx, info)
 	source, _ := info.SourceEntity(tx)
-	tx.EmitGameEvent(world.GameEventSculkSensorTendrilsClicking, pos.Vec3Centre(), world.GameEventContext{Source: source})
+	owner, _ := info.ProjectileOwner(tx)
+	tx.EmitGameEvent(world.GameEventSculkSensorTendrilsClicking, pos.Vec3Centre(), world.GameEventContext{Source: source, ProjectileOwner: owner})
 	if !sensorWaterlogged(tx, pos) {
 		tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.sculk_sensor.clicking", Volume: 1, Pitch: sensorClickPitch(tx)})
 	}
@@ -209,6 +210,9 @@ func (s SculkSensor) tryResonate(pos cube.Pos, tx *world.Tx, info world.Vibratio
 }
 func (s SculkSensor) EntityStepOn(pos cube.Pos, tx *world.Tx, entity world.Entity) {
 	if entity == nil || entity.H().Type().EncodeEntity() == "minecraft:warden" || s.Phase != SculkSensorInactive {
+		return
+	}
+	if sn, ok := entity.(interface{ Sneaking() bool }); ok && sn.Sneaking() {
 		return
 	}
 	context := world.GameEventContext{AffectedState: s}
@@ -401,6 +405,9 @@ func (s CalibratedSculkSensor) ComparatorOutput(tx *world.Tx, pos cube.Pos) uint
 }
 func (s CalibratedSculkSensor) EntityStepOn(pos cube.Pos, tx *world.Tx, entity world.Entity) {
 	if entity == nil || entity.H().Type().EncodeEntity() == "minecraft:warden" || s.Phase != SculkSensorInactive {
+		return
+	}
+	if sn, ok := entity.(interface{ Sneaking() bool }); ok && sn.Sneaking() {
 		return
 	}
 	context := world.GameEventContext{AffectedState: s}

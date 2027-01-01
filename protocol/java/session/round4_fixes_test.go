@@ -102,7 +102,7 @@ func TestRound4ShiftClickContinuationPausesHandlingInput(t *testing.T) {
 		totalBegins = c.totalBegins
 		inputCounted = c.inputCounted
 		handlingAfter = s.HandlingInput()
-		invCount = slotItemOrEmpty(s.inv, 0).Count()
+		invCount = slotItemOrEmpty(s.inv, 8).Count()
 	})
 
 	// 10 crafting batches plus 1 trailing empty-grid check batch that breaks cleanly.
@@ -116,7 +116,7 @@ func TestRound4ShiftClickContinuationPausesHandlingInput(t *testing.T) {
 		t.Fatal("HandlingInput was not restored to true after shift-click")
 	}
 	if invCount != 40 {
-		t.Fatalf("inv[0] count = %d, want 40 sugar", invCount)
+		t.Fatalf("inv[8] count = %d, want 40 sugar", invCount)
 	}
 }
 

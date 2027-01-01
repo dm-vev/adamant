@@ -522,6 +522,10 @@ func (b *oceanBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	return b.tickNautilus(e, tx)
 }
 func (b *oceanBehaviour) tickNautilus(e *Ent, tx *world.Tx) *Movement {
+	self := e.living()
+	if b.ai.checkDespawn(b.ai.Mob(e, self)) {
+		return nil
+	}
 	_, inWater := tx.Liquid(cube.PosFromVec3(e.Position()))
 	if b.kind == oceanNautilus {
 		if inWater {
@@ -542,13 +546,13 @@ func (b *oceanBehaviour) tickNautilus(e *Ent, tx *world.Tx) *Movement {
 		}
 	}
 	target := world.Entity(nil)
-	if b.kind == oceanZombieNautilus && !b.tamed {
+	if b.kind == oceanZombieNautilus && !b.tamed && tx.World().Difficulty() != world.DifficultyPeaceful {
 		target = oceanNearestTarget(tx, e.Position(), b.followRange)
 	}
 	if target != nil {
 		if target.Position().Sub(e.Position()).Len() < 1.5 && b.attackCooldown == 0 {
 			if l, ok := target.(Living); ok {
-				l.Hurt(4, AttackDamageSource{Attacker: e})
+				l.Hurt(4, AttackDamageSource{Attacker: self})
 			}
 			b.attackCooldown = 20
 		} else {
@@ -626,12 +630,17 @@ func oceanNearestTarget(tx *world.Tx, p mgl64.Vec3, r float64) world.Entity {
 		if e == nil {
 			return
 		}
+		l, ok := e.(Living)
+		if !ok || l.Dead() {
+			return
+		}
+		if gm, ok := e.(interface{ GameMode() world.GameMode }); ok && !gm.GameMode().AllowsTakingDamage() {
+			return
+		}
 		d := e.Position().Sub(p).LenSqr()
 		if d < dist {
-			if _, ok := e.(Living); ok {
-				dist = d
-				best = e
-			}
+			dist = d
+			best = e
 		}
 	}
 	for player := range tx.PlayersNear(p, r) {

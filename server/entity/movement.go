@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -463,7 +464,11 @@ func blockBBoxsAround(source world.BlockSource, box cube.BBox, buf []cube.BBox) 
 		for x := minX; x < maxX; x++ {
 			for z := minZ; z < maxZ; z++ {
 				pos := cube.Pos{x, y, z}
-				boxes := source.Block(pos).Model().BBox(pos, source)
+				b := source.Block(pos)
+				if _, isPortal := b.(block.Portal); isPortal {
+					continue
+				}
+				boxes := b.Model().BBox(pos, source)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -508,6 +513,9 @@ func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, bu
 				if !loaded {
 					continue
 				}
+				if _, isPortal := b.(block.Portal); isPortal {
+					continue
+				}
 				boxes := b.Model().BBox(pos, tx)
 				if len(boxes) == 0 {
 					continue
@@ -549,7 +557,11 @@ func blockBBoxsAroundView(v *world.ReadView, minX, minY, minZ, maxX, maxY, maxZ 
 					buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
 					continue
 				}
-				boxes := v.Block(pos).Model().BBox(pos, v)
+				b := v.Block(pos)
+				if _, isPortal := b.(block.Portal); isPortal {
+					continue
+				}
+				boxes := b.Model().BBox(pos, v)
 				if len(boxes) == 0 {
 					continue
 				}

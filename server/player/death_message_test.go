@@ -89,6 +89,58 @@ func translationOf(t text.Text) (key string, args []string, ok bool) {
 	return "", nil, false
 }
 
+type keyedTestDamageSource struct {
+	key    string
+	killer world.Entity
+}
+
+func (s keyedTestDamageSource) ReducedByArmour() bool     { return true }
+func (s keyedTestDamageSource) ReducedByResistance() bool { return true }
+func (s keyedTestDamageSource) Fire() bool                { return false }
+func (s keyedTestDamageSource) IgnoreTotem() bool         { return false }
+func (s keyedTestDamageSource) DeathMessageKey() string   { return s.key }
+func (s keyedTestDamageSource) Killer() world.Entity      { return s.killer }
+
+func TestDeathMessageKeyedSource(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	job := w.Do(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		cases := []struct {
+			name    string
+			src     world.DamageSource
+			key     string
+			params  []string
+			console string
+		}{
+			{"in fire", keyedTestDamageSource{key: "death.attack.inFire"}, "death.attack.inFire", []string{"Victim"}, "§rVictim went up in flames"},
+			{"on fire", keyedTestDamageSource{key: "death.attack.onFire"}, "death.attack.onFire", []string{"Victim"}, "§rVictim burned to death"},
+			{"fireball without killer", keyedTestDamageSource{key: "death.attack.fireball"}, "death.attack.fireball", []string{"Victim"}, "§rVictim was fireballed"},
+			{"bad respawn point", keyedTestDamageSource{key: "death.attack.badRespawnPoint.message"}, "death.attack.badRespawnPoint.message", []string{"Victim"}, "§rVictim was killed by [Intentional Game Design]"},
+			{"generic kill", keyedTestDamageSource{key: "death.attack.genericKill"}, "death.attack.genericKill", []string{"Victim"}, "§rVictim was killed"},
+		}
+		for _, c := range cases {
+			tr, args := deathMessage("Victim", pos, c.src, tx)
+			got := tr.F(args...)
+			key, params, ok := translationOf(got.Text(language.English))
+			if !ok || key != c.key {
+				t.Errorf("%s: key %q, want %q", c.name, key, c.key)
+			}
+			if !slices.Equal(params, c.params) {
+				t.Errorf("%s: params %v, want %v", c.name, params, c.params)
+			}
+			if console := got.String(); console != c.console {
+				t.Errorf("%s: console %q, want %q", c.name, console, c.console)
+			}
+		}
+	})
+	<-job.Done()
+	if err := job.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMobNameInWords(t *testing.T) {
 	t.Parallel()
 	for id, want := range map[string]string{"cow": "Cow", "cave_spider": "Cave Spider", "zombie_villager_v2": "Zombie Villager V2", "a__b": "A  B", "": ""} {

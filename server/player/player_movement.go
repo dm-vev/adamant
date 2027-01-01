@@ -350,7 +350,7 @@ func (p *Player) showMove() {
 	if !p.moved {
 		return
 	}
-	byServer := p.movedByServer
+	byServer := p.movedByServer && p.Riding() == nil
 	p.moved, p.movedByServer = false, false
 	pos, rot, onGround := p.Position(), p.Rotation(), p.OnGround()
 	move, teleport := p.data.Moves.Move(pos, rot, rot.Yaw(), mgl64.Vec3{}, onGround, true, 0)
@@ -432,7 +432,7 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 	// ServerEntity shows that of a player, so that the moves of a crowd go
 	// out in one batch a tick rather than in one for every move.
 	p.moved = true
-	if !p.client().ClientMoving() {
+	if !p.client().ClientMoving() && p.Riding() == nil {
 		p.movedByServer = true
 	}
 	if ac := p.anticheat(); ac != nil && !ac.clientMove {
@@ -482,7 +482,11 @@ func (p *Player) Move(deltaPos mgl64.Vec3, deltaYaw, deltaPitch float64) {
 		p.onGroundTick, p.hasOnGroundTick = p.tx.CurrentTick(), true
 	}
 	p.emitMovementGameEvents(deltaPos)
-	p.updateFallState(deltaPos.Y())
+	if p.Riding() != nil {
+		p.ResetFallDistance()
+	} else {
+		p.updateFallState(deltaPos.Y())
+	}
 
 	p.checkMovementStatistics(deltaPos)
 }
@@ -692,7 +696,11 @@ func (p *Player) clipMoveAgainstSource(source world.BlockSource, pos, delta mgl6
 				if p.tx != nil && !p.movementChunkReady(bp) {
 					continue
 				}
-				boxes := source.Block(bp).Model().BBox(bp, source)
+				blk := source.Block(bp)
+				if _, isPortal := blk.(block.Portal); isPortal {
+					continue
+				}
+				boxes := blk.Model().BBox(bp, source)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -863,6 +871,9 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 					continue
 				}
 				if b, ok := p.blockAtRID(pos, rid, flags, reg); ok {
+					if _, isPortal := b.(block.Portal); isPortal {
+						continue
+					}
 					for _, box := range b.Model().BBox(pos, p.tx) {
 						blocks = append(blocks, box.Translate(pos.Vec3()))
 					}
@@ -1035,6 +1046,9 @@ func (p *Player) checkOnGround(deltaPos mgl64.Vec3) bool {
 					continue
 				}
 				if blk, ok := p.blockAtRID(pos, rid, flags, reg); ok {
+					if _, isPortal := blk.(block.Portal); isPortal {
+						continue
+					}
 					for _, bb := range blk.Model().BBox(pos, p.tx) {
 						if bb.Translate(pos.Vec3()).IntersectsWith(box) {
 							return true

@@ -8,16 +8,18 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
 // eyeRecorder has where a viewer was shown the eye of ender, and the
-// particles it was shown.
+// particles and sounds it was shown.
 type eyeRecorder struct {
 	world.NopViewer
 	pos       mgl64.Vec3
 	moves     int
 	particles map[world.Particle]mgl64.Vec3
+	sounds    []world.Sound
 }
 
 func (r *eyeRecorder) ViewEntityMovement(_ world.Entity, pos mgl64.Vec3, _ cube.Rotation, _ bool) {
@@ -37,6 +39,10 @@ func (r *eyeRecorder) ViewEntityMove(_ world.Entity, m *world.EntityMove) {
 func (r *eyeRecorder) ViewParticle(pos mgl64.Vec3, p world.Particle) { r.particles[p] = pos }
 func (r *eyeRecorder) ViewParticleShared(pos mgl64.Vec3, p world.Particle, _ *world.Broadcast) {
 	r.particles[p] = pos
+}
+func (r *eyeRecorder) ViewSound(_ mgl64.Vec3, s world.Sound) { r.sounds = append(r.sounds, s) }
+func (r *eyeRecorder) ViewSoundShared(_ mgl64.Vec3, s world.Sound, _ *world.Broadcast) {
+	r.sounds = append(r.sounds, s)
 }
 
 // throwEye throws an eye of ender of conf from the origin at y 70, seen by a
@@ -102,6 +108,10 @@ func TestEyeOfEnderFliesAndDrops(t *testing.T) {
 	}
 	if _, ok := recorder.particles[particle.EyeOfEnderDeath{}]; ok {
 		t.Error("a dropped eye shattered")
+	}
+	wantSound := sound.Custom{Name: "entity.ender_eye.death", Volume: 1, Pitch: 1}
+	if len(recorder.sounds) != 1 || recorder.sounds[0] != wantSound {
+		t.Fatalf("death sounds = %#v, want [%#v]", recorder.sounds, wantSound)
 	}
 }
 

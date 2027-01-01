@@ -60,6 +60,9 @@ type (
 		// Projectile and Owner are the world.Entity that dealt the damage and
 		// the one that fired the projectile respectively.
 		Projectile, Owner world.Entity
+		// Burning marks incendiary projectiles (such as Blaze small fireballs)
+		// that count as both projectile and fire damage.
+		Burning bool
 	}
 
 	// ExplosionDamageSource is used for damage caused by an explosion.
@@ -82,6 +85,9 @@ type (
 	GenericDamageSource struct{}
 	// DryOutDamageSource is the damage a dolphin takes drying out on land.
 	DryOutDamageSource struct{}
+	// OnFireDamageSource is the periodic damage of burning on fire
+	// (DamageTypes.ON_FIRE), which bypasses armour unlike walking into a fire block.
+	OnFireDamageSource struct{}
 	// IndirectMagicDamageSource is magic damage dealt through something,
 	// such as the beam of a guardian.
 	IndirectMagicDamageSource struct {
@@ -98,10 +104,17 @@ type (
 	}
 )
 
-func (DryOutDamageSource) ReducedByArmour() bool      { return false }
-func (DryOutDamageSource) ReducedByResistance() bool  { return true }
-func (DryOutDamageSource) Fire() bool                 { return false }
-func (DryOutDamageSource) IgnoreTotem() bool          { return false }
+func (DryOutDamageSource) ReducedByArmour() bool     { return false }
+func (DryOutDamageSource) ReducedByResistance() bool { return true }
+func (DryOutDamageSource) Fire() bool                { return false }
+func (DryOutDamageSource) IgnoreTotem() bool         { return false }
+func (OnFireDamageSource) ReducedByArmour() bool     { return false }
+func (OnFireDamageSource) ReducedByResistance() bool { return true }
+func (OnFireDamageSource) Fire() bool                { return true }
+func (OnFireDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
+	return e == enchantment.FireProtection
+}
+func (OnFireDamageSource) IgnoreTotem() bool          { return false }
 func (GenericDamageSource) ReducedByArmour() bool     { return false }
 func (GenericDamageSource) ReducedByResistance() bool { return true }
 func (GenericDamageSource) Fire() bool                { return false }
@@ -149,9 +162,9 @@ func (DrowningDamageSource) Fire() bool                   { return false }
 func (DrowningDamageSource) IgnoreTotem() bool            { return false }
 func (ProjectileDamageSource) ReducedByResistance() bool  { return true }
 func (ProjectileDamageSource) ReducedByArmour() bool      { return true }
-func (ProjectileDamageSource) Fire() bool                 { return false }
-func (ProjectileDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
-	return e == enchantment.ProjectileProtection
+func (s ProjectileDamageSource) Fire() bool               { return s.Burning }
+func (s ProjectileDamageSource) AffectedByEnchantment(e item.EnchantmentType) bool {
+	return e == enchantment.ProjectileProtection || (s.Burning && e == enchantment.FireProtection)
 }
 func (ProjectileDamageSource) IgnoreTotem() bool        { return false }
 func (ExplosionDamageSource) ReducedByResistance() bool { return true }

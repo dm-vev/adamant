@@ -1,9 +1,11 @@
 package entity
 
 import (
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // Interactable represents an entity that can be interacted with by a user.
@@ -37,6 +39,17 @@ type VehicleJumpInput interface {
 // VehicleController represents a vehicle that may decide which passenger controls it.
 type VehicleController interface {
 	ControlsVehicle(passenger world.Entity) bool
+}
+
+// VehicleMover is implemented by vehicles whose position and rotation may be
+// driven directly by their controlling passenger's client.
+type VehicleMover interface {
+	ClientMoveVehicle(tx *world.Tx, pos mgl64.Vec3, rot cube.Rotation, onGround bool) (mgl64.Vec3, cube.Rotation, bool)
+}
+
+// BoatPaddler is implemented by boats that expose client-driven paddle state.
+type BoatPaddler interface {
+	SetPaddleState(tx *world.Tx, left, right bool)
 }
 
 // PassengerDismounter removes a specific passenger from a vehicle.

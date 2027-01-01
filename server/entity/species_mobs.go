@@ -63,16 +63,16 @@ type speciesState struct {
 	mc      *MovementComputer
 	random  vanilla.Random
 	// randomSeeded is set once random has been seeded.
-	randomSeeded                             bool
-	speed, attack                            float64
-	fuse, swell, cooldown, jumpDelay, size   int
-	charged, ignited, climbing, dead, loaded bool
-	carried                                  world.Block
-	passenger                                *world.EntityHandle
-	ai                                       MobAI
-	swellDir                                 int
-	friends                                  *silverfishWakeUpFriendsGoal
-	cubeAI                                   cubeAI
+	randomSeeded                                           bool
+	speed, attack                                          float64
+	fuse, swell, cooldown, jumpDelay, size                 int
+	charged, ignited, climbing, dead, loaded, droppedSkull bool
+	carried                                                world.Block
+	passenger                                              *world.EntityHandle
+	ai                                                     MobAI
+	swellDir                                               int
+	friends                                                *silverfishWakeUpFriendsGoal
+	cubeAI                                                 cubeAI
 
 	// The anger of an enderman as a NeutralMob, and the state it screams
 	// and stares in.
@@ -405,7 +405,10 @@ func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 		return 0, false
 	}
 	if _, ok := src.(LightningDamageSource); ok && s.kind == creeperSpecies {
-		s.charged = true
+		if !s.charged {
+			s.charged = true
+			m.updateState()
+		}
 	}
 	if s.kind == endermanSpecies {
 		after, ok := m.endermanHurt(src)
@@ -428,6 +431,9 @@ func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if !ok {
 		return 0, false
 	}
+	if d, ok = mobEffectDamage(s.effects, d, src); !ok {
+		return 0, false
+	}
 	s.health.AddHealth(-d)
 	s.ai.Hurt(src)
 	m.view(HurtAction{})
@@ -440,6 +446,15 @@ func (m *speciesMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 		dropAllDeathLoot(m.tx, m, src)
 	}
 	return d, true
+}
+
+func (c *creeper) tryDropMobSkull() bool {
+	s := c.s()
+	if !s.charged || s.droppedSkull {
+		return false
+	}
+	s.droppedSkull = true
+	return true
 }
 func (m *speciesMob) Heal(h float64, _ world.HealingSource) float64 {
 	if h <= 0 || m.Dead() {

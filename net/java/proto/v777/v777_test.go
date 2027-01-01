@@ -550,6 +550,7 @@ func TestPlayS2CAllFamilies(t *testing.T) {
 		&PlayS2CSetEquipmentPacket{EntityID: 500, Slots: []EquipmentEntry{{Slot: EquipmentMainHand, Item: ItemStack{Count: 1, ItemID: 50}}, {Slot: EquipmentHead, Item: ItemStack{}}}},
 		&PlayS2CSetEntityLinkPacket{SourceID: 500, DestID: 501},
 		&PlayS2CSetPassengersPacket{VehicleID: 501, Passengers: []int32{77, 500}},
+		&PlayS2CMoveVehiclePacket{PosRot: PositionAndRotation{Pos: Vec3{12.5, 63.0, -4.25}, Yaw: 90, Pitch: 0}},
 		&PlayS2CUpdateAttributesPacket{EntityID: 77, Attributes: []AttributeSnapshot{{AttributeID: 0, Base: 20.0, Modifiers: []AttributeModifier{{ID: "minecraft:boost", Amount: 4.0, Operation: 0}}}}},
 		&PlayS2CUpdateMobEffectPacket{EntityID: 77, EffectID: 1, Amplifier: 2, DurationTicks: 600, Flags: 0x07},
 		&PlayS2CRemoveMobEffectPacket{EntityID: 77, EffectID: 1},

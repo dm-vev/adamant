@@ -164,6 +164,16 @@ func (t *Table) BlockEntityTypeName(id int32) (string, bool) {
 	return lookupIndexName(t.builtinRegs, "minecraft:block_entity_type", id)
 }
 
+// VillagerTypeID returns the numeric minecraft:villager_type registry ID for name in this table.
+func (t *Table) VillagerTypeID(name string) (int32, bool) {
+	return lookupIndexID(t.builtinRegs, "minecraft:villager_type", name)
+}
+
+// VillagerProfessionID returns the numeric minecraft:villager_profession registry ID for name in this table.
+func (t *Table) VillagerProfessionID(name string) (int32, bool) {
+	return lookupIndexID(t.builtinRegs, "minecraft:villager_profession", name)
+}
+
 // RegistryID looks up an entry ID in any built-in or synchronized registry in this table.
 func (t *Table) RegistryID(registry, name string) (int32, bool) {
 	reg := normalizeID(registry)

@@ -62,6 +62,10 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 	if c != nil {
 		ctrl := c
 		s.control.Store(&ctrl)
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.selfCtrl = c
+		ex.mu.Unlock()
 		s.cachedGameMode.Store(GameTypeFromMode(c.GameMode()))
 		s.lastPos = c.Position()
 		s.lastRot = c.Rotation()
@@ -78,7 +82,7 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
 	s.SendGameMode(c)
 	s.SendAbilities(c)
-	s.SendSpeed(c.Speed())
+	s.sendBaseSpeed(c.Speed(), true)
 	s.SendPermissions(c)
 
 	held := 0
@@ -97,7 +101,9 @@ func (s *Session) Spawn(c Controllable, tx *world.Tx) {
 	}
 	s.ViewEntityState(c)
 	s.ResyncInventory()
+	s.sendArmorAttributes(true)
 	s.sendCommands(tx, c)
+	s.commandsDirty.Store(false)
 	s.SendPlayerSpawn(pos)
 	if tx != nil && tx.World() != nil {
 		s.SetPlayerSpawn(tx.World().Spawn(), tx.World().Dimension())
@@ -160,6 +166,10 @@ func (s *Session) Close(tx *world.Tx) {
 		s.entityMu.Unlock()
 		s.clearTrackedPositions()
 		s.control.Store(nil)
+		ex := s.extras()
+		ex.mu.Lock()
+		ex.selfCtrl = nil
+		ex.mu.Unlock()
 	})
 	if panicValue != nil {
 		panic(panicValue)

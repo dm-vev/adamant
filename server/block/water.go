@@ -112,8 +112,9 @@ func (w Water) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
 		tx.SetLiquid(pos, nil)
 		return
 	}
-	if w.Depth < 8 && !w.Falling && tx.World().GameRuleBool("water_source_conversion") {
-		// Attempt to form new water source blocks.
+	if (w.Depth < 8 || w.Falling) && tx.World().GameRuleBool("water_source_conversion") {
+		// Attempt to form new water source blocks (including falling water
+		// entering a pool flanked by 2+ horizontal sources above a solid/source floor).
 		displacer, _ := tx.Block(pos).(world.LiquidDisplacer)
 		count := 0
 		pos.Neighbours(func(neighbour cube.Pos) {

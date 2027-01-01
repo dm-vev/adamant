@@ -219,7 +219,7 @@ func (d *Data) FillDefault() {
 	d.RandomTickSpeed = 1
 	d.RespawnBlocksExplode = true
 	d.SendCommandFeedback = true
-	d.ServerChunkTickRange = 6
+	d.ServerChunkTickRange = 8
 	d.ShowBorderEffect = true
 	d.ShowDeathMessages = true
 	d.ShowTags = true

@@ -3,6 +3,7 @@ package session
 import (
 	"image/color"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/net/java"
@@ -552,6 +553,16 @@ func decodeItemStackWithDepth(data *javadata.Table, st v777.ItemStack, depth int
 	return s
 }
 
+func applyDecodedFireworks(s item.Stack, c v777.DataComponent) item.Stack {
+	if fw, ok := s.Item().(item.Firework); ok {
+		if flight, ok := fireworkFlightDuration(c.Raw); ok && flight >= 1 && flight <= 3 {
+			fw.Duration = time.Duration(flight) * (time.Second / 2)
+			return s.WithItem(fw)
+		}
+	}
+	return s
+}
+
 func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataComponent, maxDur, customMaxDur, depth int) item.Stack {
 	compName, ok := data.DataComponentTypeName(c.TypeID)
 	if !ok {
@@ -608,6 +619,8 @@ func applyDecodedComponent(data *javadata.Table, s item.Stack, c v777.DataCompon
 				s = s.WithItem(m)
 			}
 		}
+	case "minecraft:fireworks":
+		s = applyDecodedFireworks(s, c)
 	case "minecraft:trim":
 		if len(c.Raw) > 0 {
 			if trim, ok := decodeArmorTrimRaw(data, c.Raw); ok {

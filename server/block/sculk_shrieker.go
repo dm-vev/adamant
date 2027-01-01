@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/block/model"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
@@ -18,7 +19,7 @@ import (
 // SculkShrieker owns Java's vibration listener and its block-entity warning
 // state. Warning cooldowns belong to each responsible player's tracker.
 type SculkShrieker struct {
-	solid
+	sourceWaterDisplacer
 	WarningLevel            int
 	CanSummon               bool
 	Shrieking               bool
@@ -26,6 +27,16 @@ type SculkShrieker struct {
 	shriekerState           map[string]any
 	nativeVibrationListener map[string]any
 }
+
+// Model returns the bottom half-slab collision shape of a sculk shrieker
+// (y = 0..0.5), matching vanilla SculkShriekerBlock.COLLIDER.
+func (SculkShrieker) Model() world.BlockModel { return model.Slab{} }
+
+// SideClosed reports that only the bottom face of a sculk shrieker blocks liquid flow.
+func (SculkShrieker) SideClosed(pos, side cube.Pos, _ *world.Tx) bool { return side[1] == pos[1]-1 }
+
+// LightDiffusionLevel returns 0 so sculk shriekers do not cast opaque full-block shadows.
+func (SculkShrieker) LightDiffusionLevel() uint8 { return 0 }
 
 func (s SculkShrieker) UseOnBlock(pos cube.Pos, face cube.Face, _ mgl64.Vec3, tx *world.Tx, user item.User, ctx *item.UseContext) bool {
 	pos, _, used := firstReplaceable(tx, pos, face, s)
@@ -45,11 +56,14 @@ func (s SculkShrieker) EncodeBlock() (string, map[string]any) {
 	return "minecraft:sculk_shrieker", map[string]any{"active": boolByte(s.Shrieking), "can_summon": boolByte(s.CanSummon)}
 }
 func (s SculkShrieker) BreakInfo() BreakInfo {
-	return newBreakInfo(3, alwaysHarvestable, pickaxeEffective, silkTouchOnlyDrop(SculkShrieker{}))
+	return newBreakInfo(3, alwaysHarvestable, hoeEffective, silkTouchOnlyDrop(SculkShrieker{}))
 }
 
 func (s SculkShrieker) EntityStepOn(pos cube.Pos, tx *world.Tx, e world.Entity) {
 	if e == nil || e.H().Type().EncodeEntity() != "minecraft:player" {
+		return
+	}
+	if gm, ok := e.(interface{ GameMode() world.GameMode }); ok && gm.GameMode() == world.GameModeSpectator {
 		return
 	}
 	s.tryShriek(pos, tx, e)
@@ -108,6 +122,9 @@ func (s SculkShrieker) tryShriek(pos cube.Pos, tx *world.Tx, player world.Entity
 	if player == nil || player.H().Type().EncodeEntity() != "minecraft:player" || s.Shrieking {
 		return
 	}
+	if gm, ok := player.(interface{ GameMode() world.GameMode }); ok && gm.GameMode() == world.GameModeSpectator {
+		return
+	}
 	s.WarningLevel = 0
 	if s.canRespond(tx) {
 		warning, warned := tx.TryWarnWarden(pos, player)
@@ -125,7 +142,8 @@ func (s SculkShrieker) shriek(pos cube.Pos, tx *world.Tx, source world.Entity) {
 	s.Shrieking = true
 	tx.SetBlock(pos, s, nil)
 	tx.ScheduleBlockUpdate(pos, s, 90*time.Second/20)
-	tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.sculk_shrieker.shriek", Volume: 1, Pitch: 1})
+	pitch := 0.6 + rand.Float64()*0.4
+	tx.PlaySound(pos.Vec3Centre(), sound.Custom{Name: "block.sculk_shrieker.shriek", Volume: 2, Pitch: pitch})
 	tx.EmitGameEvent(world.GameEventShriek, pos.Vec3Centre(), world.GameEventContext{Source: source})
 }
 func (s SculkShrieker) ScheduledTick(pos cube.Pos, tx *world.Tx, _ *rand.Rand) {
@@ -195,7 +213,7 @@ func (s SculkShrieker) canWardenOccupy(pos cube.Pos, tx *world.Tx) bool {
 					return false
 				}
 				for _, collision := range tx.Block(p).Model().BBox(p, tx) {
-					if collision.IntersectsWith(box) {
+					if collision.Translate(p.Vec3()).IntersectsWith(box) {
 						return false
 					}
 				}

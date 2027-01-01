@@ -70,6 +70,9 @@ type BellUseRejectedAction struct {
 	Bell Bell
 }
 
+// EndGatewayCooldownAction triggers the 40-tick purple cooldown beacon beam on an End gateway.
+type EndGatewayCooldownAction struct{ action }
+
 // action implements the Action interface. Structures in this package may embed it to gets its functionality
 // out of the box.
 type action struct{}

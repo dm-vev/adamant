@@ -1142,6 +1142,8 @@ func (j *javaJoin) sendInitialPlayState(s *Session, g client.Game) error {
 		},
 		&v777.PlayS2CSetHeldSlotPacket{Slot: 0},
 		stonecutterUpdateRecipesPacket(s.table()),
+		&v777.PlayS2CRecipeBookSettingsPacket{},
+		craftingRecipeBookPacket(s.table()),
 		&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()},
 		&v777.PlayS2CGameEventPacket{Event: v777.GameEventLevelChunksStart},
 	}

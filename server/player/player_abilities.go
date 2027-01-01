@@ -88,6 +88,7 @@ func (p *Player) StartFlying() {
 		return
 	}
 	p.flying = true
+	p.ResetFallDistance()
 	p.client().SendGameMode(p)
 }
 
@@ -162,12 +163,18 @@ func (p *Player) Immobile() bool {
 func (p *Player) SetGameMode(mode world.GameMode) {
 	previous := p.GameMode()
 	p.gameMode = mode
+	if mode != previous {
+		p.ResetFallDistance()
+	}
 	if !mode.AllowsInteraction() {
 		p.cancelItemUse()
 	}
 
+	var gameModeSent bool
 	if !mode.AllowsFlying() {
+		wasFlying := p.flying
 		p.StopFlying()
+		gameModeSent = wasFlying && !p.flying
 	}
 	if !mode.Visible() {
 		p.SetInvisible()
@@ -175,7 +182,9 @@ func (p *Player) SetGameMode(mode world.GameMode) {
 		p.SetVisible()
 	}
 
-	p.client().SendGameMode(p)
+	if !gameModeSent {
+		p.client().SendGameMode(p)
+	}
 	viewers, release := p.viewers()
 	for _, v := range viewers {
 		v.ViewEntityGameMode(p)

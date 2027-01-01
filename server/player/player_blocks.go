@@ -35,6 +35,10 @@ type breakingState struct {
 // immediately and the block will not be broken. StartBreaking will stop the breaking of any block that the
 // player might be breaking before this method is called.
 func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
+	if p.tryExtinguishFire(pos, face) {
+		p.AbortBreaking()
+		return
+	}
 	if p.breaking && pos == p.breakingPos {
 		// The client continues breaking the block it breaks, as it says
 		// with ContinueDestroyBlock: the break keeps its start.
@@ -52,20 +56,6 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	if _, air := b.(block.Air); air {
 		// The block was air, so it can't be broken by the player.
 		return
-	}
-	if side, ok := p.tx.BlockLoaded(pos.Side(face)); ok {
-		if _, isFire := side.(block.Fire); isFire {
-			ctx := NewEventContext(p.tx, p)
-			if p.Handler().HandleFireExtinguish(ctx, pos); ctx.Cancelled() {
-				// Resend the block because on client side that was extinguished
-				p.resendNearbyBlocks(pos, face)
-				return
-			}
-
-			p.tx.SetBlock(pos.Side(face), nil, nil)
-			p.tx.PlaySound(pos.Vec3(), sound.FireExtinguish{})
-			return
-		}
 	}
 
 	held, _ := p.HeldItems()
@@ -100,6 +90,44 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 		viewer.ViewBlockAction(pos, block.StartCrackAction{BreakTime: p.lastBreakDuration})
 	}
 	releaseBorrowedViewers(p.tx, viewers, release)
+}
+
+// extinguishFire fires HandleFireExtinguish for firePos and removes the fire
+// with the extinguish sound and arm swing unless cancelled.
+func (p *Player) extinguishFire(firePos cube.Pos) {
+	ctx := NewEventContext(p.tx, p)
+	if p.Handler().HandleFireExtinguish(ctx, firePos); ctx.Cancelled() {
+		p.resendNearbyBlocks(firePos)
+		return
+	}
+	p.tx.SetBlock(firePos, nil, nil)
+	p.tx.PlaySound(firePos.Vec3Centre(), sound.FireExtinguish{})
+	p.SwingArm()
+}
+
+// tryExtinguishFire extinguishes fire at pos or on the clicked face if the
+// player may reach and edit it, returning true when fire was handled.
+func (p *Player) tryExtinguishFire(pos cube.Pos, face cube.Face) bool {
+	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() || !p.Permissions().Allows(client.AbilityMine) {
+		return false
+	}
+	firePos := pos
+	b, loaded := p.tx.BlockLoaded(firePos)
+	if !loaded {
+		return false
+	}
+	if _, ok := b.(block.Fire); !ok {
+		firePos = pos.Side(face)
+		b, loaded = p.tx.BlockLoaded(firePos)
+		if !loaded {
+			return false
+		}
+		if _, ok := b.(block.Fire); !ok {
+			return false
+		}
+	}
+	p.extinguishFire(firePos)
+	return true
 }
 
 // cannotBreakInCreative reports whether i prevents breaking blocks in creative mode,
@@ -297,6 +325,10 @@ func (p *Player) BreakBlock(pos cube.Pos) {
 	}
 	b, loaded := p.tx.BlockLoaded(pos)
 	if !loaded {
+		return
+	}
+	if _, isFire := b.(block.Fire); isFire {
+		p.extinguishFire(pos)
 		return
 	}
 	if _, air := b.(block.Air); air {

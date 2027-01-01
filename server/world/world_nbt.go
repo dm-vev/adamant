@@ -317,19 +317,20 @@ func (w *World) dropStaleBlockEntities(col *Column, pos ChunkPos, entities []chu
 // decodeBlockEntities uses the same registry and position tracking for saved
 // and generated block entities.
 func (w *World) decodeBlockEntities(c *Column, entities []chunk.BlockEntity) {
-	if c.dirty != nil {
-		w.decodeBlockEntitiesAt(c, c.pos, entities)
-		return
-	}
-	w.decodeBlockEntitiesFiltered(c, ChunkPos{}, false, entities)
+	w.decodeBlockEntitiesFiltered(c, c.pos, c.dirty != nil, entities, false)
 }
 
 func (w *World) decodeBlockEntitiesAt(c *Column, pos ChunkPos, entities []chunk.BlockEntity) {
-	w.decodeBlockEntitiesFiltered(c, pos, true, entities)
+	w.decodeBlockEntitiesFiltered(c, pos, true, entities, false)
 }
 
-func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bool, entities []chunk.BlockEntity) {
+func (w *World) decodeGeneratedBlockEntities(c *Column, entities []chunk.BlockEntity) {
+	w.decodeBlockEntitiesFiltered(c, c.pos, c.dirty != nil, entities, true)
+}
+
+func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bool, entities []chunk.BlockEntity, notify bool) {
 	r := w.Range()
+	updated := false
 	for _, be := range entities {
 		if be.Pos.OutOfBounds(r) || (checkPos && chunkPosFromBlockPos(be.Pos) != pos) {
 			w.log.Debug("read column: skipping out-of-bounds block entity", "position", be.Pos, "chunk", pos)
@@ -356,5 +357,15 @@ func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bo
 			decoded = tracked.WithTrackingHandle(w.TrackPosition(be.Pos, tracked.TrackingHandle()))
 		}
 		c.updateBlockEntity(be.Pos, decoded)
+		if notify {
+			updated = true
+			c.invalidateSubChunk(c.SubIndex(int16(be.Pos.Y())))
+			if len(c.viewers) > 0 {
+				w.viewBlockUpdate(c, be.Pos, decoded, 0)
+			}
+		}
+	}
+	if updated {
+		c.invalidateBlockEntityPayloads()
 	}
 }

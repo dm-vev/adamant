@@ -39,20 +39,66 @@ type teleporter interface {
 // spawn.
 func teleport(e *Ent, tx *world.Tx, _ trace.Result) {
 	behaviour := e.Behaviour().(*ProjectileBehaviour)
-	if behaviour.PortalTravel() {
+	ownerHandle := behaviour.Owner()
+	if owner, ok := ownerHandle.Entity(tx); ok {
+		teleportOwnerInTx(owner, tx, behaviour.oldPos)
 		return
 	}
-	owner, _ := behaviour.Owner().Entity(tx)
+	if !behaviour.PortalTravel() || ownerHandle == nil {
+		return
+	}
+	destWorld := tx.World()
+	dest := behaviour.oldPos
+	fallDamage := destWorld.FallDamage()
+	ownerHandle.Do(func(ownerTx *world.Tx, owner world.Entity) {
+		if ownerTx.World() == destWorld {
+			teleportOwnerInTx(owner, ownerTx, dest)
+			return
+		}
+		if !canPearlTeleportOwner(owner) {
+			return
+		}
+		tp, ok := owner.(interface {
+			TeleportToWorld(*world.Tx, *world.World, mgl64.Vec3)
+		})
+		if !ok {
+			return
+		}
+		tp.TeleportToWorld(ownerTx, destWorld, dest)
+		destWorld.Do(func(dtx *world.Tx) {
+			moved, ok := ownerHandle.Entity(dtx)
+			if !ok {
+				return
+			}
+			if f, ok := moved.(interface{ ResetFallDistance() }); ok {
+				f.ResetFallDistance()
+			}
+			if living, ok := moved.(Living); ok && isPlayerEntity(moved) && fallDamage {
+				living.Hurt(5, FallDamageSource{})
+			}
+			dtx.PlaySound(dest, sound.Teleport{})
+		})
+	})
+}
+
+func canPearlTeleportOwner(owner world.Entity) bool {
 	user, ok := owner.(teleporter)
 	if !ok || user.Dead() {
-		return
+		return false
 	}
 	if s, ok := owner.(interface{ Sleeping() (cube.Pos, bool) }); ok {
 		if _, sleeping := s.Sleeping(); sleeping {
-			return
+			return false
 		}
 	}
-	dest := behaviour.oldPos
+	return true
+}
+
+func teleportOwnerInTx(owner world.Entity, tx *world.Tx, dest mgl64.Vec3) {
+	if !canPearlTeleportOwner(owner) {
+		return
+	}
+	user := owner.(teleporter)
 	if isPlayerEntity(owner) {
 		if tx.RegionRandom().NextFloat() < .05 && tx.World().GameRuleBool("spawn_monsters") && tx.World().Difficulty() != world.DifficultyPeaceful {
 			tx.AddEntity(NewEndermite(world.EntitySpawnOpts{Position: owner.Position(), Rotation: owner.Rotation(), SpawnReason: "ender_pearl"}))

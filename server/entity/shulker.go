@@ -179,7 +179,7 @@ func (conf ShulkerBehaviourConfig) newBehaviour() *shulkerBehaviour {
 	if !conf.colorSet && conf.Color == 0 {
 		conf.Color = 16
 	}
-	return &shulkerBehaviour{health: NewHealthManager(conf.Health, conf.MaxHealth), effects: NewEffectManager(), attachFace: conf.AttachFace, peek: conf.Peek, peekAmount: float32(conf.Peek) * .01, color: conf.Color}
+	return &shulkerBehaviour{health: NewHealthManager(conf.Health, conf.MaxHealth), effects: NewEffectManager(), attachFace: conf.AttachFace, peek: conf.Peek, peekAmount: float32(conf.Peek) * .01, color: conf.Color, ambientTime: -80}
 }
 
 // Shulker is an immobile hostile living entity.
@@ -191,10 +191,11 @@ type shulkerBehaviour struct {
 	attachFace cube.Face
 	// peek is the opening of the shell viewers see, Shulker.DATA_PEEK_ID,
 	// and peekAmount how far it opened, Shulker.currentPeekAmount.
-	peek       uint8
-	peekAmount float32
-	color      uint8
-	dead       bool
+	peek        uint8
+	peekAmount  float32
+	color       uint8
+	dead        bool
+	ambientTime int
 }
 
 func (s *Shulker) behaviour() *shulkerBehaviour { return s.Behaviour().(*shulkerBehaviour) }
@@ -210,6 +211,9 @@ func (s *Shulker) Tick(tx *world.Tx, current int64) {
 	if b.dead || s.tx == nil {
 		return
 	}
+	if b.ai.started {
+		b.tickAmbientSound(s)
+	}
 	if s.data.Riding == nil && !b.canStayAt(tx, s.H(), cube.PosFromVec3(s.Position()), b.attachFace) {
 		b.findNewAttachment(s.Ent, tx)
 	}
@@ -218,6 +222,27 @@ func (s *Shulker) Tick(tx *world.Tx, current int64) {
 	}
 	if b.attachFace != face || b.peek != peek || s.Position() != pos {
 		s.updateState()
+	}
+}
+
+// tickAmbientSound ports Mob.baseTick's ambient sound scheduling with
+// Shulker.playAmbientSound (silent while closed).
+func (b *shulkerBehaviour) tickAmbientSound(s *Shulker) {
+	b.ambientTime++
+	if b.ambientTime <= 0 {
+		return
+	}
+	r := b.ai.Mob(s.Ent, s).Random()
+	if int(r.NextInt(1000)) >= b.ambientTime {
+		return
+	}
+	b.ambientTime = -80
+	if b.peek > 0 {
+		s.tx.PlaySound(s.Position(), sound.Custom{
+			Name:   "entity.shulker.ambient",
+			Volume: 1,
+			Pitch:  float64((r.NextFloat()-r.NextFloat())*.2 + 1),
+		})
 	}
 }
 
@@ -293,6 +318,9 @@ func (shulkerBodyControl) tick(*Mob) {}
 // setRawPeek ports Shulker.setRawPeekAmount: a closed shell protects the
 // shulker with 20 armour.
 func (b *shulkerBehaviour) setRawPeek(m *Mob, amount uint8) {
+	if b.peek == amount {
+		return
+	}
 	name := "entity.shulker.open"
 	event := world.GameEventContainerOpen
 	if amount == 0 {
@@ -437,7 +465,7 @@ func (s *Shulker) Dead() bool             { return s.behaviour().dead || s.Healt
 // one hit by a shulker bullet may teleport and leave a new shulker behind.
 func (s *Shulker) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 	b := s.behaviour()
-	if s.Dead() || damage < 0 {
+	if s.Dead() || damage < 0 || (src.Fire() && s.FireImmune()) {
 		return 0, false
 	}
 	projectile, isProjectile := src.(ProjectileDamageSource)
@@ -448,7 +476,7 @@ func (s *Shulker) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 	if damage, ok = b.ai.DamageCooldown(s.tx, damage); !ok {
 		return 0, false
 	}
-	if b.peek == 0 {
+	if b.peek == 0 && src.ReducedByArmour() {
 		armour := 20.0
 		damage *= 1 - min(armour, max(armour/5, armour-damage/2))/25
 	}
@@ -605,6 +633,7 @@ func (b *shulkerBehaviour) teleportSomewhere(m *Mob) bool {
 		m.tx.EmitGameEvent(world.GameEventTeleport, old.Vec3Centre(), world.GameEventContext{Source: m.Self})
 		b.peek = 0
 		m.SetTarget(nil)
+		m.Self.(*Shulker).updateState()
 		return true
 	}
 	return false

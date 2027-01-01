@@ -152,9 +152,10 @@ func (z *ZombifiedPiglin) Heal(h float64, _ world.HealingSource) float64 {
 }
 func (z *ZombifiedPiglin) KnockBack(src mgl64.Vec3, f, k float64) { knockBack(z, src, f, k) }
 func (z *ZombifiedPiglin) AddEffect(e effect.Effect) {
-	if !hostileUndead("minecraft:zombified_piglin") || e.Type() != effect.Poison && e.Type() != effect.FatalPoison {
-		z.z().effects.Add(e, z)
+	if e.Type() == effect.Poison || e.Type() == effect.FatalPoison || e.Type() == effect.Regeneration {
+		return
 	}
+	z.z().effects.Add(e, z)
 }
 func (z *ZombifiedPiglin) RemoveEffect(t effect.Type) { z.z().effects.Remove(t, z) }
 func (z *ZombifiedPiglin) Effects() []effect.Effect   { return z.z().effects.Effects() }

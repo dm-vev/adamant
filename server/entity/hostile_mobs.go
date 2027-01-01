@@ -712,7 +712,7 @@ func (m *hostileMob) MaxHealth() float64     { return m.state().health.MaxHealth
 func (m *hostileMob) SetMaxHealth(v float64) { m.state().health.SetMaxHealth(v) }
 func (m *hostileMob) Dead() bool             { return m.state().dead || m.Health() <= 0 }
 func (m *hostileMob) Hurt(d float64, s world.DamageSource) (float64, bool) {
-	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.state().kind == "minecraft:wither_skeleton")) {
+	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.FireImmune())) {
 		return 0, false
 	}
 	b := m.state()
@@ -770,7 +770,7 @@ func (m *hostileMob) KnockBack(src mgl64.Vec3, f, h float64) {
 }
 func (m *hostileMob) AddEffect(e effect.Effect) {
 	b := m.state()
-	if (e.Type() == effect.Poison || e.Type() == effect.FatalPoison) && hostileUndead(b.kind) {
+	if (e.Type() == effect.Poison || e.Type() == effect.FatalPoison || e.Type() == effect.Regeneration) && hostileUndead(b.kind) {
 		return
 	}
 	if b.kind == "minecraft:parched" && e.Type() == effect.Weakness {
@@ -780,7 +780,11 @@ func (m *hostileMob) AddEffect(e effect.Effect) {
 }
 func hostileUndead(kind string) bool {
 	switch kind {
-	case "minecraft:zombie", "minecraft:zombie_villager", "minecraft:husk", "minecraft:skeleton", "minecraft:wither_skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:parched", "minecraft:vex", "minecraft:drowned":
+	case "minecraft:zombie", "minecraft:zombie_villager", "minecraft:husk", "minecraft:skeleton",
+		"minecraft:wither_skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:parched",
+		"minecraft:drowned", "minecraft:frostbite", "minecraft:zombified_piglin",
+		"minecraft:phantom", "minecraft:wither", "minecraft:zoglin",
+		"minecraft:zombie_horse", "minecraft:skeleton_horse", "minecraft:zombie_nautilus", "minecraft:camel_husk":
 		return true
 	}
 	return false
@@ -922,6 +926,9 @@ func (b *hostileState) burnUndead(e *Ent, tx *world.Tx) {
 	}
 	if _, durable := b.head.Item().(item.Durable); durable {
 		b.head = b.head.Damage(randInt(entRandom(tx, e), 2))
+		if b.head.Empty() {
+			viewEquipment(tx, e.living())
+		}
 	}
 }
 
@@ -932,17 +939,32 @@ func sunBurnTick(e *Ent, tx *world.Tx) bool {
 	if tx.World().Dimension() != world.Overworld || tx.IsDarkOutside() {
 		return false
 	}
-	eye := cube.PosFromVec3(EyePosition(e))
-	brightness := float32(max(int(tx.SkyLight(eye))-tx.SkyDarken(), int(tx.Light(eye)))) / 15
+	pos := e.Position()
+	eye := cube.PosFromVec3(mgl64.Vec3{pos[0], entityEyeY(e.living()), pos[2]})
+	brightness := float32(tx.RawBrightness(eye)) / 15
 	brightness /= 4 - 3*brightness
 	if brightness <= 0.5 || entRandom(tx, e).NextFloat()*30 >= (brightness-0.4)*2 {
 		return false
 	}
-	feet := cube.PosFromVec3(e.Position())
-	if liquid, ok := tx.Liquid(feet); ok && liquid.LiquidType() == "water" || tx.RainingAt(feet) || e.data.InPowderSnow || e.data.WasInPowderSnow {
+	if e.inRain(tx) || sunBurnInWater(tx, e) || e.data.InPowderSnow || e.data.WasInPowderSnow {
 		return false
 	}
 	return tx.SkyLight(eye) >= 15
+}
+
+func sunBurnInWater(tx *world.Tx, e *Ent) bool {
+	box := e.H().Type().BBox(e.living()).Translate(e.Position()).Grow(-0.001)
+	minP, maxP := cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())
+	for x := minP[0]; x <= maxP[0]; x++ {
+		for y := minP[1]; y <= maxP[1]; y++ {
+			for z := minP[2]; z <= maxP[2]; z++ {
+				if liquid, ok := tx.Liquid(cube.Pos{x, y, z}); ok && liquid.LiquidType() == "water" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 func (m *hostileMob) convertVillager(tx *world.Tx, target world.Entity) {
 	if target.H().Type().EncodeEntity() != "minecraft:villager" {

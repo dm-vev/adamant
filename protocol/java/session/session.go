@@ -311,10 +311,7 @@ type Session struct {
 	titleStay    atomic.Int32
 	titleFadeOut atomic.Int32
 
-	breaking          atomic.Pointer[breakingState]
-	blockingShield    atomic.Bool
-	blockingOffhand   atomic.Bool
-	shieldForcedSneak atomic.Bool
+	breaking atomic.Pointer[breakingState]
 
 	lastPos  mgl64.Vec3
 	lastRot  cube.Rotation

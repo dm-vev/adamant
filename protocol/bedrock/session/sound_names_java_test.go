@@ -8,6 +8,8 @@ import "testing"
 var javaSoundDefinitions = []struct{ java, bedrock string }{
 	// LevelEventHandler.levelEvent, 3000: the spawn of an end gateway.
 	{"block.end_gateway.spawn", "portal.travel"},
+	// Travelling through a portal.
+	{"block.portal.travel", "portal.travel"},
 	// Allay.mobInteract.
 	{"entity.allay.item_given", "mob.allay.item_given"},
 	{"entity.allay.item_taken", "mob.allay.item_taken"},
@@ -30,10 +32,18 @@ var javaSoundDefinitions = []struct{ java, bedrock string }{
 	{"entity.axolotl.attack", "mob.axolotl.attack"},
 	// EnderDragon.tickDeath, global level event 1028.
 	{"entity.ender_dragon.death", "mob.enderdragon.death"},
+	// EnderDragon.onFlap.
+	{"entity.ender_dragon.flap", "mob.enderdragon.flap"},
 	// LevelEventHandler.levelEvent, 3001: the roar of a dragon fight.
 	{"entity.ender_dragon.growl", "mob.enderdragon.growl"},
 	// EyeOfEnder.tick.
 	{"entity.ender_eye.death", "random.glass"},
+	// EnderEyeItem.use.
+	{"entity.ender_eye.launch", "random.bow"},
+	// EnderpearlItem.use.
+	{"entity.ender_pearl.throw", "random.bow"},
+	// Player teleportation.
+	{"entity.player.teleport", "mob.endermen.portal"},
 	// FrogAi.initTongueActivity (ShootTongue) and Frog.playEatingSound.
 	{"entity.frog.eat", "mob.frog.eat"},
 	{"entity.frog.tongue", "mob.frog.tongue"},

@@ -468,6 +468,7 @@ protocol/java/session	method	Session.ViewInventories	func(_ *server/world.Tx, c 
 protocol/java/session	method	Session.ViewItemCooldown	func(it server/world.Item, duration time.Duration)
 protocol/java/session	method	Session.ViewLayer	func() *server/world.ViewLayer
 protocol/java/session	method	Session.ViewLayerEntityChanged	func(e server/world.Entity)
+protocol/java/session	method	Session.ViewLightUpdate	func(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)
 protocol/java/session	method	Session.ViewMapData	func(data server/world.MapData) error
 protocol/java/session	method	Session.ViewNameTag	func(e server/world.Entity, nameTag server/text.Text)
 protocol/java/session	method	Session.ViewNamedParticle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, name string, _ server/world.Dimension)
@@ -495,7 +496,7 @@ protocol/java/session	type	Controllable	interface{Absorption() float64; Effects(
 protocol/java/session	type	ListenConfig	struct{Log *log/slog.Logger; AuthEnabled bool; CompressionThreshold int; MaxPlayers int; MaxChunkRadius int; Allower server.Allower; StatusProvider func() github.com/dm-vev/adamant/net/java.Status; Blocks server/world.BlockRegistry; SessionServerURL string; SessionHTTPClient *net/http.Client; Primary *protocol/java/internal/versions.Protocol; Allowed []*protocol/java/internal/versions.Protocol}
 protocol/java/session	type	Listener	struct{jl *github.com/dm-vev/adamant/net/java.Listener; conf protocol/java/session.ListenConfig; key *github.com/dm-vev/adamant/net/java.ServerKey; x25519Key *github.com/dm-vev/adamant/net/java.X25519ServerKey; sessions *github.com/dm-vev/adamant/net/java.SessionClient; ctx context.Context; cancel context.CancelFunc; ready chan server/client.Join; done chan struct{}; once sync.Once; wg sync.WaitGroup; slotsMu sync.Mutex; activeSlots int; handshakeSem chan struct{}; loginIPMu sync.Mutex; loginByIP map[string]int; hasJoinedMu sync.Mutex; hasJoinedGlob protocol/java/session.tokenBucket; hasJoinedIP map[string]*protocol/java/session.ipRateBucket; hasJoinedLastSweep time.Time}
 protocol/java/session	type	Options	struct{Identity server/client.Identity; Profile server/client.Profile; Properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; Skin server/player/skin.Skin; Locale golang.org/x/text/language.Tag; ViewDistance int32; MainHand int32; SkinParts uint8; HasClientInfo bool; Protocol *protocol/java/internal/versions.Protocol}
-protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockUpdatesLayer0 map[server/block/cube.Pos]struct{}; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; clientInfoLimit protocol/java/session.tokenBucket; bookEditLimit protocol/java/session.tokenBucket; creativeDropLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn sync/atomic.Int32; titleStay sync/atomic.Int32; titleFadeOut sync/atomic.Int32; breaking sync/atomic.Pointer[protocol/java/session.breakingState]; blockingShield sync/atomic.Bool; blockingOffhand sync/atomic.Bool; shieldForcedSneak sync/atomic.Bool; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
+protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockUpdatesLayer0 map[server/block/cube.Pos]struct{}; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; clientInfoLimit protocol/java/session.tokenBucket; bookEditLimit protocol/java/session.tokenBucket; creativeDropLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn sync/atomic.Int32; titleStay sync/atomic.Int32; titleFadeOut sync/atomic.Int32; breaking sync/atomic.Pointer[protocol/java/session.breakingState]; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
 protocol/java/text	func	AppendJSON	func(dst []byte, t server/text.Text) []byte
 protocol/java/text	func	JSON	func(t server/text.Text) string
 protocol/java/text	func	MarshalNBT	func(t server/text.Text) ([]byte, error)
@@ -1152,7 +1153,6 @@ server/block	method	Azalea.Hash	func() (uint64, uint64)
 server/block	method	Azalea.LightDiffusionLevel	func() uint8
 server/block	method	Azalea.Model	func() server/world.BlockModel
 server/block	method	Azalea.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	Azalea.ReplaceableBy	func(server/world.Block) bool
 server/block	method	Azalea.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	Bamboo.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	Bamboo.BreakInfo	func() server/block.BreakInfo
@@ -1579,7 +1579,6 @@ server/block	method	CactusFlower.Hash	func() (uint64, uint64)
 server/block	method	CactusFlower.LightDiffusionLevel	func() uint8
 server/block	method	CactusFlower.Model	func() server/world.BlockModel
 server/block	method	CactusFlower.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	CactusFlower.ReplaceableBy	func(server/world.Block) bool
 server/block	method	CactusFlower.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	Cake.Activate	func(pos server/block/cube.Pos, _ server/block/cube.Face, tx *server/world.Tx, u server/item.User, _ *server/item.UseContext) bool
 server/block	method	Cake.BreakInfo	func() server/block.BreakInfo
@@ -2672,6 +2671,7 @@ server/block	method	EndGateway.LightDiffusionLevel	func() uint8
 server/block	method	EndGateway.LightEmissionLevel	func() uint8
 server/block	method	EndGateway.Model	func() server/world.BlockModel
 server/block	method	EndGateway.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	EndGatewayCooldownAction.BlockAction	func()
 server/block	method	EndPortal.DecodeNBT	func(map[string]any) any
 server/block	method	EndPortal.EncodeBlock	func() (string, map[string]any)
 server/block	method	EndPortal.EncodeNBT	func() map[string]any
@@ -2681,6 +2681,7 @@ server/block	method	EndPortal.Hash	func() (uint64, uint64)
 server/block	method	EndPortal.LightDiffusionLevel	func() uint8
 server/block	method	EndPortal.LightEmissionLevel	func() uint8
 server/block	method	EndPortal.Model	func() server/world.BlockModel
+server/block	method	EndPortal.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	EndPortal.Portal	func() server/world.Dimension
 server/block	method	EndPortalFrame.ComparatorOutput	func(*server/world.Tx, server/block/cube.Pos) uint8
 server/block	method	EndPortalFrame.EncodeBlock	func() (string, map[string]any)
@@ -2799,7 +2800,6 @@ server/block	method	FireflyBush.Hash	func() (uint64, uint64)
 server/block	method	FireflyBush.LightDiffusionLevel	func() uint8
 server/block	method	FireflyBush.Model	func() server/world.BlockModel
 server/block	method	FireflyBush.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	FireflyBush.ReplaceableBy	func(server/world.Block) bool
 server/block	method	FireflyBush.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	FletchingTable.BreakInfo	func() server/block.BreakInfo
 server/block	method	FletchingTable.EncodeBlock	func() (string, map[string]any)
@@ -2842,7 +2842,6 @@ server/block	method	FloweringAzalea.Hash	func() (uint64, uint64)
 server/block	method	FloweringAzalea.LightDiffusionLevel	func() uint8
 server/block	method	FloweringAzalea.Model	func() server/world.BlockModel
 server/block	method	FloweringAzalea.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	FloweringAzalea.ReplaceableBy	func(server/world.Block) bool
 server/block	method	FloweringAzalea.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	FrogSpawn.BreakInfo	func() server/block.BreakInfo
 server/block	method	FrogSpawn.EncodeBlock	func() (string, map[string]any)
@@ -3432,6 +3431,7 @@ server/block	method	LeafLitter.Hash	func() (uint64, uint64)
 server/block	method	LeafLitter.LightDiffusionLevel	func() uint8
 server/block	method	LeafLitter.Model	func() server/world.BlockModel
 server/block	method	LeafLitter.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	LeafLitter.ReplaceableBy	func(server/world.Block) bool
 server/block	method	LeafLitter.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	LeafLitter.WithFacing	func(facing server/block/cube.Direction) server/world.Block
 server/block	method	Leaves.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
@@ -3885,7 +3885,6 @@ server/block	method	PaleHangingMoss.Hash	func() (uint64, uint64)
 server/block	method	PaleHangingMoss.LightDiffusionLevel	func() uint8
 server/block	method	PaleHangingMoss.Model	func() server/world.BlockModel
 server/block	method	PaleHangingMoss.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	PaleHangingMoss.ReplaceableBy	func(server/world.Block) bool
 server/block	method	PaleHangingMoss.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	PaleMossBlock.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	PaleMossBlock.BreakInfo	func() server/block.BreakInfo
@@ -4048,6 +4047,7 @@ server/block	method	Portal.Model	func() server/world.BlockModel
 server/block	method	Portal.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	Portal.PillarAxis	func() server/block/cube.Axis
 server/block	method	Portal.Portal	func() server/world.Dimension
+server/block	method	Portal.ProjectileBBox	func(server/block/cube.Pos, server/world.BlockSource, server/world.Entity) []server/block/cube.BBox
 server/block	method	Portal.RandomTick	func(pos server/block/cube.Pos, tx *server/world.Tx, r *math/rand/v2.Rand)
 server/block	method	Portal.WithAxis	func(axis server/block/cube.Axis) server/world.Block
 server/block	method	Potato.AlwaysConsumable	func() bool
@@ -4480,6 +4480,7 @@ server/block	method	SculkSensor.VibrationUser	func() server/world.VibrationUser
 server/block	method	SculkSensor.WithPower	func(power int) server/block.SculkSensor
 server/block	method	SculkSensorPhase.String	func() string
 server/block	method	SculkShrieker.BreakInfo	func() server/block.BreakInfo
+server/block	method	SculkShrieker.CanDisplace	func(b server/world.Liquid) bool
 server/block	method	SculkShrieker.CanReceiveVibration	func(_ *server/world.Tx, _ server/block/cube.Pos, _ server/block/cube.Pos, _ server/world.GameEvent, context server/world.GameEventContext) bool
 server/block	method	SculkShrieker.DecodeNBT	func(m map[string]any) any
 server/block	method	SculkShrieker.EncodeBlock	func() (string, map[string]any)
@@ -4488,12 +4489,14 @@ server/block	method	SculkShrieker.EncodeNBT	func() map[string]any
 server/block	method	SculkShrieker.EntityStepOn	func(pos server/block/cube.Pos, tx *server/world.Tx, e server/world.Entity)
 server/block	method	SculkShrieker.Hash	func() (uint64, uint64)
 server/block	method	SculkShrieker.InitialiseVibrationListener	func() server/world.Block
+server/block	method	SculkShrieker.LightDiffusionLevel	func() uint8
 server/block	method	SculkShrieker.ListensToGameEvent	func(event server/world.GameEvent) bool
 server/block	method	SculkShrieker.Model	func() server/world.BlockModel
 server/block	method	SculkShrieker.ReceiveVibration	func(tx *server/world.Tx, listenerPos server/block/cube.Pos, _ server/block/cube.Pos, info server/world.VibrationInfo, _ float32)
 server/block	method	SculkShrieker.Removed	func(pos server/block/cube.Pos, tx *server/world.Tx, replacement server/world.Block)
 server/block	method	SculkShrieker.RequiresAdjacentChunksToBeTicking	func() bool
 server/block	method	SculkShrieker.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
+server/block	method	SculkShrieker.SideClosed	func(pos server/block/cube.Pos, side server/block/cube.Pos, _ *server/world.Tx) bool
 server/block	method	SculkShrieker.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	SculkShrieker.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	SculkShrieker.VibrationData	func() *server/world.VibrationData
@@ -4520,6 +4523,7 @@ server/block	method	SeaGrass.Hash	func() (uint64, uint64)
 server/block	method	SeaGrass.LightDiffusionLevel	func() uint8
 server/block	method	SeaGrass.Model	func() server/world.BlockModel
 server/block	method	SeaGrass.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	SeaGrass.ReplaceableBy	func(b server/world.Block) bool
 server/block	method	SeaGrass.SideClosed	func(server/block/cube.Pos, server/block/cube.Pos, *server/world.Tx) bool
 server/block	method	SeaGrass.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	SeaGrassType.String	func() string
@@ -5176,7 +5180,6 @@ server/block	method	Tripwire.Placed	func(pos server/block/cube.Pos, tx *server/w
 server/block	method	Tripwire.PlayerWillDestroy	func(pos server/block/cube.Pos, tx *server/world.Tx, source server/world.DamageSource)
 server/block	method	Tripwire.ReconstructMissingState	func(pos server/block/cube.Pos, missing []string, bs server/world.BlockSource) server/world.Block
 server/block	method	Tripwire.ReconstructionOrder	func() int
-server/block	method	Tripwire.ReplaceableBy	func(server/world.Block) bool
 server/block	method	Tripwire.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
 server/block	method	Tripwire.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	TripwireHook.BreakInfo	func() server/block.BreakInfo
@@ -5479,7 +5482,7 @@ server/block	type	Andesite	struct{server/block.solid; server/block.bassDrum; Pol
 server/block	type	Anvil	struct{server/block.gravityAffected; server/block.transparent; Type server/block.AnvilType; Facing server/block/cube.Direction}
 server/block	type	AnvilType	struct{server/block.anvil}
 server/block	type	Attachment	struct{hanging bool; facing server/block/cube.Direction; o server/block/cube.Orientation}
-server/block	type	Azalea	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	Azalea	struct{server/block.transparent; server/block.empty}
 server/block	type	Bamboo	struct{server/block.transparent; server/block.bass; Ready bool; Thick bool; LeafSize server/block.BambooLeafSize}
 server/block	type	BambooBlock	struct{server/block.solid; server/block.bass; Axis server/block/cube.Axis; Stripped bool}
 server/block	type	BambooLeafSize	struct{server/block.bamboo}
@@ -5523,7 +5526,7 @@ server/block	type	Bush	struct{server/block.transparent; server/block.replaceable
 server/block	type	Button	struct{server/block.transparent; server/block.empty; Type server/block.ButtonType; Facing server/block/cube.Face; Pressed bool}
 server/block	type	ButtonType	struct{button server/block.buttonType}
 server/block	type	Cactus	struct{server/block.transparent; Age int}
-server/block	type	CactusFlower	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	CactusFlower	struct{server/block.transparent; server/block.empty}
 server/block	type	Cake	struct{server/block.transparent; server/block.sourceWaterDisplacer; Bites int}
 server/block	type	Calcite	struct{server/block.solid; server/block.bassDrum}
 server/block	type	CalcitePillar	struct{server/block.solid; server/block.bassDrum; Axis server/block/cube.Axis}
@@ -5635,6 +5638,7 @@ server/block	type	EmeraldOre	struct{server/block.solid; server/block.bassDrum; T
 server/block	type	EnchantingTable	struct{server/block.transparent; server/block.bassDrum; server/block.sourceWaterDisplacer}
 server/block	type	EndBricks	struct{server/block.solid; server/block.bassDrum}
 server/block	type	EndGateway	struct{server/block.transparent; server/block.empty; age *sync/atomic.Int64; teleportCooldown *sync/atomic.Int32; exitPortal server/block/cube.Pos; hasExitPortal bool; exactTeleport bool}
+server/block	type	EndGatewayCooldownAction	struct{server/block.action}
 server/block	type	EndPortal	struct{server/block.transparent}
 server/block	type	EndPortalFrame	struct{server/block.bassDrum; Eye bool; Facing server/block/cube.Direction}
 server/block	type	EndRod	struct{server/block.transparent; server/block.flowingWaterDisplacer; Facing server/block/cube.Face}
@@ -5653,14 +5657,14 @@ server/block	type	Fern	struct{server/block.replaceable; server/block.transparent
 server/block	type	Fire	struct{server/block.replaceable; server/block.transparent; server/block.empty; Type server/block.FireType; Age int; North bool; East bool; South bool; West bool; Up bool}
 server/block	type	FireDamageSource	struct{}
 server/block	type	FireType	struct{server/block.fire}
-server/block	type	FireflyBush	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	FireflyBush	struct{server/block.transparent; server/block.empty}
 server/block	type	FlammabilityInfo	struct{Encouragement int; Flammability int; LavaFlammable bool}
 server/block	type	Flammable	interface{FlammabilityInfo() server/block.FlammabilityInfo}
 server/block	type	FletchingTable	struct{server/block.solid; server/block.bass}
 server/block	type	Flower	struct{server/block.empty; server/block.transparent; Type server/block.FlowerType}
 server/block	type	FlowerPot	struct{server/block.transparent; Plant server/world.Block}
 server/block	type	FlowerType	struct{server/block.flower}
-server/block	type	FloweringAzalea	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	FloweringAzalea	struct{server/block.transparent; server/block.empty}
 server/block	type	Frictional	interface{Friction() float64}
 server/block	type	FrogSpawn	struct{server/block.transparent; server/block.empty}
 server/block	type	Froglight	struct{server/block.solid; Type server/block.FroglightType; Axis server/block/cube.Axis}
@@ -5727,7 +5731,7 @@ server/block	type	Lapis	struct{server/block.solid}
 server/block	type	LapisOre	struct{server/block.solid; server/block.bassDrum; Type server/block.OreType}
 server/block	type	Lava	struct{server/block.empty; Still bool; Depth int; Falling bool}
 server/block	type	LavaDamageSource	struct{}
-server/block	type	LeafLitter	struct{server/block.empty; server/block.transparent; AdditionalCount int; Facing server/block/cube.Direction}
+server/block	type	LeafLitter	struct{server/block.empty; server/block.transparent; server/block.replaceable; AdditionalCount int; Facing server/block/cube.Direction}
 server/block	type	LeashAttachable	interface{LeashAttachable() bool}
 server/block	type	Leaves	struct{server/block.leaves; server/block.sourceWaterDisplacer; Type server/block.LeavesType; Persistent bool; ShouldUpdate bool}
 server/block	type	LeavesType	struct{server/block.leavesType}
@@ -5784,7 +5788,7 @@ server/block	type	Oxidisable	interface{CanOxidate() bool; OxidationLevel() serve
 server/block	type	PackedIce	struct{server/block.solid}
 server/block	type	PackedIceBricks	struct{server/block.solid}
 server/block	type	PackedMud	struct{server/block.solid}
-server/block	type	PaleHangingMoss	struct{server/block.transparent; server/block.replaceable; server/block.empty; Tip bool}
+server/block	type	PaleHangingMoss	struct{server/block.transparent; server/block.empty; Tip bool}
 server/block	type	PaleMossBlock	struct{server/block.solid}
 server/block	type	PaleMossCarpet	struct{server/block.carpet; server/block.transparent; server/block.sourceWaterDisplacer; NorthConnection server/block.WallConnectionType; EastConnection server/block.WallConnectionType; SouthConnection server/block.WallConnectionType; WestConnection server/block.WallConnectionType; Upper bool}
 server/block	type	Permutable	interface{Permutations() []server/block/customblock.Permutation; States() map[string][]any}
@@ -5858,7 +5862,7 @@ server/block	type	Sculk	struct{server/block.solid; server/block.bassDrum}
 server/block	type	SculkCatalyst	struct{server/block.solid; Bloom bool; spreader *server/block.sculkSpreader}
 server/block	type	SculkSensor	struct{server/block.sourceWaterDisplacer; Phase server/block.SculkSensorPhase; data *server/block.sculkSensorData}
 server/block	type	SculkSensorPhase	uint8
-server/block	type	SculkShrieker	struct{server/block.solid; WarningLevel int; CanSummon bool; Shrieking bool; listener *server/world.VibrationData; shriekerState map[string]any; nativeVibrationListener map[string]any}
+server/block	type	SculkShrieker	struct{server/block.sourceWaterDisplacer; WarningLevel int; CanSummon bool; Shrieking bool; listener *server/world.VibrationData; shriekerState map[string]any; nativeVibrationListener map[string]any}
 server/block	type	SculkVein	struct{server/block.transparent; server/block.empty; server/block.sourceWaterDisplacer; Faces server/block.MultiFace}
 server/block	type	SeaGrass	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Type server/block.SeaGrassType}
 server/block	type	SeaGrassType	struct{server/block.seaGrass}
@@ -5929,7 +5933,7 @@ server/block	type	TrappedChest	struct{server/block.Chest}
 server/block	type	TreeSapling	struct{server/block.empty; server/block.transparent; server/block.replaceable; server/block.bass; Type string; Stage int; Age int; Hanging bool}
 server/block	type	TrialSpawner	struct{server/block.solid; server/block.transparent; State server/block.TrialSpawnerState; Ominous bool; data *server/block.trialSpawnerData}
 server/block	type	TrialSpawnerState	uint8
-server/block	type	Tripwire	struct{server/block.empty; server/block.transparent; server/block.replaceable; server/block.sourceWaterDisplacer; Attached bool; Disarmed bool; Powered bool; Suspended bool; NorthConnection bool; EastConnection bool; SouthConnection bool; WestConnection bool}
+server/block	type	Tripwire	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Attached bool; Disarmed bool; Powered bool; Suspended bool; NorthConnection bool; EastConnection bool; SouthConnection bool; WestConnection bool}
 server/block	type	TripwireHook	struct{server/block.empty; server/block.transparent; Facing server/block/cube.Direction; Attached bool; Powered bool}
 server/block	type	Tuff	struct{server/block.solid; server/block.bassDrum; Chiseled bool}
 server/block	type	TuffBricks	struct{server/block.solid; server/block.bassDrum; Chiseled bool}
@@ -6421,7 +6425,7 @@ server/client	type	MenuUser	interface{BeginMenu(n server/menu.Namer) *server/men
 server/client	type	Messenger	interface{RemoveBossBar(); RemoveBossBarID(id string); RemoveScoreboard(); SendActionBarMessage(t server/text.Text); SendBossBarID(id string, title server/text.Text, colour server/player/bossbar.Colour, health float64); SendCommandOutput(o server/client.CommandOutput); SendJukeboxPopup(t server/text.Text); SendMessage(t server/text.Text); SendPopup(t server/text.Text); SendScoreboard(sb *server/player/scoreboard.Scoreboard); SendSubtitle(t server/text.Text); SendTip(t server/text.Text); SendTitle(t server/text.Text); SendToast(title server/text.Text, message server/text.Text); SetTitleDurations(fadeIn time.Duration, remain time.Duration, fadeOut time.Duration)}
 server/client	type	Move	struct{Position github.com/go-gl/mathgl/mgl64.Vec3; Rotation server/block/cube.Rotation; HeadYaw float64; Aim github.com/go-gl/mathgl/mgl64.Vec3; Camera github.com/go-gl/mathgl/mgl64.Vec3; Tick uint64; Arrived time.Time; Input github.com/go-gl/mathgl/mgl64.Vec2; ClientVelocity github.com/go-gl/mathgl/mgl64.Vec3; Sprinting bool; Sneaking bool; Jumping bool; Swimming bool; Crawling bool; Gliding bool; SpinAttack bool; ClaimsGround bool; Riding bool; AwaitingTeleport bool; Acknowledged bool; Loading bool}
 server/client	type	MoveResult	uint8
-server/client	type	Mover	interface{ClientMove(m server/client.Move) server/client.MoveResult; Crawling() bool; DashVehicle() bool; DismountVehicle() bool; FlightSpeed() float64; Flying() bool; Gliding() bool; Jump(); LeaveVehicle(e server/world.Entity); RideJump() bool; Sneaking() bool; Speed() float64; Sprinting() bool; StartCrawling(); StartFlying(); StartGliding(); StartSneaking(); StartSprinting(); StartSwimming(); SteerVehicle(strafe float64, forward float64, jumping bool) (riding bool); StopCrawling(); StopFlying(); StopGliding(); StopSneaking(); StopSprinting(); StopSwimming(); Swimming() bool; VerticalFlightSpeed() float64}
+server/client	type	Mover	interface{ClientMove(m server/client.Move) server/client.MoveResult; Crawling() bool; DashVehicle() bool; DismountVehicle() bool; FlightSpeed() float64; Flying() bool; Gliding() bool; Jump(); LeaveVehicle(e server/world.Entity); MoveVehicle(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool); PaddleBoat(left bool, right bool); RideJump() bool; Sneaking() bool; Speed() float64; Sprinting() bool; StartCrawling(); StartFlying(); StartGliding(); StartSneaking(); StartSprinting(); StartSwimming(); SteerVehicle(strafe float64, forward float64, jumping bool) (riding bool); StopCrawling(); StopFlying(); StopGliding(); StopSneaking(); StopSprinting(); StopSwimming(); Swimming() bool; VerticalFlightSpeed() float64}
 server/client	type	NetStats	struct{Addr net.Addr; Latency time.Duration; Queued int; Inbox int; Transport []string}
 server/client	type	Nop	struct{server/world.NopViewer}
 server/client	type	Permissions	struct{Level uint8; Operator bool; Role server/client.Role; Abilities server/client.Abilities}
@@ -7026,6 +7030,7 @@ server/entity	method	Armadillo.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Armadillo.CommandTags	func() []string
 server/entity	method	Armadillo.Components	func() *server/ecs.Bag
 server/entity	method	Armadillo.Dead	func() bool
+server/entity	method	Armadillo.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Armadillo.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Armadillo.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Armadillo.Effects	func() []server/entity/effect.Effect
@@ -7125,6 +7130,7 @@ server/entity	method	Axolotl.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Axolotl.CommandTags	func() []string
 server/entity	method	Axolotl.Components	func() *server/ecs.Bag
 server/entity	method	Axolotl.Dead	func() bool
+server/entity	method	Axolotl.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Axolotl.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Axolotl.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Axolotl.Effects	func() []server/entity/effect.Effect
@@ -7218,6 +7224,7 @@ server/entity	method	Bee.CommandAttributeModifier	func(attribute string, id stri
 server/entity	method	Bee.CommandTags	func() []string
 server/entity	method	Bee.Components	func() *server/ecs.Bag
 server/entity	method	Bee.Dead	func() bool
+server/entity	method	Bee.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Bee.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Bee.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Bee.Effects	func() []server/entity/effect.Effect
@@ -7300,6 +7307,7 @@ server/entity	method	Boat.BindTransaction	func(tx *server/world.Tx)
 server/entity	method	Boat.BottleDragonBreath	func(tx *server/world.Tx) bool
 server/entity	method	Boat.CanonicalEntityID	func() string
 server/entity	method	Boat.CauseFallDamage	func(distance float64, multiplier float64, src server/world.DamageSource)
+server/entity	method	Boat.ClientMoveVehicle	func(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/entity	method	Boat.Close	func() error
 server/entity	method	Boat.CloseIn	func(tx *server/world.Tx) error
 server/entity	method	Boat.CollectItemInto	func(tx *server/world.Tx, inv *server/item/inventory.Inventory) int
@@ -7307,6 +7315,7 @@ server/entity	method	Boat.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Boat.CommandTags	func() []string
 server/entity	method	Boat.Components	func() *server/ecs.Bag
 server/entity	method	Boat.ControlsVehicle	func(passenger server/world.Entity) bool
+server/entity	method	Boat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Boat.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, causer server/world.Entity) bool
 server/entity	method	Boat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Boat.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -7353,6 +7362,7 @@ server/entity	method	Boat.SetItemPickupDelay	func(delay time.Duration)
 server/entity	method	Boat.SetNameTag	func(s string)
 server/entity	method	Boat.SetNativeAttribute	func(name string, value float64) bool
 server/entity	method	Boat.SetOnFire	func(duration time.Duration)
+server/entity	method	Boat.SetPaddleState	func(tx *server/world.Tx, left bool, right bool)
 server/entity	method	Boat.SetPersistenceRequired	func(v bool)
 server/entity	method	Boat.SetPortalCooldown	func()
 server/entity	method	Boat.SetRiderSeat	func(s server/world.RiderSeat)
@@ -7390,6 +7400,7 @@ server/entity	method	Bogged.CommandTags	func() []string
 server/entity	method	Bogged.Components	func() *server/ecs.Bag
 server/entity	method	Bogged.CrossbowCharged	func() bool
 server/entity	method	Bogged.Dead	func() bool
+server/entity	method	Bogged.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Bogged.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Bogged.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Bogged.Effects	func() []server/entity/effect.Effect
@@ -7495,6 +7506,7 @@ server/entity	method	Camel.Components	func() *server/ecs.Bag
 server/entity	method	Camel.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Camel.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	Camel.Dead	func() bool
+server/entity	method	Camel.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Camel.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Camel.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Camel.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -7613,6 +7625,7 @@ server/entity	method	CamelHusk.Components	func() *server/ecs.Bag
 server/entity	method	CamelHusk.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	CamelHusk.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	CamelHusk.Dead	func() bool
+server/entity	method	CamelHusk.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	CamelHusk.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	CamelHusk.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	CamelHusk.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -7727,6 +7740,7 @@ server/entity	method	Cat.CommandTags	func() []string
 server/entity	method	Cat.Components	func() *server/ecs.Bag
 server/entity	method	Cat.Crouching	func() bool
 server/entity	method	Cat.Dead	func() bool
+server/entity	method	Cat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cat.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Cat.Effects	func() []server/entity/effect.Effect
@@ -7817,6 +7831,7 @@ server/entity	method	ChestBoat.BindTransaction	func(tx *server/world.Tx)
 server/entity	method	ChestBoat.BottleDragonBreath	func(tx *server/world.Tx) bool
 server/entity	method	ChestBoat.CanonicalEntityID	func() string
 server/entity	method	ChestBoat.CauseFallDamage	func(distance float64, multiplier float64, src server/world.DamageSource)
+server/entity	method	ChestBoat.ClientMoveVehicle	func(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/entity	method	ChestBoat.Close	func() error
 server/entity	method	ChestBoat.CloseIn	func(tx *server/world.Tx) error
 server/entity	method	ChestBoat.CollectItemInto	func(tx *server/world.Tx, inv *server/item/inventory.Inventory) int
@@ -7824,6 +7839,7 @@ server/entity	method	ChestBoat.CommandAttributeModifier	func(attribute string, i
 server/entity	method	ChestBoat.CommandTags	func() []string
 server/entity	method	ChestBoat.Components	func() *server/ecs.Bag
 server/entity	method	ChestBoat.ControlsVehicle	func(passenger server/world.Entity) bool
+server/entity	method	ChestBoat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ChestBoat.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, causer server/world.Entity) bool
 server/entity	method	ChestBoat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ChestBoat.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -7871,6 +7887,7 @@ server/entity	method	ChestBoat.SetItemPickupDelay	func(delay time.Duration)
 server/entity	method	ChestBoat.SetNameTag	func(s string)
 server/entity	method	ChestBoat.SetNativeAttribute	func(name string, value float64) bool
 server/entity	method	ChestBoat.SetOnFire	func(duration time.Duration)
+server/entity	method	ChestBoat.SetPaddleState	func(tx *server/world.Tx, left bool, right bool)
 server/entity	method	ChestBoat.SetPersistenceRequired	func(v bool)
 server/entity	method	ChestBoat.SetPortalCooldown	func()
 server/entity	method	ChestBoat.SetRiderSeat	func(s server/world.RiderSeat)
@@ -7897,6 +7914,8 @@ server/entity	method	ChestBoatBehaviour.Full	func() bool
 server/entity	method	ChestBoatBehaviour.Hurt	func(amount float64) bool
 server/entity	method	ChestBoatBehaviour.Inventory	func() *server/item/inventory.Inventory
 server/entity	method	ChestBoatBehaviour.Mount	func(e *server/entity.Ent, tx *server/world.Tx, passenger server/world.Entity) bool
+server/entity	method	ChestBoatBehaviour.PaddleLeft	func() bool
+server/entity	method	ChestBoatBehaviour.PaddleRight	func() bool
 server/entity	method	ChestBoatBehaviour.Passenger	func() *server/world.EntityHandle
 server/entity	method	ChestBoatBehaviour.RemoveViewer	func(v server/block.ContainerViewer)
 server/entity	method	ChestBoatBehaviour.RiderSeat	func(rider server/world.Entity) server/world.RiderSeat
@@ -7928,6 +7947,7 @@ server/entity	method	Chicken.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Chicken.CommandTags	func() []string
 server/entity	method	Chicken.Components	func() *server/ecs.Bag
 server/entity	method	Chicken.Dead	func() bool
+server/entity	method	Chicken.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Chicken.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Chicken.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Chicken.Effects	func() []server/entity/effect.Effect
@@ -8019,6 +8039,7 @@ server/entity	method	CopperGolem.CommandAttributeModifier	func(attribute string,
 server/entity	method	CopperGolem.CommandTags	func() []string
 server/entity	method	CopperGolem.Components	func() *server/ecs.Bag
 server/entity	method	CopperGolem.Dead	func() bool
+server/entity	method	CopperGolem.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	CopperGolem.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	CopperGolem.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	CopperGolem.Effects	func() []server/entity/effect.Effect
@@ -8113,6 +8134,7 @@ server/entity	method	Cow.CommandAttributeModifier	func(attribute string, id stri
 server/entity	method	Cow.CommandTags	func() []string
 server/entity	method	Cow.Components	func() *server/ecs.Bag
 server/entity	method	Cow.Dead	func() bool
+server/entity	method	Cow.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cow.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cow.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Cow.Effects	func() []server/entity/effect.Effect
@@ -8212,6 +8234,7 @@ server/entity	method	Cushion.Color	func() uint8
 server/entity	method	Cushion.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Cushion.CommandTags	func() []string
 server/entity	method	Cushion.Components	func() *server/ecs.Bag
+server/entity	method	Cushion.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Cushion.Destroy	func(tx *server/world.Tx, _ server/world.DamageSource, _ server/world.Entity) bool
 server/entity	method	Cushion.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Cushion.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
@@ -8306,6 +8329,7 @@ server/entity	method	Drowned.ControlsVehicle	func(passenger server/world.Entity)
 server/entity	method	Drowned.Dash	func(tx *server/world.Tx, rider server/world.Entity) bool
 server/entity	method	Drowned.Dashing	func() bool
 server/entity	method	Drowned.Dead	func() bool
+server/entity	method	Drowned.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Drowned.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Drowned.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Drowned.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -8425,6 +8449,7 @@ server/entity	method	EndCrystal.CollectItemInto	func(tx *server/world.Tx, inv *s
 server/entity	method	EndCrystal.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	EndCrystal.CommandTags	func() []string
 server/entity	method	EndCrystal.Components	func() *server/ecs.Bag
+server/entity	method	EndCrystal.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	EndCrystal.Destroy	func(tx *server/world.Tx, src server/world.DamageSource, _ server/world.Entity) bool
 server/entity	method	EndCrystal.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	EndCrystal.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -8505,6 +8530,7 @@ server/entity	method	Enderman.CommandTags	func() []string
 server/entity	method	Enderman.Components	func() *server/ecs.Bag
 server/entity	method	Enderman.CubeSize	func() int
 server/entity	method	Enderman.Dead	func() bool
+server/entity	method	Enderman.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Enderman.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Enderman.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Enderman.DismountAll	func(_ *server/entity.Ent, tx *server/world.Tx)
@@ -8573,6 +8599,7 @@ server/entity	method	Enderman.SetSpeed	func(v float64)
 server/entity	method	Enderman.SetVelocity	func(v github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.SpeciesType	func() server/world.EntityType
 server/entity	method	Enderman.Speed	func() float64
+server/entity	method	Enderman.StaredAt	func() bool
 server/entity	method	Enderman.Teleport	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.TeleportThroughGateway	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.Tick	func(tx *server/world.Tx, n int64)
@@ -8597,6 +8624,7 @@ server/entity	method	Ent.CollectItemInto	func(tx *server/world.Tx, inv *server/i
 server/entity	method	Ent.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Ent.CommandTags	func() []string
 server/entity	method	Ent.Components	func() *server/ecs.Bag
+server/entity	method	Ent.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Ent.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Ent.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Ent.EnterPowderSnow	func()
@@ -8677,6 +8705,7 @@ server/entity	method	FishHookBiteAction.EntityAction	func()
 server/entity	method	FishHookBubbleAction.EntityAction	func()
 server/entity	method	FishHookTeaseAction.EntityAction	func()
 server/entity	method	FishingHookBehaviour.Biting	func() bool
+server/entity	method	FishingHookBehaviour.HookedIn	func() *server/world.EntityHandle
 server/entity	method	FishingHookBehaviour.Owner	func() *server/world.EntityHandle
 server/entity	method	FishingHookBehaviour.Retrieve	func(e *server/entity.Ent, tx *server/world.Tx) (int, error)
 server/entity	method	FishingHookBehaviour.Tick	func(e *server/entity.Ent, tx *server/world.Tx) *server/entity.Movement
@@ -8703,6 +8732,7 @@ server/entity	method	Fox.CommandTags	func() []string
 server/entity	method	Fox.Components	func() *server/ecs.Bag
 server/entity	method	Fox.Crouching	func() bool
 server/entity	method	Fox.Dead	func() bool
+server/entity	method	Fox.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Fox.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Fox.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Fox.Effects	func() []server/entity/effect.Effect
@@ -8800,6 +8830,7 @@ server/entity	method	Frostbite.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Frostbite.CommandTags	func() []string
 server/entity	method	Frostbite.Components	func() *server/ecs.Bag
 server/entity	method	Frostbite.Dead	func() bool
+server/entity	method	Frostbite.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Frostbite.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Frostbite.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Frostbite.Effects	func() []server/entity/effect.Effect
@@ -8903,6 +8934,7 @@ server/entity	method	Goat.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Goat.CommandTags	func() []string
 server/entity	method	Goat.Components	func() *server/ecs.Bag
 server/entity	method	Goat.Dead	func() bool
+server/entity	method	Goat.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Goat.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Goat.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Goat.Effects	func() []server/entity/effect.Effect
@@ -8999,6 +9031,7 @@ server/entity	method	HappyGhast.CommandTags	func() []string
 server/entity	method	HappyGhast.Components	func() *server/ecs.Bag
 server/entity	method	HappyGhast.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	HappyGhast.Dead	func() bool
+server/entity	method	HappyGhast.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	HappyGhast.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	HappyGhast.Dismount	func(tx *server/world.Tx, p server/world.Entity)
 server/entity	method	HappyGhast.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -9108,6 +9141,7 @@ server/entity	method	Husk.CommandTags	func() []string
 server/entity	method	Husk.Components	func() *server/ecs.Bag
 server/entity	method	Husk.CrossbowCharged	func() bool
 server/entity	method	Husk.Dead	func() bool
+server/entity	method	Husk.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Husk.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Husk.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Husk.Effects	func() []server/entity/effect.Effect
@@ -9228,6 +9262,7 @@ server/entity	method	MagmaCube.CommandTags	func() []string
 server/entity	method	MagmaCube.Components	func() *server/ecs.Bag
 server/entity	method	MagmaCube.CubeSize	func() int
 server/entity	method	MagmaCube.Dead	func() bool
+server/entity	method	MagmaCube.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	MagmaCube.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	MagmaCube.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	MagmaCube.Effects	func() []server/entity/effect.Effect
@@ -9316,6 +9351,7 @@ server/entity	method	Mob.CollectItemInto	func(tx *server/world.Tx, inv *server/i
 server/entity	method	Mob.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Mob.CommandTags	func() []string
 server/entity	method	Mob.Components	func() *server/ecs.Bag
+server/entity	method	Mob.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mob.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mob.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Mob.DistanceToSqr	func(e server/world.Entity) float64
@@ -9441,6 +9477,7 @@ server/entity	method	Mooshroom.CommandAttributeModifier	func(attribute string, i
 server/entity	method	Mooshroom.CommandTags	func() []string
 server/entity	method	Mooshroom.Components	func() *server/ecs.Bag
 server/entity	method	Mooshroom.Dead	func() bool
+server/entity	method	Mooshroom.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mooshroom.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mooshroom.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Mooshroom.Effects	func() []server/entity/effect.Effect
@@ -9539,6 +9576,7 @@ server/entity	method	Mount.Components	func() *server/ecs.Bag
 server/entity	method	Mount.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Mount.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	Mount.Dead	func() bool
+server/entity	method	Mount.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Mount.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Mount.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Mount.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -9661,6 +9699,7 @@ server/entity	method	Ocelot.CommandTags	func() []string
 server/entity	method	Ocelot.Components	func() *server/ecs.Bag
 server/entity	method	Ocelot.Crouching	func() bool
 server/entity	method	Ocelot.Dead	func() bool
+server/entity	method	Ocelot.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Ocelot.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Ocelot.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Ocelot.Effects	func() []server/entity/effect.Effect
@@ -9728,6 +9767,11 @@ server/entity	method	Ocelot.TravelThroughPortal	func(tx *server/world.Tx, target
 server/entity	method	Ocelot.Trusting	func() bool
 server/entity	method	Ocelot.Velocity	func() github.com/go-gl/mathgl/mgl64.Vec3
 server/entity	method	OfferFlowerAction.EntityAction	func()
+server/entity	method	OnFireDamageSource.AffectedByEnchantment	func(e server/item.EnchantmentType) bool
+server/entity	method	OnFireDamageSource.Fire	func() bool
+server/entity	method	OnFireDamageSource.IgnoreTotem	func() bool
+server/entity	method	OnFireDamageSource.ReducedByArmour	func() bool
+server/entity	method	OnFireDamageSource.ReducedByResistance	func() bool
 server/entity	method	Painting.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
 server/entity	method	Painting.AddGoal	func(priority int, g server/entity.Goal)
 server/entity	method	Painting.AddTargetGoal	func(priority int, g server/entity.Goal)
@@ -9745,6 +9789,7 @@ server/entity	method	Painting.CollectItemInto	func(tx *server/world.Tx, inv *ser
 server/entity	method	Painting.CommandAttributeModifier	func(attribute string, id string) (float64, bool)
 server/entity	method	Painting.CommandTags	func() []string
 server/entity	method	Painting.Components	func() *server/ecs.Bag
+server/entity	method	Painting.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Painting.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Painting.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Painting.EnterPowderSnow	func()
@@ -9820,6 +9865,7 @@ server/entity	method	Panda.CommandAttributeModifier	func(attribute string, id st
 server/entity	method	Panda.CommandTags	func() []string
 server/entity	method	Panda.Components	func() *server/ecs.Bag
 server/entity	method	Panda.Dead	func() bool
+server/entity	method	Panda.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Panda.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Panda.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Panda.Eating	func() bool
@@ -9922,6 +9968,7 @@ server/entity	method	Parched.CommandTags	func() []string
 server/entity	method	Parched.Components	func() *server/ecs.Bag
 server/entity	method	Parched.CrossbowCharged	func() bool
 server/entity	method	Parched.Dead	func() bool
+server/entity	method	Parched.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Parched.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Parched.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Parched.Effects	func() []server/entity/effect.Effect
@@ -10019,6 +10066,7 @@ server/entity	method	Parrot.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Parrot.CommandTags	func() []string
 server/entity	method	Parrot.Components	func() *server/ecs.Bag
 server/entity	method	Parrot.Dead	func() bool
+server/entity	method	Parrot.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Parrot.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Parrot.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Parrot.Effects	func() []server/entity/effect.Effect
@@ -10147,6 +10195,7 @@ server/entity	method	Pig.CommandTags	func() []string
 server/entity	method	Pig.Components	func() *server/ecs.Bag
 server/entity	method	Pig.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	Pig.Dead	func() bool
+server/entity	method	Pig.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Pig.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Pig.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Pig.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -10246,6 +10295,7 @@ server/entity	method	Piglin.CommandTags	func() []string
 server/entity	method	Piglin.Components	func() *server/ecs.Bag
 server/entity	method	Piglin.CrossbowCharged	func() bool
 server/entity	method	Piglin.Dead	func() bool
+server/entity	method	Piglin.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Piglin.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Piglin.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Piglin.Effects	func() []server/entity/effect.Effect
@@ -10342,6 +10392,7 @@ server/entity	method	PiglinBrute.CommandTags	func() []string
 server/entity	method	PiglinBrute.Components	func() *server/ecs.Bag
 server/entity	method	PiglinBrute.CrossbowCharged	func() bool
 server/entity	method	PiglinBrute.Dead	func() bool
+server/entity	method	PiglinBrute.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	PiglinBrute.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	PiglinBrute.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	PiglinBrute.Effects	func() []server/entity/effect.Effect
@@ -10436,6 +10487,7 @@ server/entity	method	Pillager.CommandTags	func() []string
 server/entity	method	Pillager.Components	func() *server/ecs.Bag
 server/entity	method	Pillager.CrossbowCharged	func() bool
 server/entity	method	Pillager.Dead	func() bool
+server/entity	method	Pillager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Pillager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Pillager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Pillager.Effects	func() []server/entity/effect.Effect
@@ -10534,6 +10586,7 @@ server/entity	method	PolarBear.CommandAttributeModifier	func(attribute string, i
 server/entity	method	PolarBear.CommandTags	func() []string
 server/entity	method	PolarBear.Components	func() *server/ecs.Bag
 server/entity	method	PolarBear.Dead	func() bool
+server/entity	method	PolarBear.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	PolarBear.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	PolarBear.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	PolarBear.Effects	func() []server/entity/effect.Effect
@@ -10636,6 +10689,7 @@ server/entity	method	Rabbit.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Rabbit.CommandTags	func() []string
 server/entity	method	Rabbit.Components	func() *server/ecs.Bag
 server/entity	method	Rabbit.Dead	func() bool
+server/entity	method	Rabbit.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Rabbit.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Rabbit.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Rabbit.Effects	func() []server/entity/effect.Effect
@@ -10730,6 +10784,7 @@ server/entity	method	Salmon.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Salmon.CommandTags	func() []string
 server/entity	method	Salmon.Components	func() *server/ecs.Bag
 server/entity	method	Salmon.Dead	func() bool
+server/entity	method	Salmon.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Salmon.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Salmon.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Salmon.Effects	func() []server/entity/effect.Effect
@@ -10819,6 +10874,7 @@ server/entity	method	Sheep.CommandAttributeModifier	func(attribute string, id st
 server/entity	method	Sheep.CommandTags	func() []string
 server/entity	method	Sheep.Components	func() *server/ecs.Bag
 server/entity	method	Sheep.Dead	func() bool
+server/entity	method	Sheep.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Sheep.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Sheep.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Sheep.Effects	func() []server/entity/effect.Effect
@@ -10911,6 +10967,7 @@ server/entity	method	Shulker.CommandAttributeModifier	func(attribute string, id 
 server/entity	method	Shulker.CommandTags	func() []string
 server/entity	method	Shulker.Components	func() *server/ecs.Bag
 server/entity	method	Shulker.Dead	func() bool
+server/entity	method	Shulker.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Shulker.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Shulker.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Shulker.Effects	func() []server/entity/effect.Effect
@@ -10997,6 +11054,7 @@ server/entity	method	Slime.CommandTags	func() []string
 server/entity	method	Slime.Components	func() *server/ecs.Bag
 server/entity	method	Slime.CubeSize	func() int
 server/entity	method	Slime.Dead	func() bool
+server/entity	method	Slime.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Slime.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Slime.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	Slime.DismountAll	func(_ *server/entity.Ent, tx *server/world.Tx)
@@ -11121,6 +11179,7 @@ server/entity	method	Stray.CommandTags	func() []string
 server/entity	method	Stray.Components	func() *server/ecs.Bag
 server/entity	method	Stray.CrossbowCharged	func() bool
 server/entity	method	Stray.Dead	func() bool
+server/entity	method	Stray.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Stray.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Stray.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Stray.Effects	func() []server/entity/effect.Effect
@@ -11230,6 +11289,7 @@ server/entity	method	SulfurCube.CommandAttributeModifier	func(attribute string, 
 server/entity	method	SulfurCube.CommandTags	func() []string
 server/entity	method	SulfurCube.Components	func() *server/ecs.Bag
 server/entity	method	SulfurCube.Dead	func() bool
+server/entity	method	SulfurCube.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	SulfurCube.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	SulfurCube.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	SulfurCube.Effects	func() []server/entity/effect.Effect
@@ -11337,6 +11397,7 @@ server/entity	method	TraderLlama.Components	func() *server/ecs.Bag
 server/entity	method	TraderLlama.ControlsVehicle	func(passenger server/world.Entity) bool
 server/entity	method	TraderLlama.Dash	func(_ *server/world.Tx, passenger server/world.Entity) bool
 server/entity	method	TraderLlama.Dead	func() bool
+server/entity	method	TraderLlama.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	TraderLlama.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	TraderLlama.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	TraderLlama.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -11454,6 +11515,7 @@ server/entity	method	TropicalFish.CommandAttributeModifier	func(attribute string
 server/entity	method	TropicalFish.CommandTags	func() []string
 server/entity	method	TropicalFish.Components	func() *server/ecs.Bag
 server/entity	method	TropicalFish.Dead	func() bool
+server/entity	method	TropicalFish.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	TropicalFish.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	TropicalFish.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	TropicalFish.Effects	func() []server/entity/effect.Effect
@@ -11545,6 +11607,7 @@ server/entity	method	Turtle.CommandAttributeModifier	func(attribute string, id s
 server/entity	method	Turtle.CommandTags	func() []string
 server/entity	method	Turtle.Components	func() *server/ecs.Bag
 server/entity	method	Turtle.Dead	func() bool
+server/entity	method	Turtle.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Turtle.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Turtle.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Turtle.Effects	func() []server/entity/effect.Effect
@@ -11644,6 +11707,7 @@ server/entity	method	Villager.CommandTags	func() []string
 server/entity	method	Villager.CompleteMerchantTrade	func(tx *server/world.Tx, user server/world.Entity, index int) (bool, error)
 server/entity	method	Villager.Components	func() *server/ecs.Bag
 server/entity	method	Villager.Dead	func() bool
+server/entity	method	Villager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Villager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Villager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Villager.EatAndDigestFood	func()
@@ -11763,6 +11827,7 @@ server/entity	method	Vindicator.CommandTags	func() []string
 server/entity	method	Vindicator.Components	func() *server/ecs.Bag
 server/entity	method	Vindicator.CrossbowCharged	func() bool
 server/entity	method	Vindicator.Dead	func() bool
+server/entity	method	Vindicator.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Vindicator.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Vindicator.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Vindicator.Effects	func() []server/entity/effect.Effect
@@ -11876,6 +11941,7 @@ server/entity	method	WitherSkeleton.CommandTags	func() []string
 server/entity	method	WitherSkeleton.Components	func() *server/ecs.Bag
 server/entity	method	WitherSkeleton.CrossbowCharged	func() bool
 server/entity	method	WitherSkeleton.Dead	func() bool
+server/entity	method	WitherSkeleton.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	WitherSkeleton.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	WitherSkeleton.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	WitherSkeleton.Effects	func() []server/entity/effect.Effect
@@ -11981,6 +12047,7 @@ server/entity	method	Wolf.CommandAttributeModifier	func(attribute string, id str
 server/entity	method	Wolf.CommandTags	func() []string
 server/entity	method	Wolf.Components	func() *server/ecs.Bag
 server/entity	method	Wolf.Dead	func() bool
+server/entity	method	Wolf.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	Wolf.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	Wolf.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Wolf.Effects	func() []server/entity/effect.Effect
@@ -12092,6 +12159,7 @@ server/entity	method	ZombieNautilus.ControlsVehicle	func(passenger server/world.
 server/entity	method	ZombieNautilus.Dash	func(tx *server/world.Tx, rider server/world.Entity) bool
 server/entity	method	ZombieNautilus.Dashing	func() bool
 server/entity	method	ZombieNautilus.Dead	func() bool
+server/entity	method	ZombieNautilus.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombieNautilus.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombieNautilus.Dismount	func(tx *server/world.Tx, passenger server/world.Entity)
 server/entity	method	ZombieNautilus.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
@@ -12199,6 +12267,7 @@ server/entity	method	ZombieVillager.CommandTags	func() []string
 server/entity	method	ZombieVillager.Components	func() *server/ecs.Bag
 server/entity	method	ZombieVillager.CrossbowCharged	func() bool
 server/entity	method	ZombieVillager.Dead	func() bool
+server/entity	method	ZombieVillager.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombieVillager.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombieVillager.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	ZombieVillager.Effects	func() []server/entity/effect.Effect
@@ -12298,6 +12367,7 @@ server/entity	method	ZombifiedPiglin.CommandAttributeModifier	func(attribute str
 server/entity	method	ZombifiedPiglin.CommandTags	func() []string
 server/entity	method	ZombifiedPiglin.Components	func() *server/ecs.Bag
 server/entity	method	ZombifiedPiglin.Dead	func() bool
+server/entity	method	ZombifiedPiglin.DespawnCheck	func(tx *server/world.Tx) bool
 server/entity	method	ZombifiedPiglin.DetachLeash	func(tx *server/world.Tx, drop bool)
 server/entity	method	ZombifiedPiglin.Displace	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	ZombifiedPiglin.Effects	func() []server/entity/effect.Effect
@@ -12376,6 +12446,7 @@ server/entity	type	Axolotl	struct{*server/entity.aquaticMob}
 server/entity	type	Bee	struct{*server/entity.Ent}
 server/entity	type	Behaviour	interface{Tick(e *server/entity.Ent, tx *server/world.Tx) *server/entity.Movement}
 server/entity	type	Boat	struct{*server/entity.Ent}
+server/entity	type	BoatPaddler	interface{SetPaddleState(tx *server/world.Tx, left bool, right bool)}
 server/entity	type	BodyArmorable	interface{CanEquipBodyArmor(user server/world.Entity) bool; EquipBodyArmor(tx *server/world.Tx, user server/world.Entity, armour server/world.Item) bool}
 server/entity	type	Bogged	struct{*server/entity.hostileMob}
 server/entity	type	Bucketable	interface{BucketItem() server/item.Stack; BucketPickupSound() server/world.Sound; CanBePickedUpWithBucket(bucket server/item.Bucket) bool; FromBucket() bool; LoadFromBucket(bucket server/item.Stack); SaveToBucket(bucket server/item.Stack) server/item.Stack; SetFromBucket(bool)}
@@ -12458,7 +12529,7 @@ server/entity	type	Merchant	interface{CompleteMerchantTrade(tx *server/world.Tx,
 server/entity	type	MerchantOffer	struct{Input server/item.Stack; SecondaryInput server/item.Stack; Output server/item.Stack; Uses int; MaxUses int; XP int; RewardXP bool; Demand int; SpecialPrice int; Tier int; PriceMultiplier float32}
 server/entity	type	Milkable	interface{Milk(tx *server/world.Tx) bool; MilkSound() server/world.Sound}
 server/entity	type	Mob	struct{*server/entity.Ent; AI *server/entity.MobAI; Self server/world.Entity}
-server/entity	type	MobAI	struct{persistent bool; air int; airSet bool; Goals server/entity.GoalSelector; Targets server/entity.GoalSelector; movement server/entity.Movement; mob server/entity.Mob; pre server/entity.mobPrefetch; MovementSpeed float64; FollowRange float64; StepHeight float64; JumpStrength float64; Gravity float64; FlyingSpeed float64; EyeHeight float64; MaxHeadYaw float64; HeadRotSpeed float64; MaxHeadPitch float64; Bounciness float64; FrictionModifier float64; AirDragModifier float64; DiscardFriction bool; NoAI bool; NoGravity bool; NoPhysics bool; move server/entity.moveControl; moveOverride server/entity.mobMoveControl; lookOverride server/entity.mobMoveControl; bodyOverride server/entity.mobMoveControl; look server/entity.lookControl; jump server/entity.jumpControl; body server/entity.bodyRotationControl; nav server/entity.PathNavigation; sense server/entity.sensing; maluses map[server/entity.PathType]float64; random *server/internal/vanilla.Random; entityID int; started bool; caps uint32; capsBrain server/entity.mobBrain; capsCustom server/entity.mobCustomStep; capsSelf server/world.Entity; capsLiving server/entity.Living; capsEffect server/entity.mobEffectHolder; canonicalID string; despawnDist float64; tickCount int; noActionTime int; home server/entity.mobHome; aggressive bool; target *server/world.EntityHandle; lastHurtBy *server/world.EntityHandle; lastHurtByTime int; lastHurtMob *server/world.EntityHandle; lastHurtMobTime int; lastDamage server/world.DamageSource; lastDamageTime int; hurtCooldown bool; hurtTick int64; lastHurt float64; xxa float64; yya float64; zza float64; speed float64; jumping bool; ridden bool; noJumpDelay int; headYaw float64; bodyYaw float64; prevPos github.com/go-gl/mathgl/mgl64.Vec3; onGround bool; collidedHorizontally bool; collidedVertically bool; collidedBelow bool; waterHeight float64; lavaHeight float64; lastBlockPos server/block/cube.Pos; lastBlockPosSet bool; useItem server/item.Stack; useTicks int; knownSpeed github.com/go-gl/mathgl/mgl64.Vec3; stabbed map[*server/world.EntityHandle]int64}
+server/entity	type	MobAI	struct{persistent bool; air int; airSet bool; Goals server/entity.GoalSelector; Targets server/entity.GoalSelector; movement server/entity.Movement; mob server/entity.Mob; pre server/entity.mobPrefetch; MovementSpeed float64; FollowRange float64; StepHeight float64; JumpStrength float64; Gravity float64; FlyingSpeed float64; EyeHeight float64; MaxHeadYaw float64; HeadRotSpeed float64; MaxHeadPitch float64; Bounciness float64; FrictionModifier float64; AirDragModifier float64; DiscardFriction bool; NoAI bool; NoGravity bool; NoPhysics bool; move server/entity.moveControl; moveOverride server/entity.mobMoveControl; lookOverride server/entity.mobMoveControl; bodyOverride server/entity.mobMoveControl; look server/entity.lookControl; jump server/entity.jumpControl; body server/entity.bodyRotationControl; nav server/entity.PathNavigation; sense server/entity.sensing; maluses map[server/entity.PathType]float64; random *server/internal/vanilla.Random; entityID int; started bool; caps uint32; capsBrain server/entity.mobBrain; capsCustom server/entity.mobCustomStep; capsSelf server/world.Entity; capsLiving server/entity.Living; capsEffect server/entity.mobEffectHolder; canonicalID string; despawnDist float64; tickCount int; noActionTime int; home server/entity.mobHome; aggressive bool; target *server/world.EntityHandle; lastHurtBy *server/world.EntityHandle; lastHurtByTime int; lastHurtByPlayerUUID github.com/google/uuid.UUID; lastHurtByPlayerTick int; hasLastHurtByPlayer bool; lastHurtMob *server/world.EntityHandle; lastHurtMobTime int; lastDamage server/world.DamageSource; lastDamageTime int; hurtCooldown bool; hurtTick int64; lastHurt float64; xxa float64; yya float64; zza float64; speed float64; jumping bool; ridden bool; noJumpDelay int; headYaw float64; bodyYaw float64; prevPos github.com/go-gl/mathgl/mgl64.Vec3; onGround bool; collidedHorizontally bool; collidedVertically bool; collidedBelow bool; waterHeight float64; lavaHeight float64; lastBlockPos server/block/cube.Pos; lastBlockPosSet bool; useItem server/item.Stack; useTicks int; knownSpeed github.com/go-gl/mathgl/mgl64.Vec3; stabbed map[*server/world.EntityHandle]int64}
 server/entity	type	Mooshroom	struct{*server/entity.Ent}
 server/entity	type	Mount	struct{*server/entity.Ent}
 server/entity	type	MountState	struct{Saddled bool; Tamed bool; Chested bool; Sitting bool; Controlled bool; PowerJump bool; Dash bool; Rearing bool; Eating bool; Standing bool; ContainerSize int32; Strength int32; MaxStrength int32}
@@ -12466,6 +12537,7 @@ server/entity	type	Movement	struct{v []server/world.Viewer; releaseTx *server/wo
 server/entity	type	MovementComputer	struct{Gravity float64; Drag float64; DragBeforeGravity bool; DragAfterMovement bool; NoBlockCollisions bool; onGround bool; collidedHorizontally bool; collidedVertically bool; CollideEntities bool; blockSource server/world.BlockSource; nativeCollisions bool; nativeMobMovement bool; nativeItemMovement bool; nativeLastDelta github.com/go-gl/mathgl/mgl64.Vec3; depenetrationBits uint8; skipMovement bool; nativeBox server/block/cube.BBox32; nativeBoxPosition github.com/go-gl/mathgl/mgl64.Vec3; nativeBoxSet bool; lastMovement server/entity.Movement}
 server/entity	type	Ocelot	struct{*server/entity.Ent}
 server/entity	type	OfferFlowerAction	struct{server/entity.action}
+server/entity	type	OnFireDamageSource	struct{}
 server/entity	type	Painting	struct{*server/entity.Ent}
 server/entity	type	PaintingMotive	struct{Name string; Width int; Height int}
 server/entity	type	Panda	struct{*server/entity.Ent}
@@ -12484,7 +12556,7 @@ server/entity	type	PolarBear	struct{*server/entity.Ent}
 server/entity	type	PortalTravelComputer	struct{Delay func(tx *server/world.Tx, target server/world.Dimension) time.Duration; Teleport func(e server/entity.Traveller, pos github.com/go-gl/mathgl/mgl64.Vec3, rotation server/block/cube.Rotation, velocity github.com/go-gl/mathgl/mgl64.Vec3); SpawnPoint func(tx *server/world.Tx) github.com/go-gl/mathgl/mgl64.Vec3; TeleportAllowed func(e server/entity.Traveller, pos github.com/go-gl/mathgl/mgl64.Vec3) bool; DestinationWorld func(tx *server/world.Tx, target server/world.Dimension) *server/world.World; SpawnRotation func(tx *server/world.Tx) (server/block/cube.Rotation, bool); Player bool; CreatePortal bool; Cooldown time.Duration; mu sync.Mutex; start time.Time; cooldownUntil time.Time; inside bool; awaitingTravel bool; travelling bool; timedOut bool; pending *server/world.World; deniedDim server/world.Dimension; deniedActive bool; deferred bool}
 server/entity	type	ProjectileBehaviour	struct{server/entity.baseBehaviour; conf server/entity.ProjectileBehaviourConfig; mc *server/entity.MovementComputer; ageCollided int; close bool; leftOwner bool; collisionPos server/block/cube.Pos; collided bool; oldPos github.com/go-gl/mathgl/mgl64.Vec3; collidedEntities []*server/world.EntityHandle; portalTravel bool; ownerID int64; ownerIDSet bool; ownerUUID github.com/google/uuid.UUID}
 server/entity	type	ProjectileBehaviourConfig	struct{Owner *server/world.EntityHandle; Gravity float64; Drag float64; Acceleration float64; Inertia float64; LiquidInertia float64; Damage float64; damageCalculator func(baseDamage float64, velocity float64, critical bool, powerLevel int) float64; targetDamage func(target server/world.Entity) float64; bonusDamage func(target server/world.Entity, tx *server/world.Tx) float64; powerLevel int; Potion server/item/potion.Potion; KnockBackForceAddend float64; KnockBackHeightAddend float64; Particle server/world.Particle; ParticleCount int; Sound server/world.Sound; Critical bool; Hit func(e *server/entity.Ent, tx *server/world.Tx, target server/block/cube/trace.Result); SurviveBlockCollision bool; BlockCollisionVelocityMultiplier float64; DisablePickup bool; PickupItem server/item.Stack; CollisionPosition server/block/cube.Pos; PiercingLevel int}
-server/entity	type	ProjectileDamageSource	struct{Projectile server/world.Entity; Owner server/world.Entity}
+server/entity	type	ProjectileDamageSource	struct{Projectile server/world.Entity; Owner server/world.Entity; Burning bool}
 server/entity	type	Rabbit	struct{*server/entity.Ent}
 server/entity	type	Rider	interface{Riding() *server/world.EntityHandle; SetRiding(*server/world.EntityHandle)}
 server/entity	type	RiderSeater	interface{RiderSeat(rider server/world.Entity) server/world.RiderSeat}
@@ -12520,6 +12592,7 @@ server/entity	type	VehicleController	interface{ControlsVehicle(passenger server/
 server/entity	type	VehicleInput	interface{SetVehicleInput(strafe float64, forward float64)}
 server/entity	type	VehicleInputWithRider	interface{SetVehicleInputFrom(passenger server/world.Entity, strafe float64, forward float64)}
 server/entity	type	VehicleJumpInput	interface{SetVehicleJumping(jumping bool)}
+server/entity	type	VehicleMover	interface{ClientMoveVehicle(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)}
 server/entity	type	VibrationDetectedAction	struct{server/entity.action}
 server/entity	type	Villager	struct{*server/entity.Ent}
 server/entity	type	Vindicator	struct{*server/entity.hostileMob}
@@ -14705,6 +14778,7 @@ server/player	method	Player.Blocking	func() (holding bool, using bool)
 server/player	method	Player.BlockingDelay	func() time.Duration
 server/player	method	Player.BreakBlock	func(pos server/block/cube.Pos)
 server/player	method	Player.Breathing	func() bool
+server/player	method	Player.BrushTarget	func(tx *server/world.Tx) (server/block/cube.Pos, server/block/cube.Face, bool)
 server/player	method	Player.CanCollectExperience	func() bool
 server/player	method	Player.CanReach	func(pos github.com/go-gl/mathgl/mgl64.Vec3) bool
 server/player	method	Player.CanUseGameMasterBlocks	func() bool
@@ -14725,6 +14799,7 @@ server/player	method	Player.CommandTags	func() []string
 server/player	method	Player.Components	func() *server/ecs.Bag
 server/player	method	Player.ContinueBreaking	func(face server/block/cube.Face)
 server/player	method	Player.Crawling	func() bool
+server/player	method	Player.DamageItem	func(s server/item.Stack, d int) server/item.Stack
 server/player	method	Player.DashVehicle	func() bool
 server/player	method	Player.Data	func() server/player.Config
 server/player	method	Player.Dead	func() bool
@@ -14815,6 +14890,7 @@ server/player	method	Player.Messaget	func(t server/player/chat.Translation, a ..
 server/player	method	Player.Move	func(deltaPos github.com/go-gl/mathgl/mgl64.Vec3, deltaYaw float64, deltaPitch float64)
 server/player	method	Player.MoveByPiston	func(delta github.com/go-gl/mathgl/mgl64.Vec3, source server/world.BlockSource)
 server/player	method	Player.MoveItemsToInventory	func()
+server/player	method	Player.MoveVehicle	func(pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)
 server/player	method	Player.Movement	func() server/player.MovementFacet
 server/player	method	Player.Name	func() string
 server/player	method	Player.NameTag	func() string
@@ -14827,6 +14903,7 @@ server/player	method	Player.OpenEntityContainer	func(e server/world.Entity, inv 
 server/player	method	Player.OpenMerchant	func(e server/world.Entity, merchant server/entity.Merchant, tx *server/world.Tx)
 server/player	method	Player.OpenSign	func(pos server/block/cube.Pos, frontSide bool)
 server/player	method	Player.OpenVirtualContainer	func(inv *server/item/inventory.Inventory, kind server/menu.VirtualKind, title string, onClose func(tx *server/world.Tx), tx *server/world.Tx)
+server/player	method	Player.PaddleBoat	func(left bool, right bool)
 server/player	method	Player.PermissionLevel	func() server/cmd.Level
 server/player	method	Player.Permissions	func() server/client.Permissions
 server/player	method	Player.PickBlock	func(pos server/block/cube.Pos)
@@ -14926,6 +15003,7 @@ server/player	method	Player.Speed	func() float64
 server/player	method	Player.Splash	func(*server/world.Tx, github.com/go-gl/mathgl/mgl64.Vec3)
 server/player	method	Player.Sprinting	func() bool
 server/player	method	Player.StartBreaking	func(pos server/block/cube.Pos, face server/block/cube.Face)
+server/player	method	Player.StartBrushUse	func() bool
 server/player	method	Player.StartCrawling	func()
 server/player	method	Player.StartFishing	func(tx *server/world.Tx, rod server/item.Stack) bool
 server/player	method	Player.StartFlying	func()
@@ -14966,7 +15044,11 @@ server/player	method	Player.UpdateDiagnostics	func(d server/client.Diagnostics)
 server/player	method	Player.UseItem	func()
 server/player	method	Player.UseItemOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, clickPos github.com/go-gl/mathgl/mgl64.Vec3)
 server/player	method	Player.UseItemOnEntity	func(e server/world.Entity) bool
+server/player	method	Player.UseOffHandItem	func()
+server/player	method	Player.UseOffHandItemOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, clickPos github.com/go-gl/mathgl/mgl64.Vec3)
+server/player	method	Player.UseOffHandItemOnEntity	func(e server/world.Entity) bool
 server/player	method	Player.UsingItem	func() bool
+server/player	method	Player.UsingOffHand	func() bool
 server/player	method	Player.Velocity	func() github.com/go-gl/mathgl/mgl64.Vec3
 server/player	method	Player.VerticalFlightSpeed	func() float64
 server/player	method	Player.ViewAlwaysShowNameTag	func(entity server/world.Entity, alwaysShow bool)
@@ -16691,6 +16773,7 @@ server/world	type	Handler	interface{HandleBlockBurn(ctx *server/world.Context, p
 server/world	type	HealingSource	interface{HealingSource()}
 server/world	type	IndirectShaper	interface{ShapesIndirectNeighbours() bool}
 server/world	type	Item	interface{EncodeItem() (name string, meta int16)}
+server/world	type	LightViewer	interface{ViewLightUpdate(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world.Column)}
 server/world	type	Liquid	interface{BlastResistance() float64; Harden(pos server/block/cube.Pos, tx *server/world.Tx, flownIntoBy *server/block/cube.Pos) bool; LiquidDepth() int; LiquidFalling() bool; LiquidRemoveBlock(pos server/block/cube.Pos, tx *server/world.Tx, removed server/world.Block); LiquidType() string; SpreadDecay() int; WithDepth(depth int, falling bool) server/world.Liquid; server/world.Block}
 server/world	type	LiquidDisplacer	interface{CanDisplace(b server/world.Liquid) bool; SideClosed(pos server/block/cube.Pos, side server/block/cube.Pos, tx *server/world.Tx) bool}
 server/world	type	LiquidPlacementHandler	interface{LiquidPlaced(pos server/block/cube.Pos, tx *server/world.Tx)}
@@ -18121,6 +18204,7 @@ server/world/particle	type	WindBurst	struct{server/world/particle.particle}
 server/world/portal	func	ActivateEndPortal	func(tx *server/world.Tx, framePos server/block/cube.Pos) bool
 server/world/portal	func	ActivateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	CreateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) (server/world/portal.Nether, bool)
+server/world/portal	func	DeactivateEndPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	DeactivateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	EndSpawnPosition	func(player bool) github.com/go-gl/mathgl/mgl64.Vec3
 server/world/portal	func	FindNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos, radius int) (server/world/portal.Nether, bool)

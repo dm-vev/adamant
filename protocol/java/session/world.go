@@ -86,6 +86,7 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	diffID, _ := world.DifficultyID(w.Difficulty())
 
 	s.dimMu.Lock()
+	prevDim := s.dim
 	s.dim = w.Dimension()
 	s.blockReg = w.BlockRegistry()
 	s.lastWorldSeed = w.Seed()
@@ -109,19 +110,29 @@ func (s *Session) switchWorldDimension(tx *world.Tx, w *world.World, c Controlla
 	s.writePacket(&v777.PlayS2CSetChunkCacheCenterPacket{X: cp.X(), Z: cp.Z()})
 	s.ViewEntityTeleport(c, pos)
 	if c != nil && c.H() != nil {
+		food := c.Food()
 		ex := s.extras()
 		ex.mu.Lock()
-		ex.lastFood = c.Food()
+		ex.lastFood = food
 		ex.mu.Unlock()
-		s.SendAbilities(c)
-		s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
-		s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
-		s.SendSpeed(c.Speed())
-		for _, ef := range c.Effects() {
-			s.SendEffect(ef)
-		}
-		s.ViewEntityState(c)
-		s.writePacket(&v777.PlayS2CSetHeldSlotPacket{Slot: int32(s.currentHeldSlotIndex())})
+		s.resyncPlayerStateAfterRespawn(c)
+	}
+	s.writePacket(&v777.PlayS2CSoundPacket{
+		Sound:  soundHolderByName(s.table(), "minecraft:block.portal.travel"),
+		Source: v777.SoundSourceBlocks,
+		X:      int32(pos[0] * 8),
+		Y:      int32(pos[1] * 8),
+		Z:      int32(pos[2] * 8),
+		Volume: 0.25,
+		Pitch:  float32(0.8 + rand.Float64()*0.4),
+		Seed:   rand.Int64(),
+	})
+	if prevDim == world.End && w.Dimension() != world.End && !s.extras().seenCredits.Swap(true) {
+		s.extras().showingCredits.Store(true)
+		s.writePacket(&v777.PlayS2CGameEventPacket{
+			Event: v777.GameEventWinGame,
+			Param: 1,
+		})
 	}
 }
 
@@ -383,7 +394,11 @@ func (s *Session) resolveLayeredBlockState(bm *blockMap, pos cube.Pos, b world.B
 		sid, _ := bm.mapCell(primaryRID, liqRID, 0)
 		return sid
 	}
-	if liq := s.chunkLayerBlockRID(pos, 1, bm.airRID); liq != bm.airRID {
+	liq := s.chunkLayerBlockRID(pos, 1, bm.airRID)
+	if sid, ok := bm.mapChestState(pos, b, liq != bm.airRID && bm.liquidIsWater(liq)); ok {
+		return sid
+	}
+	if liq != bm.airRID {
 		return bm.mapWaterloggedBlock(b, liq)
 	}
 	return bm.mapBlock(b)
@@ -468,7 +483,11 @@ func (s *Session) resolveLayeredBlockStateCached(bm *blockMap, pos cube.Pos, b w
 		sid, _ := bm.mapCell(primaryRID, liqRID, 0)
 		return sid
 	}
-	if liq := s.chunkLayerBlockRIDCached(pos, 1, bm.airRID, lastCP, lastCol, hasLast); liq != bm.airRID {
+	liq := s.chunkLayerBlockRIDCached(pos, 1, bm.airRID, lastCP, lastCol, hasLast)
+	if sid, ok := bm.mapChestState(pos, b, liq != bm.airRID && bm.liquidIsWater(liq)); ok {
+		return sid
+	}
+	if liq != bm.airRID {
 		return bm.mapWaterloggedBlock(b, liq)
 	}
 	return bm.mapBlock(b)
@@ -658,17 +677,29 @@ func (s *Session) ViewBlockAction(pos cube.Pos, a world.BlockAction) {
 			b1 = 1
 		}
 		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: b1, BlockID: id})
+	case block.EndGatewayCooldownAction:
+		id, _, _, _ := s.table().ResolveBlock("minecraft:end_gateway")
+		s.writePacket(&v777.PlayS2CBlockEventPacket{Pos: jPos, B0: 1, B1: 0, BlockID: id})
 	case block.PistonAction:
 		s.handlePistonAction(pos, jPos, t)
 	case block.StartCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 0})
 		}
 	case block.ContinueCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		if t.BreakTime > 0 {
 			s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 4})
 		}
 	case block.StopCrackAction:
+		if bpos, ok := s.breakingAt(); ok && pos == bpos {
+			return
+		}
 		s.writePacket(&v777.PlayS2CBlockDestructionPacket{EntityID: posBreakerID(pos), Pos: jPos, Progress: 255})
 	}
 }
@@ -768,6 +799,27 @@ func (s *Session) ViewParticle(pos mgl64.Vec3, p world.Particle) {
 	if s == nil || s.closing.Load() || p == nil {
 		return
 	}
+	if pb, ok := p.(particle.PunchBlock); ok {
+		if bpos, brk := s.breakingAt(); brk && cube.PosFromVec3(pos) == bpos {
+			// In Java 26.3 (v777), MultiPlayerGameMode.continueDestroyBlock no longer plays
+			// local hit sounds or particles; ServerPlayerGameMode.tick drives them via
+			// LevelEvent 2019 (particles) and 2020 (particles + hit sound every 4 ticks).
+			if s.codec().Number >= 777 {
+				if _, isAir := pb.Block.(block.Air); !isAir && pb.Block != nil {
+					eventType := int32(2019)
+					if s.worldAge.Load()%4 == 0 {
+						eventType = 2020
+					}
+					s.writePacket(&v777.PlayS2CLevelEventPacket{
+						Type: eventType,
+						Pos:  java.Position{X: int32(bpos[0]), Y: int32(bpos[1]), Z: int32(bpos[2])},
+						Data: int32(javaFaceOrdinal(pb.Face)),
+					})
+				}
+			}
+			return
+		}
+	}
 	if s.emitParticleLevelEvent(pos, p) {
 		return
 	}
@@ -825,23 +877,47 @@ func (s *Session) ViewNamedParticle(pos mgl64.Vec3, name string, _ world.Dimensi
 	})
 }
 
+func punchBlockParticleCoords(bp cube.Pos, face cube.Face) (x, y, z float64, dx, dy, dz float32) {
+	x, y, z = float64(bp[0])+0.5, float64(bp[1])+0.5, float64(bp[2])+0.5
+	const offset = 0.55
+	const tang = float32(0.25)
+	const norm = float32(0.05)
+	switch face {
+	case cube.FaceDown:
+		return x, y - offset, z, tang, norm, tang
+	case cube.FaceUp:
+		return x, y + offset, z, tang, norm, tang
+	case cube.FaceNorth:
+		return x, y, z - offset, tang, tang, norm
+	case cube.FaceSouth:
+		return x, y, z + offset, tang, tang, norm
+	case cube.FaceWest:
+		return x - offset, y, z, norm, tang, tang
+	case cube.FaceEast:
+		return x + offset, y, z, norm, tang, tang
+	default:
+		return x, y + offset, z, tang, norm, tang
+	}
+}
+
 func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2CLevelParticlesPacket, bool) {
 	data := s.table()
 	pk := &v777.PlayS2CLevelParticlesPacket{X: pos[0], Y: pos[1], Z: pos[2], Count: 1}
 	switch pa := p.(type) {
-	case particle.BlockBreak:
-		id, _, _, ok := data.ResolveParticleType("minecraft:block")
-		if !ok {
-			return nil, false
-		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
-		pk.Count = 16
 	case particle.PunchBlock:
+		if bpos, ok := s.breakingAt(); ok && cube.PosFromVec3(pos) == bpos {
+			return nil, false
+		}
 		id, _, _, ok := data.ResolveParticleType("minecraft:block")
 		if !ok {
 			return nil, false
 		}
-		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)}
+		sid := blockMapForProtocol(data, s.blockRegistry()).mapBlock(pa.Block)
+		if sid <= 0 {
+			return nil, false
+		}
+		pk.Particle = v777.ParticleOptions{TypeID: id, BlockState: sid}
+		pk.X, pk.Y, pk.Z, pk.XDist, pk.YDist, pk.ZDist = punchBlockParticleCoords(cube.PosFromVec3(pos), pa.Face)
 	case particle.Dust:
 		id, _, _, ok := data.ResolveParticleType("minecraft:dust")
 		if !ok {
@@ -869,6 +945,18 @@ func (s *Session) particlePacket(pos mgl64.Vec3, p world.Particle) (*v777.PlayS2
 		pk.Count = 0
 		pk.XDist = float32(pa.Pitch) / 24.0
 		pk.XMaxSpeed = 1.0
+	case particle.VibrationSignal:
+		id, _, _, ok := data.ResolveParticleType("minecraft:vibration")
+		if !ok {
+			return nil, false
+		}
+		dst := cube.PosFromVec3(pa.Destination)
+		pk.Particle = v777.ParticleOptions{
+			TypeID:           id,
+			VibrationPosType: 0,
+			VibrationPos:     java.Position{X: int32(dst[0]), Y: int32(dst[1]), Z: int32(dst[2])},
+			ArrivalInTicks:   int32(max(1, pa.TravelTicks)),
+		}
 	default:
 		name, ok := mapSimpleParticleName(p)
 		if !ok {
@@ -1005,15 +1093,15 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 			return
 		}
 	}
-	if bp, ok := t.(sound.BlockPlace); ok && s.extras().placingBlock.Load() {
-		if _, isFrame := bp.Block.(block.ItemFrame); !isFrame {
-			// Suppress self-echo: the Java client already plays the placed block's sound locally.
-			return
-		}
+	if s.extras().placingBlock.Load() && suppressSelfInteractSound(t) {
+		return
 	}
 	holder, source, vol, pitch, ok := mapJavaSound(s.table(), t)
 	if !ok {
 		return
+	}
+	if _, isBell := t.(sound.BellRing); isBell {
+		pos = cube.PosFromVec3(pos).Vec3Centre()
 	}
 	s.writePacket(&v777.PlayS2CSoundPacket{
 		Sound:  holder,
@@ -1025,6 +1113,25 @@ func (s *Session) emitSoundPacket(t world.Sound, pos mgl64.Vec3) {
 		Pitch:  pitch,
 		Seed:   rand.Int64(),
 	})
+	if sc, ok := t.(sound.Custom); ok && sc.Name == "block.sculk_shrieker.shriek" {
+		s.emitShriekRingParticles(pos)
+	}
+}
+
+func (s *Session) emitShriekRingParticles(pos mgl64.Vec3) {
+	id, _, _, ok := s.table().ResolveParticleType("minecraft:shriek")
+	if !ok {
+		return
+	}
+	for i := range int32(10) {
+		s.writePacket(&v777.PlayS2CLevelParticlesPacket{
+			Particle: v777.ParticleOptions{TypeID: id, Delay: i * 5},
+			X:        pos[0],
+			Y:        pos[1] + 0.5,
+			Z:        pos[2],
+			Count:    1,
+		})
+	}
 }
 
 // StopSound stops a playing sound by identifier or all sounds.
@@ -1050,24 +1157,44 @@ func mapJavaSound(data *javadata.Table, t world.Sound) (holder v777.SoundEventHo
 	switch so := t.(type) {
 	case sound.Custom:
 		volume, pitch = float32(so.Volume), float32(so.Pitch)
-		return soundHolderByName(data, so.Name), v777.SoundSourceMaster, volume, pitch, true
+		if volume == 0 && pitch == 0 {
+			volume, pitch = 1.0, 1.0
+		}
+		return soundHolderByName(data, so.Name), customSoundSource(so.Name), volume, pitch, true
 	case sound.Note:
 		return soundHolderByName(data, noteInstrumentSoundName(so.Instrument)), v777.SoundSourceRecords, 3.0, notePitchMultiplier(so.Pitch), true
 	case sound.MusicDiscPlay:
 		return soundHolderByName(data, "minecraft:music_disc."+so.DiscType.String()), v777.SoundSourceRecords, 4.0, 1.0, true
+	case sound.BellRing:
+		return soundHolderByName(data, "minecraft:block.bell.use"), v777.SoundSourceBlocks, 2.0, 1.0, true
 	case sound.Event:
-		name := so.Name
+		name, src, vol, pit := mapJavaEventSound(so)
 		if name == "" {
 			return v777.SoundEventHolder{}, 0, 0, 0, false
 		}
-		return soundHolderByName(data, name), v777.SoundSourceBlocks, volume, pitch, true
+		return soundHolderByName(data, name), src, vol, pit, true
 	}
 
 	name, src := mapTypedSoundName(t)
 	if name == "" {
 		return v777.SoundEventHolder{}, 0, 0, 0, false
 	}
+	if _, ok := t.(sound.BlockBreaking); ok {
+		volume, pitch = 0.25, 0.5
+	}
 	return soundHolderByName(data, name), src, volume, pitch, true
+}
+
+func customSoundSource(name string) int32 {
+	trimmed := strings.TrimPrefix(name, "minecraft:")
+	if strings.HasPrefix(trimmed, "entity.shulker.") ||
+		strings.HasPrefix(trimmed, "entity.shulker_bullet.") ||
+		strings.HasPrefix(trimmed, "entity.dragon_fireball.") ||
+		strings.HasPrefix(trimmed, "entity.ender_dragon.") ||
+		strings.HasPrefix(trimmed, "entity.enderman.") {
+		return v777.SoundSourceHostile
+	}
+	return v777.SoundSourceMaster
 }
 
 func soundHolderByName(data *javadata.Table, name string) v777.SoundEventHolder {
@@ -1111,17 +1238,17 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 	case sound.ShulkerBoxClose:
 		return "minecraft:block.shulker_box.close", v777.SoundSourceBlocks
 	case sound.DoorOpen:
-		return "minecraft:block.wooden_door.open", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.DoorClose:
-		return "minecraft:block.wooden_door.close", v777.SoundSourceBlocks
+		return blockDoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.TrapdoorOpen:
-		return "minecraft:block.wooden_trapdoor.open", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.TrapdoorClose:
-		return "minecraft:block.wooden_trapdoor.close", v777.SoundSourceBlocks
+		return blockTrapdoorSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.FenceGateOpen:
-		return "minecraft:block.fence_gate.open", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "open"), v777.SoundSourceBlocks
 	case sound.FenceGateClose:
-		return "minecraft:block.fence_gate.close", v777.SoundSourceBlocks
+		return blockFenceGateSoundName(so.Block, "close"), v777.SoundSourceBlocks
 	case sound.PistonIn:
 		return "minecraft:block.piston.contract", v777.SoundSourceBlocks
 	case sound.PistonOut:
@@ -1138,6 +1265,8 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 		return "minecraft:block.glass.break", v777.SoundSourceBlocks
 	case sound.Fizz, sound.FireExtinguish:
 		return "minecraft:block.fire.extinguish", v777.SoundSourceBlocks
+	case sound.EndPortalCreated:
+		return "minecraft:block.end_portal.spawn", v777.SoundSourceBlocks
 	case sound.BlockPlace:
 		if frame, ok := so.Block.(block.ItemFrame); ok {
 			if frame.Glowing {
@@ -1164,6 +1293,10 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 		return "minecraft:block.respawn_anchor.ambient", v777.SoundSourceBlocks
 	case sound.CampfireCrackle:
 		return "minecraft:block.campfire.crackle", v777.SoundSourceBlocks
+	case sound.TNT:
+		return "minecraft:entity.tnt.primed", v777.SoundSourceBlocks
+	case sound.EnderEyePlaced:
+		return "minecraft:block.end_portal_frame.fill", v777.SoundSourceBlocks
 	case sound.BlockBreaking:
 		return blockHitSoundName(so.Block), v777.SoundSourceBlocks
 	}
@@ -1171,10 +1304,24 @@ func mapTypedBlockSoundName(t world.Sound) (string, int32) {
 }
 
 func blockPlaceSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block." + strings.TrimPrefix(name, "minecraft:") + ".place"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".place"
 }
 
 func blockHitSoundName(b world.Block) string {
+	if b != nil {
+		name, _ := b.EncodeBlock()
+		switch strings.TrimPrefix(name, "minecraft:") {
+		case "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud", "amethyst_cluster":
+			return "minecraft:block.amethyst_cluster.hit"
+		}
+	}
 	return "minecraft:block." + blockSoundMaterial(b) + ".hit"
 }
 
@@ -1211,6 +1358,10 @@ func blockSoundMaterial(b world.Block) string {
 		strings.Contains(name, "flower") || strings.Contains(name, "sapling") ||
 		strings.Contains(name, "vine"):
 		return "grass"
+	case strings.Contains(name, "deepslate"):
+		return "deepslate"
+	case strings.Contains(name, "_ore") || strings.Contains(name, "raw_iron") || strings.Contains(name, "raw_gold"):
+		return "stone"
 	case strings.Contains(name, "netherite"):
 		return "netherite_block"
 	case strings.Contains(name, "copper"):
@@ -1232,8 +1383,6 @@ func blockSoundMaterial(b world.Block) string {
 		strings.Contains(name, "trapdoor") || strings.Contains(name, "sign") || strings.Contains(name, "bookshelf") ||
 		strings.Contains(name, "shelf") || strings.Contains(name, "crafting_table"):
 		return "wood"
-	case strings.Contains(name, "deepslate"):
-		return "deepslate"
 	case strings.Contains(name, "netherrack"):
 		return "netherrack"
 	case strings.Contains(name, "basalt"):
@@ -1284,7 +1433,7 @@ func mapTypedEventSoundName(t world.Sound) (string, int32) {
 	case sound.Pop:
 		return "minecraft:entity.item.pickup", v777.SoundSourcePlayers
 	case sound.Teleport:
-		return "minecraft:entity.enderman.teleport", v777.SoundSourcePlayers
+		return "minecraft:entity.player.teleport", v777.SoundSourcePlayers
 	case sound.Burp:
 		return "minecraft:entity.player.burp", v777.SoundSourcePlayers
 	case sound.BowShoot:

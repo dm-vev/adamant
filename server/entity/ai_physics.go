@@ -717,6 +717,35 @@ func (ai *MobAI) moveSelf(m *Mob, delta mgl64.Vec3) {
 	m.data.Vel = v
 }
 
+// filterPortalBoxes excludes collision boxes belonging to block.Portal so
+// prefetched collision slices match blockBBoxsAround.
+func filterPortalBoxes(tx *world.Tx, boxes []cube.BBox) []cube.BBox {
+	reg := tx.World().BlockRegistry()
+	var out []cube.BBox
+	for i, bb := range boxes {
+		pos := cube.PosFromVec3(bb.Min())
+		if rid, ok := tx.BlockRID(pos); ok {
+			flags := reg.BlockFlags(rid)
+			if !flags.FullCubeCollision() && !flags.EmptyCollision() {
+				if _, isPortal := tx.Block(pos).(block.Portal); isPortal {
+					if out == nil {
+						out = make([]cube.BBox, i, len(boxes)-1)
+						copy(out, boxes[:i])
+					}
+					continue
+				}
+			}
+		}
+		if out != nil {
+			out = append(out, bb)
+		}
+	}
+	if out != nil {
+		return out
+	}
+	return boxes
+}
+
 // hasGroundSupport reports whether a collision box (or walkable fluid surface)
 // sits directly beneath the mob when it moves horizontally with zero Y delta.
 func (ai *MobAI) hasGroundSupport(m *Mob) bool {
@@ -726,6 +755,8 @@ func (ai *MobAI) hasGroundSupport(m *Mob) bool {
 	colliders, ok := ai.pre.collisions.boxesAround(m.tx, support, stackBoxes[:0])
 	if !ok {
 		colliders = blockBBoxsAround(m.tx, support, stackBoxes[:0])
+	} else {
+		colliders = filterPortalBoxes(m.tx, colliders)
 	}
 	if ai.hasCap(m, mobCapFluidStander) {
 		colliders = fluidSurfaces(m, support, colliders)
@@ -827,12 +858,15 @@ func (ai *MobAI) collide(m *Mob, movement mgl64.Vec3) mgl64.Vec3 {
 	colliders, ok := ai.pre.collisions.boxesAround(m.tx, area, stackBoxes[:0])
 	if !ok {
 		colliders = blockBBoxsAround(m.tx, area, stackBoxes[:0])
-	} else if verifyPrefetch {
-		var liveStack [32]cube.BBox
-		if live := blockBBoxsAround(m.tx, area, liveStack[:0]); !slices.Equal(live, colliders) {
-			panic(fmt.Sprintf("prefetched collisions %v differ from %v for %v", slices.Clone(colliders), slices.Clone(live), area))
+	} else {
+		colliders = filterPortalBoxes(m.tx, colliders)
+		if verifyPrefetch {
+			var liveStack [32]cube.BBox
+			if live := blockBBoxsAround(m.tx, area, liveStack[:0]); !slices.Equal(live, colliders) {
+				panic(fmt.Sprintf("prefetched collisions %v differ from %v for %v", slices.Clone(colliders), slices.Clone(live), area))
+			}
+			verifiedCollisions++
 		}
-		verifiedCollisions++
 	}
 	if ai.hasCap(m, mobCapFluidStander) {
 		colliders = fluidSurfaces(m, area, colliders)

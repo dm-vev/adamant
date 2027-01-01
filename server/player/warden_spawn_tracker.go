@@ -6,9 +6,11 @@ import "github.com/dm-vev/adamant/server/world"
 // by this player. It is saved as Java-only player state, not native actor NBT.
 func (p *Player) WardenSpawnTracker() *world.WardenSpawnTracker { return p.wardenSpawnTracker }
 
-// WardenSpectator reports whether the player is excluded from nearby warning
-// propagation because they are in spectator mode.
-func (p *Player) WardenSpectator() bool { return p.GameMode() == world.GameModeSpectator }
+// WardenSpectator reports whether the player is excluded from warden warning
+// tracking (spectator or creative mode, matching vanilla WardenSpawnTracker).
+func (p *Player) WardenSpectator() bool {
+	return p.GameMode() == world.GameModeSpectator || p.GameMode() == world.GameModeCreative
+}
 
 func decodePlayerWardenTracker(state map[string]any) *world.WardenSpawnTracker {
 	if raw, ok := state["warden_spawn_tracker"].(map[string]any); ok {

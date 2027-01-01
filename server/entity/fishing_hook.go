@@ -11,6 +11,7 @@ import (
 	loottable "github.com/dm-vev/adamant/server/loot"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -72,9 +73,20 @@ type FishingHookBehaviour struct {
 // Biting reports if a fish nibbles at the hook, FishingHook.DATA_BITING.
 func (b *FishingHookBehaviour) Biting() bool { return b.biting }
 
+// HookedIn returns the entity handle currently hooked by the fishing hook, if any.
+func (b *FishingHookBehaviour) HookedIn() *world.EntityHandle { return b.hookedIn }
+
 // Owner returns the owner of the fishing hook.
 func (b *FishingHookBehaviour) Owner() *world.EntityHandle {
 	return b.owner
+}
+
+func (b *FishingHookBehaviour) broadcastState(e *Ent, tx *world.Tx) {
+	viewers := tx.Viewers(e.Position())
+	for _, v := range viewers {
+		v.ViewEntityState(e)
+	}
+	tx.ReleaseViewers(viewers)
 }
 
 // Tick ports FishingHook.tick.
@@ -129,6 +141,7 @@ func (b *FishingHookBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 			} else {
 				b.hookedIn = nil
 				b.state = fishHookFlying
+				b.broadcastState(e, tx)
 			}
 		}
 		return nil
@@ -232,6 +245,7 @@ func (b *FishingHookBehaviour) checkCollision(e *Ent, tx *world.Tx, owner world.
 		}
 		if trace.BBoxIntersects(other.H().Type().BBox(other).Translate(other.Position()).Grow(0.3), e.Position(), e.Position().Add(e.data.Vel)) {
 			b.hookedIn = other.H()
+			b.broadcastState(e, tx)
 			return
 		}
 	}
@@ -255,6 +269,7 @@ func (b *FishingHookBehaviour) catchingFish(e *Ent, tx *world.Tx, blockPos cube.
 	case b.nibble > 0:
 		if b.nibble--; b.nibble <= 0 {
 			b.timeUntilLured, b.timeUntilHooked, b.biting = 0, 0, false
+			b.broadcastState(e, tx)
 		}
 	case b.timeUntilHooked > 0:
 		if b.timeUntilHooked -= speed; b.timeUntilHooked > 0 {
@@ -264,8 +279,14 @@ func (b *FishingHookBehaviour) catchingFish(e *Ent, tx *world.Tx, blockPos cube.
 			}
 		} else {
 			tx.AddParticle(e.Position().Add(mgl64.Vec3{0, 0.5}), particle.Splash{})
+			tx.PlaySound(e.Position(), sound.Custom{
+				Name:   "entity.fishing_bobber.splash",
+				Volume: 0.25,
+				Pitch:  1.0 + (r.NextDouble()-r.NextDouble())*0.4,
+			})
 			b.nibble = 20 + randInt(r, 21)
 			b.biting = true
+			b.broadcastState(e, tx)
 			b.viewAction(e, tx, FishHookBiteAction{})
 		}
 	case b.timeUntilLured > 0:

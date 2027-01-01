@@ -311,6 +311,19 @@ func TestForbiddenCreativeClearsCursorAndEqualSlotNoOp(t *testing.T) {
 	})
 }
 
+type equipUseItemControllable struct {
+	stubControllable
+	held    item.Stack
+	useItem func()
+}
+
+func (c *equipUseItemControllable) HeldItems() (item.Stack, item.Stack) { return c.held, item.Stack{} }
+func (c *equipUseItemControllable) UseItem() {
+	if c.useItem != nil {
+		c.useItem()
+	}
+}
+
 func TestEquipItemSelfEchoSuppression(t *testing.T) {
 	s, pkts := newRawPacketSession(t, func(id int32, body []byte) v777.Packet {
 		if id != v777.PlayS2CSound {
@@ -329,13 +342,23 @@ func TestEquipItemSelfEchoSuppression(t *testing.T) {
 	s.teleportMu.Unlock()
 
 	equipSnd := sound.EquipItem{Item: item.Helmet{Tier: item.ArmourTierIron{}}}
+	wantID, _, _, ok := s.table().ResolveSoundEvent("minecraft:item.armor.equip_iron")
+	if !ok {
+		t.Fatal("missing minecraft:item.armor.equip_iron sound event")
+	}
 
-	// 1. Suppressed while selfEquipping is true.
-	s.extras().selfEquipping.Store(true)
-	s.emitSoundPacket(equipSnd, mgl64.Vec3{10, 64, 10})
-	s.extras().selfEquipping.Store(false)
+	// 1. RMB armor equip via handleUseItem MUST play sound.EquipItem (not suppressed).
+	ctrl := &equipUseItemControllable{
+		held: item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1),
+		useItem: func() {
+			s.emitSoundPacket(equipSnd, mgl64.Vec3{10, 64, 10})
+		},
+	}
+	if err := s.handleUseItem(&v777.PlayC2SUseItemPacket{Hand: v777.HandMain}, nil, ctrl); err != nil {
+		t.Fatalf("handleUseItem err: %v", err)
+	}
 
-	// 2. Suppressed within 250ms window near self.
+	// 2. Inventory-click equip window (lastSelfEquipNano) suppresses self-echo near self.
 	s.extras().lastSelfEquipNano.Store(time.Now().UnixNano())
 	s.emitSoundPacket(equipSnd, mgl64.Vec3{11, 64, 10})
 
@@ -348,8 +371,14 @@ func TestEquipItemSelfEchoSuppression(t *testing.T) {
 
 	s.flushPendingNow(t)
 	got := pkts.drain()
-	if len(got) != 2 {
-		t.Fatalf("got %d sound packets, want 2 (distant + expired window)", len(got))
+	if len(got) != 3 {
+		t.Fatalf("got %d sound packets, want 3 (RMB useItem + distant + expired window)", len(got))
+	}
+	for i, pk := range got {
+		sp, ok := pk.(*v777.PlayS2CSoundPacket)
+		if !ok || sp.Sound.ID != wantID {
+			t.Fatalf("packet[%d] = %+v, want PlayS2CSoundPacket with ID=%d", i, pk, wantID)
+		}
 	}
 }
 

@@ -39,6 +39,8 @@ type sessionExtras struct {
 	swingingArm          atomic.Bool
 	placingBlock         atomic.Bool
 	selfEquipping        atomic.Bool
+	showingCredits       atomic.Bool
+	seenCredits          atomic.Bool
 	lastSelfEquipNano    atomic.Int64
 	lastHealth           float64
 	lastAbsorption       float64
@@ -47,6 +49,13 @@ type sessionExtras struct {
 	foodSent             bool
 	lastXP               float32
 	lastLevel            int32
+	armorAttrsSent       bool
+	lastArmor            float64
+	lastToughness        float64
+	lastKnockbackRes     float64
+	selfCtrl             Controllable
+	speedSent            bool
+	lastBaseSpeed        float64
 	prevInputFlags       uint8
 	menuSlotCount        int
 	anvilName            string
@@ -66,6 +75,7 @@ type sessionExtras struct {
 	inputLocks           map[input.Lock]bool
 	passengers           map[int32][]int32
 	pendingLinks         map[*world.EntityHandle][]pendingPassenger
+	wardenSonicBoom      map[int32]bool
 	dyingEntities        map[int32]int
 	dyingCount           atomic.Int32
 	animatingPistons     map[cube.Pos]*animatingPistonState
@@ -87,6 +97,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.debugShapes = make(map[debug.Shape]struct{})
 		s.extrasState.inputLocks = make(map[input.Lock]bool)
 		s.extrasState.passengers = make(map[int32][]int32)
+		s.extrasState.wardenSonicBoom = make(map[int32]bool)
 		s.extrasState.dyingEntities = make(map[int32]int)
 		s.extrasState.pendingLinks = make(map[*world.EntityHandle][]pendingPassenger)
 		s.extrasState.animatingPistons = make(map[cube.Pos]*animatingPistonState)
@@ -125,6 +136,7 @@ func (s *Session) ViewInventories(_ *world.Tx, c Controllable, inv menu.Inventor
 				return
 			}
 			s.sendPlayerSlot(int16(5+slot), after)
+			s.sendArmorAttributes(false)
 		},
 	}
 }
@@ -529,6 +541,7 @@ func (s *Session) flushResyncInventory() {
 	if m := s.menu.Load(); m != nil {
 		s.sendMenuContent(m)
 	}
+	s.sendArmorAttributes(false)
 }
 
 func (s *Session) currentCursor() item.Stack {

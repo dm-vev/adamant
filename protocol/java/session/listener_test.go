@@ -182,7 +182,7 @@ func TestListenerOfflineLoginConfigAndStartPlay(t *testing.T) {
 
 	// Verify initial Play S2C sequence.
 	var gotPlayIDs []int32
-	for range 8 {
+	for range 10 {
 		pid, pbody, err := cli.ReadPacket()
 		if err != nil {
 			t.Fatalf("read initial play packet: %v", err)
@@ -203,6 +203,8 @@ func TestListenerOfflineLoginConfigAndStartPlay(t *testing.T) {
 		v777.PlayS2CPlayerAbilities,
 		v777.PlayS2CSetHeldSlot,
 		v777.PlayS2CUpdateRecipes,
+		v777.PlayS2CRecipeBookSettings,
+		v777.PlayS2CRecipeBookAdd,
 		v777.PlayS2CSetChunkCacheCenter,
 		v777.PlayS2CGameEvent,
 	}

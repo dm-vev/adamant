@@ -16,7 +16,6 @@ const maxTripwireDistance = 41
 type Tripwire struct {
 	empty
 	transparent
-	replaceable
 	sourceWaterDisplacer
 
 	Attached        bool

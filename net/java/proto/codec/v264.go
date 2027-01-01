@@ -363,6 +363,10 @@ func encode264Play(w *java.Writer, pk v777.Packet) {
 		w.Bool(p.OnGround)
 	case *v777.PlayS2CUpdateRecipesPacket:
 		p.EncodeWith(w, mapComponent778779)
+	case *v777.PlayS2CRecipeBookAddPacket:
+		p.EncodeWith(w, mapComponent778779)
+	case *v777.PlayS2CPlaceGhostRecipePacket:
+		p.EncodeWith(w, mapComponent778779)
 	default:
 		pk.Encode(w)
 	}

@@ -95,6 +95,7 @@ func (w *World) flushLight() {
 		var areaBuf [9]*chunk.Chunk
 		if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
 			chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(posBuf[:n], true, sky)
+			w.notifyLightAreaChanged(base, len(chunks))
 		}
 		return
 	}
@@ -108,6 +109,7 @@ func (w *World) flushLight() {
 			var areaBuf [9]*chunk.Chunk
 			if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
 				chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(entry.positions, true, entry.sky)
+				w.notifyLightAreaChanged(base, len(chunks))
 			}
 		}
 		return
@@ -131,6 +133,9 @@ func (w *World) flushLight() {
 			r := relights[i]
 			chunk.LightArea(r.chunks, int(r.base[0]), int(r.base[1])).RelightOptions(r.changed, true, r.sky)
 		})
+		for _, r := range relights {
+			w.notifyLightAreaChanged(r.base, len(r.chunks))
+		}
 	}
 }
 
@@ -195,6 +200,7 @@ func (w *World) relightTogether(pending map[ChunkPos]pendingChunkLight) bool {
 		changed = append(changed, entry.positions...)
 	}
 	chunk.LightArea(area, int(baseX), int(baseZ)).RelightOptions(changed, true, anySky)
+	w.notifyLightAreaChanged(ChunkPos{baseX, baseZ}, len(area))
 	return true
 }
 
@@ -276,6 +282,34 @@ func (w *World) relightChunks(changed []ChunkPos) {
 		}
 	}
 	w.flushSpreads()
+	for _, f := range fills {
+		w.notifyLightChanged(f.pos)
+	}
+}
+
+func (w *World) notifyLightAreaChanged(base ChunkPos, count int) {
+	width := int32(math.Round(math.Sqrt(float64(count))))
+	if width <= 0 {
+		return
+	}
+	for z := range width {
+		for x := range width {
+			w.notifyLightChanged(ChunkPos{base[0] + x, base[1] + z})
+		}
+	}
+}
+
+func (w *World) notifyLightChanged(pos ChunkPos) {
+	col, ok := w.chunks[pos]
+	if !ok || !col.Ready() || !col.lightReady.Load() {
+		return
+	}
+	col.invalidateNetworkSubChunkPayloads()
+	for viewer := range col.viewers {
+		if lv, ok := viewer.(LightViewer); ok {
+			w.view(viewer, func(Viewer) { lv.ViewLightUpdate(pos, w.Dimension(), col) })
+		}
+	}
 }
 
 // LightBlockedInto ports LightEngine.getLightBlockInto for light passing

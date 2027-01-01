@@ -111,7 +111,13 @@ func mobBreathesWater(m *Mob) bool {
 // mobInWall ports Entity.isInWall: a box 0.8 times the width of the mob at
 // its eyes overlaps a block that suffocates.
 func mobInWall(m *Mob) bool {
-	half := m.Width() * .8 / 2
+	width := m.Width()
+	if _, ok := m.Self.(*Shulker); ok {
+		// Shulker.getDefaultDimensions always has width 1; Entity.isInWall uses
+		// dimensions.width() rather than the expanded shell bounding box.
+		width = 1
+	}
+	half := width * .8 / 2
 	eyeY := m.EyeY()
 	minX, maxX := m.data.Pos[0]-half, m.data.Pos[0]+half
 	minZ, maxZ := m.data.Pos[2]-half, m.data.Pos[2]+half

@@ -4,6 +4,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/block/model"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/portal"
 )
 
 // EndPortal is the translucent block that teleports the player to and from the End. It is created by inserting an Eye
@@ -40,6 +41,11 @@ func (EndPortal) EncodeNBT() map[string]any {
 // DecodeNBT decodes the End portal block actor.
 func (e EndPortal) DecodeNBT(map[string]any) any {
 	return e
+}
+
+// NeighbourUpdateTick destroys the End portal when its frame or interior integrity is broken.
+func (EndPortal) NeighbourUpdateTick(pos, _ cube.Pos, tx *world.Tx) {
+	portal.DeactivateEndPortal(tx, pos)
 }
 
 // EntityInside ...

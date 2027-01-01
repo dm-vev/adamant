@@ -48,7 +48,7 @@ func (b *eyeOfEnderBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	e.data.Pos = next
 	b.life++
 	if b.life > 80 {
-		tx.PlaySound(next, sound.Custom{Name: "entity.ender_eye.death"})
+		tx.PlaySound(next, sound.Custom{Name: "entity.ender_eye.death", Volume: 1, Pitch: 1})
 		_ = e.CloseIn(tx)
 		if b.survive {
 			tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: next}, item.NewStack(item.EnderEye{}, 1)))

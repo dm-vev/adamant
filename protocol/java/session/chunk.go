@@ -238,6 +238,38 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	s.chunkBatchPending.Store(true)
 }
 
+// ViewLightUpdate implements world.LightViewer, sending a Java PlayS2CLightUpdatePacket
+// whenever block edits or cross-chunk light spreading modify a loaded chunk's light.
+func (s *Session) ViewLightUpdate(pos world.ChunkPos, dim world.Dimension, col *world.Column) {
+	if s == nil || s.closing.Load() || col == nil || col.Chunk == nil {
+		return
+	}
+	s.dimMu.RLock()
+	curDim := s.dim
+	s.dimMu.RUnlock()
+	if curDim != nil && dim != nil && dim != curDim {
+		return
+	}
+	s.loadedChunksMu.Lock()
+	_, loaded := s.loadedChunks[pos]
+	s.loadedChunksMu.Unlock()
+	if !loaded {
+		return
+	}
+	srcSections := len(col.Sub())
+	targetSections := srcSections
+	hasSky := false
+	if dim != nil {
+		srcSections, targetSections, _, _, hasSky = dimensionChunkLayout(dim)
+	}
+	ld := encodeChunkLight(col.Chunk, srcSections, targetSections, hasSky)
+	s.writePacket(&v777.PlayS2CLightUpdatePacket{
+		X:         pos.X(),
+		Z:         pos.Z(),
+		LightData: ld,
+	})
+}
+
 func chunkPosFromVec(pos mgl64.Vec3) world.ChunkPos {
 	bp := cube.PosFromVec3(pos)
 	return world.ChunkPos{int32(bp[0] >> 4), int32(bp[2] >> 4)}
@@ -253,6 +285,11 @@ func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, min
 	if hl, ok := dim.(interface{ HasSkyLight() bool }); ok {
 		skyLight = hl.HasSkyLight()
 	}
+	if dim == world.End {
+		// Java 26.x (v775-v779) defines minecraft:the_end with has_skylight: 1,
+		// so empty sky masks trigger a 16x16 checkerboard lighting glitch.
+		skyLight = true
+	}
 	if dim == world.Nether && targetSections < netherJavaSections {
 		// Vanilla minecraft:the_nether expects 16 sections covering Y [0, 256).
 		targetSections = netherJavaSections
@@ -264,7 +301,7 @@ func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, min
 func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([]byte, error) {
 	c := col.Chunk
 	srcSections, targetSections, minY, worldHeight, hasSky := dimensionChunkLayout(dim)
-	overrides := collectBlockStateOverrides(bm.meta.data, col.BlockEntities)
+	overrides := collectColumnBlockStateOverrides(bm, col)
 
 	hmWorld := make([]int32, 256)
 	hmMotion := make([]int32, 256)
@@ -311,7 +348,32 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 	return out, nil
 }
 
+func collectColumnBlockStateOverrides(bm *blockMap, col *world.Column) map[cube.Pos]int32 {
+	if col == nil || len(col.BlockEntities) == 0 {
+		return nil
+	}
+	return collectBlockStateOverridesWithLiquid(bm.meta.data, col.BlockEntities, func(pos cube.Pos) bool {
+		return isColumnPosWaterlogged(bm, col, pos)
+	})
+}
+
+func isColumnPosWaterlogged(bm *blockMap, col *world.Column, pos cube.Pos) bool {
+	if bm == nil || col == nil || col.Chunk == nil {
+		return false
+	}
+	rng := col.Range()
+	if pos[1] < rng.Min() || pos[1] > rng.Max() {
+		return false
+	}
+	liq := col.Block(uint8(pos[0]&15), int16(pos[1]), uint8(pos[2]&15), 1)
+	return liq != bm.airRID && bm.liquidIsWater(liq)
+}
+
 func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
+	return collectBlockStateOverridesWithLiquid(data, bes, nil)
+}
+
+func collectBlockStateOverridesWithLiquid(data *javadata.Table, bes map[cube.Pos]world.Block, isWaterlogged func(cube.Pos) bool) map[cube.Pos]int32 {
 	var overrides map[cube.Pos]int32
 	for pos, b := range bes {
 		if p, ok := b.(block.Piston); ok {
@@ -319,6 +381,14 @@ func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Blo
 				overrides = make(map[cube.Pos]int32, 4)
 			}
 			overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = mapPistonState(data, p)
+			continue
+		}
+		wet := isWaterlogged != nil && isWaterlogged(pos)
+		if sid, ok := mapChestBlockState(data, pos, b, wet); ok {
+			if overrides == nil {
+				overrides = make(map[cube.Pos]int32, 4)
+			}
+			overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = sid
 			continue
 		}
 		cs, ok := b.(interface{ CanonicalState() world.BlockState })
@@ -872,8 +942,73 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		}
 	case "minecraft:campfire":
 		translateCampfireNBT(raw, out)
+	case "minecraft:end_gateway":
+		translateEndGatewayNBT(raw, out)
+	case "minecraft:mob_spawner":
+		translateMobSpawnerNBT(raw, out)
+	case "minecraft:brushable_block":
+		if dirVal, hasDir := raw["brush_direction"]; hasDir {
+			if dir := toIntValue(dirVal); dir >= 0 && dir <= 5 {
+				out["hit_direction"] = byte(dir)
+			}
+		}
+		if itemMap, ok := raw["item"].(map[string]any); ok {
+			if entry := translateContainerItemEntry(itemMap, 0); entry != nil {
+				delete(entry, "Slot")
+				out["item"] = entry
+			}
+		}
 	}
 	return out
+}
+
+func translateMobSpawnerNBT(raw, out map[string]any) {
+	if entID, ok := raw["EntityIdentifier"].(string); ok && entID != "" {
+		cid := world.CanonicalEntityTypeID(entID)
+		if !strings.ContainsRune(cid, ':') {
+			cid = "minecraft:" + cid
+		}
+		out["SpawnData"] = map[string]any{
+			"entity": map[string]any{
+				"id": cid,
+			},
+		}
+	}
+	for _, key := range []string{
+		"Delay",
+		"MinSpawnDelay",
+		"MaxSpawnDelay",
+		"SpawnCount",
+		"MaxNearbyEntities",
+		"RequiredPlayerRange",
+		"SpawnRange",
+	} {
+		if v, ok := raw[key]; ok {
+			if s16, ok := v.(int16); ok {
+				out[key] = s16
+			} else {
+				out[key] = int16(toIntValue(v))
+			}
+		}
+	}
+}
+
+func translateEndGatewayNBT(raw, out map[string]any) {
+	if age, ok := raw["Age"].(int64); ok {
+		out["Age"] = age
+	} else {
+		out["Age"] = int64(toIntValue(raw["Age"]))
+	}
+	if exact, ok := raw["ExactTeleport"].(uint8); ok && exact != 0 {
+		out["ExactTeleport"] = byte(1)
+	}
+	if ep, ok := raw["ExitPortal"].(map[string]any); ok {
+		out["exit_portal"] = []int32{
+			int32(toIntValue(ep["X"])),
+			int32(toIntValue(ep["Y"])),
+			int32(toIntValue(ep["Z"])),
+		}
+	}
 }
 
 func translateCampfireNBT(raw, out map[string]any) {

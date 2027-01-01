@@ -24,7 +24,11 @@ func phantomsAfterSleeplessNight(t *testing.T, rules map[string]bool) int {
 		}
 	}
 	<-w.Exec(func(tx *world.Tx) {
-		tx.SetBlock(cube.Pos{0, 63, 0}, block.Stone{}, nil)
+		for cx := -1; cx <= 1; cx++ {
+			for cz := -1; cz <= 1; cz++ {
+				tx.SetBlock(cube.Pos{cx * 16, 63, cz * 16}, block.Stone{}, nil)
+			}
+		}
 		tx.AddEntity((world.EntitySpawnOpts{}).New(player.Type, player.Config{Position: mgl64.Vec3{.5, 64, .5}, GameMode: world.GameModeSurvival, TimeSinceRest: 10_000_000}))
 	})
 	phantoms := 0

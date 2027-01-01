@@ -185,6 +185,7 @@ func (w *World) attachLoadedColumnEntities(pos ChunkPos, col *Column) {
 			lastProcessedTick: currentTick,
 			isItem:            e.typeID == "minecraft:item",
 			isPlayer:          e.typeID == "minecraft:player",
+			isFirework:        e.typeID == "minecraft:fireworks_rocket",
 			tickAfterBlocks:   entityTickAfterBlocks(e.t),
 		}
 		w.entities[e] = state

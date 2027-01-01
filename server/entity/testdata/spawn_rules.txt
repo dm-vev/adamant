@@ -135,7 +135,7 @@
 "minecraft:zoglin" 112/354 ebcb8490a89987a5b6e9ed73
 "minecraft:zombie" 22/354 925a55baf78b7bd0888049bc
 "minecraft:zombie_horse" 35/354 b5d61457e0a3b1918dc3dd17
-"minecraft:zombie_nautilus" 35/354 b5d61457e0a3b1918dc3dd17
+"minecraft:zombie_nautilus" 22/354 925a55baf78b7bd0888049bc
 "minecraft:zombie_pigman" 354/354 fac46e093bae344e97fa8d23
 "minecraft:zombie_villager" 22/354 925a55baf78b7bd0888049bc
 "minecraft:zombified_piglin" 228/354 1df8063746af9408d1b2490b

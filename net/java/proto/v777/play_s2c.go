@@ -629,6 +629,15 @@ func (p *PlayS2CSetPassengersPacket) Decode(r *java.Reader) {
 	p.Passengers = java.ReadSlice(r, 256, (*java.Reader).VarInt)
 }
 
+// PlayS2CMoveVehiclePacket is Play S2C 0x3A.
+type PlayS2CMoveVehiclePacket struct {
+	PosRot PositionAndRotation
+}
+
+func (p *PlayS2CMoveVehiclePacket) ID() int32             { return PlayS2CMoveVehicle }
+func (p *PlayS2CMoveVehiclePacket) Encode(w *java.Writer) { p.PosRot.encode(w) }
+func (p *PlayS2CMoveVehiclePacket) Decode(r *java.Reader) { p.PosRot = decodePositionAndRotation(r) }
+
 // AttributeModifier encodes AttributeModifier.STREAM_CODEC.
 type AttributeModifier struct {
 	ID        string

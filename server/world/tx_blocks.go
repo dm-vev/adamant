@@ -370,7 +370,6 @@ func (tx *Tx) buildStructure(pos cube.Pos, s Structure) {
 	// every block. This also allows us not to send block updates, but instead
 	// send a single chunk update once.
 	var touched []ChunkPos
-	defer func() { w.relightChunks(touched) }()
 	for chunkX := pos[0] >> 4; chunkX <= (maxX-1)>>4; chunkX++ {
 		for chunkZ := pos[2] >> 4; chunkZ <= (maxZ-1)>>4; chunkZ++ {
 			chunkPos := ChunkPos{int32(chunkX), int32(chunkZ)}
@@ -417,12 +416,13 @@ func (tx *Tx) buildStructure(pos cube.Pos, s Structure) {
 			c.surface = nil
 			c.setModified()
 			touched = append(touched, chunkPos)
-
-			// After setting all blocks of the structure within a single chunk,
-			// we show the new chunk to all viewers once.
-			for viewer := range c.viewers {
-				w.view(viewer, func(v Viewer) { v.ViewChunk(chunkPos, w.Dimension(), c) })
-			}
+		}
+	}
+	w.relightChunks(touched)
+	for _, chunkPos := range touched {
+		c := tx.chunk(chunkPos)
+		for viewer := range c.viewers {
+			w.view(viewer, func(v Viewer) { v.ViewChunk(chunkPos, w.Dimension(), c) })
 		}
 	}
 }

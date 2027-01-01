@@ -143,10 +143,21 @@ func (p *Player) Hurt(dmg float64, src world.DamageSource) (float64, bool) {
 	return totalDamage, true
 }
 
+func bypassesInvulnerability(src world.DamageSource) bool {
+	if _, ok := src.(entity.VoidDamageSource); ok {
+		return true
+	}
+	b, ok := src.(interface{ BypassesInvulnerability() bool })
+	return ok && b.BypassesInvulnerability()
+}
+
 // isInvulnerableTo returns true if a hit of dmg damage by src does not hurt the player (Player.isInvulnerableTo
 // and LivingEntity.hurtServer): the game rules of fire, drowning, fall and freezing damage, Fire Resistance
 // and Frost Walker, and a player that is dead, cannot take damage, or is hit for less than 0.
 func (p *Player) isInvulnerableTo(dmg float64, src world.DamageSource) bool {
+	if bypassesInvulnerability(src) {
+		return p.Dead() || dmg < 0
+	}
 	w := p.tx.World()
 	if !w.GameRuleBool("pvp") {
 		if attacker, ok := entity.DamageSourceKiller(src).(*Player); ok && attacker.H() != p.H() {

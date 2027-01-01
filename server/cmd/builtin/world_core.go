@@ -86,6 +86,21 @@ type locateCommand struct {
 	Kind   locateKindEnum `cmd:"kind"`
 	Target string         `cmd:"target"`
 }
+type locateStructureCommand struct {
+	worldOpCommand
+	Structure cmd.SubCommand    `cmd:"structure"`
+	Target    structureNameEnum `cmd:"structure"`
+}
+type locateBiomeCommand struct {
+	worldOpCommand
+	Biome  cmd.SubCommand `cmd:"biome"`
+	Target biomeNameEnum  `cmd:"biome"`
+}
+type locatePOICommand struct {
+	worldOpCommand
+	POI    cmd.SubCommand `cmd:"poi"`
+	Target poiNameEnum    `cmd:"poi"`
+}
 
 func registerWorldCoreCommands(srv serverAdapter) {
 	guard := worldOpCommand{srv: srv}
@@ -100,7 +115,11 @@ func registerWorldCoreCommands(srv serverAdapter) {
 	cmd.Register(newCommand("summon", nil, summonCommand{worldOpCommand: guard}))
 	cmd.Register(newCommand("setworldspawn", nil, setWorldSpawnCommand{worldOpCommand: guard}))
 	cmd.Register(newCommand("defaultgamemode", nil, defaultGameModeCommand{worldOpCommand: guard}))
-	cmd.Register(newCommand("locate", nil, locateCommand{worldOpCommand: guard}))
+	cmd.Register(newCommand("locate", nil,
+		locateStructureCommand{worldOpCommand: guard},
+		locateBiomeCommand{worldOpCommand: guard},
+		locatePOICommand{worldOpCommand: guard},
+	))
 	registerPlaceCommand(guard)
 	registerRotateCommand(guard)
 	registerSpectateCommand(guard)
@@ -707,6 +726,18 @@ func (g defaultGameModeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	tx.World().SetDefaultGameMode(mode)
 	o.Printf("Set default game mode to %s.", label)
 }
+func (l locateStructureCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "structure", Target: string(l.Target)}.Run(src, o, tx)
+}
+
+func (l locateBiomeCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "biome", Target: string(l.Target)}.Run(src, o, tx)
+}
+
+func (l locatePOICommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "poi", Target: string(l.Target)}.Run(src, o, tx)
+}
+
 func (l locateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")

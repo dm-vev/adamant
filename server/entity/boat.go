@@ -84,6 +84,14 @@ type boatBehaviour struct {
 	deltaRotation float32
 	rowTimeLeft   float32
 	rowTimeRight  float32
+	paddleLeft    bool
+	paddleRight   bool
+
+	clientControlled bool
+	clientPrevPos    mgl64.Vec3
+	clientPrevVel    mgl64.Vec3
+	clientPrevRot    cube.Rotation
+	hasClientPrev    bool
 
 	passengers [2]*world.EntityHandle
 
@@ -100,12 +108,28 @@ func (b *boatBehaviour) Base() *boatBehaviour {
 // Tick ticks the boat behaviour.
 func (b *boatBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	prevPos, prevVel, prevRot := e.data.Pos, e.data.Vel, e.data.Rot
+	if b.hasClientPrev {
+		prevPos, prevVel, prevRot = b.clientPrevPos, b.clientPrevVel, b.clientPrevRot
+		b.hasClientPrev = false
+	}
 	prevRowLeft, prevRowRight := b.rowTimeLeft, b.rowTimeRight
 	if b.passengers[0] == nil {
 		b.inputStrafe, b.inputForward = 0, 0
+		b.clientControlled = false
+		b.paddleLeft, b.paddleRight = false, false
 	}
 	if b.rollingAmplitude > 0 {
 		b.rollingAmplitude--
+	}
+
+	if b.clientControlled {
+		b.advanceClientPaddles(e)
+		b.updatePassengers(e, tx)
+		b.checkPassengersAlive(e, tx)
+		if math.Abs(float64(b.rowTimeLeft-prevRowLeft)) > 1e-4 || math.Abs(float64(b.rowTimeRight-prevRowRight)) > 1e-4 {
+			b.broadcastState(e, tx)
+		}
+		return b.newMovement(e, tx, prevPos, prevVel, prevRot)
 	}
 
 	pos, vel := e.data.Pos, e.data.Vel
@@ -130,6 +154,21 @@ func (b *boatBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	}
 
 	return b.newMovement(e, tx, prevPos, prevVel, prevRot)
+}
+
+func (b *boatBehaviour) advanceClientPaddles(e *Ent) {
+	speed := math.Hypot(e.data.Vel[0], e.data.Vel[2])
+	animSpeed := float32(math.Max(0.01, math.Min(0.08, speed*0.05)))
+	if b.paddleLeft {
+		b.rowTimeLeft += animSpeed
+	} else {
+		b.rowTimeLeft = 0
+	}
+	if b.paddleRight {
+		b.rowTimeRight += animSpeed
+	} else {
+		b.rowTimeRight = 0
+	}
 }
 
 // CanRideTarget reports if the boat can be ridden.
@@ -217,6 +256,129 @@ func (b *boatBehaviour) RowTimeRight() float32 {
 	return b.rowTimeRight
 }
 
+// PaddleLeft reports whether the left paddle is currently rowing.
+func (b *boatBehaviour) PaddleLeft() bool {
+	return b.paddleLeft
+}
+
+// PaddleRight reports whether the right paddle is currently rowing.
+func (b *boatBehaviour) PaddleRight() bool {
+	return b.paddleRight
+}
+
+// setPaddleState updates the left and right paddle states and broadcasts state
+// changes to viewers.
+func (b *boatBehaviour) setPaddleState(e *Ent, tx *world.Tx, left, right bool) {
+	if b.paddleLeft == left && b.paddleRight == right {
+		return
+	}
+	b.paddleLeft = left
+	b.paddleRight = right
+	if !left {
+		b.rowTimeLeft = 0
+	}
+	if !right {
+		b.rowTimeRight = 0
+	}
+	if tx != nil {
+		b.broadcastState(e, tx)
+	}
+}
+
+// clientMoveVehicle applies a client-driven vehicle position and rotation update
+// after validating bounds, speed, chunk readiness, and solid block entry.
+func (b *boatBehaviour) clientMoveVehicle(e *Ent, tx *world.Tx, pos mgl64.Vec3, rot cube.Rotation, onGround bool) (mgl64.Vec3, cube.Rotation, bool) {
+	if !isFiniteVec3(pos) || !isFiniteFloat(rot.Yaw()) || !isFiniteFloat(rot.Pitch()) {
+		return e.data.Pos, e.data.Rot, false
+	}
+	if math.Abs(pos[0]) > 3e7 || math.Abs(pos[2]) > 3e7 || math.Abs(pos[1]) > 2e7 {
+		return e.data.Pos, e.data.Rot, false
+	}
+	if tx != nil {
+		if w := tx.World(); w != nil && !w.WithinBorder(cube.PosFromVec3(pos)) {
+			return e.data.Pos, e.data.Rot, false
+		}
+		if loaded, ready := tx.ChunkState(world.ChunkPosition(cube.PosFromVec3(pos))); loaded && !ready {
+			return e.data.Pos, e.data.Rot, false
+		}
+	}
+	delta := pos.Sub(e.data.Pos)
+	if delta.LenSqr() > 100.0 {
+		return e.data.Pos, e.data.Rot, false
+	}
+	if b.entersNewSolidBlock(tx, e.data.Pos, pos) {
+		return e.data.Pos, e.data.Rot, false
+	}
+	if !b.hasClientPrev {
+		b.clientPrevPos = e.data.Pos
+		b.clientPrevVel = e.data.Vel
+		b.clientPrevRot = e.data.Rot
+		b.hasClientPrev = true
+	}
+	e.data.Pos = pos
+	e.data.Vel = delta
+	e.data.Rot = cube.Rotation{rot.Yaw(), 0}
+	b.mc.onGround = onGround
+	b.clientControlled = true
+	if tx != nil {
+		b.waterLevelDiff(e, tx)
+		b.updatePassengers(e, tx)
+	}
+	return e.data.Pos, e.data.Rot, true
+}
+
+func (b *boatBehaviour) entersNewSolidBlock(tx *world.Tx, from, to mgl64.Vec3) bool {
+	if tx == nil {
+		return false
+	}
+	// Vanilla Java's AbstractBoat is 1.375 wide; deflating by 0.0625 matches
+	// ServerGamePacketListenerImpl.handleMoveVehicle's noCollision check.
+	shape := cube.Box(-0.6875, 0, -0.6875, 0.6875, 0.455, 0.6875).Grow(-0.0625)
+	before := shape.Translate(from)
+	after := shape.Translate(to)
+	if after.Width() <= 0 || after.Height() <= 0 || after.Length() <= 0 {
+		return false
+	}
+	low, high := cube.PosFromVec3(after.Min()), cube.PosFromVec3(after.Max())
+	reg := tx.World().BlockRegistry()
+	for x := low[0]; x <= high[0]; x++ {
+		for y := low[1]; y <= high[1]; y++ {
+			for z := low[2]; z <= high[2]; z++ {
+				pos := cube.Pos{x, y, z}
+				rid, loaded := tx.BlockRID(pos)
+				if !loaded {
+					continue
+				}
+				flags := reg.BlockFlags(rid)
+				if flags.EmptyCollision() {
+					continue
+				}
+				if flags.FullCubeCollision() {
+					bb := cube.Box(float64(x), float64(y), float64(z), float64(x+1), float64(y+1), float64(z+1))
+					if bb.IntersectsWith(after) && !bb.IntersectsWith(before) {
+						return true
+					}
+					continue
+				}
+				blk, ok := tx.BlockLoaded(pos)
+				if !ok {
+					continue
+				}
+				if _, isLily := blk.(block.LilyPad); isLily {
+					continue
+				}
+				for _, bb := range blk.Model().BBox(pos, tx) {
+					wbb := bb.Translate(pos.Vec3())
+					if wbb.IntersectsWith(after) && !wbb.IntersectsWith(before) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 // SetVehicleInput updates the input used to control the boat.
 func (b *boatBehaviour) SetVehicleInput(strafe, forward float64) {
 	b.inputStrafe = strafe
@@ -233,7 +395,7 @@ func (b *boatBehaviour) Mount(e *Ent, tx *world.Tx, passenger world.Entity) bool
 	if passenger == nil || b.Full() {
 		return false
 	}
-	if b.waterLevelDiff(e, tx) < -boatSinkingDepth {
+	if b.waterLevelDiff(e, tx) < -0.2 {
 		return false
 	}
 	if r, ok := passenger.(Rider); ok && r.Riding() != nil {
@@ -244,10 +406,14 @@ func (b *boatBehaviour) Mount(e *Ent, tx *world.Tx, passenger world.Entity) bool
 		return false
 	}
 	b.passengers[seat] = passenger.H()
+	if seat == 0 {
+		b.clientControlled = false
+	}
 	if r, ok := passenger.(Rider); ok {
 		seatRider(r, e)
 	}
 	b.reseatPassengers(e, tx)
+	b.updatePassengers(e, tx)
 	b.broadcastLink(e, tx, passenger.H(), b.linkTypeForSeat(seat), true)
 	b.broadcastState(e, tx)
 	b.broadcastPassengerState(tx, passenger.H())
@@ -318,6 +484,8 @@ func (b *boatBehaviour) applyInput(e *Ent, vel *mgl64.Vec3, friction float64) {
 
 	speed := math.Sqrt(vel[0]*vel[0] + vel[2]*vel[2])
 	animationSpeed := float32(math.Max(0.01, math.Min(0.08, speed*0.05)))
+	b.paddleLeft = inputUp || inputDown || inputRight
+	b.paddleRight = inputUp || inputDown || inputLeft
 	if inputUp {
 		b.rowTimeLeft += animationSpeed
 		b.rowTimeRight += animationSpeed
@@ -372,6 +540,8 @@ func (b *boatBehaviour) applyVerticalMotion(vel *mgl64.Vec3, waterDiff float64) 
 	if waterDiff > boatSinkingDepth || b.sinking {
 		if waterDiff > 0.5 {
 			vel[1] -= boatGravity
+		} else if vel[1] < -0.005 {
+			vel[1] = math.Min(-0.005, vel[1]+0.02)
 		} else if vel[1]-boatSinkingSpeed >= -0.005 {
 			vel[1] -= boatSinkingSpeed
 		}
@@ -434,6 +604,11 @@ func (b *boatBehaviour) dismountHandle(e *Ent, tx *world.Tx, passenger *world.En
 	}
 	oldType := b.linkTypeForSeat(seat)
 	b.passengers[seat] = nil
+	if seat == 0 {
+		b.clientControlled = false
+		b.paddleLeft, b.paddleRight = false, false
+		b.inputStrafe, b.inputForward = 0, 0
+	}
 
 	if ent, ok := passenger.Entity(tx); ok {
 		if r, ok := ent.(Rider); ok {
@@ -670,6 +845,22 @@ func (b *Boat) CanonicalEntityID() string {
 func (b *Boat) SetVehicleInput(strafe, forward float64) {
 	if beh := b.base(); beh != nil {
 		beh.SetVehicleInput(strafe, forward)
+	}
+}
+
+// ClientMoveVehicle moves the boat to pos and rot as reported by its
+// controlling passenger's client.
+func (b *Boat) ClientMoveVehicle(tx *world.Tx, pos mgl64.Vec3, rot cube.Rotation, onGround bool) (mgl64.Vec3, cube.Rotation, bool) {
+	if beh := b.base(); beh != nil {
+		return beh.clientMoveVehicle(b.Ent, tx, pos, rot, onGround)
+	}
+	return b.Position(), b.Rotation(), false
+}
+
+// SetPaddleState updates the boat's paddle animation state.
+func (b *Boat) SetPaddleState(tx *world.Tx, left, right bool) {
+	if beh := b.base(); beh != nil {
+		beh.setPaddleState(b.Ent, tx, left, right)
 	}
 }
 

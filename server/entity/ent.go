@@ -1,7 +1,6 @@
 package entity
 
 import (
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/ecs"
 	"github.com/dm-vev/adamant/server/item"
@@ -147,8 +146,11 @@ func (e *Ent) SetVelocity(v mgl64.Vec3) {
 func (e *Ent) Teleport(pos mgl64.Vec3) {
 	viewers := e.tx.Viewers(e.data.Pos)
 	e.data.Pos = pos
+	e.data.Vel = mgl64.Vec3{}
+	e.data.OnGround = false
 	if ai, _ := e.mobAI(); ai != nil {
 		ai.prevPos = pos
+		ai.onGround = false
 	}
 	for _, v := range viewers {
 		v.ViewEntityTeleport(e, pos)
@@ -272,14 +274,14 @@ func (e *Ent) tickFire(tx *world.Tx) {
 	if e.data.FireDuration <= 0 {
 		return
 	}
-	if ticks := int64(e.data.FireDuration / (time.Second / 20)); ticks%20 == 0 {
+	if ticks := int64(e.data.FireDuration / (time.Second / 20)); ticks%20 == 19 {
 		inLava := false
 		if lrid, ok := tx.LiquidRID(cube.PosFromVec3(e.data.Pos)); ok {
 			kind, _, _ := tx.World().BlockRegistry().LiquidInfo(lrid)
 			inLava = kind == liquidKindLava
 		}
 		if living, ok := e.living().(Living); ok && !inLava {
-			living.Hurt(1, block.FireDamageSource{})
+			living.Hurt(1, OnFireDamageSource{})
 		}
 	}
 	e.SetOnFire(e.data.FireDuration - time.Second/20)
