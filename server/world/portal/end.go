@@ -142,3 +142,95 @@ func endPortal() world.Block {
 	}
 	return p
 }
+
+// maxEndPortalScan bounds the horizontal flood fill when validating a connected End portal component.
+const maxEndPortalScan = 64
+
+// DeactivateEndPortal removes any connected horizontal End portal component at or adjacent to pos whose 3x3 shape or
+// twelve-frame ring is no longer intact, while preserving bedrock-framed exit fountains in the End.
+func DeactivateEndPortal(tx *world.Tx, pos cube.Pos) bool {
+	ep := endPortal()
+	seeds := make([]cube.Pos, 0, 5)
+	if tx.Block(pos) == ep {
+		seeds = append(seeds, pos)
+	}
+	for _, dir := range cube.Directions() {
+		n := pos.Side(dir.Face())
+		if tx.Block(n) == ep {
+			seeds = append(seeds, n)
+		}
+	}
+	if len(seeds) == 0 {
+		return false
+	}
+	visited := make(map[cube.Pos]struct{}, len(seeds))
+	deactivated := false
+	inEnd := tx.World().Dimension() == world.End
+	for _, seed := range seeds {
+		if _, seen := visited[seed]; seen {
+			continue
+		}
+		component, minX, maxX, minZ, maxZ := scanEndPortalComponent(tx, ep, seed, visited)
+		if inEnd && isEndExitFountain(tx, ep, component) {
+			continue
+		}
+		if len(component) == 9 && maxX-minX == 2 && maxZ-minZ == 2 {
+			if _, ok := matchEndRing(tx, cube.Pos{minX + 1, pos.Y(), minZ + 1}); ok {
+				continue
+			}
+		}
+		for _, p := range component {
+			tx.SetBlock(p, nil, nil)
+		}
+		deactivated = true
+	}
+	return deactivated
+}
+
+// isEndExitFountain reports whether component is framed by bedrock without any adjacent end portal frames, matching the
+// Ender Dragon's exit fountain in the End.
+func isEndExitFountain(tx *world.Tx, ep world.Block, component []cube.Pos) bool {
+	hasBedrock := false
+	for _, p := range component {
+		for _, dir := range cube.Directions() {
+			b := tx.Block(p.Side(dir.Face()))
+			if b == ep {
+				continue
+			}
+			if _, frame := b.(endFrameBlock); frame {
+				return false
+			}
+			if name, _ := b.EncodeBlock(); name == "minecraft:bedrock" {
+				hasBedrock = true
+			}
+		}
+	}
+	return hasBedrock
+}
+
+// scanEndPortalComponent flood-fills horizontally from seed across connected end_portal blocks up to maxEndPortalScan.
+func scanEndPortalComponent(tx *world.Tx, ep world.Block, seed cube.Pos, visited map[cube.Pos]struct{}) (component []cube.Pos, minX, maxX, minZ, maxZ int) {
+	queue := []cube.Pos{seed}
+	visited[seed] = struct{}{}
+	minX, maxX = seed.X(), seed.X()
+	minZ, maxZ = seed.Z(), seed.Z()
+	for len(queue) > 0 && len(component) < maxEndPortalScan {
+		cur := queue[0]
+		queue = queue[1:]
+		component = append(component, cur)
+		minX, maxX = min(minX, cur.X()), max(maxX, cur.X())
+		minZ, maxZ = min(minZ, cur.Z()), max(maxZ, cur.Z())
+		if len(component) >= maxEndPortalScan {
+			break
+		}
+		for _, dir := range cube.Directions() {
+			n := cur.Side(dir.Face())
+			if _, seen := visited[n]; seen || tx.Block(n) != ep {
+				continue
+			}
+			visited[n] = struct{}{}
+			queue = append(queue, n)
+		}
+	}
+	return component, minX, maxX, minZ, maxZ
+}

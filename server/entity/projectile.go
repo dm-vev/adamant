@@ -199,6 +199,64 @@ func (lt *ProjectileBehaviour) PortalTravel() bool {
 	return lt.portalTravel
 }
 
+// sweepProjectilePortals checks portal and End Gateway blocks along [start, end]
+// so fast projectiles do not tunnel through 1-block-thick portals or gateways.
+func (lt *ProjectileBehaviour) sweepProjectilePortals(tx *world.Tx, e *Ent, start, end mgl64.Vec3) bool {
+	dist := end.Sub(start).Len()
+	steps := max(1, int(math.Ceil(dist/0.25)))
+	var lastPos cube.Pos
+	hasLast := false
+	for i := 0; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		sample := start.Add(end.Sub(start).Mul(t))
+		bp := cube.PosFromVec3(sample)
+		if hasLast && bp == lastPos {
+			continue
+		}
+		lastPos, hasLast = bp, true
+		b, loaded := tx.BlockLoaded(bp)
+		if !loaded || !isPortalOrGatewayBlock(b) {
+			continue
+		}
+		insider, ok := b.(block.EntityInsider)
+		if !ok {
+			continue
+		}
+		wasPortalTravel := lt.portalTravel
+		e.data.Pos = sample
+		insider.EntityInside(bp, tx, e)
+		if lt.portalTravelTriggered(e, wasPortalTravel) {
+			return true
+		}
+		if e.data.Pos != sample {
+			return true
+		}
+		e.data.Pos = end
+	}
+	return false
+}
+
+func isPortalOrGatewayBlock(b world.Block) bool {
+	if _, ok := b.(interface{ Portal() world.Dimension }); ok {
+		return true
+	}
+	name, _ := b.EncodeBlock()
+	return name == "minecraft:end_gateway"
+}
+
+func (lt *ProjectileBehaviour) portalTravelTriggered(e *Ent, wasPortalTravel bool) bool {
+	if e.H().Closed() || (!wasPortalTravel && lt.portalTravel) {
+		return true
+	}
+	if tc := e.portalTravelComputer(); tc != nil {
+		tc.mu.Lock()
+		triggered := tc.pending != nil || tc.travelling
+		tc.mu.Unlock()
+		return triggered
+	}
+	return false
+}
+
 // Tick runs the tick-based behaviour of a ProjectileBehaviour and returns the
 // Movement within the tick. Tick handles the movement, collision and hitting
 // of a projectile.
@@ -221,6 +279,10 @@ func (lt *ProjectileBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	m, result, hitPart := lt.tickMovement(e, tx)
 	e.data.Pos, e.data.Vel, e.data.Rot = m.pos, m.vel, m.rot
 	lt.collisionPos, lt.collided, lt.ageCollided = cube.Pos{}, false, 0
+
+	if lt.sweepProjectilePortals(tx, e, startPos, m.pos) {
+		return m
+	}
 
 	if result == nil {
 		return m

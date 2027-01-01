@@ -122,3 +122,8 @@ func (tx *Tx) ScheduledTicks(pos ChunkPos) []chunk.SavedScheduledTick {
 	w := tx.World()
 	return append(w.scheduledBlockTicks.fromChunk(pos), w.scheduledFluidTicks.fromChunk(pos)...)
 }
+
+// SetGenerationResult replaces the pending generation payload on col for tests.
+func (c *Column) SetGenerationResult(r GenerationResult) {
+	c.generation = r
+}

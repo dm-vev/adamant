@@ -10,6 +10,7 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
 	"github.com/dm-vev/adamant/server/world/mcdb"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 var postprocessTestPos = cube.Pos{8, 64, 8}
@@ -618,4 +619,138 @@ func TestGenerationPostprocessingPlantTickIdentity(t *testing.T) {
 			t.Errorf("berry drops = %d, want 1", berries)
 		}
 	})
+}
+
+type postprocessSyncViewer struct {
+	world.NopViewer
+	chunks  map[world.ChunkPos]*world.Column
+	updates []world.BlockUpdate
+}
+
+func (v *postprocessSyncViewer) ViewChunk(pos world.ChunkPos, _ world.Dimension, c *world.Column) {
+	if v.chunks == nil {
+		v.chunks = make(map[world.ChunkPos]*world.Column)
+	}
+	v.chunks[pos] = c
+}
+
+func (v *postprocessSyncViewer) ViewBlockUpdate(pos cube.Pos, b world.Block, layer int) {
+	v.updates = append(v.updates, world.BlockUpdate{Pos: pos, Block: b, Layer: layer})
+}
+
+func (v *postprocessSyncViewer) ViewBlockUpdates(u *world.BlockUpdates) {
+	v.updates = append(v.updates, u.Updates...)
+}
+
+func TestPostProcessGenerationNotifiesViewer(t *testing.T) {
+	t.Parallel()
+	p := postprocessTestPos
+	generator := postprocessTestGenerator{
+		blocks: map[cube.Pos]world.BlockState{
+			p:                     {Name: "minecraft:iron_bars"},
+			p.Side(cube.FaceEast): {Name: "minecraft:stone"},
+		},
+	}
+	w := world.Config{Synchronous: true, Generator: generator, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	viewer := &postprocessSyncViewer{}
+	<-w.Exec(func(tx *world.Tx) {
+		l := world.NewLoader(2, w, viewer)
+		l.Move(tx, mgl64.Vec3{8, 64, 8})
+		l.Load(tx, 25)
+	})
+	viewer.updates = nil
+
+	w.AdvanceTick()
+
+	found := false
+	for _, u := range viewer.updates {
+		if u.Pos == p && u.Layer == 0 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("postProcessGeneration did not notify viewer of updated shape at %v (updates: %v)", p, viewer.updates)
+	}
+}
+
+func TestFinishGenerationBlockEntitiesInvalidateCacheAndNotifyViewer(t *testing.T) {
+	t.Parallel()
+	chestPos := cube.Pos{4, 64, 4}
+	chest := block.NewChest()
+	chest.CustomName = "generated loot"
+	generator := postprocessTestGenerator{
+		blocks: map[cube.Pos]world.BlockState{
+			chestPos: {Name: "minecraft:chest", Properties: map[string]any{"facing": "north"}},
+		},
+	}
+	w := world.Config{Synchronous: true, Generator: generator, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	viewer := &postprocessSyncViewer{}
+	key := world.NewSlotKey("test-key")
+	var col *world.Column
+	var subIdx int16
+	<-w.Exec(func(tx *world.Tx) {
+		l := world.NewLoader(2, w, viewer)
+		l.Move(tx, mgl64.Vec3{8, 64, 8})
+		l.Load(tx, 25)
+		col = viewer.chunks[world.ChunkPos{}]
+		if col == nil {
+			t.Fatal("viewer did not receive chunk {0,0}")
+		}
+		subIdx = col.SubIndex(int16(chestPos.Y()))
+		cache := col.Cache(key)
+		cache.CacheNetworkSubChunkPayload(subIdx, []byte("stale-sub"))
+		cache.CacheFullChunkPayload([]byte("stale-full"))
+		col.CacheChunkBlockEntityPayload(false, []byte("stale-be"))
+		col.CacheSubChunkBlockEntityPayload(subIdx, []byte("stale-sub-be"))
+		// Load in synchronous mode drains the initial generation result before
+		// handing the column to viewers. Queue a pending generation payload
+		// here so AdvanceTick runs finishGeneration against a live viewer and
+		// populated wire caches.
+		var pending world.GenerationResult
+		pending.BlockEntities = []chunk.BlockEntity{{Pos: chestPos, Data: chest.EncodeNBT()}}
+		pending.MarkForPostProcessing(postprocessTestPos, col.Range())
+		col.SetGenerationResult(pending)
+	})
+	viewer.updates = nil
+
+	w.AdvanceTick()
+
+	<-w.Exec(func(*world.Tx) {
+		cache := col.Cache(key)
+		if _, ok := cache.CachedNetworkSubChunkPayload(subIdx); ok {
+			t.Error("keyed sub-chunk payload was not invalidated by finishGeneration")
+		}
+		if _, ok := cache.CachedFullChunkPayload(); ok {
+			t.Error("keyed full-chunk payload was not invalidated by finishGeneration")
+		}
+		if _, ok := col.CachedChunkBlockEntityPayload(false); ok {
+			t.Error("chunk block-entity payload was not invalidated by finishGeneration")
+		}
+		if _, ok := col.CachedSubChunkBlockEntityPayload(subIdx); ok {
+			t.Error("sub-chunk block-entity payload was not invalidated by finishGeneration")
+		}
+	})
+
+	var gotChest block.Chest
+	found := false
+	for _, u := range viewer.updates {
+		if u.Pos == chestPos && u.Layer == 0 {
+			if c, ok := u.Block.(block.Chest); ok {
+				gotChest = c
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("finishGeneration did not notify viewer of block entity at %v (updates: %v)", chestPos, viewer.updates)
+	}
+	if gotChest.CustomName != "generated loot" {
+		t.Fatalf("viewer received chest CustomName = %q, want %q", gotChest.CustomName, "generated loot")
+	}
 }

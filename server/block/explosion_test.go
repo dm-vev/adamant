@@ -57,6 +57,84 @@ func TestExplosionNoBlockDamagePreservesTerrainAndEntityImpact(t *testing.T) {
 	}
 }
 
+func TestExplosionThroughFireDestroysNeighbours(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		center := cube.Pos{0, 5, 0}
+		bedrock := cube.Pos{0, 4, 0}
+		endStone := []cube.Pos{{1, 5, 0}, {-1, 5, 0}}
+		ironBars := []cube.Pos{{0, 5, 1}, {0, 5, -1}}
+		obsidian := cube.Pos{0, 6, 0}
+
+		tx.SetBlock(bedrock, Bedrock{}, nil)
+		tx.SetBlock(center, Fire{}, nil)
+		for _, p := range endStone {
+			tx.SetBlock(p, EndStone{}, nil)
+		}
+		for _, p := range ironBars {
+			tx.SetBlock(p, IronBars{}, nil)
+		}
+		tx.SetBlock(obsidian, Obsidian{}, nil)
+
+		ExplosionConfig{RandSource: rand.NewPCG(1, 2), ItemDropChance: -1}.Explode(tx, exactOriginExplosionSource{
+			pos:  center.Vec3Centre(),
+			size: 6,
+		})
+
+		if _, ok := tx.Block(center).(Air); !ok {
+			t.Fatalf("fire at explosion center was not cleared: got %T", tx.Block(center))
+		}
+		for _, p := range endStone {
+			if _, ok := tx.Block(p).(Air); !ok {
+				t.Fatalf("end stone at %v survived explosion through fire: got %T", p, tx.Block(p))
+			}
+		}
+		for _, p := range ironBars {
+			if _, ok := tx.Block(p).(Air); !ok {
+				t.Fatalf("iron bars at %v survived explosion through fire: got %T", p, tx.Block(p))
+			}
+		}
+		if _, ok := tx.Block(obsidian).(Obsidian); !ok {
+			t.Fatalf("obsidian at %v was destroyed: got %T", obsidian, tx.Block(obsidian))
+		}
+		if _, ok := tx.Block(bedrock).(Bedrock); !ok {
+			t.Fatalf("bedrock at %v was destroyed: got %T", bedrock, tx.Block(bedrock))
+		}
+	})
+}
+
+func TestExplosionThroughLightAndStructureVoid(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		block world.Block
+	}{
+		{name: "light", block: Light{Level: 15}},
+		{name: "structure_void", block: StructureVoid{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := world.Config{Synchronous: true}.New()
+			defer w.Close()
+			<-w.Exec(func(tx *world.Tx) {
+				center := cube.Pos{0, 5, 0}
+				target := cube.Pos{1, 5, 0}
+				tx.SetBlock(center, tc.block, nil)
+				tx.SetBlock(target, EndStone{}, nil)
+				ExplosionConfig{RandSource: rand.NewPCG(1, 2), ItemDropChance: -1}.Explode(tx, exactOriginExplosionSource{
+					pos:  center.Vec3Centre(),
+					size: 6,
+				})
+				if _, ok := tx.Block(target).(Air); !ok {
+					t.Fatalf("end stone at %v survived explosion through %s: got %T", target, tc.name, tx.Block(target))
+				}
+			})
+		})
+	}
+}
+
 func TestConcurrentExplosionsLockSharedRandSource(t *testing.T) {
 	t.Parallel()
 	source := &concurrentExplosionSource{}

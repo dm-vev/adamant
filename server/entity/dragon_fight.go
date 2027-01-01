@@ -229,6 +229,7 @@ func (f *dragonFight) findOrCreateDragon(tx *world.Tx) {
 	for e := range tx.Entities() {
 		if d, ok := e.(*enderDragon); ok {
 			f.bindDragon(d)
+			f.updateCrystalCount(tx)
 			return
 		}
 	}
@@ -241,6 +242,7 @@ func (f *dragonFight) createDragon(tx *world.Tx) *enderDragon {
 	handle := opts.New(entityEnderDragonType, enderDragonBehaviourConfig{Phase: dragonHoldingPattern, Fight: f})
 	f.data.DragonSpawned, f.data.DragonUniqueID = true, endFightEntityID(handle)
 	d, _ := tx.AddEntity(handle).(*enderDragon)
+	f.updateCrystalCount(tx)
 	return d
 }
 
@@ -467,6 +469,7 @@ func (f *dragonFight) tickRespawn(tx *world.Tx, crystals []*EndCrystal, time int
 			f.data.DragonKilled, f.data.IsRespawning = false, false
 			f.createDragon(tx)
 			f.resetSpikeCrystals(tx)
+			f.updateCrystalCount(tx)
 			for _, c := range crystals {
 				c.SetBeamTarget(nil)
 				block.ExplosionConfig{NoBlockDamage: true}.Explode(tx, world.NewEntityExplosionSource(c, 6))

@@ -226,12 +226,11 @@ func portalDelay(pdata *playerData) func(tx *world.Tx, target world.Dimension) t
 }
 
 // portalTeleport teleports a traveller to a point of a portal.
-func portalTeleport(e entity.Traveller, pos mgl64.Vec3, rotation cube.Rotation, velocity mgl64.Vec3) {
+func portalTeleport(e entity.Traveller, pos mgl64.Vec3, rotation cube.Rotation, _ mgl64.Vec3) {
 	p := e.(*Player)
 	p.data.Rot = rotation
 	p.forceTeleport(pos)
-	p.data.Vel = velocity
-	p.SetVelocity(velocity)
+	p.SetVelocity(mgl64.Vec3{})
 }
 
 // portalTeleportAllowed asks the handler of the traveller if it may teleport.

@@ -4,6 +4,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // SpawnerRandom returns the random stream of seed the custom spawners draw
@@ -69,8 +70,15 @@ func DragonFlame(d *EnderDragon) *world.EntityHandle { return d.behaviour().ph.f
 
 // DragonFlameCount returns and SetDragonFlameCount sets how often the dragon
 // breathed since it landed.
-func DragonFlameCount(d *EnderDragon) int       { return d.behaviour().ph.flameCount }
+func DragonFlameCount(d *EnderDragon) int { return d.behaviour().ph.flameCount }
+
+// SetDragonFlameCount sets how often the dragon breathed since it landed.
 func SetDragonFlameCount(d *EnderDragon, n int) { d.behaviour().ph.flameCount = n }
+
+// SetDragonChargeTarget sets the fly target of a charging dragon.
+func SetDragonChargeTarget(d *EnderDragon, target mgl64.Vec3) {
+	d.behaviour().ph.chargeTarget = dragonTarget{pos: target, set: true}
+}
 
 // DragonInWall reports if blocks the dragon cannot break slow it.
 func DragonInWall(d *EnderDragon) bool { return d.behaviour().inWall }
@@ -154,6 +162,7 @@ type (
 )
 
 const (
+	DragonChargingPlayer   = dragonChargingPlayer
 	DragonDying            = dragonDying
 	DragonHoldingPattern   = dragonHoldingPattern
 	DragonHovering         = dragonHovering

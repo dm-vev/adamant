@@ -69,6 +69,15 @@ func (s *Session) deleteTrackedPos(id int32) {
 	s.trackedPosMu.Unlock()
 }
 
+const enderDragonSubParts = 8
+
+func entityIDSpan(h *world.EntityHandle) int32 {
+	if h != nil && h.Type() != nil && world.CanonicalEntityTypeID(h.Type().EncodeEntity()) == "minecraft:ender_dragon" {
+		return 1 + enderDragonSubParts
+	}
+	return 1
+}
+
 func (s *Session) nextRuntimeEntityID() int32 {
 	for {
 		cur := s.nextEntityID.Load()
@@ -82,12 +91,29 @@ func (s *Session) nextRuntimeEntityID() int32 {
 	}
 }
 
+func (s *Session) nextRuntimeEntityIDBlock(span int32) int32 {
+	for {
+		cur := s.nextEntityID.Load()
+		start := cur + 1
+		if start <= selfEntityID || start > math.MaxInt32-span+1 {
+			start = selfEntityID + 1
+		}
+		if s.nextEntityID.CompareAndSwap(cur, start+span-1) {
+			return start
+		}
+	}
+}
+
 func (s *Session) allocateEntityID(h *world.EntityHandle) int32 {
 	if h == nil {
 		return 0
 	}
 	if h == s.ent {
 		return selfEntityID
+	}
+	span := entityIDSpan(h)
+	if span > 1 {
+		return s.allocateEntityIDSpan(h, span)
 	}
 	s.entityMu.Lock()
 	defer s.entityMu.Unlock()
@@ -104,6 +130,43 @@ func (s *Session) allocateEntityID(h *world.EntityHandle) int32 {
 	s.entityRuntimeIDs[h] = id
 	s.entities[id] = h
 	s.entityUUIDs[h] = h.UUID()
+	return id
+}
+
+func (s *Session) allocateEntityIDSpan(h *world.EntityHandle, span int32) int32 {
+	ex := s.extras()
+	// Acquire ex.mu before s.entityMu to match item_frame.go lock ordering.
+	ex.mu.Lock()
+	defer ex.mu.Unlock()
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	if id, ok := s.entityRuntimeIDs[h]; ok {
+		return id
+	}
+	var id int32
+	for {
+		id = s.nextRuntimeEntityIDBlock(span)
+		free := true
+		for i := range span {
+			cand := id + i
+			if _, taken := s.entities[cand]; taken {
+				free = false
+				break
+			}
+			if _, taken := ex.itemFrameByID[cand]; taken {
+				free = false
+				break
+			}
+		}
+		if free {
+			break
+		}
+	}
+	s.entityRuntimeIDs[h] = id
+	s.entityUUIDs[h] = h.UUID()
+	for i := range span {
+		s.entities[id+i] = h
+	}
 	return id
 }
 
@@ -193,6 +256,12 @@ func (s *Session) ViewEntity(e world.Entity) {
 		YHeadRot: float32(headYaw),
 		Data:     s.entitySpawnData(e),
 	})
+	if isHurtingProjectile(e) {
+		s.writePacket(&v777.PlayS2CProjectilePowerPacket{
+			EntityID:          id,
+			AccelerationPower: 0.1,
+		})
+	}
 	s.ViewEntityState(e)
 	s.ViewEntityItems(e)
 	s.ViewEntityArmour(e)
@@ -242,8 +311,11 @@ func (s *Session) HideEntity(e world.Entity) {
 	s.entityMu.Lock()
 	id, ok := s.entityRuntimeIDs[e.H()]
 	if ok {
+		span := entityIDSpan(e.H())
 		delete(s.entityRuntimeIDs, e.H())
-		delete(s.entities, id)
+		for i := range span {
+			delete(s.entities, id+i)
+		}
 		delete(s.entityUUIDs, e.H())
 	}
 	s.entityMu.Unlock()
@@ -277,11 +349,42 @@ func (s *Session) sendEntityDeath(e world.Entity, id int32) {
 	})
 	s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 3})
 	if shouldAnimateDeath(e) {
+		if holder, source, ok := entityDeathSound(s.table(), e); ok {
+			s.writeEntitySound(e, holder, source, 1.0)
+		}
 		ex := s.extras()
 		ex.mu.Lock()
 		ex.dyingEntities[id] = 20
 		ex.dyingCount.Store(int32(len(ex.dyingEntities)))
 		ex.mu.Unlock()
+	}
+}
+
+func (s *Session) writeEntitySound(e world.Entity, holder v777.SoundEventHolder, source int32, vol float32) {
+	pos := e.Position()
+	s.writePacket(&v777.PlayS2CSoundPacket{
+		Sound:  holder,
+		Source: source,
+		X:      int32(pos[0] * 8),
+		Y:      int32(pos[1] * 8),
+		Z:      int32(pos[2] * 8),
+		Volume: vol,
+		Pitch:  float32(0.8 + rand.Float64()*0.4),
+		Seed:   rand.Int64(),
+	})
+}
+
+func (s *Session) sendEntityHurt(e world.Entity, id int32) {
+	s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
+	if living, ok := e.(entity.Living); ok && living.Dead() {
+		return
+	}
+	if holder, source, ok := entityHurtSound(s.table(), e); ok {
+		vol := float32(1.0)
+		if e.H() != nil && e.H().Type() != nil && world.CanonicalEntityTypeID(e.H().Type().EncodeEntity()) == "minecraft:ender_dragon" {
+			vol = 5.0
+		}
+		s.writeEntitySound(e, holder, source, vol)
 	}
 }
 
@@ -564,8 +667,9 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 		return
 	}
 	prev, hasPrev := s.getTrackedPos(id)
-	delta := pos.Sub(prev.pos)
-	rx, ry, rz := math.Round(delta[0]*4096), math.Round(delta[1]*4096), math.Round(delta[2]*4096)
+	baseX, baseY, baseZ := math.Round(prev.pos[0]*4096), math.Round(prev.pos[1]*4096), math.Round(prev.pos[2]*4096)
+	targetX, targetY, targetZ := math.Round(pos[0]*4096), math.Round(pos[1]*4096), math.Round(pos[2]*4096)
+	rx, ry, rz := targetX-baseX, targetY-baseY, targetZ-baseZ
 	outOfRange := rx < math.MinInt16 || rx > math.MaxInt16 || ry < math.MinInt16 || ry > math.MaxInt16 || rz < math.MinInt16 || rz > math.MaxInt16
 	if !hasPrev || authoritative || outOfRange {
 		s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: headYaw, onGround: onGround})
@@ -596,7 +700,16 @@ func (s *Session) sendEntityMovement(id int32, pos mgl64.Vec3, rot cube.Rotation
 		}
 		return
 	}
-	quantized := prev.pos.Add(mgl64.Vec3{float64(dx) / 4096.0, float64(dy) / 4096.0, float64(dz) / 4096.0})
+	quantized := prev.pos
+	if dx != 0 {
+		quantized[0] = (baseX + float64(dx)) / 4096.0
+	}
+	if dy != 0 {
+		quantized[1] = (baseY + float64(dy)) / 4096.0
+	}
+	if dz != 0 {
+		quantized[2] = (baseZ + float64(dz)) / 4096.0
+	}
 	s.setTrackedPos(id, trackedEntityState{pos: quantized, rot: rot, headYaw: headYaw, onGround: onGround})
 	switch {
 	case posChanged && rotChanged:
@@ -686,18 +799,18 @@ func (s *Session) ViewEntityTeleport(e world.Entity, pos mgl64.Vec3) {
 		s.sendSelfTeleport(pos, yaw, pitch, true)
 		return
 	}
+	hy := float32(entityHeadYawVal(e, rot.Yaw()))
 	onGround := entityOnGround(e)
-	s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: entityHeadYawVal(e, rot.Yaw()), onGround: onGround})
-	s.writePacket(&v777.PlayS2CTeleportEntityPacket{
+	s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: float64(hy), onGround: onGround})
+	s.writePacket(&v777.PlayS2CEntityPositionSyncPacket{
 		EntityID: id,
-		Change: v777.PositionMoveRotation{
-			Pos:   v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]},
-			Yaw:   yaw,
-			Pitch: pitch,
-		},
+		Position: v777.PositionPath{Type: 0, EndPosition: v777.Vec3{X: pos[0], Y: pos[1], Z: pos[2]}},
+		YRot:     yaw,
+		XRot:     pitch,
+		YHeadRot: hy,
 		OnGround: onGround,
 	})
-	s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: float32(entityHeadYawVal(e, rot.Yaw()))})
+	s.writePacket(&v777.PlayS2CRotateHeadPacket{EntityID: id, YHeadRot: hy})
 }
 
 func (s *Session) sendSelfTeleport(pos mgl64.Vec3, yaw, pitch float32, syncLast bool) {
@@ -790,7 +903,7 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 	}
 	switch act := a.(type) {
 	case entity.SwingArmAction:
-		if id == selfEntityID && s.extras().swingingArm.Load() {
+		if id == selfEntityID && (s.extras().swingingArm.Load() || s.isBreaking()) {
 			return
 		}
 		if e.H().Type().EncodeEntity() == "minecraft:warden" {
@@ -811,6 +924,15 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.writePacket(&v777.PlayS2CAnimatePacket{EntityID: id, Action: 2})
 	case entity.DeathAction:
 		s.sendEntityDeath(e, id)
+	case entity.DragonDeathAction:
+		s.writePacket(&v777.PlayS2CSetEntityDataPacket{
+			EntityID: id,
+			Items: []v777.EntityDataEntry{
+				{Index: 6, Serializer: v777.SerPose, Value: v777.PoseDying},
+				{Index: 9, Serializer: v777.SerFloat, Value: float32(0)},
+				{Index: 16, Serializer: v777.SerInt, Value: int32(9)},
+			},
+		})
 	case entity.PickedUpAction:
 		if act.Collector != nil {
 			collectorID, ok := s.lookupEntityID(act.Collector.H())
@@ -866,23 +988,6 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.emitHookParticle(e.Position(), "minecraft:splash", 8)
 	case entity.VibrationDetectedAction:
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 61})
-	}
-}
-
-func (s *Session) sendEntityHurt(e world.Entity, id int32) {
-	s.writePacket(&v777.PlayS2CHurtAnimationPacket{EntityID: id})
-	if holder, source, ok := entityHurtSound(s.table(), e); ok {
-		pos := e.Position()
-		s.writePacket(&v777.PlayS2CSoundPacket{
-			Sound:  holder,
-			Source: source,
-			X:      int32(pos[0] * 8),
-			Y:      int32(pos[1] * 8),
-			Z:      int32(pos[2] * 8),
-			Volume: 1.0,
-			Pitch:  float32(0.8 + rand.Float64()*0.4),
-			Seed:   rand.Int64(),
-		})
 	}
 }
 
@@ -1139,6 +1244,13 @@ func entityHurtSound(data *javadata.Table, e world.Entity) (v777.SoundEventHolde
 	}
 	cid := world.CanonicalEntityID(e)
 	source := entityHurtSoundSource(cid, e)
+	if cid == "minecraft:shulker" {
+		if sh, ok := e.(interface{ Peek() uint8 }); ok && sh.Peek() == 0 {
+			if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity.shulker.hurt_closed"); ok {
+				return v777.SoundEventHolder{ID: id}, source, true
+			}
+		}
+	}
 	shortID := strings.TrimPrefix(cid, "minecraft:")
 	if shortID != "" {
 		if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity." + shortID + ".hurt"); ok {
@@ -1146,6 +1258,24 @@ func entityHurtSound(data *javadata.Table, e world.Entity) (v777.SoundEventHolde
 		}
 	}
 	if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity.generic.hurt"); ok {
+		return v777.SoundEventHolder{ID: id}, source, true
+	}
+	return v777.SoundEventHolder{}, 0, false
+}
+
+func entityDeathSound(data *javadata.Table, e world.Entity) (v777.SoundEventHolder, int32, bool) {
+	if data == nil {
+		data = javadata.Latest()
+	}
+	cid := world.CanonicalEntityID(e)
+	source := entityHurtSoundSource(cid, e)
+	shortID := strings.TrimPrefix(cid, "minecraft:")
+	if shortID != "" {
+		if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity." + shortID + ".death"); ok {
+			return v777.SoundEventHolder{ID: id}, source, true
+		}
+	}
+	if id, _, _, ok := data.ResolveSoundEvent("minecraft:entity.generic.death"); ok {
 		return v777.SoundEventHolder{ID: id}, source, true
 	}
 	return v777.SoundEventHolder{}, 0, false

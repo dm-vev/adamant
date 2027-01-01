@@ -824,8 +824,7 @@ func (w *warden) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if w.Dead() || d < 0 || (src.Fire() && w.FireImmune()) {
 		return 0, false
 	}
-	_, void := src.(VoidDamageSource)
-	if s.diggingOrEmerging() && !void {
+	if s.diggingOrEmerging() && !bypassesInvulnerability(src) {
 		return 0, false
 	}
 	var ok bool

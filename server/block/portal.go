@@ -33,6 +33,12 @@ func (Portal) Portal() world.Dimension {
 	return world.Nether
 }
 
+// ProjectileBBox returns no collision boxes so projectiles pass into Nether
+// portals instead of colliding with the portal plane.
+func (Portal) ProjectileBBox(cube.Pos, world.BlockSource, world.Entity) []cube.BBox {
+	return nil
+}
+
 // LightEmissionLevel returns 11.
 func (Portal) LightEmissionLevel() uint8 {
 	return 11

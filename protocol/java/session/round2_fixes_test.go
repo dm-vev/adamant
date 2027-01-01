@@ -141,9 +141,9 @@ func TestMultiOutputCraftingPickupQuickMoveAndThrow(t *testing.T) {
 		if _, ok := cursor.Item().(item.Sugar); !ok || cursor.Count() != 3 {
 			t.Fatalf("pickup cursor = %v, want 3 sugar", cursor)
 		}
-		slot0 := slotItemOrEmpty(s.inv, 0)
-		if _, ok := slot0.Item().(item.GlassBottle); !ok || slot0.Count() != 1 {
-			t.Fatalf("pickup inv[0] = %v, want 1 glass bottle", slot0)
+		slot8 := slotItemOrEmpty(s.inv, 8)
+		if _, ok := slot8.Item().(item.GlassBottle); !ok || slot8.Count() != 1 {
+			t.Fatalf("pickup inv[8] = %v, want 1 glass bottle", slot8)
 		}
 		if !slotItemOrEmpty(s.ui, menu.UICraftingSmall).Empty() {
 			t.Fatal("expected honey bottle to be consumed on pickup")
@@ -214,8 +214,8 @@ func TestMultiOutputCraftingPickupQuickMoveAndThrow(t *testing.T) {
 		if _, ok := c.dropped[0].Item().(item.Sugar); !ok || c.dropped[0].Count() != 3 {
 			t.Fatalf("throw dropped = %v, want 3 sugar", c.dropped[0])
 		}
-		if st := slotItemOrEmpty(s.inv, 0); st.Count() != 1 {
-			t.Fatalf("throw inv[0] = %v, want 1 glass bottle", st)
+		if st := slotItemOrEmpty(s.inv, 8); st.Count() != 1 {
+			t.Fatalf("throw inv[8] = %v, want 1 glass bottle", st)
 		}
 	})
 }
@@ -239,7 +239,7 @@ func TestFrostbiteFallbackMetadataNoIndex16(t *testing.T) {
 		}
 		h := newStubHandle("minecraft:frostbite")
 		ent := &stubBabyLivingEntity{stubLivingEntity: stubLivingEntity{h: h}, baby: true}
-		entries := appendMobMetadata(tbl, nil, ent)
+		entries := appendMobMetadata(tbl, nil, nil, ent)
 		if proto.Number <= 777 {
 			if !fallbackUsed || wire != "minecraft:stray" {
 				t.Fatalf("v%d: minecraft:frostbite resolved to (%q, fallback=%v), want (minecraft:stray, true)", proto.Number, wire, fallbackUsed)

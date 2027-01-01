@@ -123,10 +123,10 @@ type sulfurCubeBehaviour struct {
 	ai      MobAI
 	cubeAI
 	size, age, pickupTimer, pushSoundCooldown, fuse, maxFuse int
-	fromBucket, dead                                bool
-	bodyItem                                        item.Stack
-	archetype                                       *sulfurCubeArchetype
-	tempt                                           *temptGoal
+	fromBucket, dead                                         bool
+	bodyItem                                                 item.Stack
+	archetype                                                *sulfurCubeArchetype
+	tempt                                                    *temptGoal
 	// goalsRegistered reports if the cube has goals, which it drops while
 	// it holds a block.
 	goalsRegistered bool
@@ -190,7 +190,8 @@ func sulfurCubeImmuneTo(src world.DamageSource) bool {
 // a block takes no damage from what it is immune to, only the push.
 func (s *SulfurCube) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b := s.b()
-	if s.Dead() || d < 0 || src.Fire() && s.hasEffect(effect.FireResistance) || b.fuse >= 0 && b.archetype != nil && b.archetype.explosion != nil {
+	bypass := bypassesInvulnerability(src)
+	if s.Dead() || d < 0 || !bypass && (src.Fire() && s.hasEffect(effect.FireResistance) || b.fuse >= 0 && b.archetype != nil && b.archetype.explosion != nil) {
 		// A primed cube is invulnerable, as setPermanentlyInvulnerable.
 		return 0, false
 	}
@@ -209,7 +210,7 @@ func (s *SulfurCube) Hurt(d float64, src world.DamageSource) (float64, bool) {
 				s.primeTime(true)
 			}
 		}
-		if sulfurCubeImmuneTo(src) {
+		if !bypass && sulfurCubeImmuneTo(src) {
 			if a, ok := src.(AttackDamageSource); ok {
 				b.hitBy, b.hitDamage = a.Attacker, d
 			}

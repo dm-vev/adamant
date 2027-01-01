@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -58,7 +59,7 @@ func TestDragonPartsMatchSizes(t *testing.T) {
 	<-w.Exec(func(tx *world.Tx) {
 		dragon := addTestDragon(tx, mgl64.Vec3{10, 80, 30}, entity.DragonHoldingPattern, nil)
 		parts := dragon.PartBoxes()
-		for i, want := range [8][2]float64{{1, 1}, {3, 3}, {5, 3}, {2, 2}, {2, 2}, {2, 2}, {4, 2}, {4, 2}} {
+		for i, want := range [8][2]float64{{1, 1}, {3, 3}, {5, 3}, {2, 2}, {2, 2}, {2, 2}, {4, 3}, {4, 3}} {
 			box := parts[i].Box
 			if box.Width() != want[0] || box.Length() != want[0] || box.Height() != want[1] {
 				t.Fatalf("%s box is %vx%vx%v, want %vx%vx%v", parts[i].Name, box.Width(), box.Height(), box.Length(), want[0], want[1], want[0])
@@ -195,6 +196,16 @@ func TestDragonDamageRules(t *testing.T) {
 		if dealt, _ := other.HurtPart("head", 50, entity.AttackDamageSource{}); dealt != 0 {
 			t.Fatalf("damage from no player dealt %v", dealt)
 		}
+		if dealt, ok := other.Hurt(50, entity.VoidDamageSource{}); !ok || dealt != 50 {
+			t.Fatalf("void damage dealt (%v, %v), want (50, true)", dealt, ok)
+		}
+		flying := addTestDragon(tx, mgl64.Vec3{.5, 100, .5}, entity.DragonHoldingPattern, nil)
+		if dealt, ok := flying.HurtByCommand(flying.Health()+1, entity.VoidDamageSource{}); !ok || dealt <= 0 {
+			t.Fatalf("lethal HurtByCommand dealt (%v, %v), want (>0, true)", dealt, ok)
+		}
+		if flying.Health() != 1 || flying.DragonPhaseID() != int32(entity.DragonDying) {
+			t.Fatalf("after lethal HurtByCommand: health=%v phase=%d, want 1 and %d", flying.Health(), flying.DragonPhaseID(), entity.DragonDying)
+		}
 
 		sitting := addTestDragon(tx, mgl64.Vec3{.5, 64, .5}, entity.DragonSittingScanning, nil)
 		arrow := tx.AddEntity(entity.NewArrow(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 66, 3}}, attacker))
@@ -311,6 +322,85 @@ func TestDragonUsesNoPortal(t *testing.T) {
 		var traveller world.Entity = dragon
 		if p, ok := traveller.(interface{ CanUsePortal() bool }); !ok || p.CanUsePortal() {
 			t.Fatal("the dragon may use portals")
+		}
+	})
+}
+
+// TestDragonDeflectsArrowWhenPerched fires a real arrow entity into a perched
+// dragon and ticks ProjectileBehaviour to verify zero damage, fire, rebound
+// velocity, unchanged ownership, and that the arrow is not closed.
+func TestDragonDeflectsArrowWhenPerched(t *testing.T) {
+	t.Parallel()
+	w := dragonTestWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		attacker := addSurvivalPlayer(tx, mgl64.Vec3{0.5, 64, 15.5})
+		dragon := addTestDragon(tx, mgl64.Vec3{0.5, 64, 0.5}, entity.DragonSittingScanning, nil)
+		dragon.Tick(tx, 1)
+		beforeHealth := dragon.Health()
+		arrow := tx.AddEntity(entity.NewArrow(world.EntitySpawnOpts{
+			Position: mgl64.Vec3{0.5, 65.5, 3.0},
+			Velocity: mgl64.Vec3{0, 0, -2.5},
+		}, attacker)).(*entity.Ent)
+		beh := arrow.Behaviour().(*entity.ProjectileBehaviour)
+		for tick := 0; tick < 5; tick++ {
+			beh.Tick(arrow, tx)
+			if arrow.OnFireDuration() > 0 {
+				break
+			}
+		}
+		if dragon.Health() != beforeHealth {
+			t.Fatalf("perched dragon took %v damage from deflected arrow", beforeHealth-dragon.Health())
+		}
+		if arrow.OnFireDuration() <= 0 {
+			t.Fatal("deflected arrow was not set on fire")
+		}
+		if arrow.Velocity()[2] <= 0 {
+			t.Fatalf("deflected arrow velocity was not reversed: %v", arrow.Velocity())
+		}
+		if beh.Owner() != attacker.H() {
+			t.Fatalf("deflected arrow owner changed: got %v, want %v", beh.Owner(), attacker.H())
+		}
+		// Tick once more to confirm ProjectileBehaviour did not mark the arrow closed.
+		beh.Tick(arrow, tx)
+		if _, alive := arrow.H().Entity(tx); !alive {
+			t.Fatal("deflected arrow was closed after rebounding")
+		}
+	})
+}
+
+// TestDragonAvoidsObsidianPillarInFlight verifies that End ring path nodes keep
+// clearance above obsidian spikes, truncate X/Z toward zero, and respect the
+// 26.60.5-24 upper Y cap of 128.
+func TestDragonAvoidsObsidianPillarInFlight(t *testing.T) {
+	t.Parallel()
+	const seed = int64(5023)
+	w := world.Config{Dim: world.End, Seed: seed, Entities: entity.DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	spikes := vanilla.EndSpikes(seed)
+	<-w.Exec(func(tx *world.Tx) {
+		for x := -3; x <= 3; x++ {
+			for z := -3; z <= 3; z++ {
+				tx.SetBlock(cube.Pos{x, 63, z}, block.Bedrock{}, nil)
+			}
+		}
+		probe := addTestDragon(tx, mgl64.Vec3{0, 100, 0}, entity.DragonHoldingPattern, nil)
+		for i, node := range entity.DragonNodes(tx, probe) {
+			if node[1] > 128 {
+				t.Fatalf("path node %d (%v) exceeded Y cap 128", i, node)
+			}
+			for _, s := range spikes {
+				dx, dz := float64(node[0]-s.X), float64(node[2]-s.Z)
+				clearance := float64(s.Radius + 5)
+				if dx*dx+dz*dz <= clearance*clearance {
+					want := s.Height + 6
+					if s.Guarded {
+						want = s.Height + 9
+					}
+					if node[1] < want {
+						t.Fatalf("path node %v is below spike (%d,%d) clearance height %d", node, s.X, s.Z, want)
+					}
+				}
+			}
 		}
 	})
 }

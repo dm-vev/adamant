@@ -170,8 +170,11 @@ func (p *Player) SetGameMode(mode world.GameMode) {
 		p.cancelItemUse()
 	}
 
+	var gameModeSent bool
 	if !mode.AllowsFlying() {
+		wasFlying := p.flying
 		p.StopFlying()
+		gameModeSent = wasFlying && !p.flying
 	}
 	if !mode.Visible() {
 		p.SetInvisible()
@@ -179,7 +182,9 @@ func (p *Player) SetGameMode(mode world.GameMode) {
 		p.SetVisible()
 	}
 
-	p.client().SendGameMode(p)
+	if !gameModeSent {
+		p.client().SendGameMode(p)
+	}
 	viewers, release := p.viewers()
 	for _, v := range viewers {
 		v.ViewEntityGameMode(p)

@@ -56,7 +56,7 @@ var dragonParts = [8]struct {
 }{
 	{"head", 1, 1}, {"neck", 3, 3}, {"body", 5, 3},
 	{"tail1", 2, 2}, {"tail2", 2, 2}, {"tail3", 2, 2},
-	{"wing1", 4, 2}, {"wing2", 4, 2},
+	{"wing1", 4, 3}, {"wing2", 4, 3},
 }
 
 // EnderDragonBehaviourConfig configures an EnderDragon's persistent runtime state.
@@ -132,10 +132,14 @@ func (c enderDragonBehaviourConfig) New() *enderDragonBehaviour {
 	if phase < dragonHoldingPattern || phase > dragonHovering {
 		phase = dragonHovering
 	}
-	b := &enderDragonBehaviour{health: NewHealthManager(health, 200), movement: &MovementComputer{NoBlockCollisions: true}, origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage), fight: c.Fight, flightHead: -1}
+	b := &enderDragonBehaviour{
+		health: NewHealthManager(health, 200), movement: &MovementComputer{NoBlockCollisions: true},
+		origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage),
+		fight: c.Fight, flightHead: -1, growlTime: 100,
+	}
 	// readAdditionalSaveData sets the phase through the manager, so that it
 	// begins.
-	b.setPhase(nil, phase)
+	b.setPhase(nil, nil, phase)
 	return b
 }
 
@@ -173,6 +177,10 @@ type enderDragonBehaviour struct {
 	lastHurt         float32
 	wingHitTicks     map[*world.EntityHandle]int64
 	dead             bool
+
+	flapTime  float64
+	oFlapTime float64
+	growlTime int
 
 	nodes            [24]cube.Pos
 	nodesInitialized bool
@@ -291,10 +299,39 @@ func (b *enderDragonBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	}
 	m := b.fly(e, tx, startRot)
 	b.placeParts(e, true)
+	b.updateAmbientSounds(e, tx)
 	if b.fight != nil {
 		b.fight.UpdateDragon(tx, &enderDragon{Ent: e})
 	}
 	return m
+}
+
+// updateAmbientSounds ports the wing-flap and ambient-growl timers of
+// EnderDragon::postAiStep (bds/26.51.1 0x5993E11..0x5993F46).
+func (b *enderDragonBehaviour) updateAmbientSounds(e *Ent, tx *world.Tx) {
+	b.oFlapTime = b.flapTime
+	if dragonSitting(b.phase) {
+		b.flapTime += 0.1
+	} else {
+		vel := e.data.Vel
+		horizVel := math.Hypot(vel[0], vel[2])
+		flapSpeed := (0.2 / (horizVel*10 + 1)) * math.Pow(2, vel[1])
+		if b.inWall {
+			flapSpeed *= 0.5
+		}
+		b.flapTime += flapSpeed
+	}
+	r := tx.RegionRandom()
+	if math.Cos(b.oFlapTime*2*math.Pi) <= -0.3 && math.Cos(b.flapTime*2*math.Pi) >= -0.3 {
+		tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.flap", Volume: 5, Pitch: float64(0.8 + r.NextFloat()*0.3)})
+	}
+	if !dragonSitting(b.phase) {
+		b.growlTime--
+		if b.growlTime <= 0 {
+			tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.growl", Volume: 2.5, Pitch: float64(0.8 + r.NextFloat()*0.3)})
+			b.growlTime = 200 + int(r.NextInt(200))
+		}
+	}
 }
 
 // tickDeath ports EnderDragon.tickDeath: the dragon rises for ten seconds,
@@ -320,7 +357,10 @@ func (b *enderDragonBehaviour) tickDeath(e *Ent, tx *world.Tx) *Movement {
 		}
 	}
 	if b.deathTime == 1 {
+		world.BroadcastEntityState(tx, dragon)
 		dragon.viewAction(DragonDeathAction{})
+	}
+	if b.deathTime == 2 {
 		tx.PlayGlobalSound(e.Position(), sound.Custom{Name: "entity.ender_dragon.death", Volume: 10, Pitch: 1})
 	}
 	m := b.movement.TickMovement(e, e.Position(), mgl64.Vec3{0, float64(float32(.1)), 0}, e.Rotation(), e.Rotation(), tx)
@@ -410,7 +450,7 @@ func (b *enderDragonBehaviour) fly(e *Ent, tx *world.Tx, prevRot cube.Rotation) 
 	if horizontal := math.Sqrt(xdd*xdd + zdd*zdd); horizontal > 0 {
 		ydd = mgl64.Clamp(ydd/horizontal, -maxSpeed, maxSpeed)
 	}
-	vel[1] += ydd * .01
+	vel[1] += ydd * .1
 	yaw := wrapDegrees32(float32(e.data.Rot[0]))
 	aim := normalizeVec3(target.pos.Sub(pos))
 	yawRad := yaw * float32(math.Pi/180)
@@ -455,7 +495,7 @@ func (b *enderDragonBehaviour) placeParts(e *Ent, live bool) {
 	b.parts[dragonPartBody] = pos.Add(mgl64.Vec3{float64(ss1 * .5), 0, float64(-cc1 * .5)})
 	b.parts[dragonPartWing1] = pos.Add(mgl64.Vec3{float64(cc1 * 4.5), 2, float64(ss1 * 4.5)})
 	b.parts[dragonPartWing2] = pos.Add(mgl64.Vec3{float64(cc1 * -4.5), 2, float64(ss1 * -4.5)})
-	if live && b.hurtTime <= 0 {
+	if live && b.hurtTime <= 0 && !dragonSitting(b.phase) {
 		dragon := &enderDragon{Ent: e}
 		for _, wing := range [2]int{dragonPartWing1, dragonPartWing2} {
 			b.knockBack(dragon, b.partBox(wing).GrowVec3(mgl64.Vec3{4, 2, 4}).Translate(mgl64.Vec3{0, -2, 0}))
@@ -474,7 +514,7 @@ func (b *enderDragonBehaviour) placeParts(e *Ent, live bool) {
 	b.parts[dragonPartHead] = pos.Add(mgl64.Vec3{float64(ss2 * 6.5 * ccTilt), float64(yOffset + ssTilt*6.5), float64(-cc2 * 6.5 * ccTilt)})
 	b.parts[dragonPartNeck] = pos.Add(mgl64.Vec3{float64(ss2 * 5.5 * ccTilt), float64(yOffset + ssTilt*5.5), float64(-cc2 * 5.5 * ccTilt)})
 	for i := range 3 {
-		p0 := b.flightSample(12+i*2, e)
+		p0 := b.flightSample(4+i*2, e)
 		r := yaw*float32(math.Pi/180) + wrapDegrees32(p0.yaw-p5.yaw)*float32(math.Pi/180)
 		ss, cc := vanilla.Sin(float64(r)), vanilla.Cos(float64(r))
 		dd := float32(i+1) * 2
@@ -638,16 +678,30 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 			damage = 0
 		}
 	}
-	if part != "head" && part != "neck" {
+	if !bypassesInvulnerability(src) && part != "head" && part != "neck" {
 		damage = damage/4 + min(damage, 1)
 	}
-	if damage < .01 {
+	if _, isVoid := src.(VoidDamageSource); !isVoid && damage < .01 {
 		return 0, false
 	}
 	if !dragonDamageAllowed(src) {
 		return 0, true
 	}
 	before := d.Health()
+	// /kill (and other bypassesInvulnerability lethal hits) kill the dragon
+	// directly instead of clamping to 1 HP for the dying flight (Bedrock
+	// 0x5997148 cause == 0xD, Java EnderDragon.kill()).
+	if bypassesInvulnerability(src) && before-float64(damage) <= 0 {
+		d.viewAction(HurtAction{})
+		b.health.AddHealth(-b.health.Health())
+		b.dead = true
+		if b.fight != nil {
+			b.fight.UpdateDragon(d.tx, d)
+			b.fight.SetDragonKilled(d.tx, d)
+		}
+		_ = d.CloseIn(d.tx)
+		return before, true
+	}
 	if !b.reallyHurt(d, damage) {
 		return 0, true
 	}
@@ -656,10 +710,56 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 		b.sittingDamage += float32(dealt)
 		if b.sittingDamage > .25*float32(d.MaxHealth()) {
 			b.sittingDamage = 0
-			b.setPhase(d.tx, dragonTakeoff)
+			b.setPhase(d.tx, d.Ent, dragonTakeoff)
 		}
 	}
 	return dealt, true
+}
+
+// HurtByCommand applies command-originated damage (/damage) directly to the
+// dragon, bypassing combat-only source filtering and part multipliers while
+// preserving the normal invulnerability window and dying-phase transition.
+func (d *enderDragon) HurtByCommand(damage float64, _ world.DamageSource) (float64, bool) {
+	b := d.behaviour()
+	if d.Dead() || b.phase == dragonDying || damage < 0 {
+		return 0, false
+	}
+	before := d.Health()
+	if !b.reallyHurt(d, float32(damage)) {
+		return 0, false
+	}
+	return before - d.Health(), true
+}
+
+// DeflectProjectile bounces arrows, tridents and wind charges off a perched
+// dragon, setting them alight for one second without changing ownership.
+func (d *enderDragon) DeflectProjectile(e *Ent, m *Movement, vel mgl64.Vec3) bool {
+	b := d.behaviour()
+	if d.Dead() || b.phase == dragonHovering || !dragonSitting(b.phase) {
+		return false
+	}
+	switch e.H().Type().EncodeEntity() {
+	case "minecraft:arrow", "minecraft:spectral_arrow", "minecraft:thrown_trident", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge":
+	default:
+		return false
+	}
+	e.SetOnFire(time.Second)
+	rebound := vel.Mul(-0.1)
+	if rebound.LenSqr() < 1e-6 {
+		away := e.Position().Sub(d.Position())
+		if away.LenSqr() < 1e-6 {
+			away = mgl64.Vec3{0, 1, 0}
+		}
+		rebound = away.Normalize().Mul(0.1)
+	}
+	rot := cube.Rotation{e.data.Rot.Yaw() + 180, -e.data.Rot.Pitch()}
+	e.data.Vel = rebound
+	e.data.Rot = rot
+	m.vel = rebound
+	m.dvel = rebound.Sub(vel)
+	m.rot = rot
+	m.rotChanged = true
+	return true
 }
 
 // reallyHurt ports LivingEntity.hurtServer for the dragon: damage within
@@ -680,10 +780,14 @@ func (b *enderDragonBehaviour) reallyHurt(d *enderDragon, damage float32) bool {
 		d.viewAction(HurtAction{})
 	}
 	b.health.AddHealth(-float64(damage))
-	if b.health.Health() <= 0 && !dragonSitting(b.phase) {
-		// EnderDragon.handleKillingBlow.
+	if b.health.Health() <= 0 {
+		// EnderDragon.handleKillingBlow (Bedrock 0x5997318 applies even while sitting).
 		b.health.AddHealth(1 - b.health.Health())
-		b.setPhase(d.tx, dragonDying)
+		wasDying := b.phase == dragonDying
+		b.setPhase(d.tx, d.Ent, dragonDying)
+		if wasDying {
+			world.BroadcastEntityState(d.tx, d)
+		}
 	}
 	return true
 }
@@ -717,12 +821,14 @@ func (d *enderDragon) CrystalDestroyed(tx *world.Tx, crystal world.Entity, pos c
 	b := d.behaviour()
 	player := dragonPlayerAttacker(source)
 	if player == nil && tx.World().Difficulty() != world.DifficultyPeaceful {
-		player = dragonNearestPlayer(tx, d.Ent, pos.Vec3(), 0, false, nil)
+		player = dragonNearestPlayer(tx, d.Ent, pos.Vec3(), 64, false, nil)
 	}
 	if b.nearestCrystal != nil && b.nearestCrystal == crystal.H() {
 		d.HurtPart("head", 10, ExplosionDamageSource{Source: world.NewEntityExplosionSource(crystal, 6)})
 	}
-	b.crystalDestroyed(d.Ent, tx, player)
+	if !dragonSitting(b.phase) {
+		b.crystalDestroyed(d.Ent, tx, player)
+	}
 }
 
 func dragonPlayerAttacker(src world.DamageSource) world.Entity {
@@ -744,7 +850,7 @@ func dragonPlayerAttacker(src world.DamageSource) world.Entity {
 }
 
 func dragonDamageAllowed(src world.DamageSource) bool {
-	if dragonPlayerAttacker(src) != nil {
+	if dragonPlayerAttacker(src) != nil || bypassesInvulnerability(src) {
 		return true
 	}
 	// Java's ALWAYS_HURTS_ENDER_DRAGONS tag expands to is_explosion.
@@ -781,7 +887,8 @@ func (d *enderDragon) EyeHeight() float64        { return dragonEyeHeight }
 func (d *enderDragon) CanUsePortal() bool { return false }
 
 func (d *enderDragon) Phase() dragonPhase                     { return d.behaviour().phase }
-func (d *enderDragon) SetPhase(p dragonPhase)                 { d.behaviour().setPhase(d.tx, p) }
+func (d *enderDragon) DragonPhaseID() int32                   { return int32(d.behaviour().phase) }
+func (d *enderDragon) SetPhase(p dragonPhase)                 { d.behaviour().setPhase(d.tx, d.Ent, p) }
 func (d *enderDragon) SetDragonFight(fight world.DragonFight) { d.behaviour().fight = fight }
 func (d *enderDragon) SetFightOrigin(origin cube.Pos)         { d.behaviour().origin = origin }
 func (d *enderDragon) FightOrigin() cube.Pos                  { return d.behaviour().origin }
