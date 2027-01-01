@@ -22,7 +22,7 @@ import (
 func dropAllDeathLoot(tx *world.Tx, e world.Entity, src world.DamageSource) {
 	recordDeath(tx, e)
 	supportKiller(tx, e, src)
-	killer, player := deathCredit(tx, src)
+	killer, player := deathCredit(tx, e, src)
 	if player != nil && killer == player {
 		if named, ok := player.(interface{ Name() string }); ok {
 			tx.World().Scoreboard().AddCriteria(scoreboard.TotalKillCount, named.Name(), 1)
@@ -50,6 +50,7 @@ func dropAllDeathLoot(tx *world.Tx, e world.Entity, src world.DamageSource) {
 		for _, stack := range drops {
 			tx.AddEntity(NewItemDrop(tx, world.EntitySpawnOpts{Position: e.Position()}, stack))
 		}
+		dropChargedCreeperSkull(tx, e, id, src)
 		if custom, ok := e.(interface {
 			dropCustomDeathLoot(killedByPlayer bool, looting int)
 		}); ok {
@@ -117,29 +118,71 @@ func DropWitherRose(tx *world.Tx, pos mgl64.Vec3, src world.DamageSource) {
 }
 
 // deathCredit returns the entity credited with a kill (Java
-// DamageSource.getEntity) and the player credited with it: the killer itself
-// or the owner of a tamed wolf, as LivingEntity.lastHurtByPlayer.
-func deathCredit(tx *world.Tx, src world.DamageSource) (killer, player world.Entity) {
+// DamageSource.getEntity) and the player credited with it: the killer itself,
+// the owner of a tamed wolf, or the player who hurt the mob within the last 5
+// seconds (100 ticks), as LivingEntity.lastHurtByPlayer.
+func deathCredit(tx *world.Tx, victim world.Entity, src world.DamageSource) (killer, player world.Entity) {
 	killer = mobKiller(src)
 	if explosion, ok := src.(ExplosionDamageSource); ok {
 		killer = world.ExplosionCausingEntity(explosion.Source, tx)
 	}
-	if killer == nil {
-		return nil, nil
-	}
-	if killer.H().Type().EncodeEntity() == "minecraft:player" {
-		return killer, killer
-	}
-	if c, ok := killer.(killCreditor); ok {
-		if id, ok := c.killCreditOwner(); ok {
-			if owner, err := uuid.Parse(id); err == nil {
-				if p, ok := tx.EntityByUUID(owner); ok && p.H().Type().EncodeEntity() == "minecraft:player" {
-					return killer, p
+	if killer != nil {
+		if killer.H().Type().EncodeEntity() == "minecraft:player" {
+			return killer, killer
+		}
+		if c, ok := killer.(killCreditor); ok {
+			if id, ok := c.killCreditOwner(); ok {
+				if owner, err := uuid.Parse(id); err == nil {
+					if p, ok := tx.EntityByUUID(owner); ok && p.H().Type().EncodeEntity() == "minecraft:player" {
+						return killer, p
+					}
 				}
 			}
 		}
 	}
+	if ent, ok := victim.(interface{ mobAI() (*MobAI, *Ent) }); ok {
+		if ai, _ := ent.mobAI(); ai != nil && ai.hasLastHurtByPlayer && ai.tickCount-ai.lastHurtByPlayerTick <= 100 {
+			if p, ok := tx.EntityByUUID(ai.lastHurtByPlayerUUID); ok && p.H().Type().EncodeEntity() == "minecraft:player" {
+				return killer, p
+			}
+		}
+	}
 	return killer, nil
+}
+
+type chargedSkullDropper interface {
+	tryDropMobSkull() bool
+}
+
+func dropChargedCreeperSkull(tx *world.Tx, victim world.Entity, id string, src world.DamageSource) {
+	exp, ok := src.(ExplosionDamageSource)
+	if !ok || exp.Source == nil {
+		return
+	}
+	causer := world.ExplosionCausingEntity(exp.Source, tx)
+	dropper, ok := causer.(chargedSkullDropper)
+	if !ok || causer == victim {
+		return
+	}
+	var headType block.SkullType
+	switch id {
+	case "minecraft:zombie":
+		headType = block.ZombieHead()
+	case "minecraft:skeleton":
+		headType = block.SkeletonSkull()
+	case "minecraft:wither_skeleton":
+		headType = block.WitherSkeletonSkull()
+	case "minecraft:creeper":
+		headType = block.CreeperHead()
+	case "minecraft:piglin":
+		headType = block.PiglinHead()
+	default:
+		return
+	}
+	if !dropper.tryDropMobSkull() {
+		return
+	}
+	tx.AddEntity(NewItemDrop(tx, world.EntitySpawnOpts{Position: victim.Position()}, item.NewStack(block.Skull{Type: headType}, 1)))
 }
 
 // killCreditor is a mob that passes the credit for its kills to its owner, as
@@ -268,7 +311,7 @@ func mobBaseExperience(tx *world.Tx, e world.Entity, id string, baby bool) int {
 // mobLootContext builds the LootContextParamSets.ENTITY parameters.
 func mobLootContext(tx *world.Tx, e world.Entity, src world.DamageSource) loot.Context {
 	ctx := loot.Context{Entity: world.CanonicalEntityID(e), Origin: e.Position(), Tx: tx, ThisEntity: e, Damage: src, DamageTags: damageTags(src)}
-	ctx.SourceEntity, ctx.Player = deathCredit(tx, src)
+	ctx.SourceEntity, ctx.Player = deathCredit(tx, e, src)
 	ctx.PlayerKilled = ctx.Player != nil
 	ctx.DirectEntity = directDamageEntity(src)
 	if user, ok := ctx.SourceEntity.(interface {

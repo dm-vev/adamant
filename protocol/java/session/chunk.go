@@ -238,9 +238,9 @@ func (s *Session) ViewChunk(pos world.ChunkPos, dim world.Dimension, col *world.
 	s.chunkBatchPending.Store(true)
 }
 
-// ViewChunkLight sends an incremental PlayS2CLightUpdatePacket to the Java client
-// when cross-chunk light spreading or relighting updates an already-sent chunk.
-func (s *Session) ViewChunkLight(pos world.ChunkPos, dim world.Dimension, col *world.Column) {
+// ViewLightUpdate implements world.LightViewer, sending a Java PlayS2CLightUpdatePacket
+// whenever block edits or cross-chunk light spreading modify a loaded chunk's light.
+func (s *Session) ViewLightUpdate(pos world.ChunkPos, dim world.Dimension, col *world.Column) {
 	if s == nil || s.closing.Load() || col == nil || col.Chunk == nil {
 		return
 	}
@@ -248,6 +248,12 @@ func (s *Session) ViewChunkLight(pos world.ChunkPos, dim world.Dimension, col *w
 	curDim := s.dim
 	s.dimMu.RUnlock()
 	if curDim != nil && dim != nil && dim != curDim {
+		return
+	}
+	s.loadedChunksMu.Lock()
+	_, loaded := s.loadedChunks[pos]
+	s.loadedChunksMu.Unlock()
+	if !loaded {
 		return
 	}
 	srcSections := len(col.Sub())
@@ -854,6 +860,18 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		translateEndGatewayNBT(raw, out)
 	case "minecraft:mob_spawner":
 		translateMobSpawnerNBT(raw, out)
+	case "minecraft:brushable_block":
+		if dirVal, hasDir := raw["brush_direction"]; hasDir {
+			if dir := toIntValue(dirVal); dir >= 0 && dir <= 5 {
+				out["hit_direction"] = byte(dir)
+			}
+		}
+		if itemMap, ok := raw["item"].(map[string]any); ok {
+			if entry := translateContainerItemEntry(itemMap, 0); entry != nil {
+				delete(entry, "Slot")
+				out["item"] = entry
+			}
+		}
 	}
 	return out
 }

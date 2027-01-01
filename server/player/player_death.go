@@ -92,7 +92,7 @@ func (p *Player) kill(src world.DamageSource) {
 	// spectator mode. A sculk catalyst handling entity_die absorbs it.
 	xp := &world.DeathExperience{Eligible: true}
 	if !keepInv && p.GameMode() != world.GameModeSpectator {
-		xp.Amount = min(p.experience.Level()*7, 100)
+		xp.Amount = min(min(p.experience.Level(), 15)*7, 100)
 	}
 	p.tx.EmitGameEvent(world.GameEventEntityDie, pos, world.GameEventContext{Source: p, Experience: xp})
 	if !keepInv {

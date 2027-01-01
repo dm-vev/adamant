@@ -338,9 +338,21 @@ func (p *Player) ReleaseItem() {
 		}
 		dur := p.useDuration()
 		p.cancelItemUse()
+		if !p.canReleaseStack(left) || !p.GameMode().AllowsInteraction() {
+			p.resyncInventory()
+			return
+		}
+		useCtx := p.useContext()
 		ctx := NewEventContext(p.tx, p)
-		p.Handler().HandleItemRelease(ctx, left, dur)
-		p.resyncInventory()
+		if p.Handler().HandleItemRelease(ctx, left, dur); ctx.Cancelled() {
+			p.resyncInventory()
+			return
+		}
+		left.Item().(item.Releasable).Release(p, p.tx, useCtx, dur)
+		p.handleUseContextForHand(useCtx, true)
+		if len(useCtx.ConsumedItems) == 0 {
+			p.resyncInventory()
+		}
 		return
 	}
 	if !p.itemUseMatches(i) {
@@ -474,54 +486,13 @@ func (p *Player) tryChargeItem(chargeable item.Chargeable) {
 
 // canRelease returns whether the player can release the item currently held in the main hand.
 func (p *Player) canRelease() bool {
-	held, left := p.HeldItems()
-	releasable, ok := held.Item().(item.Releasable)
-	if !ok {
-		return false
-	}
-	if p.GameMode().CreativeInventory() {
-		return true
-	}
-	for _, req := range releasable.Requirements() {
-		reqName, _ := req.Item().EncodeItem()
-
-		if !left.Empty() {
-			leftName, _ := left.Item().EncodeItem()
-			if leftName == reqName {
-				continue
-			}
-		}
-
-		_, found := p.Inventory().FirstFunc(func(stack item.Stack) bool {
-			name, _ := stack.Item().EncodeItem()
-			return name == reqName
-		})
-		if !found {
-			return false
-		}
-	}
-	return true
+	held, _ := p.HeldItems()
+	return p.canReleaseStack(held)
 }
 
 // handleUseContext handles the item.UseContext after the item has been used.
 func (p *Player) handleUseContext(ctx *item.UseContext) {
-	if ctx.Damage != 0 || ctx.CountSub != 0 {
-		i, left := p.HeldItems()
-		p.SetHeldItems(p.subtractItem(p.damageItem(i, ctx.Damage), ctx.CountSub), left)
-	}
-	p.addNewItem(ctx)
-	for _, it := range ctx.ConsumedItems {
-		_, offHand := p.HeldItems()
-		if offHand.Comparable(it) {
-			if err := p.offHand.RemoveItem(it); err == nil {
-				continue
-			}
-
-			it = it.Grow(-offHand.Count())
-		}
-
-		_ = p.Inventory().RemoveItem(it)
-	}
+	p.handleUseContextForHand(ctx, p.usingOffHand)
 }
 
 // useDuration returns the duration the player has been using the item in the main hand.
@@ -620,7 +591,9 @@ func (p *Player) useOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3, i
 		p.emitGameEvent(world.GameEventItemInteractFinish, p.Position(), nil)
 	}
 	p.SwingArm()
-	p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
+	if useCtx.Damage != 0 || useCtx.CountSub != 0 {
+		p.SetHeldItems(p.subtractItem(p.damageItem(i, useCtx.Damage), useCtx.CountSub), left)
+	}
 	p.addNewItem(useCtx)
 }
 
@@ -760,37 +733,41 @@ func bundleHasLockedItemDepth(b item.Bundle, stack item.Stack, depth int) bool {
 
 func (p *Player) tickItemUse(current int64) {
 	p.useCountTick(current)
-	if p.usingOffHand {
-		_, left := p.HeldItems()
-		if !p.usingStack.Equal(left) {
+	offHand := p.usingOffHand
+	held, left := p.HeldItems()
+	active := held
+	if offHand {
+		active = left
+		if !p.usingStack.Equal(active) {
 			p.cancelItemUse()
+			return
 		}
-		return
-	}
-	held, _ := p.inv.Item(int(atomic.LoadUint32(p.heldSlot)))
-	if !p.itemUseMatches(held) {
+	} else if !p.itemUseMatches(active) {
 		p.cancelItemUse()
 		return
 	}
-	switch usable := held.Item().(type) {
+	switch usable := active.Item().(type) {
 	case item.Consumable:
 		if current%4 == 0 {
 			p.broadcastAction(entity.EatAction{})
 		}
-		p.tryConsumeItem(usable, held)
+		p.tryConsumeItem(usable, active)
 	case item.Chargeable:
 		p.tryChargeItem(usable)
 	case item.KineticWeapon:
 		p.tryKineticWeapon(usable)
 	case item.UseTickable:
-		if bundle, ok := usable.(item.Bundle); ok && bundleHasLockedItem(bundle, held) {
+		if bundle, ok := usable.(item.Bundle); ok && bundleHasLockedItem(bundle, active) {
 			p.cancelItemUse()
 			return
 		}
-		updated := usable.UseTick(p.tx, p, held, int(p.usingTicks))
-		if !held.Equal(updated) {
-			_, left := p.HeldItems()
-			p.SetHeldItems(updated, left)
+		updated := usable.UseTick(p.tx, p, active, int(p.usingTicks))
+		if !active.Equal(updated) {
+			if offHand {
+				p.SetHeldItems(held, updated)
+			} else {
+				p.SetHeldItems(updated, left)
+			}
 		}
 		p.usingStack = updated
 		if duration := usable.UseDurationTicks(); duration > 0 && p.usingTicks >= int64(duration) {

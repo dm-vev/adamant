@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/block/cube/trace"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
@@ -37,10 +38,15 @@ func (conf fireworkBehaviourConfig) Apply(data *world.EntityData) {
 // parameters in conf.
 func (conf fireworkBehaviourConfig) New() *fireworkBehaviour {
 	b := &fireworkBehaviour{conf: conf}
+	dur := conf.ExistenceDuration
+	if dur <= 0 {
+		dur = time.Second / 20
+	}
 	b.passive = passiveBehaviourConfig{
-		ExistenceDuration: conf.ExistenceDuration,
+		ExistenceDuration: dur,
 		Expire:            b.explode,
 		Tick:              b.tick,
+		Move:              b.move,
 	}.New()
 	return b
 }
@@ -77,19 +83,54 @@ func (f *fireworkBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 	return f.passive.Tick(e, tx)
 }
 
-// tick ticks the entity, updating its velocity either with a constant factor
-// or based on the owner's position and velocity if attached.
-func (f *fireworkBehaviour) tick(e *Ent, tx *world.Tx) {
-	owner, ok := f.conf.Owner.Entity(tx)
-	if f.conf.Attached && ok {
-		// The client will propel itself to match the firework's velocity since
-		// we set the appropriate metadata.
-		e.data.Pos = owner.Position()
-	} else {
-		e.data.Vel[0] *= f.conf.SidewaysVelocityMultiplier
-		e.data.Vel[1] += f.conf.UpwardsAcceleration
-		e.data.Vel[2] *= f.conf.SidewaysVelocityMultiplier
+// move updates the firework's position without querying ungenerated blocks
+// while attached to a gliding player or waiting on chunk generation.
+func (f *fireworkBehaviour) move(e *Ent, tx *world.Tx, mc *MovementComputer) *Movement {
+	if f.conf.Attached {
+		if owner, ok := f.conf.Owner.Entity(tx); ok {
+			if living, isLiving := owner.(Living); !isLiving || !living.Dead() {
+				prevPos, prevVel, prevRot := e.data.Pos, e.data.Vel, e.data.Rot
+				target := owner.Position()
+				return &Movement{
+					v:         tx.Viewers(prevPos),
+					releaseTx: tx,
+					e:         e,
+					pos:       target,
+					dpos:      target.Sub(prevPos),
+					dvel:      prevVel.Mul(-1),
+					rot:       prevRot,
+				}
+			}
+		}
+		f.conf.Attached = false
 	}
+	if !tx.EntityTicking(world.ChunkPosition(cube.PosFromVec3(e.data.Pos))) {
+		return &Movement{
+			v:         tx.Viewers(e.data.Pos),
+			releaseTx: tx,
+			e:         e,
+			pos:       e.data.Pos,
+			vel:       e.data.Vel,
+			rot:       e.data.Rot,
+		}
+	}
+	return mc.TickMovement(e, e.data.Pos, e.data.Vel, e.data.Rot, e.data.Rot, tx)
+}
+
+// tick ticks the entity, updating its velocity when unattached.
+func (f *fireworkBehaviour) tick(e *Ent, tx *world.Tx) {
+	if f.conf.Attached {
+		if owner, ok := f.conf.Owner.Entity(tx); ok {
+			if living, isLiving := owner.(Living); !isLiving || !living.Dead() {
+				e.data.Pos = owner.Position()
+				return
+			}
+		}
+		f.conf.Attached = false
+	}
+	e.data.Vel[0] *= f.conf.SidewaysVelocityMultiplier
+	e.data.Vel[1] += f.conf.UpwardsAcceleration
+	e.data.Vel[2] *= f.conf.SidewaysVelocityMultiplier
 }
 
 // explode causes an explosion at the position of the firework, spawning
@@ -110,7 +151,7 @@ func (f *fireworkBehaviour) explode(e *Ent, tx *world.Tx) {
 		}
 	}
 
-	if len(explosions) == 0 {
+	if len(explosions) == 0 || !tx.EntityTicking(world.ChunkPosition(cube.PosFromVec3(pos))) {
 		return
 	}
 

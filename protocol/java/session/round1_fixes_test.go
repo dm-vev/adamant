@@ -195,36 +195,25 @@ func TestShieldSneakAndUsingItemGuards(t *testing.T) {
 		},
 		mode: world.GameModeSurvival,
 	}
-	// Player starts sneaking manually, then raises shield -> shieldForcedSneak is false.
-	s.startShieldBlock(c, true)
-	if s.shieldForcedSneak.Load() {
-		t.Fatal("expected shieldForcedSneak=false when already sneaking")
-	}
-	// Releasing shift while still blocking shield must preserve sneaking and set shieldForcedSneak=true.
+	// Releasing shift stops sneaking independently of shield blocking.
 	_ = s.handlePlayerInput(&v777.PlayC2SPlayerInputPacket{Flags: 0}, nil, c)
-	if !c.sneaking || !s.shieldForcedSneak.Load() {
-		t.Fatalf("after releasing shift while blocking: sneaking=%v forced=%v, want true/true",
-			c.sneaking, s.shieldForcedSneak.Load())
+	if c.sneaking {
+		t.Fatal("expected sneaking=false after releasing shift")
 	}
-	// Release use item stops shield block and also calls ReleaseItem when UsingItem() is true.
+	// ActionReleaseUseItem always delegates to ReleaseItem.
 	c.usingItem = true
 	_ = s.handlePlayerAction(&v777.PlayC2SPlayerActionPacket{Action: v777.ActionReleaseUseItem}, nil, c)
-	if s.blockingShield.Load() || c.sneaking || c.released != 1 {
-		t.Fatalf("ActionReleaseUseItem: shield=%v sneak=%v released=%d, want false/false/1",
-			s.blockingShield.Load(), c.sneaking, c.released)
+	if c.released != 1 {
+		t.Fatalf("ActionReleaseUseItem: released=%d, want 1", c.released)
 	}
-	// Off-hand shield block must be ignored while UsingItem() is true.
+	// Off-hand UseItemOn must be ignored while UsingItem() is true.
 	c.usingItem = true
-	_ = s.handleUseItem(&v777.PlayC2SUseItemPacket{Hand: v777.HandOff}, nil, c)
-	if s.blockingShield.Load() {
-		t.Fatal("HandOff UseItem started shield block while UsingItem() was true")
-	}
 	_ = s.handleUseItemOn(&v777.PlayC2SUseItemOnPacket{
 		Hand: v777.HandOff,
 		Hit:  v777.BlockHitResult{Pos: java.Position{X: 0, Y: 64, Z: 0}},
 	}, nil, c)
-	if s.blockingShield.Load() {
-		t.Fatal("HandOff UseItemOn started shield block while UsingItem() was true")
+	if c.usedOffBlock != 0 {
+		t.Fatalf("HandOff UseItemOn ran while UsingItem() was true: usedOffBlock=%d", c.usedOffBlock)
 	}
 }
 

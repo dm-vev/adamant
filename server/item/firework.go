@@ -98,9 +98,13 @@ func (f Firework) DecodeNBT(data map[string]any) any {
 
 // RandomisedDuration returns the randomised flight duration of the firework.
 func (f Firework) RandomisedDuration() time.Duration {
-	// FireworkRocketEntity: 10 ticks a flight level, plus nextInt(6) +
-	// nextInt(7) ticks.
-	return f.Duration + time.Duration(rand.IntN(6)+rand.IntN(7))*time.Second/20
+	// FireworkRocketEntity: 10 ticks a flight level (defaulting to flight 1
+	// when unset), plus nextInt(6) + nextInt(7) ticks.
+	base := f.Duration
+	if base <= 0 {
+		base = time.Second / 2
+	}
+	return base + time.Duration(rand.IntN(6)+rand.IntN(7))*time.Second/20
 }
 
 // OffHand ...

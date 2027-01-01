@@ -116,6 +116,13 @@ type EntityStateSharedViewer interface {
 	ViewEntityStateShared(e Entity, b *Broadcast)
 }
 
+// LightViewer is an optional Viewer interface implemented by viewers (such as
+// Java Edition sessions) that require server-authoritative chunk light updates
+// whenever block changes or cross-chunk light spreading modify a loaded chunk.
+type LightViewer interface {
+	ViewLightUpdate(pos ChunkPos, dim Dimension, col *Column)
+}
+
 // EntityBroadcastViewer is a Viewer shown entity state, actions, velocities,
 // items, and armour through a shared Broadcast so encoded packets or payloads
 // can be reused across viewers.

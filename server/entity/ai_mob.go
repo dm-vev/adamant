@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"github.com/google/uuid"
 )
 
 // MobAI is the AI of a Java Mob, ported from Mob and the movement of
@@ -94,11 +95,14 @@ type MobAI struct {
 	home         mobHome
 	aggressive   bool
 
-	target          *world.EntityHandle
-	lastHurtBy      *world.EntityHandle
-	lastHurtByTime  int
-	lastHurtMob     *world.EntityHandle
-	lastHurtMobTime int
+	target               *world.EntityHandle
+	lastHurtBy           *world.EntityHandle
+	lastHurtByTime       int
+	lastHurtByPlayerUUID uuid.UUID
+	lastHurtByPlayerTick int
+	hasLastHurtByPlayer  bool
+	lastHurtMob          *world.EntityHandle
+	lastHurtMobTime      int
 	// lastDamage is LivingEntity.lastDamageSource and lastDamageTime when
 	// it was dealt, forgotten 40 ticks later.
 	lastDamage     world.DamageSource
@@ -730,6 +734,19 @@ func (ai *MobAI) Hurt(src world.DamageSource) {
 	if attacker := damageAttacker(src); attacker != nil {
 		if _, ok := attacker.(Living); ok {
 			ai.SetLastHurtBy(attacker)
+		}
+		if isPlayerEntity(attacker) {
+			ai.lastHurtByPlayerUUID = attacker.H().UUID()
+			ai.lastHurtByPlayerTick = ai.tickCount
+			ai.hasLastHurtByPlayer = true
+		} else if c, ok := attacker.(killCreditor); ok {
+			if id, ok := c.killCreditOwner(); ok {
+				if owner, err := uuid.Parse(id); err == nil {
+					ai.lastHurtByPlayerUUID = owner
+					ai.lastHurtByPlayerTick = ai.tickCount
+					ai.hasLastHurtByPlayer = true
+				}
+			}
 		}
 	}
 }

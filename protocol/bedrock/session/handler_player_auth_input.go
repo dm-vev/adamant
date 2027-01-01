@@ -73,7 +73,20 @@ func (h PlayerAuthInputHandler) handleMovement(pk *mc.PlayerAuthInputPacket, s *
 	}
 	if !m.AwaitingTeleport {
 		// The player steers what it rides rather than move itself.
-		m.Riding = c.SteerVehicle(float64(clampMoveComponent(pk.MoveVector[0])), float64(clampMoveComponent(pk.MoveVector[1])), m.Jumping)
+		strafe, forward := float64(clampMoveComponent(pk.MoveVector[0])), float64(clampMoveComponent(pk.MoveVector[1]))
+		if strafe == 0 && forward == 0 {
+			padL := pk.InputData.Has(mc.InputFlagPaddlingLeft)
+			padR := pk.InputData.Has(mc.InputFlagPaddlingRight)
+			switch {
+			case padL && padR:
+				forward = 1
+			case padL:
+				strafe = -1
+			case padR:
+				strafe = 1
+			}
+		}
+		m.Riding = c.SteerVehicle(strafe, forward, m.Jumping)
 	}
 
 	// Mark client-originated movement so we don't echo it back to the same client.

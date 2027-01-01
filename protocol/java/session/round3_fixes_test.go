@@ -99,7 +99,7 @@ func TestRound3LoginPacketGameRules(t *testing.T) {
 
 	cli := java.NewConn(clientEnd)
 	var login *v777.PlayS2CLoginPacket
-	for range 8 {
+	for range 10 {
 		id, body, err := cli.ReadPacket()
 		if err != nil {
 			t.Fatalf("read packet: %v", err)

@@ -9,7 +9,6 @@ import (
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
-	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"golang.org/x/text/language"
 )
@@ -60,6 +59,10 @@ var playHandlers = map[int32]rawPacketHandler{
 		(*Session).handleMovePlayerRot),
 	v777.PlayC2SMovePlayerStatusOnly: decodePlay(func() *v777.PlayC2SMovePlayerStatusOnlyPacket { return new(v777.PlayC2SMovePlayerStatusOnlyPacket) },
 		(*Session).handleMovePlayerStatusOnly),
+	v777.PlayC2SMoveVehicle: decodePlay(func() *v777.PlayC2SMoveVehiclePacket { return new(v777.PlayC2SMoveVehiclePacket) },
+		(*Session).handleMoveVehicle),
+	v777.PlayC2SPaddleBoat: decodePlay(func() *v777.PlayC2SPaddleBoatPacket { return new(v777.PlayC2SPaddleBoatPacket) },
+		(*Session).handlePaddleBoat),
 	v777.PlayC2SPlayerInput: decodePlay(func() *v777.PlayC2SPlayerInputPacket { return new(v777.PlayC2SPlayerInputPacket) },
 		(*Session).handlePlayerInput),
 	v777.PlayC2SPlayerCommand: decodePlay(func() *v777.PlayC2SPlayerCommandPacket { return new(v777.PlayC2SPlayerCommandPacket) },
@@ -114,6 +117,14 @@ var playHandlers = map[int32]rawPacketHandler{
 		(*Session).handleSetCreativeModeSlot),
 	v777.PlayC2SSelectTrade: decodePlay(func() *v777.PlayC2SSelectTradePacket { return new(v777.PlayC2SSelectTradePacket) },
 		(*Session).handleSelectTrade),
+	v777.PlayC2SPlaceRecipe: decodePlay(func() *v777.PlayC2SPlaceRecipePacket { return new(v777.PlayC2SPlaceRecipePacket) },
+		(*Session).handlePlaceRecipe),
+	v777.PlayC2SRecipeBookChangeSettings: decodePlay(func() *v777.PlayC2SRecipeBookChangeSettingsPacket {
+		return new(v777.PlayC2SRecipeBookChangeSettingsPacket)
+	},
+		func(*Session, *v777.PlayC2SRecipeBookChangeSettingsPacket, *world.Tx, Controllable) error { return nil }),
+	v777.PlayC2SRecipeBookSeenRecipe: decodePlay(func() *v777.PlayC2SRecipeBookSeenRecipePacket { return new(v777.PlayC2SRecipeBookSeenRecipePacket) },
+		func(*Session, *v777.PlayC2SRecipeBookSeenRecipePacket, *world.Tx, Controllable) error { return nil }),
 	v777.PlayC2SRenameItem: decodePlay(func() *v777.PlayC2SRenameItemPacket { return new(v777.PlayC2SRenameItemPacket) },
 		(*Session).handleRenameItem),
 	v777.PlayC2SSetBeacon: decodePlay(func() *v777.PlayC2SSetBeaconPacket { return new(v777.PlayC2SSetBeaconPacket) },
@@ -179,6 +190,10 @@ func (s *Session) dispatchPlayPacket(pk v777.Packet, tx *world.Tx, c Controllabl
 		return s.handleMovePlayerRot(p, tx, c)
 	case *v777.PlayC2SMovePlayerStatusOnlyPacket:
 		return s.handleMovePlayerStatusOnly(p, tx, c)
+	case *v777.PlayC2SMoveVehiclePacket:
+		return s.handleMoveVehicle(p, tx, c)
+	case *v777.PlayC2SPaddleBoatPacket:
+		return s.handlePaddleBoat(p, tx, c)
 	case *v777.PlayC2SPlayerInputPacket:
 		return s.handlePlayerInput(p, tx, c)
 	case *v777.PlayC2SPlayerCommandPacket:
@@ -234,6 +249,10 @@ func (s *Session) dispatchPlayWorldAndMenuPacket(pk v777.Packet, tx *world.Tx, c
 		return s.handleSetCreativeModeSlot(p, tx, c)
 	case *v777.PlayC2SSelectTradePacket:
 		return s.handleSelectTrade(p, tx, c)
+	case *v777.PlayC2SPlaceRecipePacket:
+		return s.handlePlaceRecipe(p, tx, c)
+	case *v777.PlayC2SRecipeBookChangeSettingsPacket, *v777.PlayC2SRecipeBookSeenRecipePacket:
+		return nil
 	case *v777.PlayC2SRenameItemPacket:
 		return s.handleRenameItem(p, tx, c)
 	case *v777.PlayC2SSetBeaconPacket:
@@ -259,16 +278,6 @@ func (s *Session) tickGameplay(tx *world.Tx, c Controllable) error {
 	}
 	if s.commandsDirty.CompareAndSwap(true, false) {
 		s.sendCommands(tx, c)
-	}
-	if s.blockingShield.Load() && c != nil {
-		mainHand, offHand := c.HeldItems()
-		held := mainHand
-		if s.blockingOffhand.Load() {
-			held = offHand
-		}
-		if _, isShield := held.Item().(item.Shield); !isShield || c.Dead() {
-			s.stopShieldBlock(c)
-		}
 	}
 	return nil
 }

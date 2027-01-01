@@ -202,3 +202,107 @@ func TestBoatReseatsRidersAsTheySit(t *testing.T) {
 		}
 	})
 }
+
+func TestBoatClientMoveVehicleAcceptsAndRejectsInvalidMoves(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	start := mgl64.Vec3{2.5, 63.0, 2.5}
+	boatHandle := NewBoat(world.EntitySpawnOpts{Position: start}, 0)
+	riderHandle := world.EntitySpawnOpts{Position: start}.New(seatTestRiderType{}, seatTestRiderConfig{})
+	<-w.Exec(func(tx *world.Tx) {
+		for x := 0; x < 16; x++ {
+			for z := 0; z < 16; z++ {
+				tx.SetBlock(cube.Pos{x, 62, z}, block.Water{Still: true, Depth: 8}, nil)
+			}
+		}
+		// Place a solid stone wall at x = 8, y = 63.
+		for z := 0; z < 16; z++ {
+			tx.SetBlock(cube.Pos{8, 63, z}, block.Stone{}, nil)
+		}
+		// Place a lily pad at (5, 63, 2) which boats should pass cleanly.
+		tx.SetBlock(cube.Pos{5, 63, 2}, block.LilyPad{}, nil)
+
+		boat := tx.AddEntity(boatHandle).(*Boat)
+		rider := tx.AddEntity(riderHandle).(*seatTestRider)
+		if !boat.Mount(tx, rider) {
+			t.Fatal("rider failed to mount boat")
+		}
+
+		// Valid move across water (including over a lily pad) is accepted.
+		target := mgl64.Vec3{5.0, 62.9, 2.5}
+		gotPos, gotRot, ok := boat.ClientMoveVehicle(tx, target, cube.Rotation{90, 0}, false)
+		if !ok || gotPos != target || gotRot.Yaw() != 90 {
+			t.Fatalf("valid ClientMoveVehicle = (%v, %v, %v), want (%v, 90, true)", gotPos, gotRot, ok, target)
+		}
+		// Ticking the boat while client-controlled keeps the exact client position.
+		mv := boat.base().Tick(boat.Ent, tx)
+		defer mv.Send()
+		if boat.Position() != target {
+			t.Fatalf("boat drifted after Tick while client-controlled: got %v, want %v", boat.Position(), target)
+		}
+		if math.Abs(rider.Position()[0]-target[0]) > 1e-6 || math.Abs(rider.Position()[2]-target[2]) > 1e-6 {
+			t.Fatalf("rider did not follow boat: got %v, want xz=%v", rider.Position(), target)
+		}
+
+		// Moving > 10 blocks in one tick is rejected and returns authoritative position.
+		authPos, _, ok := boat.ClientMoveVehicle(tx, target.Add(mgl64.Vec3{15, 0, 0}), cube.Rotation{90, 0}, false)
+		if ok || authPos != target {
+			t.Fatalf("too-fast move = (%v, %v), want (%v, false)", authPos, ok, target)
+		}
+
+		// Moving directly into a solid stone wall is rejected.
+		wallPos := mgl64.Vec3{8.0, 63.0, 2.5}
+		authPos, _, ok = boat.ClientMoveVehicle(tx, wallPos, cube.Rotation{90, 0}, false)
+		if ok || authPos != target {
+			t.Fatalf("solid wall clip move = (%v, %v), want (%v, false)", authPos, ok, target)
+		}
+	})
+}
+
+func TestBoatPaddleStateAndWaterSplashdown(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	start := mgl64.Vec3{4.5, 63 + 8.0/9, 4.5}
+	boatHandle := NewBoat(world.EntitySpawnOpts{Position: start}, 0)
+	riderHandle := world.EntitySpawnOpts{Position: start}.New(seatTestRiderType{}, seatTestRiderConfig{})
+	<-w.Exec(func(tx *world.Tx) {
+		for x := 0; x < 10; x++ {
+			for z := 0; z < 10; z++ {
+				tx.SetBlock(cube.Pos{x, 62, z}, block.Stone{}, nil)
+				tx.SetBlock(cube.Pos{x, 63, z}, block.Water{Still: true, Depth: 8}, nil)
+			}
+		}
+		boat := tx.AddEntity(boatHandle).(*Boat)
+		rider := tx.AddEntity(riderHandle).(*seatTestRider)
+
+		// Boat placed on water settles without plunging deep underwater and stays mountable.
+		for range 30 {
+			mv := boat.base().Tick(boat.Ent, tx)
+			mv.Send()
+			if boat.Position()[1] < 63.4 {
+				t.Fatalf("boat plunged too deep on water splashdown: y=%v", boat.Position()[1])
+			}
+		}
+		if !boat.Mount(tx, rider) {
+			t.Fatal("rider could not mount floating boat")
+		}
+
+		boat.SetPaddleState(tx, true, false)
+		if !boat.base().PaddleLeft() || boat.base().PaddleRight() {
+			t.Fatalf("paddle state = (%v, %v), want (true, false)", boat.base().PaddleLeft(), boat.base().PaddleRight())
+		}
+		_, _, ok := boat.ClientMoveVehicle(tx, boat.Position().Add(mgl64.Vec3{0.2, 0, 0}), cube.Rotation{0, 0}, false)
+		if !ok {
+			t.Fatal("client move failed")
+		}
+		mv := boat.base().Tick(boat.Ent, tx)
+		mv.Send()
+		if boat.base().RowTimeLeft() <= 0 || boat.base().RowTimeRight() != 0 {
+			t.Fatalf("row times = (%v, %v), want (>0, 0)", boat.base().RowTimeLeft(), boat.base().RowTimeRight())
+		}
+	})
+}

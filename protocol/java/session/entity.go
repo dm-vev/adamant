@@ -324,7 +324,11 @@ func (s *Session) HideEntity(e world.Entity) {
 	}
 	s.deleteTrackedPos(id)
 	s.removeEntityPassengers(id)
-	if ex := s.extras(); ex.dyingCount.Load() > 0 {
+	ex := s.extras()
+	ex.mu.Lock()
+	delete(ex.wardenSonicBoom, id)
+	ex.mu.Unlock()
+	if ex.dyingCount.Load() > 0 {
 		ex.mu.Lock()
 		_, dying := ex.dyingEntities[id]
 		ex.mu.Unlock()
@@ -591,6 +595,31 @@ func (s *Session) ViewEntityGameMode(e world.Entity) {
 	s.ViewEntityState(e)
 }
 
+func isClientAuthoritativeVehicle(e world.Entity) bool {
+	if _, ok := e.(entity.VehicleMover); ok {
+		return true
+	}
+	if e != nil && e.H() != nil && e.H().Type() != nil {
+		switch e.H().Type().EncodeEntity() {
+		case "minecraft:boat", "minecraft:chest_boat":
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) isControllingClientVehicle(e world.Entity, id int32) bool {
+	if !isClientAuthoritativeVehicle(e) {
+		return false
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	passengers := ex.passengers[id]
+	controlling := len(passengers) > 0 && passengers[0] == selfEntityID
+	ex.mu.Unlock()
+	return controlling
+}
+
 // ViewEntityMovement sends an incremental or absolute movement update for e.
 func (s *Session) ViewEntityMovement(e world.Entity, pos mgl64.Vec3, rot cube.Rotation, onGround bool) {
 	if e == nil || s.entityHidden(e) {
@@ -601,6 +630,10 @@ func (s *Session) ViewEntityMovement(e world.Entity, pos mgl64.Vec3, rot cube.Ro
 		return
 	}
 	if id == selfEntityID && s.moving.Load() {
+		return
+	}
+	if s.isControllingClientVehicle(e, id) {
+		s.setTrackedPos(id, trackedEntityState{pos: pos, rot: rot, headYaw: entityHeadYawVal(e, rot.Yaw()), onGround: onGround})
 		return
 	}
 	s.sendEntityMovement(id, pos, rot, entityHeadYawVal(e, rot.Yaw()), onGround, false)
@@ -715,6 +748,9 @@ func (s *Session) ViewEntityVelocity(e world.Entity, vel mgl64.Vec3) {
 	if !ok {
 		return
 	}
+	if s.isControllingClientVehicle(e, id) {
+		return
+	}
 	s.writePacket(&v777.PlayS2CSetEntityMotionPacket{
 		EntityID: id,
 		Movement: v777.Vec3{X: vel[0], Y: vel[1], Z: vel[2]},
@@ -731,6 +767,10 @@ func (s *Session) ViewEntityMove(e world.Entity, m *world.EntityMove) {
 		return
 	}
 	if id == selfEntityID && s.moving.Load() {
+		return
+	}
+	if s.isControllingClientVehicle(e, id) {
+		s.setTrackedPos(id, trackedEntityState{pos: m.Pos, rot: m.Rot, headYaw: m.HeadYaw, onGround: m.OnGround})
 		return
 	}
 	if m.Changed&world.MoveVelocity != 0 {
@@ -866,6 +906,10 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		if id == selfEntityID && (s.extras().swingingArm.Load() || s.isBreaking()) {
 			return
 		}
+		if e.H().Type().EncodeEntity() == "minecraft:warden" {
+			s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 4})
+			return
+		}
 		s.writePacket(&v777.PlayS2CSwingAnimationPacket{
 			EntityID:    id,
 			Hand:        v777.HandMain,
@@ -934,7 +978,30 @@ func (s *Session) ViewEntityAction(e world.Entity, a world.EntityAction) {
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 19})
 	case entity.SilverfishMergeAction:
 		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 20})
+	case entity.ItemStackSizeAction:
+		s.ViewEntityState(e)
+	case entity.FishHookBubbleAction:
+		s.emitHookParticle(e.Position(), "minecraft:bubble", 4)
+	case entity.FishHookTeaseAction:
+		s.emitHookParticle(e.Position(), "minecraft:fishing", 3)
+	case entity.FishHookBiteAction:
+		s.emitHookParticle(e.Position(), "minecraft:splash", 8)
+	case entity.VibrationDetectedAction:
+		s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 61})
 	}
+}
+
+func (s *Session) emitHookParticle(pos mgl64.Vec3, name string, count int32) {
+	opts, ok := resolveSimpleParticleOptions(s.table(), name)
+	if !ok {
+		return
+	}
+	s.writePacket(&v777.PlayS2CLevelParticlesPacket{
+		Particle: opts,
+		X:        pos[0], Y: pos[1] + 0.1, Z: pos[2],
+		XDist: 0.25, YDist: 0.1, ZDist: 0.25,
+		Count: count,
+	})
 }
 
 // ViewEntityState sends the current Java metadata entries for e.
@@ -950,6 +1017,23 @@ func (s *Session) ViewEntityState(e world.Entity) {
 		EntityID: id,
 		Items:    s.buildEntityMetadata(e),
 	})
+	if wp, ok := e.(interface {
+		WardenPose() (emerging, digging, roaring, sniffing, sonicBoom bool)
+	}); ok {
+		_, _, _, _, sonicBoom := wp.WardenPose()
+		ex := s.extras()
+		ex.mu.Lock()
+		prev := ex.wardenSonicBoom[id]
+		if sonicBoom {
+			ex.wardenSonicBoom[id] = true
+		} else {
+			delete(ex.wardenSonicBoom, id)
+		}
+		ex.mu.Unlock()
+		if sonicBoom && !prev {
+			s.writePacket(&v777.PlayS2CEntityEventPacket{EntityID: id, EventID: 62})
+		}
+	}
 }
 
 // ViewEntityAnimation is a Bedrock resource-pack feature; Java uses entity events/animations.

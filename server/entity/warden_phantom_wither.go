@@ -18,6 +18,9 @@ import (
 // trySpawnWitherPattern recognises the Java T-shaped soul-sand and three-skull
 // construction in every orientation accepted by the shared 24-way matcher.
 func trySpawnWitherPattern(tx *world.Tx, head cube.Pos) bool {
+	if tx.World().Difficulty() == world.DifficultyPeaceful {
+		return false
+	}
 	skull, ok := tx.Block(head).(block.Skull)
 	if !ok || skull.Type != block.WitherSkeletonSkull() {
 		return false
@@ -77,7 +80,7 @@ func (phantomType) BBox(e world.Entity) cube.BBox {
 		size = ph.state().size
 	}
 	scale := 1 + .15*float64(size)
-	return cube.Box(-.3*scale, 0, -.3*scale, .3*scale, .9*scale, .3*scale)
+	return cube.Box(-.45*scale, 0, -.45*scale, .45*scale, .5*scale, .45*scale)
 }
 func (phantomType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) world.Entity {
 	if d.Data == nil {
@@ -205,6 +208,9 @@ func (p *phantom) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := p.state()
 	d, ok := s.ai.DamageCooldown(p.tx, d)
 	if !ok {
+		return 0, false
+	}
+	if d, ok = mobEffectDamage(s.effects, d, src); !ok {
 		return 0, false
 	}
 	s.health.AddHealth(-d)
@@ -373,7 +379,7 @@ func (w *wither) Dead() bool             { return w.state().dead || w.state().de
 // the blocks around it a second later and its idle heads restless.
 func (w *wither) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := w.state()
-	if w.Dead() || d < 0 {
+	if w.Dead() || d < 0 || (src.Fire() && w.FireImmune()) {
 		return 0, false
 	}
 	if _, drown := src.(DrowningDamageSource); drown {

@@ -12,7 +12,7 @@ type mockLightViewer struct {
 	calls []ChunkPos
 }
 
-func (v *mockLightViewer) ViewChunkLight(pos ChunkPos, _ Dimension, _ *Column) {
+func (v *mockLightViewer) ViewLightUpdate(pos ChunkPos, _ Dimension, _ *Column) {
 	v.calls = append(v.calls, pos)
 }
 

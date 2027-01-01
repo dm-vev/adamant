@@ -101,11 +101,19 @@ func (b *golemState) doHurtTarget(m *Mob, target world.Entity) bool {
 	if _, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self}); !hurt {
 		return false
 	}
-	if v, ok := target.(interface {
-		Velocity() mgl64.Vec3
-		SetVelocity(mgl64.Vec3)
-	}); ok {
-		v.SetVelocity(v.Velocity().Add(mgl64.Vec3{0, .4}))
+	if isPlayerEntity(target) {
+		// Vanilla IronGolem.doHurtTarget combines melee knockback (0.4) with
+		// the extra +0.4 upward fling in a single impulse scaled by resistance.
+		l.KnockBack(m.data.Pos, 0.4, 0.8)
+	} else {
+		l.KnockBack(m.data.Pos, 0.4, 0.4)
+		if v, ok := target.(interface {
+			Velocity() mgl64.Vec3
+			SetVelocity(mgl64.Vec3)
+		}); ok {
+			fling := 0.4 * max(0, 1-entityKnockbackResistance(target))
+			v.SetVelocity(v.Velocity().Add(mgl64.Vec3{0, fling}))
+		}
 	}
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.iron_golem.attack", Volume: 1, Pitch: 1})
 	return true

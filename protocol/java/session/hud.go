@@ -627,8 +627,10 @@ func (s *Session) resetClientWorldState() {
 	s.knownWeatherRain.Store(false)
 	s.knownWeatherThunder.Store(false)
 	s.entityMu.Lock()
+	var removeIDs []int32
 	for h, id := range s.entityRuntimeIDs {
 		if h != s.ent {
+			removeIDs = append(removeIDs, id)
 			delete(s.entityRuntimeIDs, h)
 			span := entityIDSpan(h)
 			for i := int32(0); i < span; i++ {
@@ -638,10 +640,15 @@ func (s *Session) resetClientWorldState() {
 		}
 	}
 	s.entityMu.Unlock()
+	if len(removeIDs) > 0 {
+		s.writePacket(&v777.PlayS2CRemoveEntitiesPacket{EntityIDs: removeIDs})
+	}
+	s.clearVirtualItemFrames()
 	s.clearTrackedPositions()
 	ex := s.extras()
 	ex.mu.Lock()
 	clear(ex.passengers)
+	clear(ex.wardenSonicBoom)
 	ex.foodSent = false
 	ex.mu.Unlock()
 }
@@ -652,11 +659,19 @@ func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
 	}
 	rot := c.Rotation()
 	s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
+	s.resyncPlayerStateAfterRespawn(c)
+}
+
+func (s *Session) resyncPlayerStateAfterRespawn(c Controllable) {
+	if c == nil {
+		return
+	}
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
 	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
 	s.SendAbilities(c)
 	s.SendPermissions(c)
 	s.sendBaseSpeed(c.Speed(), true)
+	s.SendHeldSlot(s.currentHeldSlotIndex(), c, true)
 	for _, ef := range c.Effects() {
 		s.SendEffect(ef)
 	}

@@ -465,7 +465,7 @@ func (s *Shulker) Dead() bool             { return s.behaviour().dead || s.Healt
 // one hit by a shulker bullet may teleport and leave a new shulker behind.
 func (s *Shulker) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 	b := s.behaviour()
-	if s.Dead() || damage < 0 {
+	if s.Dead() || damage < 0 || (src.Fire() && s.FireImmune()) {
 		return 0, false
 	}
 	projectile, isProjectile := src.(ProjectileDamageSource)

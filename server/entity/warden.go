@@ -356,7 +356,14 @@ func (s *wardenState) doHurtTarget(m *Mob, target world.Entity) bool {
 	w.viewAction(SwingArmAction{})
 	m.tx.PlaySound(m.data.Pos, sound.Event{Name: "attack", Entity: "minecraft:warden"})
 	s.br.setWithExpiry(memSonicBoomCooldown, true, 40)
-	if _, hurt := l.Hurt(30, AttackDamageSource{Attacker: w}); !hurt {
+	meleeDmg := 30.0
+	switch m.tx.World().Difficulty() {
+	case world.DifficultyEasy:
+		meleeDmg = 16
+	case world.DifficultyHard:
+		meleeDmg = 45
+	}
+	if _, hurt := l.Hurt(meleeDmg, AttackDamageSource{Attacker: w}); !hurt {
 		return false
 	}
 	// Mob.causeExtraKnockback with an attack knockback of 1.5.
@@ -524,7 +531,10 @@ func newWardenEmerging(s *wardenState) *behavior {
 		entry:       []memoryCondition{{memIsEmerging, memPresent}, {memWalkTarget, memAbsent}, {memLookTarget, memRegistered}},
 		minDuration: wardenEmergeTicks, maxDuration: wardenEmergeTicks,
 		canStillUse: func(*Mob, int64) bool { return true },
-		start:       func(m *Mob, _ int64) { s.setPose(m, wardenEmerging) },
+		start: func(m *Mob, _ int64) {
+			s.setPose(m, wardenEmerging)
+			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.warden.emerge", Volume: 5, Pitch: 1})
+		},
 		stop: func(m *Mob, _ int64) {
 			if s.pose == wardenEmerging {
 				s.setPose(m, wardenStanding)
@@ -551,6 +561,7 @@ func newWardenDigging(s *wardenState) *behavior {
 	bh.start = func(m *Mob, time int64) {
 		if m.OnGround() {
 			s.setPose(m, wardenDigging)
+			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.warden.dig", Volume: 5, Pitch: 1})
 			return
 		}
 		m.tx.PlaySound(m.data.Pos, sound.Event{Name: "agitated", Entity: "minecraft:warden"})
@@ -582,6 +593,7 @@ func newWardenRoar(s *wardenState) *behavior {
 			b := m.brain()
 			if !b.has(memRoarSoundDelay) && !b.has(memRoarSoundCooldown) {
 				b.setWithExpiry(memRoarSoundCooldown, true, wardenRoarTicks-25)
+				m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.warden.roar", Volume: 3, Pitch: 1})
 			}
 		},
 		stop: func(m *Mob, _ int64) {
@@ -605,6 +617,9 @@ func newWardenSniffing(s *wardenState) *behavior {
 			{memNearestAttackable, memRegistered}, {memDisturbanceLocation, memRegistered}, {memSniffCooldown, memRegistered}},
 		minDuration: wardenSniffingTicks, maxDuration: wardenSniffingTicks,
 		canStillUse: func(*Mob, int64) bool { return true },
+		start: func(m *Mob, _ int64) {
+			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.warden.sniff", Volume: 5, Pitch: 1})
+		},
 		stop: func(m *Mob, _ int64) {
 			if s.pose == wardenSniffing {
 				s.setPose(m, wardenStanding)
@@ -678,7 +693,14 @@ func newWardenSonicBoom(s *wardenState) *behavior {
 			if !ok {
 				return
 			}
-			if _, hurt := l.Hurt(10, SonicBoomDamageSource{Attacker: m.Self}); hurt {
+			sonicDmg := 10.0
+			switch m.tx.World().Difficulty() {
+			case world.DifficultyEasy:
+				sonicDmg = 6
+			case world.DifficultyHard:
+				sonicDmg = 15
+			}
+			if _, hurt := l.Hurt(sonicDmg, SonicBoomDamageSource{Attacker: m.Self}); hurt {
 				resistance := entityKnockbackResistance(target)
 				if v, ok := target.(interface {
 					Velocity() mgl64.Vec3
@@ -775,6 +797,10 @@ func (w *warden) WardenPose() (emerging, digging, roaring, sniffing, sonicBoom b
 	return s.pose == wardenEmerging, s.pose == wardenDigging, s.pose == wardenRoaring, s.pose == wardenSniffing, s.sonicBoom
 }
 
+// ClientAnger returns the warden's synced client anger level (0..150) for Java
+// Warden.CLIENT_ANGER_LEVEL metadata.
+func (w *warden) ClientAnger() int { return w.state().clientAnger }
+
 // HeartbeatInterval ports Warden.getHeartBeatDelay: the heart of a warden
 // beats every two seconds when calm and four times as often when angry.
 func (w *warden) HeartbeatInterval() int32 {
@@ -795,7 +821,7 @@ func (w *warden) Dead() bool             { return w.state().dead || w.Health() <
 // fights it if it hit directly or from close by.
 func (w *warden) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	s := w.state()
-	if w.Dead() || d < 0 {
+	if w.Dead() || d < 0 || (src.Fire() && w.FireImmune()) {
 		return 0, false
 	}
 	if s.diggingOrEmerging() && !bypassesInvulnerability(src) {

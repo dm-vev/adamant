@@ -108,11 +108,14 @@ func TestViewChunkLightEmitsLightUpdatePacket(t *testing.T) {
 	c.Sub()[subIdx].SetSkyLight(3, 2, 5, 13)
 	col := &world.Column{Chunk: c}
 	pos := world.ChunkPos{2, -3}
+	s.loadedChunksMu.Lock()
+	s.loadedChunks[pos] = struct{}{}
+	s.loadedChunksMu.Unlock()
 
-	s.ViewChunkLight(pos, world.Overworld, col)
+	s.ViewLightUpdate(pos, world.Overworld, col)
 	got := pkts.drain()
 	if len(got) != 1 {
-		t.Fatalf("ViewChunkLight emitted %d packets, want 1", len(got))
+		t.Fatalf("ViewLightUpdate emitted %d packets, want 1", len(got))
 	}
 	lp, ok := got[0].(*v777.PlayS2CLightUpdatePacket)
 	if !ok {
@@ -155,7 +158,7 @@ func (c *dimSwitchControllable) Absorption() float64         { return 0 }
 func (c *dimSwitchControllable) ExperienceProgress() float64 { return 0.5 }
 func (c *dimSwitchControllable) Effects() []effect.Effect    { return nil }
 
-func TestSwitchWorldDimensionResyncsInventoryAndHeldSlot(t *testing.T) {
+func TestSwitchWorldDimensionResyncsInventoryAndHeldSlotStub(t *testing.T) {
 	w1 := world.Config{Dim: world.Overworld}.New()
 	defer w1.Close()
 	w2 := world.Config{Dim: world.Nether}.New()

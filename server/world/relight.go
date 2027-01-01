@@ -95,7 +95,7 @@ func (w *World) flushLight() {
 		var areaBuf [9]*chunk.Chunk
 		if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
 			chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(posBuf[:n], true, sky)
-			w.notifyRelightArea(base, chunks)
+			w.notifyLightAreaChanged(base, len(chunks))
 		}
 		return
 	}
@@ -109,7 +109,7 @@ func (w *World) flushLight() {
 			var areaBuf [9]*chunk.Chunk
 			if chunks, base, ok := w.relightAreaInto(centre, areaBuf[:0]); ok {
 				chunk.LightArea(chunks, int(base[0]), int(base[1])).RelightOptions(entry.positions, true, entry.sky)
-				w.notifyRelightArea(base, chunks)
+				w.notifyLightAreaChanged(base, len(chunks))
 			}
 		}
 		return
@@ -128,51 +128,13 @@ func (w *World) flushLight() {
 			classes[class] = append(classes[class], relight)
 		}
 	}
-	notified := make(map[ChunkPos]struct{})
 	for _, relights := range classes {
 		parallel.For(len(relights), 1, func(i int) {
 			r := relights[i]
 			chunk.LightArea(r.chunks, int(r.base[0]), int(r.base[1])).RelightOptions(r.changed, true, r.sky)
 		})
 		for _, r := range relights {
-			collectLightAreaCoords(r.base, len(r.chunks), notified)
-		}
-	}
-	w.notifyLightCoords(notified)
-}
-
-// lightAreaWidth returns the side length of a square LightArea slice.
-func lightAreaWidth(n int) int32 {
-	if n == 9 {
-		return 3
-	}
-	if n == 1 {
-		return 1
-	}
-	return int32(math.Sqrt(float64(n)))
-}
-
-// collectLightAreaCoords inserts every chunk position covered by a square
-// LightArea starting at base into dst.
-func collectLightAreaCoords(base ChunkPos, n int, dst map[ChunkPos]struct{}) {
-	width := lightAreaWidth(n)
-	for z := range width {
-		for x := range width {
-			dst[ChunkPos{base[0] + x, base[1] + z}] = struct{}{}
-		}
-	}
-}
-
-// notifyRelightArea invalidates keyed wire payloads and notifies lightViewers
-// for every loaded chunk in the relit square LightArea starting at base.
-func (w *World) notifyRelightArea(base ChunkPos, chunks []*chunk.Chunk) {
-	width := lightAreaWidth(len(chunks))
-	for z := range width {
-		for x := range width {
-			p := ChunkPos{base[0] + x, base[1] + z}
-			if col, ok := w.chunks[p]; ok {
-				w.notifyChunkLight(p, col)
-			}
+			w.notifyLightAreaChanged(r.base, len(r.chunks))
 		}
 	}
 }
@@ -238,7 +200,7 @@ func (w *World) relightTogether(pending map[ChunkPos]pendingChunkLight) bool {
 		changed = append(changed, entry.positions...)
 	}
 	chunk.LightArea(area, int(baseX), int(baseZ)).RelightOptions(changed, true, anySky)
-	w.notifyRelightArea(ChunkPos{baseX, baseZ}, area)
+	w.notifyLightAreaChanged(ChunkPos{baseX, baseZ}, len(area))
 	return true
 }
 
@@ -321,8 +283,31 @@ func (w *World) relightChunks(changed []ChunkPos) {
 	}
 	w.flushSpreads()
 	for _, f := range fills {
-		if col, ok := w.chunks[f.pos]; ok {
-			w.notifyChunkLight(f.pos, col)
+		w.notifyLightChanged(f.pos)
+	}
+}
+
+func (w *World) notifyLightAreaChanged(base ChunkPos, count int) {
+	width := int32(math.Round(math.Sqrt(float64(count))))
+	if width <= 0 {
+		return
+	}
+	for z := range width {
+		for x := range width {
+			w.notifyLightChanged(ChunkPos{base[0] + x, base[1] + z})
+		}
+	}
+}
+
+func (w *World) notifyLightChanged(pos ChunkPos) {
+	col, ok := w.chunks[pos]
+	if !ok || !col.Ready() || !col.lightReady.Load() {
+		return
+	}
+	col.invalidateNetworkSubChunkPayloads()
+	for viewer := range col.viewers {
+		if lv, ok := viewer.(LightViewer); ok {
+			w.view(viewer, func(Viewer) { lv.ViewLightUpdate(pos, w.Dimension(), col) })
 		}
 	}
 }
