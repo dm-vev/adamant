@@ -8,6 +8,41 @@ import (
 
 var redstoneDirtyTickBenchmarkPower int
 
+// BenchmarkRedstonePropagation measures a dirty tick on a settled, powered
+// line. Keep the line and its neighbours in one loaded chunk so no positions
+// are requeued for unloaded chunks.
+func BenchmarkRedstonePropagation(b *testing.B) {
+	const relayers = 12
+	source, sink := cube.Pos{1, 64, 8}, cube.Pos{relayers + 2, 64, 8}
+	w := Config{Synchronous: true, Blocks: redstoneSignalLossTestRegistry()}.New()
+	defer w.Close()
+
+	runWorld(w, func(tx *Tx) {
+		tx.SetBlock(source, redstoneLossSource{Power: 15}, nil)
+		for i := range relayers {
+			tx.SetBlock(cube.Pos{i + 2, 64, 8}, redstoneLossRelayer{}, nil)
+		}
+		tx.SetBlock(sink, redstoneLossConsumer{}, nil)
+		engine := w.redstone
+		for tick := range int64(4) {
+			engine.tick(tx, tick)
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := range b.N {
+			engine.invalidateAround(source, source, RedstoneUpdateCauseBlockUpdate, tx.Range())
+			engine.tick(tx, int64(i)+4)
+		}
+		b.StopTimer()
+
+		// Only edges between relayers attenuate the signal.
+		if got, want := tx.Block(sink).(redstoneLossConsumer).Power, 15-(relayers-1); got != want {
+			b.Fatalf("sink power = %d, want %d", got, want)
+		}
+	})
+}
+
 func BenchmarkRedstoneDirtyTickLongLineWithClocks(b *testing.B) {
 	const lineLength = 96
 
