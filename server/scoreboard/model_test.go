@@ -113,7 +113,7 @@ func TestModelUnmarshalJSONSanitizesNilEntriesAndMaps(t *testing.T) {
 	raw := []byte(`{
 		"objectives": {"gone": null, "pts": {"name": "pts", "display_name": "Pts", "criteria": "trigger"}},
 		"teams": {"gone": null, "red": {"name": "red"}},
-		"boss_bars": {"gone": null},
+		"bossbars": {"gone": null, "kept": {"id": "kept", "name": "Bar", "max": 1}},
 		"objective_triggers": {"pts": null}
 	}`)
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -127,6 +127,9 @@ func TestModelUnmarshalJSONSanitizesNilEntriesAndMaps(t *testing.T) {
 	}
 	if _, exists := m.BossBars["gone"]; exists {
 		t.Fatal("nil bossbar entry was not pruned")
+	}
+	if bar, ok := m.BossBar("kept"); !ok || bar.Name != "Bar" {
+		t.Fatal("valid bossbar entry was lost")
 	}
 	if err := m.SetScore("pts", "Ada", 5); err != nil {
 		t.Fatalf("SetScore: %v", err)
