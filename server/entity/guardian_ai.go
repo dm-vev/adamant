@@ -14,30 +14,28 @@ import (
 
 // This file ports the goals of Java's Guardian and ElderGuardian.
 
-func guardianOf(m *Mob) *oceanBehaviour { return m.Behaviour().(*oceanBehaviour) }
+func guardianOf(m *Mob) *guardianBehaviour { return m.Behaviour().(*guardianBehaviour) }
 
 // guardianAttackDuration ports Guardian.getAttackDuration: the beam of a
 // guardian takes four seconds to hurt, that of an elder guardian three.
-func (b *oceanBehaviour) guardianAttackDuration() int {
-	if b.kind == oceanElderGuardian {
+func (b *guardianBehaviour) guardianAttackDuration() int {
+	if b.elder {
 		return 60
 	}
 	return 80
 }
 
-// aiTickGuardian runs the MobAI of a guardian and what Guardian.aiStep does
+// Tick runs the MobAI of a guardian and what Guardian.aiStep does
 // before it: out of water a guardian flops about.
-func (b *oceanBehaviour) aiTickGuardian(e *Ent, tx *world.Tx) *Movement {
+func (b *guardianBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
+	b.age++
 	ai := &b.ai
 	ai.MovementSpeed, ai.FollowRange, ai.MaxHeadPitch = b.speed, b.followRange, 180
 	ai.EyeHeight = .425
-	if b.kind == oceanElderGuardian {
+	if b.elder {
 		ai.EyeHeight = .99875
 	}
-	var self world.Entity = &guardian{&oceanMob{Ent: e}}
-	if b.kind == oceanElderGuardian {
-		self = &elderGuardian{&oceanMob{Ent: e}}
-	}
+	self := b.entity(e)
 	if ai.started && e.data.Riding == nil {
 		m := ai.Mob(e, self)
 		if m.InWater() {
@@ -55,8 +53,16 @@ func (b *oceanBehaviour) aiTickGuardian(e *Ent, tx *world.Tx) *Movement {
 	return ai.Tick(e, self, b.registerGuardianGoals)
 }
 
+func (b *guardianBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
+	damage := 6.0
+	if b.elder {
+		damage = 8
+	}
+	return b.meleeAttack(m, target, damage)
+}
+
 // registerGuardianGoals ports Guardian.registerGoals.
-func (b *oceanBehaviour) registerGuardianGoals(m *Mob) {
+func (b *guardianBehaviour) registerGuardianGoals(m *Mob) {
 	ai := m.AI
 	ai.nav.SetWaterBound(false)
 	ai.moveOverride = &guardianMoveControl{}
@@ -64,7 +70,7 @@ func (b *oceanBehaviour) registerGuardianGoals(m *Mob) {
 	stroll := newRandomStrollGoal(1)
 	stroll.goalFlags = goalFlags{GoalMove | GoalLook}
 	stroll.Interval = 80
-	if b.kind == oceanElderGuardian {
+	if b.elder {
 		stroll.Interval = 400
 	}
 	b.stroll = stroll
@@ -90,8 +96,8 @@ func (b *oceanBehaviour) registerGuardianGoals(m *Mob) {
 // customServerAiStep ports ElderGuardian.customServerAiStep: every minute an
 // elder guardian gives the players within 50 blocks mining fatigue, and it
 // stays within 16 blocks of where it started.
-func (b *oceanBehaviour) customServerAiStep(m *Mob) {
-	if b.kind != oceanElderGuardian {
+func (b *guardianBehaviour) customServerAiStep(m *Mob) {
+	if !b.elder {
 		return
 	}
 	if (m.AI.tickCount+m.AI.entityID)%1200 == 0 {
@@ -123,17 +129,17 @@ func (b *oceanBehaviour) customServerAiStep(m *Mob) {
 }
 
 // walkTargetValue ports Guardian.getWalkTargetValue: guardians swim to
-// water, and drowned walk as monsters.
-func (b *oceanBehaviour) walkTargetValue(m *Mob, pos cube.Pos) float64 {
-	if (b.kind == oceanGuardian || b.kind == oceanElderGuardian) && pathWater(m.tx, pos) {
+// water.
+func (b *guardianBehaviour) walkTargetValue(m *Mob, pos cube.Pos) float64 {
+	if pathWater(m.tx, pos) {
 		return 10 + pathfindingLightCost(m.tx, pos)
 	}
 	return monsterWalkTarget(m, pos)
 }
 
-// guardianTravel ports Guardian.travelInWater: a guardian swims fast and
+// travel ports Guardian.travelInWater: a guardian swims fast and
 // slowly sinks while idle.
-func (b *oceanBehaviour) guardianTravel(m *Mob, input mgl64.Vec3) bool {
+func (b *guardianBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
 	if !m.InWater() {
 		return false
 	}
@@ -147,19 +153,19 @@ func (b *oceanBehaviour) guardianTravel(m *Mob, input mgl64.Vec3) bool {
 }
 
 // Moving reports if the guardian swims somewhere, which closes its spikes.
-func (m *oceanMob) Moving() bool { return m.b().moving }
+func (m *guardianMob) Moving() bool { return m.b().moving }
 
 // BeamTarget returns the entity the guardian aims its beam at, if any.
-func (m *oceanMob) BeamTargetHandle() *world.EntityHandle { return m.b().beamTarget }
+func (m *guardianMob) BeamTargetHandle() *world.EntityHandle { return m.b().beamTarget }
 
-func (b *oceanBehaviour) setMoving(m *Mob, moving bool) {
+func (b *guardianBehaviour) setMoving(m *Mob, moving bool) {
 	if b.moving != moving {
 		b.moving = moving
 		m.updateState()
 	}
 }
 
-func (b *oceanBehaviour) setBeamTarget(m *Mob, target *world.EntityHandle) {
+func (b *guardianBehaviour) setBeamTarget(m *Mob, target *world.EntityHandle) {
 	if b.beamTarget != target {
 		b.beamTarget = target
 		m.updateState()
@@ -168,7 +174,7 @@ func (b *oceanBehaviour) setBeamTarget(m *Mob, target *world.EntityHandle) {
 
 // guardianThorns ports the thorns of Guardian.hurtServer: a guardian that
 // stands still pricks what hits it, and starts to swim about.
-func (b *oceanBehaviour) guardianThorns(self world.Entity, src world.DamageSource) {
+func (b *guardianBehaviour) guardianThorns(self world.Entity, src world.DamageSource) {
 	if b.stroll != nil {
 		b.stroll.Trigger()
 	}
@@ -210,7 +216,7 @@ func (g *guardianAttackGoal) CanContinueToUse(m *Mob) bool {
 	if !g.CanUse(m) {
 		return false
 	}
-	return guardianOf(m).kind == oceanElderGuardian || m.DistanceToSqr(m.Target()) > 9
+	return guardianOf(m).elder || m.DistanceToSqr(m.Target()) > 9
 }
 
 func (g *guardianAttackGoal) Start(m *Mob) {
@@ -252,7 +258,7 @@ func (g *guardianAttackGoal) Tick(m *Mob) {
 		if m.tx.World().Difficulty() == world.DifficultyHard {
 			magic += 2
 		}
-		if b.kind == oceanElderGuardian {
+		if b.elder {
 			magic += 2
 		}
 		if l, ok := target.(Living); ok {

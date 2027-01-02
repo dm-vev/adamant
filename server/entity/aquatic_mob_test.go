@@ -9,10 +9,11 @@ import (
 
 func TestAquaticBucketRoundTrip(t *testing.T) {
 	t.Parallel()
-	originalData := world.EntityData{Data: (aquaticMobConfig{
-		ID: "minecraft:tropical_fish", Health: 2, MaxHealth: 3, Variant: 5, BucketVariant: 117506305,
-		Age: -2400, healthSet: true,
-	}).New()}
+	var originalData world.EntityData
+	tropicalFishType.DecodeNBT(map[string]any{
+		"id": "minecraft:tropical_fish", "Health": float32(2), "Variant": int32(5),
+		"BucketVariantTag": int32(117506305), "Age": int32(-2400),
+	}, &originalData)
 	original := tropicalFishType.Open(nil, nil, &originalData).(*TropicalFish)
 	bucket := original.SaveToBucket(original.BucketItem())
 	fishBucket, ok := bucket.Item().(item.FishBucket)
@@ -26,7 +27,8 @@ func TestAquaticBucketRoundTrip(t *testing.T) {
 	if got := restored.Health(); got != 2 {
 		t.Fatalf("restored health = %v, want 2", got)
 	}
-	if got := restored.behaviour().bucketVariant; got != 117506305 {
+	saved := restored.SaveToBucket(restored.BucketItem()).Item().(item.FishBucket)
+	if got := saved.Data["BucketVariantTag"]; got != int32(117506305) {
 		t.Fatalf("restored bucket variant = %d, want 117506305", got)
 	}
 	if got := restored.behaviour().age; got != -2400 {

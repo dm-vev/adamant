@@ -17,10 +17,13 @@ import (
 // axolotlMaxAir is Axolotl.AXOLOTL_TOTAL_AIR_SUPPLY.
 const axolotlMaxAir = 6000
 
-// tickAxolotl runs a tick of an axolotl: its air out of water, its ageing
+// Tick runs a tick of an axolotl: its air out of water, its ageing
 // and love, and its MobAI with its brain.
-func (b *aquaticMobBehaviour) tickAxolotl(e *Ent, tx *world.Tx) *Movement {
-	a := &Axolotl{&aquaticMob{Ent: e}}
+func (b *axolotlBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
+	if b.dead {
+		return nil
+	}
+	a := b.entity(e)
 	ai := &b.ai
 	// Axolotl.createAttributes and getMaxHeadXRot and getMaxHeadYRot.
 	ai.MovementSpeed, ai.StepHeight = b.speed, 1
@@ -48,7 +51,7 @@ func (b *aquaticMobBehaviour) tickAxolotl(e *Ent, tx *world.Tx) *Movement {
 
 // registerAxolotl ports the navigation and controls of the constructor of
 // Axolotl.
-func (b *aquaticMobBehaviour) registerAxolotl(m *Mob) {
+func (b *axolotlBehaviour) registerAxolotl(m *Mob) {
 	m.AI.nav.SetAmphibious(true)
 	m.AI.SetPathfindingMalus(PathWater, 0)
 	m.AI.moveOverride = axolotlMoveControl{b: b, smooth: smoothSwimmingMoveControl{maxTurnX: 85, maxTurnY: 10, inWater: float64(float32(.1)), outsideWater: float64(float32(.5))}}
@@ -58,7 +61,7 @@ func (b *aquaticMobBehaviour) registerAxolotl(m *Mob) {
 // axolotlMoveControl ports Axolotl.AxolotlMoveControl: an axolotl playing
 // dead does not move.
 type axolotlMoveControl struct {
-	b      *aquaticMobBehaviour
+	b      *axolotlBehaviour
 	smooth smoothSwimmingMoveControl
 }
 
@@ -71,7 +74,7 @@ func (c axolotlMoveControl) tick(m *Mob) {
 // axolotlLookControl ports Axolotl.AxolotlLookControl: an axolotl playing
 // dead does not look about.
 type axolotlLookControl struct {
-	b      *aquaticMobBehaviour
+	b      *axolotlBehaviour
 	smooth smoothSwimmingLookControl
 }
 
@@ -81,9 +84,9 @@ func (c axolotlLookControl) tick(m *Mob) {
 	}
 }
 
-// axolotlTravel ports Axolotl.travelInWater: an axolotl swims without
+// travel ports Axolotl.travelInWater: an axolotl swims without
 // sinking and keeps nine tenths of its speed.
-func axolotlTravel(m *Mob, input mgl64.Vec3) bool {
+func (*axolotlBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
 	if !m.InWater() {
 		return false
 	}
@@ -93,10 +96,10 @@ func axolotlTravel(m *Mob, input mgl64.Vec3) bool {
 	return true
 }
 
-// axolotlServerAiStep ports Axolotl.customServerAiStep and
+// customServerAiStep ports Axolotl.customServerAiStep and
 // AxolotlAi.updateActivity: a brain that stops fighting gives the axolotl
 // two minutes before it hunts again.
-func (b *aquaticMobBehaviour) axolotlServerAiStep(m *Mob) {
+func (b *axolotlBehaviour) customServerAiStep(m *Mob) {
 	br := b.br
 	br.tick(m)
 	old, _ := br.activeNonCore()
@@ -219,6 +222,7 @@ func newValidatePlayDead() *oneShot {
 type axolotlAttackablesSensor struct{}
 
 func (axolotlAttackablesSensor) scanRate() int { return 0 }
+
 func (axolotlAttackablesSensor) requires() []memoryType {
 	return []memoryType{memNearestAttackable, memNearestVisibleLivingEntities, memHasHuntingCooldown}
 }
@@ -280,10 +284,7 @@ func axolotlApplySupportingEffects(player world.Entity) {
 
 // doHurtTarget ports Mob.doHurtTarget for axolotls, which bite for their
 // attack damage of 2.
-func (b *aquaticMobBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
-	if b.id != "minecraft:axolotl" {
-		return false
-	}
+func (b *axolotlBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
 	l, ok := target.(Living)
 	if !ok {
 		return false
@@ -297,3 +298,27 @@ func (b *aquaticMobBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
 
 // PlayingDead reports if the axolotl plays dead, as Bedrock shows.
 func (a *Axolotl) PlayingDead() bool { return a.behaviour().playingDead }
+
+// tryPlayDead follows Axolotl.hurtServer, before the damage cooldown check.
+func (b *axolotlBehaviour) tryPlayDead(e *Ent, d, old float64, src world.DamageSource) {
+	if !b.ai.NoAI && b.ai.started {
+		m := b.ai.Mob(e, b.entity(e))
+		r := m.Random()
+		if r.NextInt(3) == 0 && (float64(r.NextInt(3)) < d || old/b.health.MaxHealth() < .5) && d < old && m.InWater() && aquaticDamageHasAttacker(src) && !b.playingDead {
+			b.br.set(memPlayDeadTicks, 200)
+		}
+	}
+}
+
+func aquaticDamageHasAttacker(src world.DamageSource) bool {
+	switch damage := src.(type) {
+	case AttackDamageSource:
+		return damage.Attacker != nil
+	case ProjectileDamageSource:
+		return damage.Owner != nil || damage.Projectile != nil
+	case ExplosionDamageSource:
+		return damage.Source != nil
+	default:
+		return false
+	}
+}

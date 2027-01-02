@@ -7,9 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/gamedata"
-	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -18,30 +16,15 @@ import (
 // Pufferfish, which cod, salmon, tropical fish, pufferfish and tadpoles swim
 // with.
 
-// mobAI returns the MobAI of the mob.
-func (b *aquaticMobBehaviour) mobAI() *MobAI { return &b.ai }
-
-// schooling reports if the fish extends Java's AbstractSchoolingFish.
-func (b *aquaticMobBehaviour) schooling() bool {
-	switch b.id {
-	case "minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish":
-		return true
-	}
-	return false
-}
-
-// maxSchoolSize ports AbstractSchoolingFish.getMaxSchoolSize.
-func (b *aquaticMobBehaviour) maxSchoolSize() int {
-	if b.id == "minecraft:salmon" {
-		return 5
-	}
-	return 8
-}
+type fishBehaviour struct{ aquaticBase }
 
 // tickFish runs a tick of a fish: its air out of water, the puffing of a
 // pufferfish, its flopping on land and its MobAI.
-func (b *aquaticMobBehaviour) tickFish(e *Ent, tx *world.Tx) *Movement {
-	self := aquaticWorldEntity(e)
+
+func (b *fishBehaviour) tickFish(e *Ent, tx *world.Tx, self Living, flop string, beforeAI, register func(*Mob)) *Movement {
+	if b.dead {
+		return nil
+	}
 	ai := &b.ai
 	ai.MovementSpeed = b.speed
 	ai.EyeHeight = e.H().Type().BBox(self).Height() * .65
@@ -50,151 +33,72 @@ func (b *aquaticMobBehaviour) tickFish(e *Ent, tx *world.Tx) *Movement {
 	if _, inWater := tx.Liquid(cube.PosFromVec3(e.data.Pos)); inWater {
 		b.airTicks = 0
 	} else if b.airTicks++; b.airTicks > 300 && b.airTicks%20 == 0 {
-		self.(Living).Hurt(2, DrowningDamageSource{})
+		self.Hurt(2, DrowningDamageSource{})
 		if b.dead {
 			return nil
 		}
 	}
 	m := ai.Mob(e, self)
 	if ai.started {
-		if b.id == "minecraft:pufferfish" {
-			b.tickPuffState(m)
-		}
-		if b.schooling() && b.schoolSize > 1 && m.Random().NextInt(200) == 1 {
-			b.checkSchool(m)
+		if beforeAI != nil {
+			beforeAI(m)
 		}
 		// AbstractFish.aiStep: a fish on land flops about.
 		if !m.InWater() && ai.onGround && ai.collidedVertically {
 			r := m.Random()
 			m.data.Vel = m.data.Vel.Add(mgl64.Vec3{float64((r.NextFloat()*2 - 1) * .05), float64(float32(.4)), float64((r.NextFloat()*2 - 1) * .05)})
 			ai.onGround = false
-			tx.PlaySound(e.data.Pos, sound.Custom{Name: aquaticFlopSound(b.id), Volume: 1, Pitch: 1})
+			tx.PlaySound(e.data.Pos, sound.Custom{Name: flop, Volume: 1, Pitch: 1})
 		}
 	}
-	mv := ai.Tick(e, self, b.registerFishGoals)
-	if b.id == "minecraft:tadpole" {
-		// Tadpole.aiStep.
-		if !b.breeding.ageLocked {
-			b.setTadpoleAge(e, tx, b.age+1)
-		}
-		if t := &b.breeding.ageLockTimer; *t > 0 {
-			if *t%2 == 0 {
-				tx.AddParticle(e.data.Pos.Add(mgl64.Vec3{0, e.H().Type().BBox(self).Height() + .2}), particle.MobGrowth{Paused: b.breeding.ageLocked})
-			}
-			*t--
-		}
-	}
-	return mv
+
+	return ai.Tick(e, self, register)
 }
 
-// tadpoleTicksToBeFrog is Tadpole.ticksToBeFrog.
-const tadpoleTicksToBeFrog = 24000
-
-// setTadpoleAge ports Tadpole.setAge: a tadpole old enough grows up into a
-// frog of the biome it is in.
-func (b *aquaticMobBehaviour) setTadpoleAge(e *Ent, tx *world.Tx, age int) {
-	b.age = age
-	if b.age < tadpoleTicksToBeFrog || b.dead {
-		return
+func (b *schoolFishBehaviour) tickSchool(m *Mob) {
+	if b.schoolSize > 1 && m.Random().NextInt(200) == 1 {
+		b.checkSchool(m)
 	}
-	b.dead = true
-	opts := world.EntitySpawnOpts{Position: e.Position(), Rotation: e.data.Rot}
-	frog := convertMob(tx, e.living(), opts.New(entityFrogType, frogConfig{variant: frogVariantAt(tx, e.Position())}), conversion{})
-	if p, ok := frog.(interface{ SetPersistenceRequired(bool) }); ok {
-		p.SetPersistenceRequired(true)
-	}
-	tx.PlaySound(e.data.Pos, sound.Custom{Name: "entity.tadpole.grow_up", Volume: .15, Pitch: 1})
 }
 
-// feedTadpole ports Tadpole.mobInteract: frog food makes a tadpole grow up
-// sooner, and a golden dandelion stops or restarts its growth.
-func (b *aquaticMobBehaviour) feedTadpole(e *Ent, tx *world.Tx, held item.Stack, ctx *item.UseContext) bool {
-	switch {
-	case inItemTag(held, "frog_food") && !b.breeding.ageLocked:
-		ctx.SubtractFromCount(1)
-		// AgeableMob.getSpeedUpSecondsWhenFeeding.
-		seconds := int(float32(max(0, tadpoleTicksToBeFrog-b.age)/20) * .1)
-		b.setTadpoleAge(e, tx, b.age+seconds*20)
-		return true
-	case itemNamed(held, "minecraft:golden_dandelion") && b.breeding.ageLockTimer == 0 && !entityTypeInTag(aquaticWorldEntity(e), "cannot_be_age_locked"):
-		b.breeding.ageLocked, b.age, b.breeding.ageLockTimer = !b.breeding.ageLocked, 0, 40
-		ctx.SubtractFromCount(1)
-		tx.PlaySound(e.data.Pos, sound.MobGrowth{Paused: b.breeding.ageLocked})
-		return true
-	}
-	return false
-}
-
-// newTadpoleBrain ports TadpoleAi and the brain provider of Tadpole.
-func newTadpoleBrain() *brain {
-	b := newBrain(nearestLivingEntitySensor{}, playerSensor{}, hurtBySensor{},
-		temptingSensor{items: func(_ *Mob, s item.Stack) bool { return inItemTag(s, "frog_food") }})
-	b.addActivity(activityCore, 0,
-		newAnimalPanic(2, nil, nil, nil),
-		newLookAtTargetSink(45, 90),
-		newMoveToTargetSink(150, 250, nil),
-		newCountDownCooldownTicks(memTemptationCooldownTicks),
-	)
-	b.addActivityWith(activityIdle, []prioritizedBehavior{
-		{0, newSetEntityLookTargetSometimes(isPlayerType, 6, uniformInt{30, 60})},
-		{1, newFollowTemptation(constSpeed(1.25), nil, false)},
-		{2, &gateBehavior{entry: []memoryCondition{{memWalkTarget, memAbsent}}, children: []weightedBehavior{
-			{newRandomSwim(.5), 2},
-			{newSetWalkTargetFromLookTarget(nil, constSpeed(.5), 3), 3},
-			{newOneShotIf(func(m *Mob) bool { return m.InWater() }), 5},
-		}}},
-	}, nil, nil)
-	return b
-}
-
-func (b *aquaticMobBehaviour) brain() *brain { return b.br }
-
-// customServerAiStep ports Tadpole.customServerAiStep: a tadpole runs its
-// brain besides the goals of a fish.
-func (b *aquaticMobBehaviour) customServerAiStep(m *Mob) {
-	if b.id == "minecraft:axolotl" {
-		b.axolotlServerAiStep(m)
-		return
-	}
-	if b.br == nil {
-		return
-	}
-	b.br.tick(m)
-	b.br.setActiveToFirstValid(activityIdle)
-}
-
-// registerFishGoals ports AbstractFish.registerGoals and those of its
-// subclasses, with the navigation and move control of AbstractFish.
-func (b *aquaticMobBehaviour) registerFishGoals(m *Mob) {
+func initFishGoals(m *Mob) {
 	ai := m.AI
 	ai.nav.SetWaterBound(false)
 	// WaterAnimal: water costs nothing.
 	ai.SetPathfindingMalus(PathWater, 0)
 	ai.moveOverride = fishMoveControl{}
-	if b.id == "minecraft:tadpole" {
-		ai.moveOverride = smoothSwimmingMoveControl{maxTurnX: 85, maxTurnY: 10, inWater: float64(float32(.02)), outsideWater: float64(float32(.1)), gravity: true}
-		ai.lookOverride = smoothSwimmingLookControl{maxYawFromCentre: 10}
-	}
-	b.panic = newPanicGoal(1.25)
-	ai.Goals.Add(0, b.panic)
-	if b.id == "minecraft:pufferfish" {
-		ai.Goals.Add(1, &pufferfishPuffGoal{fish: b})
-	}
+
+	ai.Goals.Add(0, newPanicGoal(1.25))
+}
+
+func (b *schoolFishBehaviour) registerGoals(m *Mob) {
+	initFishGoals(m)
+	addFishSwimGoals(m, b)
+}
+
+func (b *pufferfishBehaviour) registerGoals(m *Mob) {
+	initFishGoals(m)
+	m.AI.Goals.Add(1, &pufferfishPuffGoal{fish: b})
+	addFishSwimGoals(m, nil)
+}
+
+func addFishSwimGoals(m *Mob, school *schoolFishBehaviour) {
+	ai := m.AI
 	ai.Goals.Add(2, newAvoidEntityGoal(func(e world.Entity) bool { return isPlayerEntity(e) && !spectator(e) }, 8, 1.6, 1.4))
 	swim := newRandomStrollGoal(1)
 	swim.Interval, swim.Position = 40, randomSwimmablePos
-	ai.Goals.Add(4, fishSwimGoal{swim, b})
-	if b.schooling() {
-		ai.Goals.Add(5, newFollowFlockLeaderGoal(m, b))
+
+	if school == nil {
+		ai.Goals.Add(4, swim)
+		return
 	}
+	ai.Goals.Add(4, fishSwimGoal{swim, school})
+	ai.Goals.Add(5, newFollowFlockLeaderGoal(m, school))
 }
 
 // travel ports AbstractFish.travelInWater: a fish swims slowly and sinks
 // unless it chases something.
-func (b *aquaticMobBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
-	if b.id == "minecraft:axolotl" {
-		return axolotlTravel(m, input)
-	}
+func (b *fishBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
 	if !m.InWater() {
 		return false
 	}
@@ -250,11 +154,16 @@ func (fishMoveControl) tick(m *Mob) {
 	}
 }
 
+type schoolingFish interface {
+	world.Entity
+	school() *schoolFishBehaviour
+}
+
 // fishSwimGoal ports AbstractFish.FishSwimGoal, which a fish following a
 // school does not run.
 type fishSwimGoal struct {
 	*randomStrollGoal
-	fish *aquaticMobBehaviour
+	fish *schoolFishBehaviour
 }
 
 func (g fishSwimGoal) CanUse(m *Mob) bool {
@@ -263,7 +172,7 @@ func (g fishSwimGoal) CanUse(m *Mob) bool {
 
 // isFollower ports AbstractSchoolingFish.isFollower: the fish follows a
 // living leader.
-func (b *aquaticMobBehaviour) isFollower(tx *world.Tx) bool {
+func (b *schoolFishBehaviour) isFollower(tx *world.Tx) bool {
 	if b.leader == nil || b.leaderState == nil || b.leaderState.dead {
 		return false
 	}
@@ -272,13 +181,13 @@ func (b *aquaticMobBehaviour) isFollower(tx *world.Tx) bool {
 }
 
 // startFollowing ports AbstractSchoolingFish.startFollowing.
-func (b *aquaticMobBehaviour) startFollowing(leader *world.EntityHandle, state *aquaticMobBehaviour) {
+func (b *schoolFishBehaviour) startFollowing(leader *world.EntityHandle, state *schoolFishBehaviour) {
 	b.leader, b.leaderState = leader, state
 	state.schoolSize++
 }
 
 // stopFollowing ports AbstractSchoolingFish.stopFollowing.
-func (b *aquaticMobBehaviour) stopFollowing() {
+func (b *schoolFishBehaviour) stopFollowing() {
 	if b.leaderState != nil {
 		b.leaderState.schoolSize--
 	}
@@ -286,13 +195,13 @@ func (b *aquaticMobBehaviour) stopFollowing() {
 }
 
 // canBeFollowed ports AbstractSchoolingFish.canBeFollowed.
-func (b *aquaticMobBehaviour) canBeFollowed() bool {
-	return b.schoolSize > 1 && b.schoolSize < b.maxSchoolSize()
+func (b *schoolFishBehaviour) canBeFollowed() bool {
+	return b.schoolSize > 1 && b.schoolSize < b.schoolLimit
 }
 
 // checkSchool ports the part of AbstractSchoolingFish.tick that breaks up a
 // school with no fish of its kind within eight blocks.
-func (b *aquaticMobBehaviour) checkSchool(m *Mob) {
+func (b *schoolFishBehaviour) checkSchool(m *Mob) {
 	neighbours := 0
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(8)) {
 		if e.H().Type() == m.H().Type() {
@@ -310,11 +219,11 @@ func (b *aquaticMobBehaviour) checkSchool(m *Mob) {
 // of it.
 type followFlockLeaderGoal struct {
 	goalFlags
-	fish                            *aquaticMobBehaviour
+	fish                            *schoolFishBehaviour
 	timeToRecalcPath, nextStartTick int
 }
 
-func newFollowFlockLeaderGoal(m *Mob, fish *aquaticMobBehaviour) *followFlockLeaderGoal {
+func newFollowFlockLeaderGoal(m *Mob, fish *schoolFishBehaviour) *followFlockLeaderGoal {
 	g := &followFlockLeaderGoal{fish: fish}
 	g.nextStartTick = g.startDelay(m)
 	return g
@@ -337,17 +246,17 @@ func (g *followFlockLeaderGoal) CanUse(m *Mob) bool {
 		return false
 	}
 	g.nextStartTick = g.startDelay(m)
-	var candidates []*aquaticMob
-	var leader *aquaticMob
+	var candidates []schoolingFish
+	var leader schoolingFish
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(8)) {
 		if e.H().Type() != m.H().Type() {
 			continue
 		}
-		other := aquaticOf(e)
-		if other == nil {
+		other, ok := e.(schoolingFish)
+		if !ok {
 			continue
 		}
-		if ob := other.behaviour(); ob.canBeFollowed() || !ob.isFollower(m.tx) {
+		if ob := other.school(); ob.canBeFollowed() || !ob.isFollower(m.tx) {
 			candidates = append(candidates, other)
 			if leader == nil && ob.canBeFollowed() {
 				leader = other
@@ -355,14 +264,14 @@ func (g *followFlockLeaderGoal) CanUse(m *Mob) bool {
 		}
 	}
 	if leader == nil {
-		leader = &aquaticMob{Ent: m.Ent}
+		leader = m.Self.(schoolingFish)
 	}
 	// AbstractSchoolingFish.addFollowers takes as many of the fish that
 	// follow no leader as fit in the school, the leader among them.
-	lb := leader.behaviour()
-	room := lb.maxSchoolSize() - lb.schoolSize
+	lb := leader.school()
+	room := lb.schoolLimit - lb.schoolSize
 	for _, other := range candidates {
-		ob := other.behaviour()
+		ob := other.school()
 		if ob.isFollower(m.tx) {
 			continue
 		}
@@ -402,25 +311,6 @@ func (g *followFlockLeaderGoal) Tick(m *Mob) {
 	}
 }
 
-// aquaticOf returns the aquatic mob of an entity, or nil.
-func aquaticOf(e world.Entity) *aquaticMob {
-	switch a := e.(type) {
-	case *cod:
-		return a.aquaticMob
-	case *Salmon:
-		return a.aquaticMob
-	case *TropicalFish:
-		return a.aquaticMob
-	case *pufferfish:
-		return a.aquaticMob
-	case *tadpole:
-		return a.aquaticMob
-	case *Axolotl:
-		return a.aquaticMob
-	}
-	return nil
-}
-
 // scaresPufferfish ports Pufferfish.SCARY_MOB and the targeting conditions
 // pufferfish test with: a living entity other than the fish itself, a
 // spectator or a creative player, and not in #not_scary_for_pufferfish.
@@ -441,7 +331,7 @@ func scaresPufferfish(self, target world.Entity) bool {
 // something that scares it is within two blocks.
 type pufferfishPuffGoal struct {
 	goalFlags
-	fish *aquaticMobBehaviour
+	fish *pufferfishBehaviour
 }
 
 func (g *pufferfishPuffGoal) CanUse(m *Mob) bool {
@@ -460,7 +350,7 @@ func (g *pufferfishPuffGoal) Stop(*Mob) { g.fish.inflateCounter = 0 }
 // tickPuffState ports what Pufferfish.tick does before the AI: a pufferfish
 // puffs up halfway at once and fully after two seconds, and deflates three
 // and five seconds after it calmed down.
-func (b *aquaticMobBehaviour) tickPuffState(m *Mob) {
+func (b *pufferfishBehaviour) tickPuffState(m *Mob) {
 	state := b.puffState
 	switch {
 	case b.inflateCounter > 0:
@@ -486,14 +376,14 @@ func (b *aquaticMobBehaviour) tickPuffState(m *Mob) {
 		name = "entity.puffer_fish.blow_up"
 	}
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: name, Volume: 1, Pitch: 1})
-	b.viewPuffState(m.Ent)
+	world.BroadcastEntityState(m.tx, m.Self)
 }
 
 // afterAiStep ports what Pufferfish.aiStep does after the AI: a puffed up
 // pufferfish stings the mobs it touches, and Pufferfish.playerTouch the
 // players that touch it.
-func (b *aquaticMobBehaviour) afterAiStep(m *Mob) {
-	if b.id != "minecraft:pufferfish" || b.puffState == 0 || b.dead {
+func (b *pufferfishBehaviour) afterAiStep(m *Mob) {
+	if b.puffState == 0 || b.dead {
 		return
 	}
 	box := m.BBox()

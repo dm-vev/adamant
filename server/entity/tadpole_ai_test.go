@@ -30,7 +30,7 @@ func tadpoleTestWorld(t *testing.T, age int) (*world.World, *world.EntityHandle)
 				}
 			}
 		}
-		tadpole = tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 62, .5}}.New(tadpoleType, aquaticMobConfig{ID: "minecraft:tadpole", MaxHealth: 6, Age: age})).H()
+		tadpole = tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 62, .5}}.New(tadpoleType, tadpoleConfig{age: age})).H()
 	})
 	return w, tadpole
 }
@@ -75,8 +75,8 @@ func TestGoldenDandelionsStopTadpolesGrowing(t *testing.T) {
 		if !b.feedTadpole(tp.Ent, tx, item.NewStack(block.GoldenDandelion{}, 1), &item.UseContext{}) {
 			t.Fatal("tadpole did not take a golden dandelion")
 		}
-		if !b.breeding.ageLocked || b.age != 0 {
-			t.Fatalf("tadpole given a golden dandelion: locked %v, age %d, want locked at 0", b.breeding.ageLocked, b.age)
+		if !b.ageLocked || b.age != 0 {
+			t.Fatalf("tadpole given a golden dandelion: locked %v, age %d, want locked at 0", b.ageLocked, b.age)
 		}
 		if b.feedTadpole(tp.Ent, tx, item.NewStack(item.Slimeball{}, 1), &item.UseContext{}) {
 			t.Fatal("age locked tadpole ate a slime ball")

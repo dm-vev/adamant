@@ -157,13 +157,16 @@ func (s *strider) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
 // AbstractNautilus.canDispenserEquipIntoSlot: a tamed adult nautilus takes a
 // saddle and nautilus armour in the slots that are free. The other ocean mobs
 // take armour like any mob that picks up loot.
-func (m *oceanMob) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
-	b := m.b()
-	if b.kind != oceanNautilus && b.kind != oceanZombieNautilus {
-		// A drowned wears what it may pick up like a zombie, and a guardian
-		// the same if it were allowed to.
-		return dispenserEquipGear(tx, m, stack)
-	}
+func (m *nautilus) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
+	return m.dispenseNautilusEquipment(tx, stack)
+}
+
+func (m *ZombieNautilus) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
+	return m.dispenseNautilusEquipment(tx, stack)
+}
+
+func (m *oceanMob) dispenseNautilusEquipment(tx *world.Tx, stack item.Stack) bool {
+	b := m.nautilusState()
 	if !b.tamed || b.age < 0 || m.Dead() {
 		return false
 	}

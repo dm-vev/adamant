@@ -18,12 +18,12 @@ func TestDispenserEquipsTamedNautilus(t *testing.T) {
 		name  string
 		tamed bool
 		stack item.Stack
-		worn  func(m *oceanMob) bool
+		worn  func(m *nautilus) bool
 	}{
-		{"saddle on a tamed nautilus", true, item.NewStack(item.Saddle{}, 1), func(m *oceanMob) bool { return m.b().saddle }},
-		{"saddle on a wild nautilus", false, item.NewStack(item.Saddle{}, 1), func(m *oceanMob) bool { return m.b().saddle }},
-		{"armour on a tamed nautilus", true, item.NewStack(item.NautilusArmor{Material: item.NautilusArmorIron}, 1), func(m *oceanMob) bool { return m.b().bodyArmorMaterial == int(item.NautilusArmorIron) }},
-		{"armour on a wild nautilus", false, item.NewStack(item.NautilusArmor{Material: item.NautilusArmorIron}, 1), func(m *oceanMob) bool { return m.b().bodyArmorMaterial >= 0 }},
+		{"saddle on a tamed nautilus", true, item.NewStack(item.Saddle{}, 1), func(m *nautilus) bool { return m.Saddled() }},
+		{"saddle on a wild nautilus", false, item.NewStack(item.Saddle{}, 1), func(m *nautilus) bool { return m.Saddled() }},
+		{"armour on a tamed nautilus", true, item.NewStack(item.NautilusArmor{Material: item.NautilusArmorIron}, 1), func(m *nautilus) bool { return m.nautilusState().bodyArmorMaterial == int(item.NautilusArmorIron) }},
+		{"armour on a wild nautilus", false, item.NewStack(item.NautilusArmor{Material: item.NautilusArmorIron}, 1), func(m *nautilus) bool { return m.nautilusState().bodyArmorMaterial >= 0 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -36,11 +36,11 @@ func TestDispenserEquipsTamedNautilus(t *testing.T) {
 				tx.SetBlock(pos, d, nil)
 				_ = d.Inventory(tx, pos).SetItem(0, c.stack)
 				front := pos.Side(cube.FaceEast)
-				mob := tx.AddEntity(world.EntitySpawnOpts{Position: front.Vec3Middle()}.New(entityNautilusType, oceanConfig{kind: oceanNautilus, tamed: c.tamed}))
+				mob := tx.AddEntity(world.EntitySpawnOpts{Position: front.Vec3Middle()}.New(entityNautilusType, nautilusConfig{tamed: c.tamed}))
 				tx.Block(pos).(block.Dispenser).ScheduledTick(pos, tx, nil)
 
 				taken := c.tamed
-				if got := c.worn(mob.(*nautilus).oceanMob); got != taken {
+				if got := c.worn(mob.(*nautilus)); got != taken {
 					t.Fatalf("nautilus took the item: %v, want %v", got, taken)
 				}
 				left, _ := d.Inventory(tx, pos).Item(0)

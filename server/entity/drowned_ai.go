@@ -14,29 +14,28 @@ import (
 
 // This file ports the goals of Java's Drowned, a zombie that swims.
 
-func (b *oceanBehaviour) mobAI() *MobAI { return &b.ai }
+func drownedOf(m *Mob) *drownedBehaviour { return m.Behaviour().(*drownedBehaviour) }
 
-func drownedOf(m *Mob) *oceanBehaviour { return m.Behaviour().(*oceanBehaviour) }
-
-// aiTickDrowned runs the MobAI of a drowned and what Zombie.aiStep does
+// Tick runs the MobAI of a drowned and what Zombie.aiStep does
 // around it: a drowned burns in the sun without a helmet.
-func (b *oceanBehaviour) aiTickDrowned(e *Ent, tx *world.Tx) *Movement {
+func (b *drownedBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
+	b.age++
 	ai := &b.ai
 	ai.MovementSpeed, ai.FollowRange, ai.StepHeight = b.speed, b.followRange, 1
 	ai.EyeHeight = 1.74
 	if b.baby {
 		ai.EyeHeight = .775
 	}
-	self := &Drowned{&oceanMob{Ent: e}}
+	self := &Drowned{&oceanMob{e, &b.oceanBase}}
 	random := ai.randomSource(tx, e)
 	if sunBurnTick(e, tx) {
-		if b.head.Empty() {
+		if b.stack(slotHead).Empty() {
 			if e.OnFireDuration() < 8*time.Second {
 				e.SetOnFire(8 * time.Second)
 			}
-		} else if _, durable := b.head.Item().(item.Durable); durable {
-			b.head = b.head.Damage(randInt(random, 2))
-			if b.head.Empty() {
+		} else if _, durable := b.stack(slotHead).Item().(item.Durable); durable {
+			*b.equipment(slotHead) = b.stack(slotHead).Damage(randInt(random, 2))
+			if b.stack(slotHead).Empty() {
 				viewEquipment(tx, self)
 			}
 		}
@@ -48,33 +47,14 @@ func (b *oceanBehaviour) aiTickDrowned(e *Ent, tx *world.Tx) *Movement {
 	return mov
 }
 
-// doHurtTarget ports Mob.doHurtTarget for the ocean mobs, and
-// Zombie.doHurtTarget for a drowned: the hit of its weapon, and a burning
-// drowned without one sets its target alight.
-func (b *oceanBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
-	l, ok := target.(Living)
-	if !ok {
+// doHurtTarget adds Zombie.doHurtTarget's chance to set a target alight
+// when the drowned is burning and unarmed.
+func (b *drownedBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
+	if !b.meleeAttack(m, target, 3) {
 		return false
-	}
-	damage := 3.0
-	switch b.kind {
-	case oceanGuardian:
-		damage = 6
-	case oceanElderGuardian:
-		damage = 8
-	}
-	if w, ok := b.mainHand.Item().(item.Weapon); ok {
-		damage += w.AttackDamage() - 1
-	}
-	if _, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self}); !hurt {
-		return false
-	}
-	l.KnockBack(m.data.Pos, .4, .4)
-	if b.kind != oceanDrowned {
-		return true
 	}
 	difficulty := float64(m.tx.LocalDifficulty(m.BlockPos()).Effective)
-	if b.mainHand.Empty() && m.OnFireDuration() > 0 && float64(m.Random().NextFloat()) < difficulty*.3 {
+	if b.stack(slotMainhand).Empty() && m.OnFireDuration() > 0 && float64(m.Random().NextFloat()) < difficulty*.3 {
 		if f, ok := target.(interface{ SetOnFire(time.Duration) }); ok {
 			f.SetOnFire(time.Duration(2*int(difficulty)) * time.Second)
 		}
@@ -84,7 +64,7 @@ func (b *oceanBehaviour) doHurtTarget(m *Mob, target world.Entity) bool {
 
 // registerDrownedGoals ports Zombie.registerGoals with the behaviour goals
 // Drowned adds instead of those of a zombie.
-func (b *oceanBehaviour) registerDrownedGoals(m *Mob) {
+func (b *drownedBehaviour) registerDrownedGoals(m *Mob) {
 	ai := m.AI
 	ai.nav.SetAmphibious(true)
 	ai.moveOverride = &drownedMoveControl{}
@@ -144,7 +124,7 @@ func entityInWater(tx *world.Tx, e world.Entity) bool {
 
 // drownedWantsToSwim ports Drowned.wantsToSwim: a drowned swims while it
 // looks for land or chases something in the water.
-func (b *oceanBehaviour) drownedWantsToSwim(m *Mob) bool {
+func (b *drownedBehaviour) drownedWantsToSwim(m *Mob) bool {
 	if b.searchingForLand {
 		return true
 	}
@@ -160,7 +140,7 @@ func drownedUnderWater(m *Mob) bool {
 
 // tickDrownedSwimming ports Drowned.updateSwimming: clients see a drowned
 // swim while it wants to under water.
-func (b *oceanBehaviour) tickDrownedSwimming(m *Mob) {
+func (b *drownedBehaviour) tickDrownedSwimming(m *Mob) {
 	swimming := drownedUnderWater(m) && b.drownedWantsToSwim(m)
 	if swimming != b.swimming {
 		b.swimming = swimming
@@ -176,11 +156,8 @@ func (m *Drowned) UsingItem() bool { return m.b().drawing }
 
 // travel ports Drowned.travelInWater: a drowned swimming under water
 // moves slower and keeps its speed better.
-func (b *oceanBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
-	if b.kind == oceanGuardian || b.kind == oceanElderGuardian {
-		return b.guardianTravel(m, input)
-	}
-	if b.kind != oceanDrowned || !m.InWater() || !drownedUnderWater(m) || !b.drownedWantsToSwim(m) {
+func (b *drownedBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
+	if !m.InWater() || !drownedUnderWater(m) || !b.drownedWantsToSwim(m) {
 		return false
 	}
 	m.AI.moveRelative(m, .01, input)
@@ -369,7 +346,7 @@ func newDrownedTridentAttackGoal() *drownedTridentAttackGoal {
 }
 
 func (g *drownedTridentAttackGoal) CanUse(m *Mob) bool {
-	if _, ok := drownedOf(m).mainHand.Item().(item.Trident); !ok {
+	if _, ok := drownedOf(m).stack(slotMainhand).Item().(item.Trident); !ok {
 		return false
 	}
 	return g.rangedAttackGoal.CanUse(m)
@@ -388,7 +365,7 @@ func (g *drownedTridentAttackGoal) Stop(m *Mob) {
 
 // setDrawing sets whether the mob uses the item it holds, as clients show
 // a drawn bow or a raised trident.
-func (b *oceanBehaviour) setDrawing(m *Mob, drawing bool) {
+func (b *drownedBehaviour) setDrawing(m *Mob, drawing bool) {
 	if b.drawing != drawing {
 		b.drawing = drawing
 		m.updateState()
@@ -397,8 +374,8 @@ func (b *oceanBehaviour) setDrawing(m *Mob, drawing bool) {
 
 // throwTrident ports Drowned.performRangedAttack: a trident thrown at a
 // power of 1.6, aimed a little above the target.
-func (b *oceanBehaviour) throwTrident(m *Mob, target world.Entity) {
-	stack := b.mainHand
+func (b *drownedBehaviour) throwTrident(m *Mob, target world.Entity) {
+	stack := b.stack(slotMainhand)
 	if _, ok := stack.Item().(item.Trident); !ok {
 		stack = item.NewStack(item.Trident{}, 1)
 	}

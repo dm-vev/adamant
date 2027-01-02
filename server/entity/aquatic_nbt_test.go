@@ -19,13 +19,13 @@ func TestAquaticVariantsSaveAsBDS(t *testing.T) {
 	}
 	reloaded := &world.EntityData{}
 	tropicalFishType.DecodeNBT(saved, reloaded)
-	if got := reloaded.Data.(*aquaticMobBehaviour).variant; got != packed {
+	if got := reloaded.Data.(*tropicalFishBehaviour).variant; got != packed {
 		t.Errorf("reloaded tropical fish variant %#x, want %#x", got, packed)
 	}
 
 	cases := []struct {
 		name string
-		t    aquaticMobType
+		t    world.EntityType
 		nbt  map[string]any
 		want int
 	}{
@@ -37,7 +37,7 @@ func TestAquaticVariantsSaveAsBDS(t *testing.T) {
 	for _, c := range cases {
 		data := &world.EntityData{}
 		c.t.DecodeNBT(c.nbt, data)
-		if got := data.Data.(*aquaticMobBehaviour).variant; got != c.want {
+		if got := int(c.t.Open(nil, nil, data).(interface{ Variant() int32 }).Variant()); got != c.want {
 			t.Errorf("%s: variant %#x, want %#x", c.name, got, c.want)
 		}
 	}

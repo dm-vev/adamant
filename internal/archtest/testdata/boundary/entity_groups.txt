@@ -14,6 +14,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -38,8 +39,7 @@ ai_walk_evaluator.go ai
 allay.go passive
 animal_ai.go ai
 animal_goals.go ai
-aquatic_mob.go aquatic
-aquatic_species.go aquatic
+aquatic_living.go aquatic
 area_effect_cloud.go object
 area_effect_cloud_behaviour.go object
 armadillo.go passive
@@ -47,6 +47,7 @@ armour_stand.go object
 armour_stand_behaviour.go object
 arrow.go projectile
 attribute.go core
+axolotl.go aquatic
 axolotl_ai.go aquatic
 baby.go passive
 base_behaviour.go object
@@ -88,6 +89,7 @@ dragon_fight_geometry.go dragon
 dragon_fireball.go dragon
 dragon_path.go dragon
 dragon_phase.go dragon
+drowned.go hostile
 drowned_ai.go hostile
 drowned_spawn.go spawn
 effect.go core
@@ -129,6 +131,7 @@ goat.go passive
 golem_ai.go passive
 golem_creation.go passive
 golems.go passive
+guardian.go hostile
 guardian_ai.go hostile
 happy_ghast.go nether
 healing.go core
@@ -178,10 +181,11 @@ native_mob_nbt.go core
 natural_spawn.go spawn
 natural_spawn_rules.go spawn
 natural_spawner.go spawn
+nautilus.go aquatic
 navigation.go ai
 nether_mobs_ai.go nether
 neutral_anger.go core
-ocean_mobs.go aquatic
+ocean_living.go aquatic
 ocean_wildlife.go aquatic
 ocelot.go passive
 ominous_item_spawner.go object
@@ -216,6 +220,7 @@ random_pos.go ai
 register.go registry
 rest.go core
 rider_seat.go core
+school_fish.go aquatic
 shear_equipment.go passive
 sheep.go passive
 shulker.go hostile
@@ -237,6 +242,7 @@ strider_ai.go nether
 structure_spawn.go spawn
 sulfur_cube.go hostile
 sulfur_cube_ai.go hostile
+tadpole.go aquatic
 tags.go core
 tamable_ai.go ai
 template_spawn.go spawn

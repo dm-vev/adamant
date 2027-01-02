@@ -14,6 +14,7 @@ import (
 )
 
 func TestDrownedSpawnEquipmentAttributesRoundTrip(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
 	t.Parallel()
 	weapon := map[string]any{"id": "minecraft:iron_sword", "count": int32(1), "components": map[string]any{
 		"minecraft:damage":       int32(7),
@@ -34,11 +35,11 @@ func TestDrownedSpawnEquipmentAttributesRoundTrip(t *testing.T) {
 	var data world.EntityData
 	data.NativeNBT = cloneNativeMobNBT(source)
 	entityDrownedType.DecodeNBT(source, &data)
-	state := data.Data.(*oceanBehaviour)
+	state := data.Data.(*drownedBehaviour)
 	if state.health.MaxHealth() != 32 || state.health.Health() != 6 || state.speed != .31 || state.followRange != 48 || state.knockbackResistance != .4 {
 		t.Fatalf("spawn health/attributes decoded incorrectly: max=%v health=%v speed=%v follow=%v kb=%v", state.health.MaxHealth(), state.health.Health(), state.speed, state.followRange, state.knockbackResistance)
 	}
-	if !state.leftHanded || state.mainHand.Empty() || state.head.Empty() {
+	if !state.leftHanded || state.stack(slotMainhand).Empty() || state.stack(slotHead).Empty() {
 		t.Fatalf("spawn equipment/handedness missing: %#v", state)
 	}
 	encoded := entityDrownedType.EncodeNBT(&data)
@@ -48,14 +49,14 @@ func TestDrownedSpawnEquipmentAttributesRoundTrip(t *testing.T) {
 	var restarted world.EntityData
 	restarted.NativeNBT = cloneNativeMobNBT(encoded)
 	entityDrownedType.DecodeNBT(encoded, &restarted)
-	again := restarted.Data.(*oceanBehaviour)
-	if again.health.MaxHealth() != 32 || again.health.Health() != 6 || again.speed != .31 || again.followRange != 48 || again.knockbackResistance != .4 || again.mainHand.Empty() || again.head.Empty() {
+	again := restarted.Data.(*drownedBehaviour)
+	if again.health.MaxHealth() != 32 || again.health.Health() != 6 || again.speed != .31 || again.followRange != 48 || again.knockbackResistance != .4 || again.stack(slotMainhand).Empty() || again.stack(slotHead).Empty() {
 		t.Fatalf("round-tripped mob state changed: %#v", again)
 	}
-	if wear := again.mainHand.MaxDurability() - again.mainHand.Durability(); wear != 7 {
+	if wear := again.stack(slotMainhand).MaxDurability() - again.stack(slotMainhand).Durability(); wear != 7 {
 		t.Fatalf("round-tripped held weapon wear = %d, want 7", wear)
 	}
-	if sharpness := oceanStackEnchantmentLevel(again.mainHand, "Sharpness", "minecraft:sharpness"); sharpness != 3 {
+	if sharpness := oceanStackEnchantmentLevel(again.stack(slotMainhand), "Sharpness", "minecraft:sharpness"); sharpness != 3 {
 		t.Fatalf("round-tripped held weapon Sharpness = %d, want 3", sharpness)
 	}
 }
