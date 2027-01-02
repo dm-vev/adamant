@@ -144,6 +144,24 @@ func TestFrogsSwimToLand(t *testing.T) {
 	}
 }
 
+func TestFrogVariantNBTRoundTrip(t *testing.T) {
+	t.Parallel()
+	for variant, name := range []string{"temperate", "cold", "warm"} {
+		var before, after world.EntityData
+		pregnant := variant == 2
+		frogConfig{variant: variant, pregnant: pregnant}.Apply(&before)
+		nbt := entityFrogType.EncodeNBT(&before)
+		entityFrogType.DecodeNBT(nbt, &after)
+		f := entityFrogType.Open(nil, nil, &after).(*frog)
+		if nbt["Variant"] != int32(variant) || f.Variant() != int32(variant) || f.LootComponents()["minecraft:frog/variant"] != "minecraft:"+name {
+			t.Errorf("%s frog encoded variant %v, restored %d", name, nbt["Variant"], f.Variant())
+		}
+		if f.behaviour().brain().has(memIsPregnant) != pregnant {
+			t.Errorf("%s frog lost its pregnancy state on reload", name)
+		}
+	}
+}
+
 // TestFrogPregnancyIsSaved checks that a pregnant frog stays pregnant once
 // saved and loaded, as Java keeps the is_pregnant memory of its brain.
 func TestFrogPregnancyIsSaved(t *testing.T) {

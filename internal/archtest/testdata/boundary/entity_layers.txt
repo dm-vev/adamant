@@ -74,7 +74,7 @@
 #	passive    from projectile    3
 #	passive    from spawn         4
 #	passive    from villager      3
-#	projectile from ai           16
+#	projectile from ai           17
 #	projectile from core         13
 #	projectile from object        3
 #	projectile from passive       2

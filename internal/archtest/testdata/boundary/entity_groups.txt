@@ -25,6 +25,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_blocks.go ai
@@ -151,6 +152,7 @@ fox.go passive
 fox_ai.go passive
 freeze.go core
 frog.go aquatic
+frog_ai.go aquatic
 frost_walker.go core
 frostbite.go hostile
 frostbite_ai.go hostile
@@ -246,6 +248,7 @@ piston_movement.go object
 polar_bear.go passive
 polar_bear_ai.go passive
 projectile.go projectile
+projectile_trace.go projectile
 push.go core
 push_collision.go core
 rabbit.go passive
@@ -306,6 +309,7 @@ villager_farming.go villager
 villager_nbt.go villager
 villager_panic.go villager
 villager_social.go villager
+villager_trade_tables.go villager
 villager_trades.go villager
 villager_work.go villager
 wandering_trader.go villager
@@ -324,5 +328,6 @@ wither_skull.go projectile
 wolf.go passive
 wolf_ai.go passive
 zoglin.go nether
+zombie_villager.go hostile
 zombified_piglin.go nether
 zombified_piglin_ai.go nether
