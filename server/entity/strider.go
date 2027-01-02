@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"maps"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
@@ -41,8 +43,12 @@ type striderState struct {
 	speed                      float64
 	saddled, dead, suffocating bool
 	passenger                  *world.EntityHandle
-	steering                   itemBasedSteering
-	tempt                      *temptGoal
+	// The two persisted timers track a single warped fungus boost.
+	steering struct {
+		boosting                  bool
+		boostTime, boostTimeTotal int
+	}
+	tempt *temptGoal
 }
 
 func (c striderConfig) Apply(d *world.EntityData) { d.Data = c.New() }
@@ -81,13 +87,30 @@ func striderAttributes(s *striderState) []nativeMobAttr {
 	}
 }
 
+// striderNBT resolves the source of Age and IsBaby before choosing the
+// spelling. Either tag in extra state overrides both tags at the root.
+func striderNBT(n map[string]any) map[string]any {
+	state := readNativeMobExtraState(n)
+	if state == nil {
+		return n
+	}
+	out := maps.Clone(n)
+	if state["Age"] != nil || state["IsBaby"] != nil {
+		delete(out, "Age")
+		delete(out, "IsBaby")
+	}
+	maps.Copy(out, state)
+	return out
+}
+
 func (striderType) DecodeNBT(n map[string]any, d *world.EntityData) {
-	j := mobStateWithFallback(n, [2]string{"Age", "IsBaby"})
-	c := striderConfig{Age: int(nbtconv.Int32(j, "Age")), Saddled: nbtconv.Uint8(n, "Saddle") != 0}
+	j := striderNBT(n)
+	var growth breeding
+	c := striderConfig{Age: readMobGrowth(j, &growth), Saddled: nbtconv.Uint8(n, "Saddle") != 0}
 	// The actor's int16 Age is its lifetime. Only a species age (int32)
 	// overrides IsBaby, including an explicit adult age of zero.
 	if _, ok := j["Age"].(int32); !ok && nbtconv.Bool(j, "IsBaby") {
-		c.Age = babyStartAge
+		c.Age = newbornAge
 	}
 	c.Health = float64(nbtconv.Float32(j, "Health"))
 	speed := .175
@@ -103,7 +126,7 @@ func (striderType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	}
 	s := c.New()
 	s.speed = speed
-	s.breeding.decodeNBT(j)
+	s.breeding = growth
 	s.suffocating = nbtconv.Bool(j, "Suffocating")
 	s.steering.boostTime, s.steering.boostTimeTotal = int(nbtconv.Int32(j, "BoostTime")), int(nbtconv.Int32(j, "BoostTimeMax"))
 	s.steering.boosting = s.steering.boostTimeTotal > 0 && s.steering.boostTime <= s.steering.boostTimeTotal
@@ -115,12 +138,7 @@ func (striderType) EncodeNBT(d *world.EntityData) map[string]any {
 	attrs := striderAttributes(s)
 	native := map[string]any{"Attributes": encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), attrs), "IsBaby": byte(boolByte(s.age < 0)), "Saddle": byte(boolByte(s.saddled))}
 	out := mergeNativeMobNBT(d.NativeNBT, native)
-	j := readNativeMobExtraState(d.NativeNBT)
-	if j == nil {
-		j = make(map[string]any)
-	}
-	j["Age"] = int32(s.age)
-	s.breeding.encodeNBT(j)
+	j := writeMobGrowth(readNativeMobExtraState(d.NativeNBT), s.age, &s.breeding)
 	boostTime, boostTotal := 0, 0
 	if s.steering.boosting {
 		boostTime, boostTotal = s.steering.boostTime, s.steering.boostTimeTotal
@@ -255,7 +273,7 @@ func (s *strider) breedingFood(stack item.Stack) bool {
 }
 
 func (s *strider) breedOffspring(*world.Tx, breeder) *world.EntityHandle {
-	return babyAt(s).New(entityStriderType, striderConfig{Age: babyStartAge})
+	return newbornAt(s).New(entityStriderType, striderConfig{Age: newbornAge})
 }
 
 // controller ports Strider.getControllingPassenger: a player riding a
@@ -293,7 +311,17 @@ func (s *strider) Boost(_ *world.Tx, rider item.User) bool {
 	if c := s.controller(s.tx); c == nil || c.H() != rider.H() {
 		return false
 	}
-	return b.steering.boost(b.ai.Mob(s.Ent, s).Random())
+	return b.startBoost(b.ai.Mob(s.Ent, s).Random())
+}
+
+func (b *striderState) startBoost(r *vanilla.Random) bool {
+	if b.steering.boosting {
+		return false
+	}
+	b.steering.boosting = true
+	b.steering.boostTime = 0
+	b.steering.boostTimeTotal = 140 + int(r.NextInt(841))
+	return true
 }
 
 // Mount seats p on the strider as Entity.startRiding does when forced, as
@@ -411,7 +439,7 @@ func (s *strider) Interact(tx *world.Tx, u item.User, c *item.UseContext) bool {
 	}
 	if itemNamed(held, "minecraft:saddle") && !b.saddled && b.age >= 0 && !s.Dead() {
 		b.saddled = true
-		playSaddleEquip(tx, s, "entity.strider.saddle")
+		tx.PlaySound(s.Position(), sound.Custom{Name: "entity.strider.saddle", Volume: 1, Pitch: 1})
 		if c != nil {
 			c.SubtractFromCount(1)
 		}
@@ -450,7 +478,7 @@ func (s *strider) FinalizeSpawn(reason string, r *vanilla.Random) {
 	}
 	if r.NextInt(10) == 0 && s.tx != nil {
 		opts := world.EntitySpawnOpts{Position: s.Position(), Rotation: s.Rotation(), SpawnReason: "jockey"}
-		s.Mount(s.tx, s.tx.AddEntity(opts.New(entityStriderType, striderConfig{Age: babyStartAge})))
+		s.Mount(s.tx, s.tx.AddEntity(opts.New(entityStriderType, striderConfig{Age: newbornAge})))
 	}
 }
 

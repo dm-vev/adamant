@@ -55,7 +55,9 @@ func (t oceanWildlifeType) DecodeNBT(m map[string]any, d *world.EntityData) {
 		c.health = float64(nbtconv.Float32(m, "Health"))
 		c.healthSet = true
 	}
-	c.age = int(nbtconv.Int32(m, "Age"))
+	if t.id != "minecraft:turtle" {
+		c.age = int(nbtconv.Int32(m, "Age"))
+	}
 	if air, ok := m["Air"].(int16); ok {
 		c.air = int(air)
 		// For turtles and squid, zero is a saved air supply. Other species
@@ -75,7 +77,8 @@ func (t oceanWildlifeType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	}
 	c.Apply(d)
 	if t.id == "minecraft:turtle" {
-		d.Data.(*oceanWildlifeBehaviour).breeding.decodeNBT(m)
+		b := d.Data.(*oceanWildlifeBehaviour)
+		b.age = readMobGrowth(m, &b.breeding)
 	}
 	if equipment := readNativeMobEquipment(m); t.id == "minecraft:dolphin" && len(equipment.Mainhand) > 0 {
 		d.Data.(*oceanWildlifeBehaviour).held = item.ReadNBT(equipment.Mainhand[0].Raw)
@@ -97,10 +100,15 @@ func turtleHomePos(v any) (x, y, z int, ok bool) {
 }
 func (t oceanWildlifeType) EncodeNBT(d *world.EntityData) map[string]any {
 	b := d.Data.(*oceanWildlifeBehaviour)
-	m := mergeNativeMobNBT(d.NativeNBT, map[string]any{"Health": float32(b.health.Health()), "Age": int32(b.age), "Air": int16(b.air)})
+	tags := map[string]any{"Health": float32(b.health.Health()), "Air": int16(b.air)}
 	if b.id == "minecraft:turtle" {
-		m = mergeNativeMobNBT(m, b.breeding.encodeNBT(map[string]any{"home_pos": []int32{int32(b.homeX), int32(b.homeY), int32(b.homeZ)}, "has_egg": boolByte(b.hasEgg)}))
+		tags["home_pos"] = []int32{int32(b.homeX), int32(b.homeY), int32(b.homeZ)}
+		tags["has_egg"] = boolByte(b.hasEgg)
+		tags = writeMobGrowth(tags, b.age, &b.breeding)
+	} else {
+		tags["Age"] = int32(b.age)
 	}
+	m := mergeNativeMobNBT(d.NativeNBT, tags)
 	if b.id == "minecraft:dolphin" {
 		m = mergeNativeMobNBT(m, map[string]any{"GotFish": boolByte(b.gotFish), "HasTreasure": boolByte(b.hasTreasure), "TreasurePosX": int32(b.treasureX), "TreasurePosY": int32(b.treasureY), "TreasurePosZ": int32(b.treasureZ), "Moistness": int32(b.moistness)})
 		if !b.held.Empty() {
@@ -203,7 +211,7 @@ func (m *oceanWildlife) Hurt(d float64, src world.DamageSource) (float64, bool) 
 	b.ai.Hurt(src)
 	b.health.AddHealth(-d)
 	if b.id == "minecraft:turtle" {
-		resetLove(&Turtle{m})
+		resetAquaticLove(&Turtle{m})
 	}
 	m.viewAction(HurtAction{})
 	onMobHurt(m.tx, m)
@@ -381,12 +389,38 @@ func (t *Turtle) breedOffspring(*world.Tx, breeder) *world.EntityHandle { return
 // turtle gets an egg to lay at its home beach.
 func (t *Turtle) spawnChildFromBreeding(tx *world.Tx, partner breeder) {
 	t.b().hasEgg = true
-	setAge(t, parentAgeAfterBreeding)
-	setAge(partner, parentAgeAfterBreeding)
-	resetLove(t)
-	resetLove(partner)
+	restAquaticParents(t, partner)
+	dropBreedingExperience(tx, t)
+}
+
+// resetAquaticLove clears only an active countdown. Damage and successful
+// breeding both end love without clearing the remembered player.
+func resetAquaticLove(a interface {
+	world.Entity
+	currentTx() *world.Tx
+	breedingState() *breeding
+}) {
+	state := a.breedingState()
+	if state.inLove > 0 {
+		state.inLove = 0
+		world.BroadcastEntityState(a.currentTx(), a)
+	}
+}
+
+// restAquaticParents starts the breeding cooldown for both parents before
+// either one sends the change in love state to viewers.
+func restAquaticParents(parent, partner breeder) {
+	const cooldown = 6000 // Five minutes before either parent can breed again.
+	setMobAge(parent, cooldown)
+	setMobAge(partner, cooldown)
+	resetAquaticLove(parent)
+	resetAquaticLove(partner)
+}
+
+// dropBreedingExperience is shared by the egg-laying aquatic animals.
+func dropBreedingExperience(tx *world.Tx, parent world.Entity) {
 	if tx.World().GameRuleBool("mob_drops") {
-		for _, orb := range NewExperienceOrbs(tx, t.Position(), 1+randInt(randomOf(tx, t), 7)) {
+		for _, orb := range NewExperienceOrbs(tx, parent.Position(), 1+randInt(randomOf(tx, parent), 7)) {
 			tx.AddEntity(orb)
 		}
 	}

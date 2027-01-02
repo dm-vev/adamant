@@ -92,9 +92,10 @@ func (hoglinEntityType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	if j == nil {
 		j = n
 	}
-	age := int(nbtconv.Int32(j, "Age"))
+	var growth breeding
+	age := readMobGrowth(j, &growth)
 	if age == 0 && nbtconv.Bool(j, "IsBaby") {
-		age = -24000
+		age = newbornAge
 	}
 	c := hoglinConfig{
 		age:            age,
@@ -109,7 +110,7 @@ func (hoglinEntityType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	}
 	c.Apply(d)
 	s := d.Data.(*hoglinState)
-	s.breeding.decodeNBT(j)
+	s.breeding = growth
 }
 
 func (t hoglinEntityType) EncodeNBT(d *world.EntityData) map[string]any {
@@ -124,14 +125,9 @@ func (t hoglinEntityType) EncodeNBT(d *world.EntityData) map[string]any {
 		"TimeInOverworld":         int32(s.conversion),
 	}
 	out := mergeNativeMobNBT(d.NativeNBT, native)
-	j := readNativeMobExtraState(d.NativeNBT)
-	if j == nil {
-		j = make(map[string]any)
-	}
-	j["Age"] = int32(s.age)
+	j := writeMobGrowth(readNativeMobExtraState(d.NativeNBT), s.age, &s.breeding)
 	delete(j, "AttackCooldown")
 	j["CannotBeHunted"] = byte(boolByte(s.cannotBeHunted))
-	s.breeding.encodeNBT(j)
 	return mergeNativeMobExtraState(out, j)
 }
 
@@ -210,7 +206,7 @@ func (h *hoglin) FinalizeSpawn(reason string, r *vanilla.Random) {
 	if reason != "conversion" {
 		h.beast().age = 0
 		if r.NextFloat() < .2 {
-			h.beast().age = -24000
+			h.beast().age = newbornAge
 		}
 	}
 	h.beast().immune = false
@@ -226,7 +222,7 @@ func (h *hoglin) ageTicks() *int { return &h.beast().age }
 
 // breedingFood reports whether the stack is in #hoglin_food.
 func (h *hoglin) breedingFood(stack item.Stack) bool {
-	return blockItemInTag(stack, "hoglin_food") || inItemTag(stack, "hoglin_food")
+	return netherBlockItemInTag(stack, "hoglin_food") || inItemTag(stack, "hoglin_food")
 }
 
 // canFallInLove ports Hoglin.canFallInLove: a hoglin pacified by a
@@ -238,7 +234,7 @@ func (h *hoglin) canFallInLove() bool { return !h.beast().br.has(memPacified) }
 func (h *hoglin) CanBeHunted() bool { b := h.beast(); return b.age >= 0 && !b.cannotBeHunted }
 
 func (h *hoglin) breedOffspring(*world.Tx, breeder) *world.EntityHandle {
-	return babyAt(h).New(hoglinType, hoglinConfig{age: babyStartAge})
+	return newbornAt(h).New(hoglinType, hoglinConfig{age: newbornAge})
 }
 
 // Interact ports Animal.mobInteract for hoglins: crimson fungus feeds them.

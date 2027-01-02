@@ -395,7 +395,7 @@ func dolphinItems(m *Mob) []world.Entity {
 		if !ok || i.H().Type() != ItemType {
 			continue
 		}
-		if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 && entityInWater(m.tx, e) {
+		if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 && aquaticTouchesWater(m.tx, e) {
 			items = append(items, e)
 		}
 	}

@@ -47,9 +47,16 @@ func (s *piglinState) wantsToPickUp(m *Mob, stack item.Stack) bool {
 	return piglinWantsToPickup(m, s, stack)
 }
 
+// netherBlockItemInTag checks block tags copied into the food, repellent
+// and loved-item tags of hoglins and piglins.
+func netherBlockItemInTag(stack item.Stack, tag string) bool {
+	b, ok := stack.Item().(world.Block)
+	return ok && !stack.Empty() && blockInTag(b, tag)
+}
+
 // piglinLovedItem ports PiglinAi.isLovedItem: an item in #piglin_loved.
 func piglinLovedItem(s item.Stack) bool {
-	return !s.Empty() && (inItemTag(s, "piglin_loved") || blockItemInTag(s, "piglin_loved"))
+	return !s.Empty() && (inItemTag(s, "piglin_loved") || netherBlockItemInTag(s, "piglin_loved"))
 }
 
 // piglinBarterCurrency ports PiglinAi.isBarterCurrency: a gold ingot.
@@ -105,7 +112,7 @@ func piglinWantsToPickup(m *Mob, s *piglinState, stack item.Stack) bool {
 	switch {
 	case s.baby && inItemTag(stack, "ignored_by_piglin_babies"):
 		return false
-	case inItemTag(stack, "piglin_repellents") || blockItemInTag(stack, "piglin_repellents"):
+	case inItemTag(stack, "piglin_repellents") || netherBlockItemInTag(stack, "piglin_repellents"):
 		return false
 	case br.has(memAdmiringDisabled) && br.has(memAttackTarget):
 		return false
@@ -245,7 +252,13 @@ func piglinThrowItemsTowards(m *Mob, stacks []item.Stack, target mgl64.Vec3) {
 	m.swing()
 	for _, st := range stacks {
 		if !st.Empty() {
-			throwItemTowards(m, st, target.Add(mgl64.Vec3{0, 1, 0}), mgl64.Vec3{float64(float32(.3)), float64(float32(.3)), float64(float32(.3))}, float64(float32(.3)))
+			const speed, handBelowEye = float64(float32(.3)), float64(float32(.3))
+			dir := target.Add(mgl64.Vec3{0, 1, 0}).Sub(m.data.Pos)
+			if dir.LenSqr() > 0 {
+				dir = dir.Normalize()
+			}
+			pos := mgl64.Vec3{m.data.Pos[0], m.EyeY() - handBelowEye, m.data.Pos[2]}
+			m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: pos, Velocity: dir.Mul(speed)}, st))
 		}
 	}
 }
@@ -391,6 +404,6 @@ func itemEntityStackOf(e world.Entity, stack *item.Stack) bool {
 	if !ok {
 		return false
 	}
-	*stack = i.i
+	*stack = i.Item()
 	return true
 }

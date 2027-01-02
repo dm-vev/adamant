@@ -3,6 +3,7 @@ package entity
 import (
 	"time"
 
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
@@ -10,6 +11,21 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
+
+// aquaticTouchesWater uses the AI's water contact once it has ticked.
+// For items and unticked entities, test the slightly inset body instead.
+func aquaticTouchesWater(tx *world.Tx, e world.Entity) bool {
+	if m, ok := mobOf(e); ok && m.AI.started {
+		return m.InWater()
+	}
+	box := e.H().Type().BBox(e).Translate(e.Position()).Grow(-.001)
+	for pos := range cube.Range3D(cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())) {
+		if pathWater(tx, pos) {
+			return true
+		}
+	}
+	return false
+}
 
 // aquaticBase holds the living and bucket state common to water animals.
 // Each species supplies its own behaviour and entity type.
@@ -154,7 +170,7 @@ func (a *aquaticMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	b.health.AddHealth(-d)
 
 	if axolotl != nil {
-		resetLove(&Axolotl{a})
+		resetAquaticLove(&Axolotl{a})
 	}
 	dealt := old - a.Health()
 	a.viewAction(HurtAction{})

@@ -230,13 +230,11 @@ func ghastCanReach(m *Mob, travel mgl64.Vec3, careful bool) bool {
 	box := m.BBox()
 	dest := box.Translate(travel)
 	if careful {
-		ok := true
-		forBlocksIn(dest.Grow(1), func(pos cube.Pos) bool {
-			ok = ghastTraversable(m, pos, nil, true, false, false)
-			return ok
-		})
-		if !ok {
-			return false
+		clearance := dest.Grow(1)
+		for pos := range cube.Range3D(cube.PosFromVec3(clearance.Min()), cube.PosFromVec3(clearance.Max())) {
+			if !ghastTraversable(m, pos, nil, true, false, false) {
+				return false
+			}
 		}
 	}
 	inWater, inLava := m.InWater(), m.InLava()
@@ -244,20 +242,17 @@ func ghastCanReach(m *Mob, travel mgl64.Vec3, careful bool) bool {
 	visited := make(map[cube.Pos]struct{})
 	for i := 1.0; i <= steps; i++ {
 		swept := box.Translate(travel.Mul(i / steps))
-		ok := true
-		forBlocksIn(swept, func(pos cube.Pos) bool {
+		for pos := range cube.Range3D(cube.PosFromVec3(swept.Min()), cube.PosFromVec3(swept.Max())) {
 			if _, seen := visited[pos]; seen {
-				return true
+				continue
 			}
 			visited[pos] = struct{}{}
 			if box.IntersectsWith(cube.Box(0, 0, 0, 1, 1, 1).Translate(pos.Vec3())) {
-				return true
+				continue
 			}
-			ok = ghastTraversable(m, pos, &swept, careful, inWater, inLava)
-			return ok
-		})
-		if !ok {
-			return false
+			if !ghastTraversable(m, pos, &swept, careful, inWater, inLava) {
+				return false
+			}
 		}
 	}
 	return true

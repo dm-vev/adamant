@@ -5,6 +5,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -95,7 +96,7 @@ func (b *striderState) registerGoals(m *Mob, s *strider) {
 		return s.breedingFood(st) || itemNamed(st, "minecraft:warped_fungus_on_a_stick")
 	}, false)
 	ai.Goals.Add(3, b.tempt)
-	ai.Goals.Add(4, &striderGoToLavaGoal{goalFlags: goalFlags{GoalMove | GoalJump}, moveToBlock: moveToBlock{targetBlock: true, recalcInterval: 20}})
+	ai.Goals.Add(4, &striderGoToLavaGoal{goalFlags: goalFlags{GoalMove | GoalJump}})
 	ai.Goals.Add(5, newFollowParentGoal(1))
 	stroll := newRandomStrollGoal(1)
 	stroll.Interval = 60
@@ -134,13 +135,30 @@ func (b *striderState) travel(m *Mob, _ mgl64.Vec3) bool {
 	rot := c.Rotation()
 	m.data.Rot = cube.Rotation{rot.Yaw(), rot.Pitch() * .5}
 	m.AI.headYaw, m.AI.bodyYaw = rot.Yaw(), rot.Yaw()
-	b.steering.tickBoost()
+	boost := b.tickBoost()
 	factor := .55
 	if b.suffocating {
 		factor = .35
 	}
-	m.AI.travelRidden(m, mgl64.Vec3{0, 0, 1}, float64(float32(m.AI.MovementSpeed*factor*b.steering.boostFactor())))
+	m.AI.travelRidden(m, mgl64.Vec3{0, 0, 1}, float64(float32(m.AI.MovementSpeed*factor*boost)))
 	return true
+}
+
+// tickBoost advances the riding timer once and returns this tick's speed
+// multiplier. ItemBasedSteering tests the old counter and uses the new
+// counter in the sine, including the tick just past the nominal duration.
+func (b *striderState) tickBoost() float64 {
+	s := &b.steering
+	if !s.boosting {
+		return 1
+	}
+	s.boostTime++
+	if s.boostTime-1 > s.boostTimeTotal {
+		s.boosting = false
+		return 1
+	}
+	phase := float32(s.boostTime) / float32(s.boostTimeTotal) * math.Pi
+	return 1 + 1.15*float64(vanilla.Sin(float64(phase)))
 }
 
 // afterAiStep ports what follows LivingEntity.aiStep for a strider: water
@@ -165,7 +183,8 @@ func (b *striderState) afterAiStep(m *Mob) {
 // strider out of lava walks into lava nearby with room above it.
 type striderGoToLavaGoal struct {
 	goalFlags
-	moveToBlock
+	pos                     cube.Pos
+	nextStartTick, tryTicks int
 }
 
 func (g *striderGoToLavaGoal) valid(m *Mob, pos cube.Pos) bool {
@@ -177,15 +196,64 @@ func (g *striderGoToLavaGoal) valid(m *Mob, pos cube.Pos) bool {
 }
 
 func (g *striderGoToLavaGoal) CanUse(m *Mob) bool {
-	return !m.InLava() && g.moveToBlock.canUse(m, 8, 2, g.valid)
+	if m.InLava() {
+		return false
+	}
+	if g.nextStartTick > 0 {
+		g.nextStartTick--
+		return false
+	}
+	g.nextStartTick = reducedTickDelay(200 + int(m.Random().NextInt(200)))
+	origin := m.BlockPos()
+	// MoveToBlockGoal alternates positive and negative offsets along
+	// each square ring. At the sides only the two end points are new.
+	offsets := [...]int{0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7}
+	for _, y := range offsets[:5] {
+		for r := 0; r < 8; r++ {
+			ring := offsets[:2*r+1]
+			for _, x := range ring {
+				zs := ring
+				if absInt(x) < r {
+					zs = ring[len(ring)-2:]
+				}
+				for _, z := range zs {
+					pos := origin.Add(cube.Pos{x, y - 1, z})
+					if m.WithinHome(pos) && g.valid(m, pos) {
+						g.pos = pos
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (g *striderGoToLavaGoal) CanContinueToUse(m *Mob) bool {
 	return !m.InLava() && g.valid(m, g.pos)
 }
 
-func (g *striderGoToLavaGoal) Start(m *Mob) { g.moveToBlock.start(m, 1) }
+func (g *striderGoToLavaGoal) Start(m *Mob) {
+	// The initial path leads above the lava, subsequent paths into it.
+	p := g.pos.Side(cube.FaceUp).Vec3Middle()
+	m.AI.nav.MoveToPos(m, p[0], p[1], p[2], 1)
+	g.tryTicks = 0
+	// MoveToBlockGoal samples the stay time even though lava contact
+	// alone ends this goal. Keep both draws on the mob's random stream.
+	r := m.Random()
+	r.NextInt(r.NextInt(1200) + 1200)
+}
 
 func (g *striderGoToLavaGoal) RequiresUpdateEveryTick() bool { return true }
 
-func (g *striderGoToLavaGoal) Tick(m *Mob) { g.moveToBlock.tick(m, 1) }
+func (g *striderGoToLavaGoal) Tick(m *Mob) {
+	if g.pos.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 1 {
+		g.tryTicks++
+		if g.tryTicks%20 == 0 {
+			p := g.pos.Vec3Middle()
+			m.AI.nav.MoveToPos(m, p[0], p[1], p[2], 1)
+		}
+		return
+	}
+	g.tryTicks--
+}

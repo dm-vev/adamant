@@ -74,15 +74,14 @@ func (axolotlEntityType) DecodeNBT(nbt map[string]any, d *world.EntityData) {
 		}
 	}
 	b.random = vanilla.NewLegacyRandom(int64(b.variant))
-	b.breeding.decodeNBT(nbt)
+	b.age = readMobGrowth(nbt, &b.breeding)
 	d.Data = b
 }
 
 func (axolotlEntityType) EncodeNBT(d *world.EntityData) map[string]any {
 	b := d.Data.(*axolotlBehaviour)
 	m := b.encodeNBT(b.bedrockVariant())
-	b.breeding.encodeNBT(m)
-	return m
+	return writeMobGrowth(m, b.age, &b.breeding)
 }
 
 func (b *axolotlBehaviour) bedrockVariant() (int32, int32, byte, byte) {
@@ -170,7 +169,7 @@ func (a *Axolotl) breedOffspring(_ *world.Tx, partner breeder) *world.EntityHand
 	if b.random.NextInt(1200) == 0 {
 		variant = 4
 	}
-	return babyAt(a).New(axolotlType, axolotlConfig{variant: variant, age: babyStartAge})
+	return newbornAt(a).New(axolotlType, axolotlConfig{variant: variant, age: newbornAge})
 }
 
 type axolotlSpawnGroupData struct {
@@ -195,7 +194,7 @@ func (a *Axolotl) FinalizeSpawn(reason string, random *vanilla.Random) {
 		}
 	}
 	if data.size >= 2 {
-		a.behaviour().age = -24000
+		a.behaviour().age = newbornAge
 	}
 	a.behaviour().variant = data.variants[random.NextInt(2)]
 	data.size++

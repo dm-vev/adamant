@@ -361,7 +361,14 @@ func (c happyGhastLookControl) tick(m *Mob) {
 	switch {
 	case c.b.stillTimeout():
 		yaw := m.Yaw()
-		yaw -= wrapDegrees90(yaw)
+		// Halfway between two axes, choose the higher yaw.
+		offset := math.Mod(yaw, 90)
+		if offset >= 45 {
+			offset -= 90
+		} else if offset < -45 {
+			offset += 90
+		}
+		yaw -= offset
 		m.SetYaw(yaw)
 		m.AI.headYaw = yaw
 	case look.cooldown > 0:

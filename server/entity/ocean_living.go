@@ -319,7 +319,9 @@ func (m *oceanMob) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	if m.Dead() || d < 0 || (src.Fire() && m.hasEffect(effect.FireResistance)) {
 		return 0, false
 	}
-	if g, ok := m.Behaviour().(*guardianBehaviour); ok {
+	if g, ok := m.Behaviour().(interface {
+		guardianThorns(world.Entity, world.DamageSource)
+	}); ok {
 		g.guardianThorns(m, src)
 	}
 	d, ok := b.ai.DamageCooldown(m.tx, d)

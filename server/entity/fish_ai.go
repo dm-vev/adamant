@@ -391,7 +391,9 @@ func (b *pufferfishBehaviour) afterAiStep(m *Mob) {
 			// and down.
 			touches = e.H().Type().BBox(e).Translate(e.Position()).GrowVec3(mgl64.Vec3{1, .5, 1}).IntersectsWith(box)
 		}
-		if !touches || !isMobEntity(e) && !isPlayerEntity(e) {
+		// The fish stings both players and mobs. The only other living
+		// entities in this check are armour stands.
+		if !touches || e.H().Type().EncodeEntity() == "minecraft:armor_stand" {
 			continue
 		}
 		if _, hurt := l.Hurt(float64(1+b.puffState), AttackDamageSource{Attacker: m.Self}); hurt {

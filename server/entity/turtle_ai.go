@@ -84,7 +84,7 @@ func (b *oceanWildlifeBehaviour) registerTurtleGoals(m *Mob) {
 	ai.Goals.Add(1, newBreedGoal(1))
 	ai.Goals.Add(1, &turtleLayEggGoal{goalFlags: goalFlags{GoalMove | GoalJump}, turtle: b})
 	ai.Goals.Add(2, newTemptGoal(1.1, func(s item.Stack) bool { return itemNamed(s, "minecraft:seagrass") }, false))
-	ai.Goals.Add(3, &turtleGoToWaterGoal{goalFlags: goalFlags{GoalMove | GoalJump}, turtle: b, moveToBlock: moveToBlock{verticalStart: -1, recalcInterval: 160}})
+	ai.Goals.Add(3, &turtleGoToWaterGoal{goalFlags: goalFlags{GoalMove | GoalJump}, turtle: b})
 	ai.Goals.Add(4, &turtleGoHomeGoal{turtle: b})
 	ai.Goals.Add(7, &turtleTravelGoal{turtle: b})
 	ai.Goals.Add(8, newLookAtPlayerGoal(8))
@@ -204,12 +204,83 @@ func (g turtlePanicGoal) CanUse(m *Mob) bool {
 	return ok
 }
 
+// turtleBlockGoal is the MoveToBlockGoal shared by nesting and returning
+// to water. Both steer to the block above the one found.
+type turtleBlockGoal struct {
+	pos                                   cube.Pos
+	nextStartTick, tryTicks, maxStayTicks int
+	reached                               bool
+}
+
+// search visits expanding rings in vanilla order. Nesting checks the layer
+// below the turtle, its own layer and then two below. A water search starts
+// on that last layer.
+func (g *turtleBlockGoal) search(m *Mob, radius, verticalStart int, valid func(*Mob, cube.Pos) bool) bool {
+	if g.nextStartTick > 0 {
+		g.nextStartTick--
+		return false
+	}
+	g.nextStartTick = reducedTickDelay(200 + int(m.Random().NextInt(200)))
+	origin := m.BlockPos()
+	// The offsets alternate 0, 1, -1, 2, -2, ...
+	next := func(v int) int {
+		if v > 0 {
+			return -v
+		}
+		return 1 - v
+	}
+	for y := verticalStart; y <= 1; y = next(y) {
+		for r := 0; r < radius; r++ {
+			for x := 0; x <= r; x = next(x) {
+				z := 0
+				if absInt(x) < r {
+					z = r
+				}
+				for ; z <= r; z = next(z) {
+					pos := origin.Add(cube.Pos{x, y - 1, z})
+					if m.WithinHome(pos) && valid(m, pos) {
+						g.pos = pos
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (g *turtleBlockGoal) move(m *Mob, speed float64) {
+	target := g.pos.Side(cube.FaceUp).Vec3Middle()
+	m.AI.nav.MoveToPos(m, target[0], target[1], target[2], speed)
+}
+
+func (g *turtleBlockGoal) start(m *Mob, speed float64) {
+	g.move(m, speed)
+	g.tryTicks = 0
+	r := m.Random()
+	g.maxStayTicks = int(r.NextInt(r.NextInt(1200)+1200)) + 1200
+}
+
+func (g *turtleBlockGoal) tick(m *Mob, speed float64, interval int) {
+	target := g.pos.Side(cube.FaceUp)
+	if target.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 1 {
+		g.reached = false
+		g.tryTicks++
+		if g.tryTicks%interval == 0 {
+			g.move(m, speed)
+		}
+		return
+	}
+	g.reached = true
+	g.tryTicks--
+}
+
 // turtleLayEggGoal ports Turtle.TurtleLayEggGoal: a turtle carrying an egg
 // within nine blocks of home finds sand with room above within 16 blocks
 // and lays a clutch of one to four eggs after digging for ten seconds.
 type turtleLayEggGoal struct {
 	goalFlags
-	moveToBlock
+	turtleBlockGoal
 	turtle *oceanWildlifeBehaviour
 }
 
@@ -218,11 +289,11 @@ func turtleEggSpot(m *Mob, pos cube.Pos) bool {
 }
 
 func (g *turtleLayEggGoal) CanUse(m *Mob) bool {
-	return g.turtle.hasEgg && g.turtle.nearHome(m, 9) && g.canUse(m, 16, 1, turtleEggSpot)
+	return g.turtle.hasEgg && g.turtle.nearHome(m, 9) && g.search(m, 16, 0, turtleEggSpot)
 }
 
 func (g *turtleLayEggGoal) CanContinueToUse(m *Mob) bool {
-	return g.canContinueToUse(m, turtleEggSpot) && g.turtle.hasEgg && g.turtle.nearHome(m, 9)
+	return g.tryTicks >= -g.maxStayTicks && g.tryTicks <= 1200 && turtleEggSpot(m, g.pos) && g.turtle.hasEgg && g.turtle.nearHome(m, 9)
 }
 
 func (g *turtleLayEggGoal) RequiresUpdateEveryTick() bool { return true }
@@ -230,7 +301,7 @@ func (g *turtleLayEggGoal) RequiresUpdateEveryTick() bool { return true }
 func (g *turtleLayEggGoal) Start(m *Mob) { g.start(m, 1) }
 
 func (g *turtleLayEggGoal) Tick(m *Mob) {
-	g.tick(m, 1)
+	g.tick(m, 1, 40)
 	b, s := g.turtle, &g.turtle.turtle
 	if m.InWater() || !g.reached {
 		return
@@ -258,7 +329,7 @@ func (g *turtleLayEggGoal) Tick(m *Mob) {
 // water within 24 blocks.
 type turtleGoToWaterGoal struct {
 	goalFlags
-	moveToBlock
+	turtleBlockGoal
 	turtle *oceanWildlifeBehaviour
 }
 
@@ -272,7 +343,7 @@ func (g *turtleGoToWaterGoal) speed() float64 {
 func (g *turtleGoToWaterGoal) CanUse(m *Mob) bool {
 	b := g.turtle
 	if b.age < 0 && !m.InWater() || !b.turtle.goingHome && !m.InWater() && !b.hasEgg {
-		return g.canUse(m, 24, 1, func(m *Mob, pos cube.Pos) bool { return pathWater(m.tx, pos) })
+		return g.search(m, 24, -1, func(m *Mob, pos cube.Pos) bool { return pathWater(m.tx, pos) })
 	}
 	return false
 }
@@ -285,7 +356,7 @@ func (g *turtleGoToWaterGoal) RequiresUpdateEveryTick() bool { return true }
 
 func (g *turtleGoToWaterGoal) Start(m *Mob) { g.start(m, g.speed()) }
 
-func (g *turtleGoToWaterGoal) Tick(m *Mob) { g.tick(m, g.speed()) }
+func (g *turtleGoToWaterGoal) Tick(m *Mob) { g.tick(m, g.speed(), 160) }
 
 // turtleGoHomeGoal ports Turtle.TurtleGoHomeGoal: a turtle carrying an egg,
 // or now and then one over 64 blocks from home, heads home, giving up half

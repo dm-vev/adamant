@@ -525,7 +525,10 @@ func (m *oceanMob) shearSaddle(tx *world.Tx, user item.User) bool {
 	if e, ok := user.(world.Entity); ok {
 		by = e
 	}
-	shearOff(tx, m, by, item.NewStack(item.Saddle{}, 1), 0.925, "unsaddle")
+	seat := m.Position().Add(mgl64.Vec3{0, .925, 0})
+	tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: seat}, item.NewStack(item.Saddle{}, 1)))
+	tx.PlaySound(m.Position(), sound.Event{Name: "unsaddle", Entity: m.H().Type().EncodeEntity()})
+	tx.EmitGameEvent(world.GameEventShear, m.Position(), world.GameEventContext{Source: by})
 	return true
 }
 

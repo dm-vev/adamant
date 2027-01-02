@@ -216,6 +216,7 @@ mob_category.go core
 mob_despawn.go core
 mob_equipment.go core
 mob_equipment_nbt.go core
+mob_growth_helpers.go core
 mob_kinetic.go core
 mob_knockback.go core
 mob_loot.go core

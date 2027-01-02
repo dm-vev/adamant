@@ -231,7 +231,7 @@ func (axolotlAttackablesSensor) doTick(m *Mob, b *brain) {
 	var nearest world.Entity
 	if v := visibleLiving(m); v != nil {
 		nearest = v.findClosest(m, func(e world.Entity) bool {
-			if m.DistanceToSqr(e) > 64 || !entityInWater(m.tx, e) {
+			if m.DistanceToSqr(e) > 64 || !aquaticTouchesWater(m.tx, e) {
 				return false
 			}
 			hostile := entityTypeInTag(e, "axolotl_always_hostiles")

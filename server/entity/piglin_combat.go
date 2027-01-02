@@ -2,6 +2,7 @@ package entity
 
 import (
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -321,10 +322,25 @@ func newRememberIfHoglinWasKilled() *oneShot {
 	})
 }
 
+// piglinChargeTicks is the 25 tick crossbow draw, shortened by five
+// ticks per level of Quick Charge.
+func piglinChargeTicks(stack item.Stack) int {
+	if e, ok := stack.Enchantment(enchantment.QuickCharge); ok {
+		return max(25-5*e.Level(), 0)
+	}
+	return 25
+}
+
 // newCrossbowAttack ports CrossbowAttack for piglins: a piglin with a
 // crossbow loads it, waits a second or two and shoots its target.
 func newCrossbowAttack(s *piglinState) *behavior {
-	state, delay, used := crossbowUncharged, 0, 0
+	const (
+		uncharged = iota
+		charging
+		charged
+		ready
+	)
+	state, delay, used := uncharged, 0, 0
 	holding := func() bool { _, ok := s.main.Item().(item.Crossbow); return ok }
 	canShoot := func(m *Mob) bool {
 		target := m.brain().entity(m, memAttackTarget)
@@ -353,24 +369,24 @@ func newCrossbowAttack(s *piglinState) *behavior {
 			}
 			m.brain().set(memLookTarget, newEntityTracker(target, true))
 			switch state {
-			case crossbowUncharged:
-				state, used = crossbowCharging, 0
+			case uncharged:
+				state, used = charging, 0
 				s.chargingCrossbow = true
 				m.updateState()
-			case crossbowCharging:
-				if used++; used >= crossbowChargeDuration(s.main) {
-					state, delay = crossbowCharged, 20+int(m.Random().NextInt(20))
+			case charging:
+				if used++; used >= piglinChargeTicks(s.main) {
+					state, delay = charged, 20+int(m.Random().NextInt(20))
 					s.chargingCrossbow = false
 					setCharged(m, true)
 				}
-			case crossbowCharged:
+			case charged:
 				if delay--; delay == 0 {
-					state = crossbowReady
+					state = ready
 				}
-			case crossbowReady:
+			case ready:
 				mobShootCrossbow(m, target, 1.6)
 				setCharged(m, false)
-				state = crossbowUncharged
+				state = uncharged
 			}
 		},
 		stop: func(m *Mob, _ int64) {

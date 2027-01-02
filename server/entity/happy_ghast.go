@@ -43,7 +43,7 @@ func (happyGhastType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	if s == nil {
 		s = n
 	}
-	c.age = int(nbtconv.Int32(s, "Age"))
+	c.age = readMobGrowth(s, &c.breeding)
 	c.harness = nbtconv.Bool(s, "Harnessed")
 	c.harnessName = nbtconv.String(s, "HarnessName")
 	if c.harness && c.harnessName == "" {
@@ -56,7 +56,6 @@ func (happyGhastType) DecodeNBT(n map[string]any, d *world.EntityData) {
 			c.home.radius = happyGhastLargeRadius
 		}
 	}
-	c.breeding.decodeNBT(s)
 	if _, ok := s["Health"]; ok {
 		c.health = float64(nbtconv.Float32(s, "Health"))
 	} else if a, ok := nativeMobAttribute(n, "minecraft:health"); ok {
@@ -70,11 +69,11 @@ func (happyGhastType) EncodeNBT(d *world.EntityData) map[string]any {
 	attrs := encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), []nativeMobAttr{{Name: "minecraft:health", Base: 20, Current: h.Health(), DefaultMin: 0, DefaultMax: 20, Min: 0, Max: 20}, {Name: "minecraft:movement", Base: .05, Current: .05, DefaultMin: 0, DefaultMax: .05, Min: 0, Max: .05}})
 	m := mergeNativeMobNBT(d.NativeNBT, map[string]any{"Attributes": attrs})
 	home := b.currentHome()
-	state := map[string]any{"Age": int32(b.age), "Harnessed": boolByte(b.harness), "HarnessName": b.harnessName, "StillTimeout": int32(b.still), "HasHome": boolByte(home.set()), "Health": float32(h.Health())}
+	state := map[string]any{"Harnessed": boolByte(b.harness), "HarnessName": b.harnessName, "StillTimeout": int32(b.still), "HasHome": boolByte(home.set()), "Health": float32(h.Health())}
 	if home.set() {
 		state["HomeX"], state["HomeY"], state["HomeZ"], state["HomeRadius"] = int32(home.pos[0]), int32(home.pos[1]), int32(home.pos[2]), int32(home.radius)
 	}
-	return mergeNativeMobExtraState(m, b.breeding.encodeNBT(state))
+	return mergeNativeMobExtraState(m, writeMobGrowth(state, b.age, &b.breeding))
 }
 
 type happyGhastConfig struct {
@@ -132,7 +131,7 @@ func (*HappyGhast) SpeciesType() world.EntityType { return entityHappyGhastType 
 // FinalizeSpawn initializes the source-created ghastling as a baby before it is exposed to viewers.
 func (h *HappyGhast) FinalizeSpawn(reason string, _ *vanilla.Random) {
 	if reason == "breeding" {
-		h.state().age = babyStartAge
+		h.state().age = newbornAge
 	}
 }
 func (h *HappyGhast) state() *happyGhastBehaviour { return h.Behaviour().(*happyGhastBehaviour) }
@@ -404,7 +403,7 @@ func (h *HappyGhast) Effects() []effect.Effect   { return h.state().effects.Effe
 
 // SetAge sets the age of the happy ghast in ticks; negative ages are
 // ghastlings growing up.
-func (h *HappyGhast) SetAge(age int) { setAge(h, min(age, 0)) }
+func (h *HappyGhast) SetAge(age int) { setMobAge(h, min(age, 0)) }
 
 // InLove always reports false: happy ghasts do not fall in love.
 func (h *HappyGhast) InLove() bool { return false }

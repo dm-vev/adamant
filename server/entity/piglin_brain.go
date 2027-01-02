@@ -372,7 +372,7 @@ func (piglinSpecificSensor) doTick(m *Mob, b *brain) {
 					if holdingWanted == nil && !spectator(e) && piglinPlayerHoldingLovedItem(e) {
 						holdingWanted = e
 					}
-				case nemesis == nil && (e.H().Type().EncodeEntity() == "minecraft:wither_skeleton" || e.H().Type() == entityWitherType):
+				case nemesis == nil && piglinNemesis(e):
 					nemesis = e
 				case zombified == nil && piglinZombified(e):
 					zombified = e
@@ -482,6 +482,17 @@ func piglinBrutePlayActivitySound(m *Mob, s *piglinState) {
 	}
 }
 
+// piglinNemesis matches wither skeletons by ID and the boss by registered
+// type, so a custom entity using the wither ID does not become a target.
+func piglinNemesis(e world.Entity) bool {
+	t := e.H().Type()
+	if t.EncodeEntity() == "minecraft:wither_skeleton" {
+		return true
+	}
+	wither, ok := DefaultRegistry.Lookup("minecraft:wither")
+	return ok && t == wither
+}
+
 // piglinBruteSpecificSensor ports PiglinBruteSpecificSensor.
 type piglinBruteSpecificSensor struct{}
 
@@ -493,9 +504,7 @@ func (piglinBruteSpecificSensor) requires() []memoryType {
 func (piglinBruteSpecificSensor) doTick(m *Mob, b *brain) {
 	var nemesis world.Entity
 	if v := visibleLiving(m); v != nil {
-		nemesis = v.findClosest(m, func(e world.Entity) bool {
-			return e.H().Type().EncodeEntity() == "minecraft:wither_skeleton" || e.H().Type() == entityWitherType
-		})
+		nemesis = v.findClosest(m, piglinNemesis)
 	}
 	b.setEntity(memNearestVisibleNemesis, nemesis)
 	b.set(memNearbyAdultPiglins, nearbyAdultPiglins(m))

@@ -32,18 +32,18 @@ func (frogType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 	if _, ok := nbt["Variant"]; ok {
 		c.variant = int(nbtconv.Int32(nbt, "Variant"))
 	}
-	c.age = int(nbtconv.Int32(nbt, "Age"))
 	if brain, ok := nbt["Brain"].(map[string]any); ok {
 		if memories, ok := brain["memories"].(map[string]any); ok {
 			_, c.pregnant = memories["minecraft:is_pregnant"]
 		}
 	}
 	c.Apply(data)
-	data.Data.(*frogBehaviour).breeding.decodeNBT(nbt)
+	b := data.Data.(*frogBehaviour)
+	b.age = readMobGrowth(nbt, &b.breeding)
 }
 func (frogType) EncodeNBT(data *world.EntityData) map[string]any {
 	b := data.Data.(*frogBehaviour)
-	m := b.breeding.encodeNBT(map[string]any{"Health": float32(b.health.Health()), "Variant": int32(b.variant), "Age": int32(b.age)})
+	m := writeMobGrowth(map[string]any{"Health": float32(b.health.Health()), "Variant": int32(b.variant)}, b.age, &b.breeding)
 	if b.br.has(memIsPregnant) {
 		m["Brain"] = map[string]any{"memories": map[string]any{"minecraft:is_pregnant": map[string]any{"value": map[string]any{}}}}
 	}
@@ -151,7 +151,7 @@ func (f *frog) Hurt(d float64, src world.DamageSource) (float64, bool) {
 	before := b.health.Health()
 	b.health.AddHealth(-d)
 	b.ai.Hurt(src)
-	resetLove(f)
+	resetAquaticLove(f)
 	dealt := before - b.health.Health()
 	f.viewAction(HurtAction{})
 	onMobHurt(f.tx, f)
@@ -230,7 +230,9 @@ func (f *frog) breedOffspring(*world.Tx, breeder) *world.EntityHandle { return n
 // spawnChildFromBreeding ports Frog.spawnChildFromBreeding: instead of a
 // baby, the frog becomes pregnant and lays frogspawn later.
 func (f *frog) spawnChildFromBreeding(tx *world.Tx, partner breeder) {
-	finishBreeding(f, partner, tx)
+	restAquaticParents(f, partner)
+	world.BroadcastEntityAction(f.currentTx(), f, LoveHeartsAction{})
+	dropBreedingExperience(tx, f)
 	f.behaviour().br.set(memIsPregnant, true)
 }
 
