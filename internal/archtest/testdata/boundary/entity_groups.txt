@@ -222,6 +222,7 @@ monster.go hostile
 mooshroom.go passive
 mount_ai.go ai
 mount_base.go passive
+mount_breeding.go passive
 mount_container.go passive
 mount_nbt.go passive
 move_tracker.go ai
@@ -255,7 +256,6 @@ piglin_barter.go nether
 piglin_brain.go nether
 piglin_brute.go nether
 piglin_combat.go nether
-piston_movement.go object
 polar_bear.go passive
 polar_bear_ai.go passive
 projectile.go projectile

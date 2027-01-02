@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
@@ -9,6 +10,7 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
+	"github.com/google/uuid"
 )
 
 type mountData interface {
@@ -106,6 +108,184 @@ func (b *mountBase) Tick(e *Ent, tx *world.Tx) *Movement {
 	return mv
 }
 
+// playerController ports AbstractHorse.getControllingPassenger: a saddled
+// mount is steered by the player riding it first.
+func (b *mountBase) playerController(tx *world.Tx) world.Entity {
+	if !b.controlled() {
+		return nil
+	}
+	e, ok := b.passengers[0].Entity(tx)
+	if !ok {
+		return nil
+	}
+	return e
+}
+
+// travel ports LivingEntity.travelRidden for mounts a player steers, with
+// AbstractHorse.tickRidden, getRiddenInput and getRiddenSpeed, and
+// Camel.travel, which keeps a sitting camel in place.
+func (b *mountBase) travel(m *Mob, input mgl64.Vec3) bool {
+	control, _ := m.Behaviour().(mountRideControl)
+	refuse := control != nil && control.refuseToMove(m.tx) && m.OnGround()
+	if c := b.playerController(m.tx); c != nil && m.Alive() {
+		speed := b.movementSpeed
+		blocked := false
+		if control != nil {
+			control.tickRidden(m)
+			blocked = control.refuseToMove(m.tx)
+			speed = control.riddenSpeed(c)
+		}
+		if !blocked {
+			rot := c.Rotation()
+			m.data.Rot = cube.Rotation{rot.Yaw(), rot.Pitch() * .5}
+			m.AI.headYaw, m.AI.bodyYaw = rot.Yaw(), rot.Yaw()
+		}
+		strafe, forward := b.strafe*.5, b.forward
+		if forward <= 0 {
+			forward *= .25
+		}
+		if m.OnGround() && b.standCounter > 0 || blocked {
+			strafe, forward = 0, 0
+		}
+		if refuse {
+			m.data.Vel[0], m.data.Vel[2] = 0, 0
+		}
+		m.AI.travelRidden(m, mgl64.Vec3{strafe, 0, forward}, speed)
+		return true
+	}
+	if !refuse {
+		return false
+	}
+	m.data.Vel[0], m.data.Vel[2] = 0, 0
+	input = mgl64.Vec3{0, input[1], 0}
+	if m.InLiquid() {
+		m.AI.travelInFluid(m, input)
+	} else {
+		m.AI.travelInAir(m, input)
+	}
+	return true
+}
+
+// immobile ports AbstractHorse.isImmobile and Llama.isImmobile: a horse
+// stands still while it eats or rears.
+func (b *mountBase) immobile() bool {
+	return b.eating || b.standCounter > 0
+}
+
+// mobControlled ports isMobControlled: zombie horses and camel husks ridden
+// by a mob let it steer.
+func (b *mountBase) mobControlled() bool {
+	if !b.species.mobSteered || b.passengers[0] == nil {
+		return false
+	}
+	return b.passengers[0].Type().EncodeEntity() != "minecraft:player"
+}
+
+// controlled reports whether a player steers the mount: a saddled mount
+// carrying a player first.
+func (b *mountBase) controlled() bool {
+	return b.saddled && b.riddenByPlayer()
+}
+
+// tickHorse ports what AbstractHorse.tick and aiStep do besides the AI: the
+// rearing of a horse ends after a second, and a mount heals now and then
+// and, unless it is a llama, lowers its head now and then to eat the grass
+// block it stands on for 50 ticks.
+func (b *mountBase) tickHorse(m *Mount, tx *world.Tx) {
+	if b.standCounter > 0 {
+		if b.standCounter--; b.standCounter == 0 {
+			m.updateState()
+		}
+	}
+	if m.Dead() {
+		return
+	}
+	r := b.ai.Mob(m.Ent, m).Random()
+	if r.NextInt(900) == 0 {
+		m.Heal(1, nil)
+	}
+
+	if !b.species.grazes {
+		return
+	}
+	if !b.eating && !b.vehicle() && r.NextInt(300) == 0 {
+		if _, grass := tx.Block(cube.PosFromVec3(m.Position()).Side(cube.FaceDown)).(block.Grass); grass {
+			b.eating = true
+			m.updateState()
+		}
+	}
+	if b.eating {
+		if b.eatingCounter++; b.eatingCounter > 50 {
+			b.eatingCounter, b.eating = 0, false
+			m.updateState()
+		}
+	}
+}
+
+// vehicle reports whether anything rides the mount.
+func (b *mountBase) vehicle() bool {
+	for _, h := range b.passengers {
+		if h != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// standIfPossible ports AbstractHorse.standIfPossible: the horse rears up for
+// a second, stopping eating.
+func (b *mountBase) standIfPossible(m *Mount) {
+	if !b.species.rears {
+		return
+	}
+	b.eating, b.eatingCounter, b.standCounter = false, 0, 20
+	m.updateState()
+}
+
+// makeMad ports AbstractHorse.makeMad: the horse rears up and neighs angrily.
+func (b *mountBase) makeMad(m *Mount) {
+	if b.standCounter > 0 {
+		return
+	}
+	b.standIfPossible(m)
+	m.tx.PlaySound(m.Position(), sound.Event{Name: "mad", Entity: m.H().Type().EncodeEntity()})
+}
+
+func (b *mountBase) isTamed() bool { return b.tamed }
+
+// tryTaming gives the first rider a chance to tame the mount. A failed
+// attempt raises its temper and throws off the riders.
+func (b *mountBase) tryTaming(m *Mob) {
+	if b.passengers[0] == nil {
+		return
+	}
+	mount := &Mount{Ent: m.Ent}
+	if rider, ok := b.passengers[0].Entity(m.tx); ok && isPlayerEntity(rider) {
+		if b.species.maxTemper > 0 && int(m.Random().NextInt(int32(b.species.maxTemper))) < b.temper {
+			if p, ok := rider.(interface{ UUID() uuid.UUID }); ok {
+				b.tameWithName(mount, p.UUID())
+			}
+			return
+		}
+		b.modifyTemper(5)
+	}
+	b.DismountAll(m.Ent, m.tx)
+	b.makeMad(mount)
+	mount.viewAction(TameAction{Succeeded: false})
+}
+
+// tameWithName ports AbstractHorse.tameWithName.
+func (b *mountBase) tameWithName(m *Mount, owner uuid.UUID) {
+	b.owner, b.tamed = owner.String(), true
+	m.viewAction(TameAction{Succeeded: true})
+	m.updateState()
+}
+
+// modifyTemper ports AbstractHorse.modifyTemper.
+func (b *mountBase) modifyTemper(amount int) {
+	b.temper = max(0, min(b.temper+amount, b.species.maxTemper))
+}
+
 func (b *mountBase) freeSeat() int {
 	for i, h := range b.passengers {
 		if h == nil {
@@ -189,8 +369,9 @@ func (b *mountBase) DismountAll(e *Ent, tx *world.Tx) {
 
 type Mount struct{ *Ent }
 
-func (m *Mount) mountData() mountData { return m.Behaviour().(mountData) }
-func (m *Mount) b() *mountBase        { return m.mountData().base() }
+func (m *Mount) mountData() mountData           { return m.Behaviour().(mountData) }
+func (m *Mount) b() *mountBase                  { return m.mountData().base() }
+func (m *Mount) firstSeat() *world.EntityHandle { return m.b().passengers[0] }
 
 func (m *Mount) SetVehicleInput(strafe, forward float64) {
 	b := m.b()

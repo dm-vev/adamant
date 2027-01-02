@@ -431,6 +431,40 @@ func recordLastHurtMob(attacker, target world.Entity) {
 	}
 }
 
+// raidDamageAttacker resolves only the built-in sources that credit a raid kill.
+// General damage tracking also accepts custom sources with an Attacker method.
+func raidDamageAttacker(src world.DamageSource) world.Entity {
+	switch source := src.(type) {
+	case AttackDamageSource:
+		return source.Attacker
+	case SpearDamageSource:
+		return source.Attacker
+	case MaceSmashDamageSource:
+		return source.Attacker
+	case ProjectileDamageSource:
+		return source.Owner
+	case WindChargeDamageSource:
+		return source.Owner
+	case *AttackDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *SpearDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *MaceSmashDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *ProjectileDamageSource:
+		if source != nil {
+			return source.Owner
+		}
+	}
+	return nil
+}
+
 // damageAttacker returns the entity responsible for damage, if any.
 func damageAttacker(src world.DamageSource) world.Entity {
 	if attacker := raidDamageAttacker(src); attacker != nil {

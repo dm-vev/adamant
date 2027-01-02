@@ -16,6 +16,15 @@ import (
 
 type piglinType struct{}
 
+// ridingTarget ports Piglin.startRiding. Baby piglins stack up to three
+// high on a hoglin.
+func (piglinType) ridingTarget(tx *world.Tx, rider, vehicle world.Entity) world.Entity {
+	if mobBaby(rider) && vehicle.H().Type() == hoglinType {
+		return topPassenger(tx, vehicle, 3)
+	}
+	return vehicle
+}
+
 // piglinState is the state of Java's AbstractPiglin, of a Piglin or of a
 // PiglinBrute.
 type piglinState struct {

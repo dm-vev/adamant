@@ -4217,6 +4217,7 @@ server/entity.Camel	server/entity.VehicleInputWithRider	value
 server/entity.Camel	server/entity.ageable	value
 server/entity.Camel	server/entity.breeder	value
 server/entity.Camel	server/entity.crossBreeder	value
+server/entity.Camel	server/entity.firstSeatProvider	value
 server/entity.Camel	server/entity.knockBackable	value
 server/entity.Camel	server/entity.mobPassengerSeater	value
 server/entity.Camel	server/entity.mobPersistenceRequired	value
@@ -4267,6 +4268,7 @@ server/entity.CamelHusk	server/entity.VehicleInputWithRider	value
 server/entity.CamelHusk	server/entity.ageable	value
 server/entity.CamelHusk	server/entity.breeder	value
 server/entity.CamelHusk	server/entity.crossBreeder	value
+server/entity.CamelHusk	server/entity.firstSeatProvider	value
 server/entity.CamelHusk	server/entity.knockBackable	value
 server/entity.CamelHusk	server/entity.mobPassengerSeater	value
 server/entity.CamelHusk	server/entity.mobPersistenceRequired	value
@@ -5114,6 +5116,7 @@ server/entity.Mount	server/entity.VehicleInputWithRider	*
 server/entity.Mount	server/entity.ageable	*
 server/entity.Mount	server/entity.breeder	*
 server/entity.Mount	server/entity.crossBreeder	*
+server/entity.Mount	server/entity.firstSeatProvider	*
 server/entity.Mount	server/entity.knockBackable	value
 server/entity.Mount	server/entity.mobPassengerSeater	*
 server/entity.Mount	server/entity.mobPersistenceRequired	value
@@ -5909,6 +5912,7 @@ server/entity.TraderLlama	server/entity.VehicleInputWithRider	value
 server/entity.TraderLlama	server/entity.ageable	value
 server/entity.TraderLlama	server/entity.breeder	value
 server/entity.TraderLlama	server/entity.crossBreeder	value
+server/entity.TraderLlama	server/entity.firstSeatProvider	value
 server/entity.TraderLlama	server/entity.knockBackable	value
 server/entity.TraderLlama	server/entity.mobPassengerSeater	value
 server/entity.TraderLlama	server/entity.mobPersistenceRequired	value
@@ -6716,6 +6720,7 @@ server/entity.camelBehaviour	server/entity.mountAI	*
 server/entity.camelBehaviour	server/entity.mountData	*
 server/entity.camelBehaviour	server/entity.mountRideControl	*
 server/entity.camelBehaviour	server/entity.mountSeats	*
+server/entity.camelBehaviour	server/entity.tamingMount	*
 server/entity.camelLookControl	server/entity.mobMoveControl	value
 server/entity.camelMoveControl	server/entity.mobMoveControl	value
 server/entity.canonicalNBTConfig	server/world.EntityConfig	value
@@ -7162,6 +7167,7 @@ server/entity.donkey	server/entity.VehicleInputWithRider	value
 server/entity.donkey	server/entity.ageable	value
 server/entity.donkey	server/entity.breeder	value
 server/entity.donkey	server/entity.crossBreeder	value
+server/entity.donkey	server/entity.firstSeatProvider	value
 server/entity.donkey	server/entity.knockBackable	value
 server/entity.donkey	server/entity.mobPassengerSeater	value
 server/entity.donkey	server/entity.mobPersistenceRequired	value
@@ -7407,6 +7413,7 @@ server/entity.equineBehaviour	server/entity.mobWaterSlowDown	*
 server/entity.equineBehaviour	server/entity.mountAI	*
 server/entity.equineBehaviour	server/entity.mountData	*
 server/entity.equineBehaviour	server/entity.mountSeats	*
+server/entity.equineBehaviour	server/entity.tamingMount	*
 server/entity.evoker	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.evoker	protocol/bedrock/session.baby	value
 server/entity.evoker	protocol/bedrock/session.behaviourHolder	value
@@ -8102,6 +8109,7 @@ server/entity.horse	server/entity.VehicleInputWithRider	value
 server/entity.horse	server/entity.ageable	value
 server/entity.horse	server/entity.breeder	value
 server/entity.horse	server/entity.crossBreeder	value
+server/entity.horse	server/entity.firstSeatProvider	value
 server/entity.horse	server/entity.knockBackable	value
 server/entity.horse	server/entity.mobPassengerSeater	value
 server/entity.horse	server/entity.mobPersistenceRequired	value
@@ -8374,6 +8382,7 @@ server/entity.llama	server/entity.VehicleInputWithRider	value
 server/entity.llama	server/entity.ageable	value
 server/entity.llama	server/entity.breeder	value
 server/entity.llama	server/entity.crossBreeder	value
+server/entity.llama	server/entity.firstSeatProvider	value
 server/entity.llama	server/entity.knockBackable	value
 server/entity.llama	server/entity.mobPassengerSeater	value
 server/entity.llama	server/entity.mobPersistenceRequired	value
@@ -8395,6 +8404,7 @@ server/entity.llamaBehaviour	server/entity.mobWalkTarget	*
 server/entity.llamaBehaviour	server/entity.mountAI	*
 server/entity.llamaBehaviour	server/entity.mountData	*
 server/entity.llamaBehaviour	server/entity.mountSeats	*
+server/entity.llamaBehaviour	server/entity.tamingMount	*
 server/entity.llamaFollowCaravanGoal	server/entity.Goal	*
 server/entity.llamaFollowCaravanGoal	server/entity.goalContinuer	*
 server/entity.llamaFollowCaravanGoal	server/entity.goalStopper	*
@@ -8620,6 +8630,7 @@ server/entity.mountBase	server/entity.mobAIBehaviour	*
 server/entity.mountBase	server/entity.mobImmobileChecker	*
 server/entity.mountBase	server/entity.mobTraveller	*
 server/entity.mountBase	server/entity.mobWalkTarget	*
+server/entity.mountBase	server/entity.tamingMount	*
 server/entity.mountConfig	server/world.EntityConfig	value
 server/entity.mountType	server/world.EntityType	*
 server/entity.moveBackToVillageGoal	server/entity.Goal	value
@@ -8673,6 +8684,7 @@ server/entity.mule	server/entity.VehicleInputWithRider	value
 server/entity.mule	server/entity.ageable	value
 server/entity.mule	server/entity.breeder	value
 server/entity.mule	server/entity.crossBreeder	value
+server/entity.mule	server/entity.firstSeatProvider	value
 server/entity.mule	server/entity.knockBackable	value
 server/entity.mule	server/entity.mobPassengerSeater	value
 server/entity.mule	server/entity.mobPersistenceRequired	value
@@ -9088,6 +9100,7 @@ server/entity.piglinState	server/entity.mobBrain	*
 server/entity.piglinState	server/entity.mobCustomStep	*
 server/entity.piglinState	server/entity.mobMeleeAttacker	*
 server/entity.piglinState	server/entity.mobWalkTarget	*
+server/entity.piglinType	server/entity.mobVehicleSelector	value
 server/entity.piglinType	server/world.EntityType	value
 server/entity.playerSensor	server/entity.sensor	value
 server/entity.polarBearAttackPlayersGoal	server/entity.Goal	value
@@ -9505,6 +9518,7 @@ server/entity.skeletonHorse	server/entity.VehicleInputWithRider	value
 server/entity.skeletonHorse	server/entity.ageable	value
 server/entity.skeletonHorse	server/entity.breeder	value
 server/entity.skeletonHorse	server/entity.crossBreeder	value
+server/entity.skeletonHorse	server/entity.firstSeatProvider	value
 server/entity.skeletonHorse	server/entity.knockBackable	value
 server/entity.skeletonHorse	server/entity.mobPassengerSeater	value
 server/entity.skeletonHorse	server/entity.mobPersistenceRequired	value
@@ -10591,6 +10605,7 @@ server/entity.zombieHorse	server/entity.VehicleInputWithRider	value
 server/entity.zombieHorse	server/entity.ageable	value
 server/entity.zombieHorse	server/entity.breeder	value
 server/entity.zombieHorse	server/entity.crossBreeder	value
+server/entity.zombieHorse	server/entity.firstSeatProvider	value
 server/entity.zombieHorse	server/entity.knockBackable	value
 server/entity.zombieHorse	server/entity.mobPassengerSeater	value
 server/entity.zombieHorse	server/entity.mobPersistenceRequired	value

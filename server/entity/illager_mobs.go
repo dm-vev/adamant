@@ -306,35 +306,3 @@ func (b *illagerState) removeWhenFarAway(m *Mob, distSqr float64) bool {
 func (b *illagerState) requiresCustomPersistence(m *Mob) bool {
 	return hostileRaidMob(b.kind) && m.tx.Raids().ForRaider(m.Self) != nil
 }
-
-func raidDamageAttacker(src world.DamageSource) world.Entity {
-	switch source := src.(type) {
-	case AttackDamageSource:
-		return source.Attacker
-	case SpearDamageSource:
-		return source.Attacker
-	case MaceSmashDamageSource:
-		return source.Attacker
-	case ProjectileDamageSource:
-		return source.Owner
-	case WindChargeDamageSource:
-		return source.Owner
-	case *AttackDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *SpearDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *MaceSmashDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *ProjectileDamageSource:
-		if source != nil {
-			return source.Owner
-		}
-	}
-	return nil
-}

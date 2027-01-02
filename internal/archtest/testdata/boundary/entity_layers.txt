@@ -22,13 +22,9 @@
 # Distinct unexported identifiers that each group takes from each other, as of the last regeneration.
 # They are recorded here, not checked: only the lines above are.
 #
-#	ai         from aquatic       1
-#	ai         from core         99
-#	ai         from hostile      10
-#	ai         from nether        2
-#	ai         from object        2
-#	ai         from passive      60
-#	aquatic    from ai          184
+#	ai         from core         96
+#	ai         from passive      10
+#	aquatic    from ai          185
 #	aquatic    from core         60
 #	aquatic    from hostile      13
 #	aquatic    from object        1
@@ -39,7 +35,7 @@
 #	dragon     from core         10
 #	dragon     from object        1
 #	dragon     from passive       3
-#	hostile    from ai          234
+#	hostile    from ai          228
 #	hostile    from aquatic      17
 #	hostile    from core        117
 #	hostile    from dragon        1
@@ -49,14 +45,14 @@
 #	hostile    from projectile    3
 #	hostile    from spawn         5
 #	hostile    from villager     41
-#	nether     from ai          237
+#	nether     from ai          238
 #	nether     from core         87
 #	nether     from hostile      17
 #	nether     from object        3
 #	nether     from passive      20
 #	nether     from projectile    2
 #	nether     from villager      5
-#	object     from ai           25
+#	object     from ai           23
 #	object     from aquatic       7
 #	object     from core         32
 #	object     from dragon        1
@@ -65,9 +61,9 @@
 #	object     from passive       8
 #	object     from projectile    1
 #	object     from villager      1
-#	passive    from ai          316
+#	passive    from ai          304
 #	passive    from aquatic       3
-#	passive    from core         89
+#	passive    from core         90
 #	passive    from hostile      27
 #	passive    from nether       15
 #	passive    from object        6
@@ -99,8 +95,8 @@
 #	vehicle    from ai           21
 #	vehicle    from core         13
 #	vehicle    from object        1
-#	villager   from ai          204
+#	villager   from ai          205
 #	villager   from core         53
-#	villager   from hostile      36
+#	villager   from hostile      35
 #	villager   from passive       7
 #	villager   from spawn         4

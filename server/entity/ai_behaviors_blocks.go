@@ -6,6 +6,30 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+// manhattanOrdered ports BlockPos.manhattanOrdered: the blocks within reach of
+// origin on each axis, by Manhattan distance up to maxDepth, until visit
+// returns false.
+func manhattanOrdered(origin cube.Pos, reachX, reachY, reachZ, maxDepth int, visit func(cube.Pos) bool) {
+	for depth := 0; depth <= maxDepth; depth++ {
+		maxX := min(reachX, depth)
+		for x := -maxX; x <= maxX; x++ {
+			maxY := min(reachY, depth-absInt(x))
+			for y := -maxY; y <= maxY; y++ {
+				z := depth - absInt(x) - absInt(y)
+				if z > reachZ {
+					continue
+				}
+				if !visit(origin.Add(cube.Pos{x, y, z})) {
+					return
+				}
+				if z != 0 && !visit(origin.Add(cube.Pos{x, y, -z})) {
+					return
+				}
+			}
+		}
+	}
+}
+
 // findManhattan ports Level.findBlocksInBoxByManhattanDistance with a
 // filter: the first position within r of origin, nearest first, for which
 // match returns true.

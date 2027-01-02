@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"time"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
@@ -41,6 +43,91 @@ type hostileBehaviour interface {
 
 func (b *hostileBase) base() *hostileBase   { return b }
 func (m *hostileLiving) base() *hostileBase { return m.Behaviour().(hostileBehaviour).base() }
+
+func (b *hostileBase) mobAI() *MobAI { return &b.ai }
+
+// hostileSelf returns the entity of a hostile mob for the species of kind.
+func hostileSelf(e *Ent, kind string) world.Entity {
+	if w := e.living(); w != e {
+		return w
+	}
+	return hostileTypeFor(kind).wrap(e)
+}
+
+func (b *hostileBase) prepareAI(eyeHeight, followRange float64) {
+	ai := &b.ai
+	ai.MovementSpeed, ai.EyeHeight, ai.FollowRange = b.speed, eyeHeight, followRange
+	if a, ok := b.attrs["minecraft:follow_range"]; ok {
+		// The follow range of the kind, raised by the bonus it spawned with.
+		a.Base = ai.FollowRange
+		ai.FollowRange = a.value(0, 2048)
+	}
+}
+
+// walkTargetValue ports Monster.getWalkTargetValue.
+func (b *hostileBase) walkTargetValue(m *Mob, pos cube.Pos) float64 {
+	return monsterWalkTarget(m, pos)
+}
+
+func (b *hostileBase) meleeHit(m *Mob, l Living, knockback float64) (float64, bool) {
+	damage := b.attack
+	if w, ok := b.main.Item().(item.Weapon); ok {
+		// The attack damage of a weapon counts the point a bare hand deals,
+		// which the attribute of a mob replaces.
+		damage += w.AttackDamage() - 1
+	}
+	dealt, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self})
+
+	if hurt {
+		l.KnockBack(m.data.Pos, knockback, .4)
+	}
+	return dealt, hurt
+}
+
+func (b *hostileBase) attackDamageBase() float64 { return b.attack }
+
+// The husk and parched riders of a camel husk broadcast their links
+// after both riders and the vehicle have been added to the world.
+type undeadState struct {
+	hostileBase
+	ridingLinkPending bool
+}
+
+func (b *undeadState) tickRidingLink(m *Ent, tx *world.Tx) {
+	if !b.ridingLinkPending || m.Riding() == nil {
+		return
+	}
+	vehicle, ok := m.Riding().Entity(tx)
+	if !ok {
+		return
+	}
+	if v, ok := vehicle.(interface {
+		announceRider(*world.Tx, *world.EntityHandle)
+	}); ok {
+		v.announceRider(tx, m.H())
+		b.ridingLinkPending = false
+	}
+}
+
+// burnUndead ports Mob.burnUndead: in a sun burn tick a helmet takes the heat
+// and wears down, otherwise the mob catches fire for eight seconds.
+func (b *undeadState) burnUndead(e *Ent, tx *world.Tx) {
+	if !sunBurnTick(e, tx) {
+		return
+	}
+	if b.head.Empty() {
+		if e.OnFireDuration() < 8*time.Second {
+			e.SetOnFire(8 * time.Second)
+		}
+		return
+	}
+	if _, durable := b.head.Item().(item.Durable); durable {
+		b.head = b.head.Damage(randInt(entRandom(tx, e), 2))
+		if b.head.Empty() {
+			viewEquipment(tx, e.living())
+		}
+	}
+}
 
 // Apply gives an ordinary spawn the same defaults as a loaded mob.
 func (t hostileType) Apply(d *world.EntityData) {

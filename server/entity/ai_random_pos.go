@@ -66,6 +66,29 @@ func randomDirectionWithinRadians(m *Mob, minHorizontal, maxHorizontal float64, 
 	return cube.PosFromVec3(mgl64.Vec3{xt, float64(yt), zt}), true
 }
 
+// legacySolid ports BlockStateBase.calculateSolid without Java's per-block
+// force overrides: a block is solid when its collision bounds average at
+// least 0.7291666 blocks per axis or are at least a block tall. Redstone
+// diodes also support hanging entities.
+func legacySolid(tx world.BlockSource, b world.Block, pos cube.Pos) bool {
+	switch b.(type) {
+	case block.RedstoneRepeater, block.RedstoneComparator:
+		return true
+	}
+	boxes := b.Model().BBox(pos, tx)
+	if len(boxes) == 0 {
+		return false
+	}
+	lo, hi := boxes[0].Min(), boxes[0].Max()
+	for _, bb := range boxes[1:] {
+		for i := range 3 {
+			lo[i], hi[i] = min(lo[i], bb.Min()[i]), max(hi[i], bb.Max()[i])
+		}
+	}
+	size := hi.Sub(lo)
+	return (size[0]+size[1]+size[2])/3 >= 0.7291666666666666 || size[1] >= 1
+}
+
 // solidAtWorld reports whether pos is legacy-solid without allocating a closure,
 // fast-pathing blocks with empty or full-cube collision via their runtime ID.
 func solidAtWorld(tx *world.Tx, pos cube.Pos) bool {
@@ -176,7 +199,17 @@ func evalWalkWeight(m *Mob, wt mobWalkTarget, hasWT bool, pos cube.Pos) float64 
 	return 0
 }
 
-// DefaultRandomPos ports DefaultRandomPos.getPos.
+// randomSwimmablePosWithin ports BehaviorUtils.getRandomSwimmablePos: a
+// random spot within the distances a mob may swim to.
+func randomSwimmablePosWithin(m *Mob, horizontal, vertical int) (mgl64.Vec3, bool) {
+	pos, ok := defaultRandomPos(m, horizontal, vertical)
+	for count := 0; ok && !pathfindableWater(m, cube.PosFromVec3(pos)) && count < 10; count++ {
+		pos, ok = defaultRandomPos(m, horizontal, vertical)
+	}
+	return pos, ok
+}
+
+// defaultRandomPos ports DefaultRandomPos.getPos.
 func defaultRandomPos(m *Mob, horizontal, vertical int) (mgl64.Vec3, bool) {
 	restrict := mobRestricted(m, float64(horizontal))
 	var reader pathStateReader

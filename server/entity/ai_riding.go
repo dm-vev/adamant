@@ -11,12 +11,18 @@ import (
 // Mob.getControllingPassenger, getNavigation, getMoveControl and
 // updateControlFlags.
 
+// firstSeatProvider identifies the steering seat even when it is empty
+// and another passenger is still riding.
+type firstSeatProvider interface {
+	firstSeat() *world.EntityHandle
+}
+
 // firstPassenger returns the first passenger of a vehicle, if it carries one.
 // Vehicles that keep no seats of their own are found riding by their
 // passengers alone.
 func firstPassenger(tx *world.Tx, vehicle world.Entity) (world.Entity, bool) {
-	if m := mountFromEntity(vehicle); m != nil {
-		if h := m.b().passengers[0]; h != nil {
+	if v, ok := vehicle.(firstSeatProvider); ok {
+		if h := v.firstSeat(); h != nil {
 			return h.Entity(tx)
 		}
 		return nil, false
@@ -96,15 +102,19 @@ func (ai *MobAI) updateControlFlags(m *Mob) {
 	ai.Goals.SetControlFlag(GoalLook, !controlled)
 }
 
+// mobVehicleSelector lets a rider type choose where to sit on a stack of mobs.
+type mobVehicleSelector interface {
+	ridingTarget(tx *world.Tx, rider, vehicle world.Entity) world.Entity
+}
+
 // mobStartRiding ports Entity.startRiding for a mob mounting another
 // entity: vehicles that keep seats of their own seat it there, and the rest
 // learn of it from the passenger riding them. announce sends the link to
 // the viewers of the vehicle, which those spawning together with their
 // vehicle do not need, as they are shown riding it.
 func mobStartRiding(tx *world.Tx, rider, vehicle world.Entity, announce bool) bool {
-	if rider.H().Type() == (piglinType{}) && mobBaby(rider) && vehicle.H().Type() == hoglinType {
-		// Piglin.startRiding: baby piglins stack up to three high on a hoglin.
-		vehicle = topPassenger(tx, vehicle, 3)
+	if selector, ok := rider.H().Type().(mobVehicleSelector); ok {
+		vehicle = selector.ridingTarget(tx, rider, vehicle)
 	}
 	r, ok := rider.(Rider)
 	if !ok || r.Riding() != nil || rider.H() == vehicle.H() || rootVehicle(tx, vehicle) == rider.H() {

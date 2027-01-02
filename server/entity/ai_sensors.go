@@ -152,7 +152,7 @@ func (s temptingSensor) doTick(m *Mob, b *brain) {
 // animalTemptation is the temptation of TemptingSensor.forAnimal: the food
 // of the animal.
 func animalTemptation(m *Mob, s item.Stack) bool {
-	a, ok := m.Self.(breeder)
+	a, ok := m.Self.(interface{ breedingFood(item.Stack) bool })
 	return ok && a.breedingFood(s)
 }
 

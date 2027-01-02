@@ -31,6 +31,11 @@ func NewCamelHusk(o world.EntitySpawnOpts) *world.EntityHandle {
 	return defaultMountConfig(mountCamelHusk).spawn(o)
 }
 
+// announceRider sends the seat link once the husk and its riders are in the world.
+func (c *CamelHusk) announceRider(tx *world.Tx, rider *world.EntityHandle) {
+	c.broadcastLink(tx, rider, true)
+}
+
 type camelBehaviour struct {
 	mountBase
 	seats        [2]*world.EntityHandle
