@@ -3,12 +3,10 @@ package builtin
 import (
 	"errors"
 	"math"
-	"math/rand/v2"
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
-	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/player"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -63,34 +61,17 @@ func teleportToEntity(src cmd.Source, o *cmd.Output, tx *world.Tx, targets cmd.S
 				d.world = rtx.World()
 			}
 			if rotated, ok := t.(interface{ Rotation() cube.Rotation }); ok {
-				d.yaw, d.pitch = rotated.Rotation().Yaw(), rotated.Rotation().Pitch()
+				d.yaw, d.pitch = rotated.Rotation().Elem()
 			}
 			return d
 		},
 		func(src cmd.Source, o *cmd.Output, tx *world.Tx, rs []cmd.Result[teleportDest]) {
-			if len(rs) != 1 {
+			// A console source can resolve @s as a target, but it has no entity.
+			if len(rs) != 1 || rs[0].Handle == nil {
 				o.Errort(cmd.MessageNoTargets)
 				return
 			}
-			dest := rs[0].Value
-			cmd.ForEach(src, o, tx, targets,
-				func(rtx *world.Tx, t cmd.Target) int {
-					if _, ok := t.(world.Entity); !ok {
-						return 0
-					}
-					transferTargetToWorld(rtx, t, dest.world, dest.pos, true, dest.yaw, dest.pitch)
-					return 1
-				},
-				func(_ cmd.Source, o *cmd.Output, _ *world.Tx, rs []cmd.Result[int]) {
-					tally := cmd.TallyOf(rs)
-					if tally.NonZero == 0 {
-						o.Errort(cmd.MessageNoTargets)
-						return
-					}
-					o.SetResult(tally.NonZero)
-					o.Printf("Teleported %d entities.", tally.NonZero)
-				},
-			)
+			rs[0].Value.teleport(src, o, tx, targets, true)
 		},
 	)
 }
@@ -132,13 +113,39 @@ func commandContextWorld(src cmd.Source, tx *world.Tx) *world.World {
 // teleportToPosition moves each target to destination world and pos, optionally
 // updating rotation.
 func teleportToPosition(src cmd.Source, o *cmd.Output, tx *world.Tx, targets cmd.Selector, pos mgl64.Vec3, setRot bool, yaw, pitch float64) {
-	destination := commandContextWorld(src, tx)
+	dest := teleportDest{world: commandContextWorld(src, tx), pos: pos, yaw: yaw, pitch: pitch}
+	dest.teleport(src, o, tx, targets, setRot)
+}
+
+// Java's spawnable bounds use inclusive lower and exclusive upper block
+// coordinates. Teleports may go above or below a dimension's build height.
+// Compare floats before flooring so NaN, infinities and huge values fail.
+func validTeleportPosition(pos mgl64.Vec3) bool {
+	const horizontal, vertical = 30_000_000, 20_000_000
+	return pos[0] >= -horizontal && pos[0] < horizontal &&
+		pos[1] >= -vertical && pos[1] < vertical &&
+		pos[2] >= -horizontal && pos[2] < horizontal
+}
+
+// teleport applies a resolved destination on each target's world owner.
+func (d teleportDest) teleport(src cmd.Source, o *cmd.Output, tx *world.Tx, targets cmd.Selector, setRot bool) {
+	if !validTeleportPosition(d.pos) {
+		o.Error("Invalid teleport position")
+		return
+	}
+	if setRot {
+		if math.IsNaN(d.yaw) || math.IsInf(d.yaw, 0) || math.IsNaN(d.pitch) || math.IsInf(d.pitch, 0) {
+			o.Error("Invalid teleport rotation")
+			return
+		}
+		d.pitch = min(max(d.pitch, -90), 90)
+	}
 	cmd.ForEach(src, o, tx, targets,
 		func(rtx *world.Tx, t cmd.Target) int {
 			if _, ok := t.(world.Entity); !ok {
 				return 0
 			}
-			transferTargetToWorld(rtx, t, destination, pos, setRot, yaw, pitch)
+			transferTargetToWorld(rtx, t, d.world, d.pos, setRot, d.yaw, d.pitch)
 			return 1
 		},
 		func(_ cmd.Source, o *cmd.Output, _ *world.Tx, rs []cmd.Result[int]) {
@@ -188,8 +195,7 @@ type teleportFacingPositionCommand struct {
 
 func (teleportFacingPositionCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
 func (c teleportFacingPositionCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	yaw, pitch := teleportLookAt(c.Position, c.LookAt)
-	teleportToPosition(src, o, tx, c.Targets, c.Position, true, yaw, pitch)
+	teleportFacing(src, o, tx, c.Targets, c.Position, c.LookAt)
 }
 
 type teleportFacingEntityCommand struct {
@@ -214,14 +220,24 @@ func (c teleportFacingEntityCommand) Run(src cmd.Source, o *cmd.Output, tx *worl
 			return look
 		},
 		func(src cmd.Source, o *cmd.Output, tx *world.Tx, rs []cmd.Result[mgl64.Vec3]) {
-			if len(rs) != 1 {
+			if len(rs) != 1 || rs[0].Handle == nil {
 				o.Errort(cmd.MessageNoTargets)
 				return
 			}
-			yaw, pitch := teleportLookAt(pos, rs[0].Value)
-			teleportToPosition(src, o, tx, targets, pos, true, yaw, pitch)
+			teleportFacing(src, o, tx, targets, pos, rs[0].Value)
 		},
 	)
+}
+
+// Validate the look target before atan2 can turn an infinite offset into
+// an apparently valid angle.
+func teleportFacing(src cmd.Source, o *cmd.Output, tx *world.Tx, targets cmd.Entities, pos, look mgl64.Vec3) {
+	if !validTeleportPosition(look) {
+		o.Error("Invalid facing position")
+		return
+	}
+	yaw, pitch := teleportLookAt(pos, look)
+	teleportToPosition(src, o, tx, targets, pos, true, yaw, pitch)
 }
 
 func transferTargetToWorld(tx *world.Tx, target cmd.Target, destination *world.World, pos mgl64.Vec3, setRot bool, yaw, pitch float64) {
@@ -323,6 +339,7 @@ func moveTeleportTarget(target cmd.Target, position mgl64.Vec3, yaw, pitch float
 		teleporter.Teleport(position)
 	}
 }
+
 func teleportLookAt(from, to mgl64.Vec3) (yaw, pitch float64) {
 	delta := to.Sub(from)
 	yaw = math.Atan2(-delta[0], delta[2]) * 180 / math.Pi
@@ -339,6 +356,10 @@ type spawnpointCommand struct {
 func (spawnpointCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
 func (c spawnpointCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	pos, hasPos := c.Position.Load()
+	if hasPos && !validTeleportPosition(pos) {
+		o.Error("Invalid spawn position")
+		return
+	}
 	var dim world.Dimension
 	if ec, ok := cmd.ExecutionContextOf(src); ok && ec.World != nil {
 		dim = ec.World.Dimension()
@@ -354,6 +375,9 @@ func (c spawnpointCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 			pPos, pDim := pos, dim
 			if !hasPos {
 				pPos = p.Position()
+				if !validTeleportPosition(pPos) {
+					return 0
+				}
 				pDim = rtx.World().Dimension()
 			} else if pDim == nil {
 				pDim = rtx.World().Dimension()
@@ -371,422 +395,4 @@ func (c spawnpointCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 			o.Printf("Set the respawn point for %d players.", tally.NonZero)
 		},
 	)
-}
-
-type rideCommand struct {
-	srv     serverAdapter
-	Target  cmd.OneEntity  `cmd:"target"`
-	Mount   cmd.SubCommand `cmd:"mount"`
-	Vehicle cmd.OneEntity  `cmd:"vehicle"`
-}
-
-type rideTargetInfo struct {
-	ok    bool
-	world *world.World
-	name  string
-}
-
-type rideMountResult struct {
-	mounted        bool
-	diffDim        bool
-	invalidTarget  bool
-	invalidVehicle bool
-	vehicleName    string
-}
-
-func (rideCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
-func (c rideCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	vehicleSel := c.Vehicle
-	cmd.ForEach(src, o, tx, c.Target,
-		func(rtx *world.Tx, t cmd.Target) rideTargetInfo {
-			e, ok := t.(world.Entity)
-			if !ok {
-				return rideTargetInfo{}
-			}
-			var w *world.World
-			if rtx != nil {
-				w = rtx.World()
-			}
-			return rideTargetInfo{ok: true, world: w, name: entityName(e)}
-		},
-		func(src cmd.Source, o *cmd.Output, tx *world.Tx, rs []cmd.Result[rideTargetInfo]) {
-			if len(rs) != 1 {
-				o.Errort(cmd.MessageNoTargets)
-				return
-			}
-			riderInfo := rs[0].Value
-			riderHandle := rs[0].Handle
-			if !riderInfo.ok || riderHandle == nil {
-				o.Errort(cmd.MessageParameterInvalid, "target")
-				return
-			}
-			cmd.ForEach(src, o, tx, vehicleSel,
-				func(vtx *world.Tx, t cmd.Target) rideMountResult {
-					vehicle, ok := t.(world.Entity)
-					if !ok {
-						return rideMountResult{invalidVehicle: true}
-					}
-					if vtx == nil || vtx.World() != riderInfo.world || riderHandle.World() != vtx.World() {
-						return rideMountResult{diffDim: true}
-					}
-					rider, ok := riderHandle.Entity(vtx)
-					if !ok {
-						return rideMountResult{invalidTarget: true}
-					}
-					if !entity.MountVehicle(vtx, vehicle, rider) {
-						return rideMountResult{invalidVehicle: true}
-					}
-					return rideMountResult{mounted: true, vehicleName: entityName(vehicle)}
-				},
-				func(_ cmd.Source, o *cmd.Output, _ *world.Tx, rs []cmd.Result[rideMountResult]) {
-					if len(rs) != 1 {
-						o.Errort(cmd.MessageNoTargets)
-						return
-					}
-					res := rs[0].Value
-					switch {
-					case res.diffDim:
-						o.Errorf("Can't mount entity from a different dimension")
-					case res.invalidTarget:
-						o.Errort(cmd.MessageParameterInvalid, "target")
-					case !res.mounted || res.invalidVehicle:
-						o.Errort(cmd.MessageParameterInvalid, "vehicle")
-					default:
-						o.Printf("%s is now riding %s.", riderInfo.name, res.vehicleName)
-					}
-				},
-			)
-		},
-	)
-}
-
-type dismountCommand struct {
-	srv      serverAdapter
-	Target   cmd.OneEntity  `cmd:"target"`
-	Dismount cmd.SubCommand `cmd:"dismount"`
-}
-
-type dismountResult struct {
-	ok   bool
-	name string
-}
-
-func (dismountCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
-func (c dismountCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	cmd.ForEach(src, o, tx, c.Target,
-		func(rtx *world.Tx, t cmd.Target) dismountResult {
-			rider, ok := t.(world.Entity)
-			if !ok || !entity.DismountRider(rider, rtx) {
-				return dismountResult{}
-			}
-			return dismountResult{ok: true, name: entityName(rider)}
-		},
-		func(_ cmd.Source, o *cmd.Output, _ *world.Tx, rs []cmd.Result[dismountResult]) {
-			if len(rs) != 1 {
-				o.Errort(cmd.MessageNoTargets)
-				return
-			}
-			if !rs[0].Value.ok {
-				o.Errort(cmd.MessageParameterInvalid, "target")
-				return
-			}
-			o.Printf("%s dismounted.", rs[0].Value.name)
-		},
-	)
-}
-
-func entityName(e world.Entity) string {
-	if n, ok := e.(interface{ Name() string }); ok {
-		return n.Name()
-	}
-	return "Entity"
-}
-
-type spreadPlayersCommand struct {
-	srv            serverAdapter
-	Center         mgl64.Vec3   `cmd:"center"`
-	SpreadDistance float64      `cmd:"spreadDistance"`
-	MaxRange       float64      `cmd:"maxRange"`
-	RespectTeams   bool         `cmd:"respectTeams"`
-	Targets        cmd.Entities `cmd:"targets"`
-}
-type spreadPlayersUnderCommand struct {
-	srv            serverAdapter
-	Center         mgl64.Vec3     `cmd:"center"`
-	SpreadDistance float64        `cmd:"spreadDistance"`
-	MaxRange       float64        `cmd:"maxRange"`
-	Under          cmd.SubCommand `cmd:"under"`
-	MaxHeight      int            `cmd:"maxHeight"`
-	RespectTeams   bool           `cmd:"respectTeams"`
-	Targets        cmd.Entities   `cmd:"targets"`
-}
-
-const (
-	maxSpreadRange          = 1_000_000
-	maxSpreadPlayers        = 1_000
-	maxSpreadWork           = 5_000_000
-	maxSpreadUnloadedProbes = 16
-)
-
-func (spreadPlayersCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
-func (c spreadPlayersCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	if tx == nil || tx.World() == nil {
-		o.Error("world unavailable")
-		return
-	}
-	destWorld := commandContextWorld(src, tx)
-	maxHeight := tx.Range().Max()
-	if destWorld != nil {
-		maxHeight = destWorld.Range().Max()
-	}
-	spreadPlayersForEach(src, o, tx, destWorld, c.Center, c.SpreadDistance, c.MaxRange, maxHeight, c.Targets)
-}
-func (spreadPlayersUnderCommand) RequiredLevel() cmd.Level { return cmd.LevelGameMaster }
-func (c spreadPlayersUnderCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	if tx == nil || tx.World() == nil {
-		o.Error("world unavailable")
-		return
-	}
-	destWorld := commandContextWorld(src, tx)
-	maxHeight := c.MaxHeight
-	maxY := tx.Range().Max()
-	if destWorld != nil {
-		maxY = destWorld.Range().Max()
-	}
-	if maxHeight > maxY {
-		maxHeight = maxY
-	}
-	spreadPlayersForEach(src, o, tx, destWorld, c.Center, c.SpreadDistance, c.MaxRange, maxHeight, c.Targets)
-}
-
-type spreadPosition struct{ x, z float64 }
-
-func validSpreadBounds(center mgl64.Vec3, distance, maxRange float64) bool {
-	return !math.IsNaN(center[0]) && !math.IsInf(center[0], 0) &&
-		!math.IsNaN(center[2]) && !math.IsInf(center[2], 0) &&
-		!math.IsNaN(distance) && !math.IsInf(distance, 0) &&
-		!math.IsNaN(maxRange) && !math.IsInf(maxRange, 0) &&
-		distance >= 0 && maxRange <= maxSpreadRange && maxRange >= distance+1
-}
-
-func spreadPlayersForEach(src cmd.Source, o *cmd.Output, tx *world.Tx, destWorld *world.World, center mgl64.Vec3, distance, maxRange float64, maxHeight int, targets cmd.Entities) {
-	if tx == nil || tx.World() == nil {
-		o.Error("world unavailable")
-		return
-	}
-	if !validSpreadBounds(center, distance, maxRange) {
-		o.Errorf("Maximum range must be finite, at most %d, and at least spread distance + 1", maxSpreadRange)
-		return
-	}
-	minY, maxY := tx.Range().Min(), tx.Range().Max()
-	if destWorld != nil {
-		minY, maxY = destWorld.Range().Min(), destWorld.Range().Max()
-	}
-	if maxHeight < minY {
-		o.Errorf("maxHeight is below the world's minimum height")
-		return
-	}
-	if maxHeight > maxY {
-		maxHeight = maxY
-	}
-	cmd.ForEach(src, o, tx, targets,
-		func(_ *world.Tx, t cmd.Target) bool {
-			_, ok := t.(*player.Player)
-			return ok
-		},
-		func(src cmd.Source, o *cmd.Output, rtx *world.Tx, rs []cmd.Result[bool]) {
-			var handles []*world.EntityHandle
-			for _, r := range rs {
-				if r.Value && r.Handle != nil {
-					handles = append(handles, r.Handle)
-				}
-			}
-			if len(handles) == 0 {
-				o.Errort(cmd.MessageNoTargets)
-				return
-			}
-			cmd.InWorld(src, o, rtx, destWorld, func(_ cmd.Source, o *cmd.Output, dtx *world.Tx) {
-				dests, ok := computeSpreadPositions(dtx, center, distance, maxRange, maxHeight, len(handles))
-				if !ok {
-					o.Errorf("Could not spread %d players around %g, %g (too many players for space - try using spread of at most %g)", len(handles), center[0], center[2], distance)
-					return
-				}
-				for i, h := range handles {
-					pos := dests[i]
-					if h.World() == dtx.World() {
-						if e, ok := h.Entity(dtx); ok {
-							if p, ok := e.(*player.Player); ok {
-								p.Teleport(pos)
-							}
-							continue
-						}
-					}
-					h.Do(func(ptx *world.Tx, e world.Entity) {
-						if p, ok := e.(*player.Player); ok {
-							p.TeleportToWorld(ptx, destWorld, pos)
-						}
-					})
-				}
-				o.SetResult(len(handles))
-				o.Printf("Spread %d players around %g, %g", len(handles), center[0], center[2])
-			})
-		},
-	)
-}
-
-// spreadPlayers ports SpreadPlayersCommand for direct single-world callers.
-func spreadPlayers(tx *world.Tx, o *cmd.Output, center mgl64.Vec3, distance, maxRange float64, maxHeight int, targets []cmd.Target) {
-	if tx == nil || tx.World() == nil {
-		o.Error("world unavailable")
-		return
-	}
-	players := playersFromTargets(targets)
-	if len(players) == 0 {
-		o.Errort(cmd.MessageNoTargets)
-		return
-	}
-	if !validSpreadBounds(center, distance, maxRange) {
-		o.Errorf("Maximum range must be finite, at most %d, and at least spread distance + 1", maxSpreadRange)
-		return
-	}
-	if maxHeight < tx.Range().Min() {
-		o.Errorf("maxHeight is below the world's minimum height")
-		return
-	}
-	if maxHeight > tx.Range().Max() {
-		maxHeight = tx.Range().Max()
-	}
-	dests, ok := computeSpreadPositions(tx, center, distance, maxRange, maxHeight, len(players))
-	if !ok {
-		o.Errorf("Could not spread %d players around %g, %g (too many players for space - try using spread of at most %g)", len(players), center[0], center[2], distance)
-		return
-	}
-	for i, p := range players {
-		p.Teleport(dests[i])
-	}
-	o.Printf("Spread %d players around %g, %g", len(players), center[0], center[2])
-}
-
-// computeSpreadPositions ports SpreadPlayersCommand's relaxation loop:
-// positions start uniformly in the square range, are pushed one block away
-// from the average of too-close neighbours, and unsafe positions are re-rolled,
-// for at most 10000 rounds.
-func computeSpreadPositions(tx *world.Tx, center mgl64.Vec3, distance, maxRange float64, maxHeight, count int) ([]mgl64.Vec3, bool) {
-	if tx == nil || count <= 0 || count > maxSpreadPlayers || !validSpreadBounds(center, distance, maxRange) {
-		return nil, false
-	}
-	if maxHeight > tx.Range().Max() {
-		maxHeight = tx.Range().Max()
-	}
-	minX, minZ := center[0]-maxRange, center[2]-maxRange
-	maxX, maxZ := center[0]+maxRange, center[2]+maxRange
-	randomize := func(p *spreadPosition) {
-		p.x = minX + rand.Float64()*(maxX-minX)
-		p.z = minZ + rand.Float64()*(maxZ-minZ)
-	}
-	positions := make([]spreadPosition, count)
-	ys := make([]int, count)
-	for i := range positions {
-		randomize(&positions[i])
-	}
-	heightSpan := max(maxHeight-tx.Range().Min()+1, 1)
-	iteration, work, unloadedProbes, collisions := 0, 0, 0, true
-	for ; iteration < 10000 && work < maxSpreadWork && collisions; iteration++ {
-		collisions = false
-		for i := range positions {
-			p := &positions[i]
-			neighbours, avgX, avgZ := 0, 0.0, 0.0
-			for j := range positions {
-				if i == j {
-					continue
-				}
-				work++
-				if work >= maxSpreadWork {
-					return nil, false
-				}
-				n := positions[j]
-				if math.Hypot(p.x-n.x, p.z-n.z) < distance {
-					neighbours++
-					avgX += n.x - p.x
-					avgZ += n.z - p.z
-				}
-			}
-			if neighbours > 0 {
-				avgX, avgZ = avgX/float64(neighbours), avgZ/float64(neighbours)
-				if length := math.Hypot(avgX, avgZ); length > 0 {
-					p.x -= avgX / length
-					p.z -= avgZ / length
-				} else {
-					randomize(p)
-				}
-				collisions = true
-			}
-			clamped := spreadPosition{min(max(p.x, minX), maxX), min(max(p.z, minZ), maxZ)}
-			if clamped != *p {
-				*p = clamped
-				collisions = true
-			}
-		}
-		if !collisions {
-			for i := range positions {
-				work += heightSpan
-				if work >= maxSpreadWork {
-					return nil, false
-				}
-				x, z := int(math.Floor(positions[i].x)), int(math.Floor(positions[i].z))
-				if !tx.ChunkLoaded(world.ChunkPos{int32(int64(x) >> 4), int32(int64(z) >> 4)}) {
-					if unloadedProbes >= maxSpreadUnloadedProbes {
-						return nil, false
-					}
-					unloadedProbes++
-				}
-				y, safe := spreadSpawnY(tx, positions[i], maxHeight)
-				ys[i] = y
-				if !safe {
-					randomize(&positions[i])
-					collisions = true
-				}
-			}
-		}
-	}
-	if iteration >= 10000 || collisions {
-		return nil, false
-	}
-	dests := make([]mgl64.Vec3, count)
-	for i := range positions {
-		dests[i] = mgl64.Vec3{math.Floor(positions[i].x) + .5, float64(ys[i]), math.Floor(positions[i].z) + .5}
-	}
-	return dests, true
-}
-
-// spreadSpawnY ports Position.getSpawnY and isSafe: the first non-air block
-// below two air blocks, scanning down from maxHeight, that is neither a
-// liquid nor fire.
-func spreadSpawnY(tx *world.Tx, p spreadPosition, maxHeight int) (int, bool) {
-	x, z := int(math.Floor(p.x)), int(math.Floor(p.z))
-	isAir := func(y int) bool {
-		name, _ := tx.Block(cube.Pos{x, y, z}).EncodeBlock()
-		return name == "minecraft:air" || name == "minecraft:cave_air" || name == "minecraft:void_air"
-	}
-	y := maxHeight + 1
-	airAbove2, airAbove1 := isAir(y), isAir(y-1)
-	spawnY := maxHeight + 1
-	for y--; y > tx.Range().Min(); {
-		y--
-		current := isAir(y)
-		if !current && airAbove1 && airAbove2 {
-			spawnY = y + 1
-			break
-		}
-		airAbove2, airAbove1 = airAbove1, current
-	}
-	ground := cube.Pos{x, spawnY - 1, z}
-	if ground[1] >= maxHeight {
-		return spawnY, false
-	}
-	if _, liquid := tx.Liquid(ground); liquid {
-		return spawnY, false
-	}
-	name, _ := tx.Block(ground).EncodeBlock()
-	return spawnY, name != "minecraft:fire" && name != "minecraft:soul_fire"
 }
