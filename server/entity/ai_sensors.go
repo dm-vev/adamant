@@ -3,7 +3,6 @@ package entity
 import (
 	"cmp"
 	"slices"
-	"sort"
 
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
@@ -63,9 +62,13 @@ func nearestLiving(m *Mob) []world.Entity {
 	if !ok {
 		return nil
 	}
+	handles := v.([]*world.EntityHandle)
 	var out []world.Entity
-	for _, h := range v.([]*world.EntityHandle) {
+	for _, h := range handles {
 		if e, ok := h.Entity(m.tx); ok {
+			if out == nil {
+				out = make([]world.Entity, 0, len(handles))
+			}
 			out = append(out, e)
 		}
 	}
@@ -248,9 +251,18 @@ func (playerSensor) doTick(m *Mob, b *brain) {
 			players = append(players, found{p, d})
 		}
 	}
-	if len(players) > 1 {
-		sort.SliceStable(players, func(i, j int) bool { return players[i].dist < players[j].dist })
+	if len(players) == 0 {
+		b.erase(memNearestPlayers)
+		b.erase(memNearestVisiblePlayer)
+		b.erase(memNearestVisibleAttackablePlayer)
+		b.erase(memNearestVisibleAttackablePlayers)
+		return
 	}
+	// Keep the encounter order of equidistant players without passing the
+	// local buffer through reflection.
+	slices.SortStableFunc(players, func(a, b found) int {
+		return cmp.Compare(a.dist, b.dist)
+	})
 	handles := make([]*world.EntityHandle, len(players))
 	for i, p := range players {
 		handles[i] = p.e.H()
@@ -269,6 +281,7 @@ func (playerSensor) doTick(m *Mob, b *brain) {
 		if attackable.test(m, p.e) {
 			if attack == nil {
 				attack = p.e
+				attackables = make([]*world.EntityHandle, 0, len(players))
 			}
 			attackables = append(attackables, p.e.H())
 		}

@@ -240,12 +240,11 @@ func (t *transportItems) findTarget(m *Mob) (transportTarget, bool) {
 	lo := cube.Pos{bp[0] - h, bp[1] - v, bp[2] - h}
 	hi := cube.Pos{bp[0] + 1 + h, bp[1] + 1 + v, bp[2] + 1 + h}
 	visited, unreachable := transportPositions(m, memVisitedBlockPositions), transportPositions(m, memUnreachableTransportBlockPositions)
-	r := int(math.Floor(float64(h)/16)) + 1
-	cx, cz := bp[0]>>4, bp[2]>>4
 	var best transportTarget
 	found, closest := false, float64(math.MaxFloat32)
-	for x := cx - r; x <= cx+r; x++ {
-		for z := cz - r; z <= cz+r; z++ {
+	// hi is exclusive. Visit only intersecting columns in the same x,z order.
+	for x := lo[0] >> 4; x <= (hi[0]-1)>>4; x++ {
+		for z := lo[2] >> 4; z <= (hi[2]-1)>>4; z++ {
 			for pos, b := range m.tx.LoadedBlockEntities(world.ChunkPos{int32(x), int32(z)}) {
 				chest, ok := b.(transportChest)
 				if !ok {
@@ -269,29 +268,26 @@ func (t *transportItems) findTarget(m *Mob) (transportTarget, bool) {
 	return best, found
 }
 
-// connectedTargets ports TransportItemsBetweenContainers.getConnectedTargets:
-// both halves of a double chest.
-func (t *transportItems) connectedTargets(m *Mob, target transportTarget) []transportTarget {
-	targets := []transportTarget{target}
-	if pair, ok := target.chest.PairedWith(target.pos); ok {
-		if chest, ok := m.tx.Block(pair).(transportChest); ok {
-			targets = append(targets, transportTarget{pos: pair, chest: chest})
-		}
+// paired returns the other half of a double chest, if it is still a chest.
+func (target transportTarget) paired(tx *world.Tx) (transportTarget, bool) {
+	pos, ok := target.chest.PairedWith(target.pos)
+	if !ok {
+		return transportTarget{}, false
 	}
-	return targets
+	chest, ok := tx.Block(pos).(transportChest)
+	return transportTarget{pos: pos, chest: chest}, ok
 }
 
 func (t *transportItems) alreadyVisited(m *Mob, target transportTarget, visited, unreachable map[globalPos]struct{}) bool {
 	dim := m.tx.World().Dimension()
-	for _, c := range t.connectedTargets(m, target) {
-		g := globalPos{dim: dim, pos: c.pos}
+	pair, paired := target.paired(m.tx)
+	seen := func(pos cube.Pos) bool {
+		g := globalPos{dim: dim, pos: pos}
 		_, v := visited[g]
 		_, u := unreachable[g]
-		if v || u {
-			return true
-		}
+		return v || u
 	}
-	return false
+	return seen(target.pos) || paired && seen(pair.pos)
 }
 
 // hasValidTarget ports TransportItemsBetweenContainers.hasValidTarget: the
@@ -425,12 +421,8 @@ func redstoneConductor(b world.Block) bool {
 }
 
 func (t *transportItems) anotherMobInteracting(m *Mob, target transportTarget) bool {
-	for _, c := range t.connectedTargets(m, target) {
-		if t.shouldQueue(m, c) {
-			return true
-		}
-	}
-	return false
+	pair, paired := target.paired(m.tx)
+	return t.shouldQueue(m, target) || paired && t.shouldQueue(m, pair)
 }
 
 // wanted ports TransportItemsBetweenContainers.isWantedBlock: a mob with an
@@ -594,27 +586,18 @@ func setTransportHeld(m *Mob, s item.Stack) {
 // inventoryEmpty reports if no slot of an inventory holds items, as
 // Container.isEmpty.
 func inventoryEmpty(inv *inventory.Inventory) bool {
-	for _, s := range inv.Slots() {
-		if !s.Empty() {
-			return false
-		}
-	}
-	return true
+	// Slots also treats a zero-sized inventory as empty, but Empty panics on it.
+	return inv.Size() == 0 || inv.Empty()
 }
 
 // inventoryHasSameItem ports TransportItemsBetweenContainers.hasItemMatchingHandItem:
 // a stack of the same item, whatever its components.
 func inventoryHasSameItem(inv *inventory.Inventory, held item.Stack) bool {
 	name, _ := held.Item().EncodeItem()
-	for _, s := range inv.Slots() {
-		if s.Empty() {
-			continue
-		}
-		if n, _ := s.Item().EncodeItem(); n == name {
-			return true
-		}
-	}
-	return false
+	return inv.Size() != 0 && inv.ContainsItemFunc(1, func(s item.Stack) bool {
+		n, _ := s.Item().EncodeItem()
+		return n == name
+	})
 }
 
 var _ transportChest = block.Chest{}

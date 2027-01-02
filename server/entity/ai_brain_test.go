@@ -1,10 +1,13 @@
 package entity
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -196,4 +199,283 @@ func TestEntUpdateStateUsesSharedBroadcast(t *testing.T) {
 	if v1.lastVal != "encoded-once" || v2.lastVal != "encoded-once" {
 		t.Fatalf("broadcast value = (%v, %v), want encoded-once", v1.lastVal, v2.lastVal)
 	}
+}
+
+func TestAIPlayerSensorOrderAndReset(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.SetDifficulty(world.DifficultyHard)
+	w.Do(func(tx *world.Tx) {
+		m := testSpawnMob(t, tx, NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}}))
+		m.AI.FollowRange = 8
+		add := func(dx float64, mode world.GameMode) *world.EntityHandle {
+			opts := world.EntitySpawnOpts{Position: m.data.Pos.Add(mgl64.Vec3{dx, 0, 0})}
+			return tx.AddEntity(opts.New(pushPlayerStubType{}, pushStubConfig{state: &pushStubState{mode: mode}})).H()
+		}
+		// Exceed the local sort buffer. Equal distances must preserve the
+		// order in which PlayersNear yields players, even across cells.
+		for i := range 18 {
+			add(float64(4-8*(i%2)), world.GameModeSurvival)
+		}
+		creative := add(2, world.GameModeCreative)
+		add(1, world.GameModeSpectator)
+		add(8, world.GameModeSurvival)
+		var tied []*world.EntityHandle
+		for p := range tx.PlayersNear(m.data.Pos, 8) {
+			if m.DistanceToSqr(p) == 16 {
+				tied = append(tied, p.H())
+			}
+		}
+		s := playerSensor{}
+		br := newBrain(s)
+		s.doTick(m, br)
+		all, _ := br.get(memNearestPlayers)
+		attackable, _ := br.get(memNearestVisibleAttackablePlayers)
+		visible, _ := br.get(memNearestVisiblePlayer)
+		attack, _ := br.get(memNearestVisibleAttackablePlayer)
+		if len(tied) != 18 || visible != creative || attack != tied[0] {
+			t.Fatalf("wrong nearest players (tied=%d, visible creative=%t)", len(tied), visible == creative)
+		}
+		if !slices.Equal(all.([]*world.EntityHandle), append([]*world.EntityHandle{creative}, tied...)) ||
+			!slices.Equal(attackable.([]*world.EntityHandle), tied) {
+			t.Fatal("player order or filtering changed")
+		}
+		// Shrink to one visible creative player, then to an empty scan. Old
+		// snapshots must stay intact while all obsolete memories disappear.
+		m.AI.FollowRange = 3
+		s.doTick(m, br)
+		remaining, _ := br.get(memNearestPlayers)
+		if !slices.Equal(remaining.([]*world.EntityHandle), []*world.EntityHandle{creative}) ||
+			br.has(memNearestVisibleAttackablePlayer) || br.has(memNearestVisibleAttackablePlayers) {
+			t.Fatal("creative-only scan retained attack targets")
+		}
+		m.AI.FollowRange = 1
+		s.doTick(m, br)
+		if !slices.Equal(all.([]*world.EntityHandle), append([]*world.EntityHandle{creative}, tied...)) ||
+			!slices.Equal(attackable.([]*world.EntityHandle), tied) {
+			t.Fatal("later scans mutated the earlier player lists")
+		}
+		for _, mem := range s.requires() {
+			if br.has(mem) {
+				t.Errorf("empty scan kept memory %d", mem)
+			}
+		}
+	})
+}
+
+func TestAITransportChestSelection(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m, _ := mobOf(tx.AddEntity(NewCopperGolem(world.EntitySpawnOpts{Position: mgl64.Vec3{-.5, 64, .5}})))
+		tr := transportItems{horizontal: 32, vertical: 8, source: func(world.Block) bool { return true }}
+		// The nearest in-range chest lies on the negative chunk boundary.
+		pos := cube.Pos{-33, 64, -32}
+		tx.SetBlock(pos, block.NewChest(), nil)
+		tx.SetBlock(cube.Pos{32, 64, 0}, block.NewChest(), nil)
+		tx.SetBlock(cube.Pos{-1, 73, 0}, block.NewChest(), nil)
+		target, ok := tr.findTarget(m)
+		if !ok || target.pos != pos {
+			t.Fatalf("got %v, found=%v, want %v", target.pos, ok, pos)
+		}
+		target.chest = block.NewChest().WithChestState(nil, pos, "left").(transportChest)
+		pair, _ := target.chest.PairedWith(pos)
+		tx.SetBlock(pair, block.NewChest(), nil)
+		seen := map[globalPos]struct{}{{dim: w.Dimension(), pos: pair}: {}}
+		if !tr.alreadyVisited(m, target, seen, nil) || !tr.alreadyVisited(m, target, nil, seen) {
+			t.Fatal("ignored visited or unreachable second half")
+		}
+		var order []cube.Pos
+		tr.shouldQueue = func(_ *Mob, c transportTarget) bool {
+			order = append(order, c.pos)
+			return c.pos == pair
+		}
+		if !tr.anotherMobInteracting(m, target) || !slices.Equal(order, []cube.Pos{pos, pair}) {
+			t.Fatalf("unexpected queue checks %v", order)
+		}
+		inv := inventory.New(54, nil)
+		held := item.NewStack(block.Cobblestone{}, 3)
+		if !inventoryEmpty(inv) || inventoryHasSameItem(inv, held) {
+			t.Fatal("unexpected contents of empty chest")
+		}
+		if err := inv.SetItem(53, held.WithCustomName("test")); err != nil {
+			t.Fatal(err)
+		}
+		if inventoryEmpty(inv) || !inventoryHasSameItem(inv, held) || inventoryHasSameItem(inv, item.NewStack(block.Stone{}, 1)) {
+			t.Fatal("inventory matching must use the item name alone")
+		}
+	})
+}
+
+func TestAIPrefetchRetainedRangedTarget(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m := testSpawnMob(t, tx, NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}}))
+		target := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{10.5, 64, .5}}))
+		goal := newRangedAttackGoal(1, 20, 4, nil)
+		m.AddGoal(1, goal)
+		goal.target = target.H()
+		m.AI.Goals.goals[0].running = true
+		m.AI.target = nil
+		pos, reach, ok := m.AI.selectPrefetchTarget(m.Ent, tx.NewReadView(), tx.CurrentTick())
+		if !ok || reach != 1 || pos != cube.PosFromVec3(target.Position()) {
+			t.Fatalf("lost retained target, got %v reach=%d ok=%v", pos, reach, ok)
+		}
+	})
+}
+
+func TestAILivingResolution(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m, _ := mobOf(tx.AddEntity(NewCopperGolem(world.EntitySpawnOpts{})))
+		first := tx.AddEntity(NewCow(world.EntitySpawnOpts{})).H()
+		last := tx.AddEntity(NewCow(world.EntitySpawnOpts{})).H()
+		missing := NewCow(world.EntitySpawnOpts{})
+		br := m.brain()
+		br.set(memNearestLivingEntities, []*world.EntityHandle{missing, first, missing, last})
+		if got := nearestLiving(m); len(got) != 2 || got[0].H() != first || got[1].H() != last {
+			t.Fatal("missing handles changed living entity order")
+		}
+		br.set(memNearestLivingEntities, []*world.EntityHandle{missing})
+		if nearestLiving(m) != nil {
+			t.Fatal("expected nil when all handles are stale")
+		}
+	})
+}
+
+func TestAILivingScanSnapshots(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m, _ := mobOf(tx.AddEntity(NewCopperGolem(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}})))
+		m.AI.FollowRange = 8
+		add := func(x float64) world.Entity {
+			return tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{x, 64, .5}}))
+		}
+		far, near := add(6), add(2)
+		s := nearestLivingEntitySensor{}
+		br := m.brain()
+		s.doTick(m, br)
+		old := visibleLiving(m)
+		resolved := nearestLiving(m)
+		tx.RemoveEntity(near)
+		if got := nearestLiving(m); len(got) != 1 || got[0].H() != far.H() {
+			t.Fatal("removed neighbour was resolved from old handles")
+		}
+		s.doTick(m, br)
+		if got := visibleLiving(m); got == old || !slices.Equal(got.entities, []*world.EntityHandle{far.H()}) {
+			t.Fatal("rescan retained stale visible handles")
+		}
+		tx.RemoveEntity(far)
+		s.doTick(m, br)
+		if br.has(memNearestLivingEntities) || len(visibleLiving(m).entities) != 0 {
+			t.Fatal("empty scan retained neighbours")
+		}
+		if !slices.Equal(old.entities, []*world.EntityHandle{near.H(), far.H()}) ||
+			len(resolved) != 2 || resolved[0].H() != near.H() || resolved[1].H() != far.H() {
+			t.Fatal("reusing scan scratch changed an earlier snapshot")
+		}
+	})
+}
+
+func TestAIPrefetchColumnBoundary(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		fillFlatFloor(tx, 13, 17, 6, 10, 63, block.Stone{})
+		var c collisionPrefetch
+		c.read(tx.NewReadView(), cube.Box(14, 63, 7, 16, 66, 9))
+		// The extra quarter block reaches exactly the exclusive upper bound.
+		edge := cube.Box(14.5, 63.5, 7.5, 15.75, 65.5, 8.5)
+		if boxes, ok := c.boxesAround(tx, edge, nil); !ok || len(boxes) != 4 {
+			t.Fatalf("boundary read got %d boxes, hit=%v", len(boxes), ok)
+		}
+		beyond := cube.Box(14.5, 63.5, 7.5, 15.751, 65.5, 8.5)
+		if _, ok := c.boxesAround(tx, beyond, nil); ok || !c.ok {
+			t.Fatal("out-of-range query should miss without invalidating the cache")
+		}
+		// Models can depend on the adjacent column even when the query ends at x=16.
+		tx.SetBlock(cube.Pos{16, 64, 8}, block.Stone{}, nil)
+		if _, ok := c.boxesAround(tx, edge, nil); ok || c.ok {
+			t.Fatal("neighbouring column mutation did not invalidate prefetched boxes")
+		}
+	})
+}
+
+func TestBrainRunningOrderAcrossStops(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m, _ := mobOf(tx.AddEntity(NewCopperGolem(world.EntitySpawnOpts{})))
+		br := newBrain()
+		m.Self.(*CopperGolem).b().br = br
+		var calls []int
+		// Four behaviours stop on the first tick and rejoin in priority
+		// order on the third. Both surviving and restarting groups must tick once.
+		phase := 0
+		for i := 11; i >= 0; i-- {
+			br.addActivity(activityCore, i, &behavior{
+				noTimeout:   true,
+				checkExtra:  func(*Mob) bool { return phase != 1 || i%3 != 0 },
+				canStillUse: func(*Mob, int64) bool { return phase != 0 || i%3 != 0 },
+				tick:        func(*Mob, int64) { calls = append(calls, i) },
+				stop:        func(*Mob, int64) { calls = append(calls, -i-1) },
+			})
+		}
+		for step, want := range [][]int{
+			{-1, 1, 2, -4, 4, 5, -7, 7, 8, -10, 10, 11},
+			{1, 2, 4, 5, 7, 8, 10, 11},
+			{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11},
+		} {
+			phase, calls = step, calls[:0]
+			br.tick(m)
+			if !slices.Equal(calls, want) {
+				t.Fatalf("tick %d calls %v, want %v", step, calls, want)
+			}
+		}
+	})
+}
+
+func TestAITransportInventoryEdges(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	w.Do(func(tx *world.Tx) {
+		m, _ := mobOf(tx.AddEntity(NewCopperGolem(world.EntitySpawnOpts{})))
+		var tr transportItems
+		carrier := m.Behaviour().(transportCarrier)
+		held := item.NewStack(block.Cobblestone{}, 5)
+		empty := inventory.New(27, nil)
+		for _, inv := range []*inventory.Inventory{{}, empty} {
+			carrier.setTransportHeld(item.Stack{})
+			if tr.reachedInteraction(m, inv) != transportPickupNoItem {
+				t.Fatal("empty inventory offered a pickup")
+			}
+			carrier.setTransportHeld(held)
+			if tr.reachedInteraction(m, inv) != transportPlaceItem || inventoryHasSameItem(inv, held) {
+				t.Fatal("empty inventory must accept placement without claiming a match")
+			}
+		}
+		full := inventory.New(27, nil)
+		for i := range full.Size() {
+			if err := full.SetItem(i, item.NewStack(block.Stone{}, 64)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tr.reachedInteraction(m, full) != transportPlaceNoItem {
+			t.Fatal("full chest of different items accepted a match")
+		}
+		// A name match permits the interaction even if there is no room.
+		if err := full.SetItem(26, item.NewStack(block.Cobblestone{}, 64)); err != nil {
+			t.Fatal(err)
+		}
+		if tr.reachedInteraction(m, full) != transportPlaceItem {
+			t.Fatal("missing match in final full slot")
+		}
+		tr.putDownItem(m, full)
+		if got := carrier.transportHeld(); got.Count() != held.Count() || !got.Comparable(held) {
+			t.Fatal("full inventory consumed held items")
+		}
+	})
 }

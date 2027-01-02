@@ -418,11 +418,14 @@ func (ai *MobAI) brainWalkPrefetchTarget(e *Ent, v *world.ReadView) (cube.Pos, b
 func (ai *MobAI) selectPrefetchTarget(e *Ent, v *world.ReadView, tick int64) (cube.Pos, int, bool) {
 	next := ai.tickCount + 1
 	full := (next+ai.entityID)%2 == 0 || next <= 1
-	if pos, ok := ai.meleePrefetchTarget(v, tick, full); ok {
-		return pos, 0, true
-	}
-	if pos, ok := ai.rangedBowPrefetchTarget(e, v, full); ok {
-		return pos, 1, true
+	// Only a running ranged attack can retain a target of its own.
+	if ai.target != nil {
+		if pos, ok := ai.meleePrefetchTarget(v, tick, full); ok {
+			return pos, 0, true
+		}
+		if pos, ok := ai.rangedBowPrefetchTarget(e, v, full); ok {
+			return pos, 1, true
+		}
 	}
 	if pos, ok := ai.rangedPrefetchTarget(e, v, full); ok {
 		return pos, 1, true
