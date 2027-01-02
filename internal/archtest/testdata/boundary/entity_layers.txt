@@ -23,25 +23,25 @@
 # They are recorded here, not checked: only the lines above are.
 #
 #	ai         from aquatic       1
-#	ai         from core         87
+#	ai         from core         99
 #	ai         from hostile      10
 #	ai         from nether        2
 #	ai         from object        2
 #	ai         from passive      60
-#	aquatic    from ai          183
-#	aquatic    from core         61
+#	aquatic    from ai          184
+#	aquatic    from core         60
 #	aquatic    from hostile      13
 #	aquatic    from object        1
 #	aquatic    from passive      15
 #	aquatic    from villager      1
-#	core       from ai          224
+#	core       from ai          223
 #	dragon     from ai            8
 #	dragon     from core         10
 #	dragon     from object        1
 #	dragon     from passive       3
-#	hostile    from ai          230
+#	hostile    from ai          234
 #	hostile    from aquatic      17
-#	hostile    from core        121
+#	hostile    from core        117
 #	hostile    from dragon        1
 #	hostile    from nether        1
 #	hostile    from object        2
@@ -49,8 +49,8 @@
 #	hostile    from projectile    3
 #	hostile    from spawn         5
 #	hostile    from villager     41
-#	nether     from ai          236
-#	nether     from core         88
+#	nether     from ai          237
+#	nether     from core         87
 #	nether     from hostile      17
 #	nether     from object        3
 #	nether     from passive      19

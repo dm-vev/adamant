@@ -1,9 +1,7 @@
 package entity
 
 import (
-	"fmt"
 	"math"
-	"slices"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -68,10 +66,6 @@ type mobPlayerSteered interface {
 	steeredByPlayer(m *Mob) bool
 }
 
-type mobWallClimber interface {
-	climbingWall() bool
-}
-
 type mobEffectHolder interface {
 	Effect(effect.Type) (effect.Effect, bool)
 }
@@ -120,27 +114,10 @@ type mobCustomStep interface {
 	customServerAiStep(m *Mob)
 }
 
-// mobWaterSlowDown is implemented by behaviours of mobs that swim at another
-// speed, as LivingEntity.getWaterSlowDown.
-type mobWaterSlowDown interface {
-	waterSlowDown() float64
-}
-
 // mobAirMover is implemented by behaviours of mobs that slow down in the air
 // as much up and down as sideways, as Entity.omnidirectionalAirMover.
 type mobAirMover interface {
 	omnidirectionalAirMover() bool
-}
-
-// mobFluidStander is implemented by behaviours of mobs that walk on a fluid,
-// as Entity.canStandOnFluid: striders on lava.
-type mobFluidStander interface {
-	canStandOnFluid(l world.Liquid) bool
-}
-
-// standsOnFluid reports if the mob may stand on the liquid l.
-func standsOnFluid(m *Mob, l world.Liquid) bool {
-	return m.AI.hasCap(m, mobCapFluidStander) && m.Behaviour().(mobFluidStander).canStandOnFluid(l)
 }
 
 // mobAfterAiStep is implemented by behaviours of mobs whose aiStep does more
@@ -300,19 +277,6 @@ func (ai *MobAI) serverAiStep(m *Mob) {
 	}
 }
 
-// jumpInLiquid ports Mob.jumpInLiquid: mobs that float swim up slowly, the
-// others push off.
-func (ai *MobAI) jumpInLiquid(m *Mob, lava bool) {
-	if ai.hasCap(m, mobCapJumper) && m.Behaviour().(mobJumper).jumpInLiquid(m, lava) {
-		return
-	}
-	if ai.nav.CanFloat() {
-		m.data.Vel[1] += .04
-	} else {
-		m.data.Vel[1] += .3
-	}
-}
-
 // jumpFromGround ports LivingEntity.jumpFromGround.
 func (ai *MobAI) jumpFromGround(m *Mob) {
 	if ai.hasCap(m, mobCapJumper) && m.Behaviour().(mobJumper).jumpFromGround(m) {
@@ -423,20 +387,6 @@ func (ai *MobAI) travel(m *Mob, input mgl64.Vec3) {
 		return
 	}
 	ai.travelInAir(m, input)
-}
-
-// travelsInFluid reports if the mob swims rather than walks, as
-// LivingEntity.travel decides: it touches water or lava, unless it stands
-// on the fluid it is in.
-func (ai *MobAI) travelsInFluid(m *Mob) bool {
-	if !m.InLiquid() {
-		return false
-	}
-	if !ai.hasCap(m, mobCapFluidStander) {
-		return true
-	}
-	l, ok := m.tx.Liquid(m.BlockPos())
-	return !ok || !standsOnFluid(m, l)
 }
 
 // travelRidden ports the travel of LivingEntity.travelRidden: a mob a
@@ -553,76 +503,6 @@ func mobEffect(m *Mob, t effect.Type) (effect.Effect, bool) {
 	return effect.Effect{}, false
 }
 
-// travelInFluid ports LivingEntity.travelInFluid.
-func (ai *MobAI) travelInFluid(m *Mob, input mgl64.Vec3) {
-	falling := m.data.Vel[1] <= 0
-	oldY := m.data.Pos[1]
-	gravity := ai.effectiveGravity(m)
-	if m.InWater() {
-		slowDown := .8
-		if ai.hasCap(m, mobCapWaterSlowDown) {
-			slowDown = m.Behaviour().(mobWaterSlowDown).waterSlowDown()
-		}
-		ai.moveRelative(m, .02, input)
-		ai.moveSelf(m, m.data.Vel)
-		v := m.data.Vel
-		if ai.collidedHorizontally && onClimbable(m) {
-			v[1] = .2
-		}
-		v = mgl64.Vec3{v[0] * slowDown, v[1] * .8, v[2] * slowDown}
-		m.data.Vel = fluidFallingAdjusted(gravity, falling, v)
-	} else {
-		ai.moveRelative(m, .02, input)
-		ai.moveSelf(m, m.data.Vel)
-		if ai.lavaHeight <= m.FluidJumpThreshold() {
-			v := m.data.Vel
-			m.data.Vel = fluidFallingAdjusted(gravity, falling, mgl64.Vec3{v[0] * .5, v[1] * .8, v[2] * .5})
-		} else {
-			m.data.Vel = m.data.Vel.Mul(.5)
-		}
-		if gravity != 0 {
-			m.data.Vel[1] -= gravity / 4
-		}
-	}
-	v := m.data.Vel
-	if ai.collidedHorizontally && boxFreeOfLiquid(m, m.BBox().Translate(mgl64.Vec3{v[0], v[1] + .6 - m.data.Pos[1] + oldY, v[2]})) {
-		m.data.Vel[1] = .3
-	}
-}
-
-// fluidFallingAdjusted ports LivingEntity.getFluidFallingAdjustedMovement.
-func fluidFallingAdjusted(gravity float64, falling bool, v mgl64.Vec3) mgl64.Vec3 {
-	if gravity == 0 {
-		return v
-	}
-	if falling && math.Abs(v[1]-.005) >= .003 && math.Abs(v[1]-gravity/16) < .003 {
-		v[1] = -.003
-	} else {
-		v[1] -= gravity / 16
-	}
-	return v
-}
-
-// boxFreeOfLiquid reports if no block collides with a box and it holds no
-// liquid, as Entity.isFree.
-func boxFreeOfLiquid(m *Mob, box cube.BBox) bool {
-	if !boxFree(m.tx, box) {
-		return false
-	}
-	minX, minY, minZ := int(math.Floor(box.Min()[0])), int(math.Floor(box.Min()[1])), int(math.Floor(box.Min()[2]))
-	maxX, maxY, maxZ := int(math.Ceil(box.Max()[0])), int(math.Ceil(box.Max()[1])), int(math.Ceil(box.Max()[2]))
-	for x := minX; x < maxX; x++ {
-		for y := minY; y < maxY; y++ {
-			for z := minZ; z < maxZ; z++ {
-				if _, ok := m.tx.LiquidRID(cube.Pos{x, y, z}); ok {
-					return false
-				}
-			}
-		}
-	}
-	return true
-}
-
 // moveRelative ports Entity.moveRelative: input relative to where the mob
 // faces is added to its velocity.
 func (ai *MobAI) moveRelative(m *Mob, speed float64, input mgl64.Vec3) {
@@ -637,369 +517,6 @@ func (ai *MobAI) moveRelative(m *Mob, speed float64, input mgl64.Vec3) {
 	yaw := m.Yaw() * math.Pi / 180
 	sin, cos := math.Sin(yaw), math.Cos(yaw)
 	m.data.Vel = m.data.Vel.Add(mgl64.Vec3{input[0]*cos - input[2]*sin, input[1], input[2]*cos + input[0]*sin})
-}
-
-// handleOnClimbable ports LivingEntity.handleOnClimbable.
-func (ai *MobAI) handleOnClimbable(m *Mob, v mgl64.Vec3) mgl64.Vec3 {
-	if !onClimbable(m) {
-		return v
-	}
-	m.data.FallDistance = 0
-	return mgl64.Vec3{math.Max(-.15, math.Min(.15, v[0])), math.Max(v[1], -.15), math.Max(-.15, math.Min(.15, v[2]))}
-}
-
-// onClimbable ports LivingEntity.onClimbable for mobs: they climb blocks in
-// the climbable tag and open trapdoors above ladders, and spiders the walls
-// they walk into.
-func onClimbable(m *Mob) bool {
-	if m.AI.hasCap(m, mobCapWallClimber) && m.Behaviour().(mobWallClimber).climbingWall() {
-		return true
-	}
-	tx := m.tx
-	pos := m.BlockPos()
-	if rid, ok := tx.BlockRID(pos); ok {
-		flags := tx.World().BlockRegistry().BlockFlags(rid)
-		if flags.IsClimbable() {
-			return true
-		}
-		if flags.EmptyCollision() || flags.FullCubeCollision() {
-			return false
-		}
-	} else if pos.OutOfBounds(tx.Range()) {
-		return false
-	}
-	b := tx.Block(pos)
-	if blockInTag(b, "minecraft:climbable") {
-		return true
-	}
-	if t, ok := b.(block.WoodTrapdoor); ok && t.Open {
-		if l, ok := tx.Block(pos.Side(cube.FaceDown)).(block.Ladder); ok && l.Facing == t.Facing {
-			return true
-		}
-	}
-	return false
-}
-
-// moveSelf ports Entity.move for a mob moving itself: it collides with blocks,
-// steps up onto blocks as high as its step height and is slowed by the
-// block it walks on.
-func (ai *MobAI) moveSelf(m *Mob, delta mgl64.Vec3) {
-	if ai.NoPhysics {
-		m.data.Pos = m.data.Pos.Add(delta)
-		ai.collidedHorizontally, ai.collidedVertically, ai.onGround = false, false, false
-		return
-	}
-	movement := ai.collide(m, delta)
-	if movement.LenSqr() > 1e-7 || delta.LenSqr()-movement.LenSqr() < 1e-7 {
-		m.data.Pos = m.data.Pos.Add(movement)
-	}
-	xCollision := !floatEqual(delta[0], movement[0])
-	zCollision := !floatEqual(delta[2], movement[2])
-	ai.collidedHorizontally = xCollision || zCollision
-	movedVertically := math.Abs(delta[1]) > 0
-	if movedVertically {
-		ai.collidedVertically = delta[1] != movement[1]
-		ai.collidedBelow = ai.collidedVertically && delta[1] < 0
-		ai.onGround = ai.collidedBelow
-	} else {
-		ai.collidedVertically = false
-		ai.collidedBelow = false
-		if ai.onGround && (delta[0] != 0 || delta[2] != 0) {
-			ai.onGround = ai.hasGroundSupport(m)
-		}
-	}
-	if movedVertically && ai.collidedVertically || ai.collidedHorizontally {
-		ai.restituteMovement(m, xCollision, zCollision, movement)
-	}
-	v := m.data.Vel
-	factor := blockSpeedFactor(m)
-	v[0], v[2] = v[0]*factor, v[2]*factor
-	m.data.Vel = v
-}
-
-// hasGroundSupport reports whether a collision box (or walkable fluid surface)
-// sits directly beneath the mob when it moves horizontally with zero Y delta.
-func (ai *MobAI) hasGroundSupport(m *Mob) bool {
-	box := m.BBox()
-	support := box.Extend(mgl64.Vec3{0, -0.01})
-	var stackBoxes [8]cube.BBox
-	colliders, ok := ai.pre.collisions.boxesAround(m.tx, support, stackBoxes[:0])
-	if !ok {
-		colliders = blockBBoxsAround(m.tx, support, stackBoxes[:0])
-	}
-	if ai.hasCap(m, mobCapFluidStander) {
-		colliders = fluidSurfaces(m, support, colliders)
-	}
-	for _, bb := range colliders {
-		if box.YOffset(bb, -0.01) > -0.01 {
-			return true
-		}
-	}
-	return false
-}
-
-// restituteMovement ports Entity.restituteMovementAfterCollisions: a mob
-// keeps as much of its speed against what it ran into as its bounciness,
-// and falling onto a bouncy block, such as slime or a bed, as much as the
-// bouncier of the two, less the gravity and drag of the part of the tick it
-// moved for.
-func (ai *MobAI) restituteMovement(m *Mob, xCollision, zCollision bool, movement mgl64.Vec3) {
-	restitution := ai.Bounciness
-	cur := m.data.Vel
-	after := cur
-	if xCollision {
-		after[0] = -cur[0] * restitution
-	}
-	if zCollision {
-		after[2] = -cur[2] * restitution
-	}
-	if ai.collidedVertically {
-		gravity := ai.effectiveGravity(m)
-		if ai.collidedBelow {
-			if -cur[1] <= gravity {
-				restitution = 0
-			} else {
-				effectPos := cube.PosFromVec3(m.data.Pos.Sub(mgl64.Vec3{0, .2}))
-				if rid, ok := m.tx.BlockRID(effectPos); ok && m.tx.World().BlockRegistry().BlockFlags(rid).IsHoneyBlock() {
-					restitution = 0
-				} else {
-					effect := m.tx.Block(effectPos)
-					if _, honey := effect.(block.HoneyBlock); honey {
-						restitution = 0
-					} else {
-						restitution = math.Max(restitution, blockBounceRestitution(effect))
-					}
-				}
-			}
-		}
-		gravityCompensation, drag := 0.0, 1.0
-		if restitution > 0 {
-			portion := movement[1] / cur[1]
-			gravityCompensation = portion * gravity
-			drag = 1 + (ai.airDrag(m)-1)*portion
-		}
-		after[1] = (gravityCompensation - cur[1]) * drag * restitution
-	}
-	m.data.Vel = after
-}
-
-// blockBounceRestitution ports Block.getBounceRestitution: slime bounces a
-// mob back as fast as it fell, beds and shelf mushrooms three quarters.
-func blockBounceRestitution(b world.Block) float64 {
-	switch b.(type) {
-	case block.Slime:
-		return 1
-	case block.Bed, block.ShelfMushroom:
-		return .75
-	}
-	return 0
-}
-
-// floatEqual ports Mth.equal.
-func floatEqual(a, b float64) bool { return math.Abs(b-a) < 1e-5 }
-
-// collide ports Entity.collide: the movement of the mob through the blocks
-// around it, stepping up onto those as high as its step height.
-func (ai *MobAI) collide(m *Mob, movement mgl64.Vec3) mgl64.Vec3 {
-	if movement == (mgl64.Vec3{}) && ai.onGround {
-		return movement
-	}
-	box := m.BBox()
-	if movement[0] == 0 && movement[2] == 0 && movement[1] < 0 && !ai.hasCap(m, mobCapFluidStander) {
-		minY := box.Min()[1]
-		if minY == math.Floor(minY) {
-			floorPos := cube.Pos{int(math.Floor(box.Min()[0])), int(minY) - 1, int(math.Floor(box.Min()[2]))}
-			if rid, ok := m.tx.BlockRID(floorPos); ok && m.tx.World().BlockRegistry().BlockFlags(rid).FullCubeCollision() {
-				return mgl64.Vec3{}
-			}
-		}
-	}
-	step := ai.StepHeight
-	if ai.ridden {
-		// LivingEntity.getMaxUpStep: a mob a player steers steps up a block.
-		step = math.Max(step, 1)
-	}
-	area := box.Extend(movement)
-	if movement[0] != 0 || movement[2] != 0 {
-		area = area.Extend(mgl64.Vec3{0, step})
-	}
-	var stackBoxes [32]cube.BBox
-	colliders, ok := ai.pre.collisions.boxesAround(m.tx, area, stackBoxes[:0])
-	if !ok {
-		colliders = blockBBoxsAround(m.tx, area, stackBoxes[:0])
-	} else if verifyPrefetch {
-		var liveStack [32]cube.BBox
-		if live := blockBBoxsAround(m.tx, area, liveStack[:0]); !slices.Equal(live, colliders) {
-			panic(fmt.Sprintf("prefetched collisions %v differ from %v for %v", slices.Clone(colliders), slices.Clone(live), area))
-		}
-		verifiedCollisions++
-	}
-	if ai.hasCap(m, mobCapFluidStander) {
-		colliders = fluidSurfaces(m, area, colliders)
-	}
-	result := movement
-	if movement.LenSqr() != 0 {
-		result = collideWithBoxes(movement, box, colliders)
-	}
-	xCollision, yCollision, zCollision := movement[0] != result[0], movement[1] != result[1], movement[2] != result[2]
-	groundAfter := yCollision && movement[1] < 0
-	if step <= 0 || !(groundAfter || ai.onGround) || !(xCollision || zCollision) {
-		return result
-	}
-	grounded := box
-	if groundAfter {
-		grounded = box.Translate(mgl64.Vec3{0, result[1]})
-	}
-	skip := result[1]
-	var candBuf [16]float64
-	candidates := candBuf[:0]
-	for _, bb := range colliders {
-		for _, coord := range [2]float64{bb.Min()[1], bb.Max()[1]} {
-			rel := coord - grounded.Min()[1]
-			if rel < 0 || rel == skip || rel > step || slices.Contains(candidates, rel) {
-				continue
-			}
-			candidates = append(candidates, rel)
-		}
-	}
-	slices.Sort(candidates)
-	for _, height := range candidates {
-		stepped := collideWithBoxes(mgl64.Vec3{movement[0], height, movement[2]}, grounded, colliders)
-		if stepped[0]*stepped[0]+stepped[2]*stepped[2] > result[0]*result[0]+result[2]*result[2] {
-			return stepped.Sub(mgl64.Vec3{0, box.Min()[1] - grounded.Min()[1]})
-		}
-	}
-	return result
-}
-
-// fluidSurfaces adds to colliders the surfaces of the fluid sources within
-// box the mob stands on, as LiquidBlock.getCollisionShape gives a mob that
-// can stand on a fluid: the bottom half of a source with none of the fluid
-// above it, while the mob is above that half.
-func fluidSurfaces(m *Mob, box cube.BBox, colliders []cube.BBox) []cube.BBox {
-	grown := box.Grow(.25)
-	bottom := m.data.Pos[1]
-	reg := m.tx.World().BlockRegistry()
-	for y := int(math.Floor(grown.Min()[1])); y < int(math.Ceil(grown.Max()[1])); y++ {
-		if bottom <= float64(y)+.5-1e-5 {
-			continue
-		}
-		for x := int(math.Floor(grown.Min()[0])); x < int(math.Ceil(grown.Max()[0])); x++ {
-			for z := int(math.Floor(grown.Min()[2])); z < int(math.Ceil(grown.Max()[2])); z++ {
-				pos := cube.Pos{x, y, z}
-				lrid, ok := m.tx.LiquidRID(pos)
-				if !ok {
-					continue
-				}
-				kind, depth, falling := reg.LiquidInfo(lrid)
-				if kind == liquidKindNone || depth != 8 || falling {
-					continue
-				}
-				if arid, ok := m.tx.LiquidRID(pos.Side(cube.FaceUp)); ok {
-					if akind, _, _ := reg.LiquidInfo(arid); akind == kind {
-						continue
-					}
-				}
-				l, ok := m.tx.Liquid(pos)
-				if !ok || !standsOnFluid(m, l) {
-					continue
-				}
-				colliders = append(colliders, cube.Box(float64(x), float64(y), float64(z), float64(x+1), float64(y)+.5, float64(z+1)))
-			}
-		}
-	}
-	return colliders
-}
-
-// collideWithBoxes ports Entity.collideWithShapes: the movement on the Y
-// axis first, then on the axis the box moves furthest on.
-func collideWithBoxes(movement mgl64.Vec3, box cube.BBox, boxes []cube.BBox) mgl64.Vec3 {
-	if len(boxes) == 0 {
-		return movement
-	}
-	var resolved mgl64.Vec3
-	axes := [3]int{1, 0, 2}
-	if math.Abs(movement[0]) < math.Abs(movement[2]) {
-		axes = [3]int{1, 2, 0}
-	}
-	for _, axis := range axes {
-		d := movement[axis]
-		if d == 0 {
-			continue
-		}
-		moved := box.Translate(resolved)
-		for _, bb := range boxes {
-			switch axis {
-			case 0:
-				d = moved.XOffset(bb, d)
-			case 1:
-				d = moved.YOffset(bb, d)
-			case 2:
-				d = moved.ZOffset(bb, d)
-			}
-		}
-		resolved[axis] = d
-	}
-	return resolved
-}
-
-// tickChangedBlock ports the end of LivingEntity.baseTick: a mob that moved
-// into another block runs the LOCATION_CHANGED effects of its enchantments,
-// of which Frost Walker freezes water while it stands on the ground.
-func (ai *MobAI) tickChangedBlock(m *Mob) {
-	pos := cube.PosFromVec3(m.data.Pos)
-	if ai.lastBlockPosSet && pos == ai.lastBlockPos {
-		return
-	}
-	ai.lastBlockPos, ai.lastBlockPosSet = pos, true
-	if ai.onGround && m.data.Riding == nil {
-		FrostWalk(m.tx, m.Self, m.data.Pos)
-	}
-}
-
-// mobFluidPusher is implemented by behaviours of mobs that override
-// Entity.isPushedByFluid.
-type mobFluidPusher interface {
-	pushedByFluid(m *Mob) bool
-}
-
-// updateFluids measures how deep the mob stands in water and lava and pushes
-// it along their currents, as Entity.updateFluidInteraction does.
-func (ai *MobAI) updateFluids(m *Mob) {
-	pushed := true
-	if ai.hasCap(m, mobCapFluidPusher) {
-		pushed = m.Behaviour().(mobFluidPusher).pushedByFluid(m)
-	}
-	box := m.BBox()
-	c, ok := ai.pre.prefetchedFluids(m.tx, box)
-	if !ok {
-		c = measureFluids(m.tx, box, pushed)
-	} else if verifyPrefetch {
-		if live := measureFluids(m.tx, box, true); live != c {
-			panic(fmt.Sprintf("prefetched fluids %+v differ from %+v for %v", c, live, box))
-		}
-		verifiedFluids++
-	}
-	ai.waterHeight, ai.lavaHeight = c.waterHeight, c.lavaHeight
-	if pushed {
-		m.data.Vel = c.push(m.tx, m.data.Vel)
-	}
-}
-
-// liquidHeight ports FlowingFluid.getHeight: a liquid under the same liquid
-// fills its block, others amount/9 of it.
-func liquidHeight(tx blockReader, pos cube.Pos, l world.Liquid) float64 {
-	kind := liquidKindOf(l.LiquidType())
-	if kind != liquidKindNone {
-		return liquidHeightInfo(tx, tx.World().BlockRegistry(), pos, kind, uint8(max(0, min(8, l.LiquidDepth()))), l.LiquidFalling())
-	}
-	if above, ok := tx.Liquid(pos.Side(cube.FaceUp)); ok && above.LiquidType() == l.LiquidType() {
-		return 1
-	}
-	if l.LiquidFalling() {
-		return 8.0 / 9
-	}
-	return float64(l.LiquidDepth()) / 9
 }
 
 // newMobMovement returns the movement of a mob over a tick for its viewers.

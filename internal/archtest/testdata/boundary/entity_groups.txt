@@ -21,10 +21,15 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
+ai_behaviors_blocks.go ai
+ai_behaviors_interact.go ai
 ai_behaviors_jump.go ai
+ai_behaviors_move.go ai
 ai_brain.go ai
+ai_brain_memory.go ai
 ai_controls.go ai
 ai_fly_evaluator.go ai
 ai_goal.go ai
@@ -32,8 +37,13 @@ ai_goals_common.go ai
 ai_goals_ranged.go ai
 ai_mob.go ai
 ai_navigation.go ai
+ai_path_cache.go ai
+ai_path_scratch.go ai
+ai_path_state.go ai
 ai_pathfinder.go ai
 ai_physics.go core
+ai_physics_collision.go ai
+ai_physics_fluid.go ai
 ai_prefetch.go core
 ai_random_pos.go ai
 ai_riding.go ai
@@ -42,6 +52,7 @@ ai_sensors.go ai
 ai_swim_evaluator.go ai
 ai_transport_items.go ai
 ai_walk_evaluator.go ai
+ai_walk_neighbors.go ai
 allay.go passive
 animal_ai.go ai
 animal_goals.go ai

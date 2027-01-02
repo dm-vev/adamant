@@ -34,8 +34,8 @@ protocol/bedrock/session/view_entity.go Session.ViewEntity 108
 server/block/explosion.go ExplosionConfig.Explode 125
 server/block/smelter.go smelter.tickSmelting 116
 server/block/vine.go Vines.RandomTick 116
-server/entity/ai_behaviors.go newMoveToTargetSink 112
 server/entity/ai_behaviors_jump.go newLongJumpToPreferredBlock 111
+server/entity/ai_behaviors_move.go newMoveToTargetSink 112
 server/entity/goat.go newPrepareRamNearestTarget 110
 server/entity/piglin_brain.go newPiglinBrain 104
 server/entity/register.go init 132

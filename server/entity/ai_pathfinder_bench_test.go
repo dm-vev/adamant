@@ -49,7 +49,7 @@ func fillFlatFloor(tx *world.Tx, minX, maxX, minZ, maxZ, y int, blk world.Block)
 	}
 }
 
-func BenchmarkPathfindWalkFlat(b *testing.B) {
+func BenchmarkPathfinderWalkFlat(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -71,7 +71,7 @@ func BenchmarkPathfindWalkFlat(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindWalkObstacles(b *testing.B) {
+func BenchmarkPathfinderWalkObstacles(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -111,7 +111,7 @@ func BenchmarkPathfindWalkObstacles(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindWalkStairsElevation(b *testing.B) {
+func BenchmarkPathfinderWalkStairsElevation(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -157,7 +157,7 @@ func BenchmarkPathfindWalkStairsElevation(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindWalkWaterLava(b *testing.B) {
+func BenchmarkPathfinderWalkWaterLava(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -194,7 +194,7 @@ func BenchmarkPathfindWalkWaterLava(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindWalkUnreachable(b *testing.B) {
+func BenchmarkPathfinderWalkUnreachable(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -228,7 +228,7 @@ func BenchmarkPathfindWalkUnreachable(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindFly(b *testing.B) {
+func BenchmarkPathfinderFly(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -255,7 +255,7 @@ func BenchmarkPathfindFly(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindSwim(b *testing.B) {
+func BenchmarkPathfinderSwim(b *testing.B) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -291,7 +291,17 @@ func BenchmarkPathfindSwim(b *testing.B) {
 	})
 }
 
-func BenchmarkPathfindAmphibious(b *testing.B) {
+func BenchmarkPathfinderAmphibious(b *testing.B) {
+	benchmarkPathfinderAmphibious(b, false)
+}
+
+// BenchmarkPathfinderAmphibiousWarm isolates repeated searches from first-use
+// scratch allocation and world teardown on this relatively slow route.
+func BenchmarkPathfinderAmphibiousWarm(b *testing.B) {
+	benchmarkPathfinderAmphibious(b, true)
+}
+
+func benchmarkPathfinderAmphibious(b *testing.B, warm bool) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: DefaultRegistry}.New()
 	defer w.Close()
 
@@ -315,6 +325,12 @@ func BenchmarkPathfindAmphibious(b *testing.B) {
 		m.AI.onGround = true
 		target := cube.Pos{8, 64, 0}
 
+		if warm {
+			m.AI.nav.path = nil
+			if p := m.AI.nav.CreatePath(m, target, 0); p == nil || !p.CanReach() {
+				b.Fatal("amphibious warm-up failed")
+			}
+		}
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
@@ -323,6 +339,9 @@ func BenchmarkPathfindAmphibious(b *testing.B) {
 			if p == nil || !p.CanReach() {
 				b.Fatalf("expected reachable amphibious path, got %v", p)
 			}
+		}
+		if warm {
+			b.StopTimer()
 		}
 	})
 }
