@@ -20,6 +20,10 @@ var entityVillagerType villagerType
 
 type villagerType struct{}
 
+func init() {
+	conversionVillagers = entityVillagerType
+}
+
 func (villagerType) Open(tx *world.Tx, h *world.EntityHandle, data *world.EntityData) world.Entity {
 	if data.Data == nil {
 		villagerBehaviourConfig{}.Apply(data)
@@ -326,7 +330,7 @@ func (v *Villager) Hurt(d float64, src world.DamageSource) (float64, bool) {
 		// that stays.
 		v.releasePOIs(v.tx)
 		opts := world.EntitySpawnOpts{Position: v.Position(), Rotation: v.Rotation(), SpawnReason: "conversion"}
-		witch := convertMob(v.tx, v, opts.New(entityWitchType, witchConfig{}), conversion{})
+		witch := convertMob(v.tx, v, NewWitch(opts), conversion{})
 		if p, ok := witch.(interface{ SetPersistenceRequired(bool) }); ok {
 			p.SetPersistenceRequired(true)
 		}

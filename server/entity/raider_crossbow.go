@@ -125,17 +125,6 @@ func registerPillagerGoals(m *Mob, b *illagerState) {
 	ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:iron_golem"}, true))
 }
 
-// isMobEntity reports if an entity is a mob, as Java's Mob class: a living
-// entity other than a player or armour stand.
-func isMobEntity(e world.Entity) bool {
-	_, living := e.(Living)
-	switch e.H().Type().EncodeEntity() {
-	case "minecraft:player", "minecraft:armor_stand":
-		return false
-	}
-	return living
-}
-
 // crossbowState is the state of RangedCrossbowAttackGoal.CrossbowState.
 type crossbowState uint8
 

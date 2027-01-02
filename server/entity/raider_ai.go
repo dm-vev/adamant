@@ -14,23 +14,6 @@ import (
 // This file ports Java's Raider, PatrollingMonster and AbstractIllager: the
 // goals raiders share in patrols and raids.
 
-// raiderState is the state Java's PatrollingMonster and Raider keep: the
-// patrol of the raider and whether it celebrates a won raid.
-type raiderState struct {
-	raidID                                    int64
-	raidWave                                  int
-	raidLeader                                bool
-	patrolLeader, patrolling, hasPatrolTarget bool
-	celebrating                               bool
-	patrolTarget                              cube.Pos
-}
-
-type raiderBehaviour interface {
-	raider() *raiderState
-}
-
-func (r *raiderState) raider() *raiderState { return r }
-
 // raiderOf returns the raider state of a mob.
 func raiderOf(m *Mob) *raiderState {
 	return m.Behaviour().(raiderBehaviour).raider()

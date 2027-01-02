@@ -24,14 +24,9 @@ func NewZombieVillager(o world.EntitySpawnOpts) *world.EntityHandle {
 // Only a zombie villager carries the trades and reputation of the
 // villager it will become when cured.
 type zombieVillagerData struct {
-	cureTicks                              int
-	cureStarter                            string
-	profession, villagerType               string
-	villagerLevel, villagerXP, villagerAge int
-	offers                                 []MerchantOffer
-	gossips                                []villagerGossip
-	lastGossipDecay                        int64
-	offersGenerated                        bool
+	cureTicks   int
+	cureStarter string
+	villagerMemory
 }
 
 func (b *zombieState) decodeFamily(n, extra map[string]any) {
@@ -43,31 +38,7 @@ func (b *zombieState) decodeFamily(n, extra map[string]any) {
 	}
 	b.cureTicks = int(nbtconv.Int32(n, "ConversionTime"))
 	b.cureStarter = nbtconv.String(extra, "ConversionPlayer")
-	// Java templates may keep the villager fields at the root even
-	// when the conversion player is stored in the native extension.
-	source := make(map[string]any)
-	for _, key := range []string{"VillagerData", "Xp", "Age", "Offers", "OffersGenerated", "Gossips", "LastGossipDecay"} {
-		if value, ok := extra[key]; ok {
-			source[key] = value
-		} else if value, ok := n[key]; ok {
-			source[key] = value
-		}
-	}
-	var data world.EntityData
-	entityVillagerType.DecodeNBT(source, &data)
-	b.rememberVillager(data.Data.(*villagerBehaviour))
-}
-
-func (b *zombieVillagerData) rememberVillager(v *villagerBehaviour) {
-	b.profession, b.villagerType = v.profession, v.villagerType
-	b.villagerLevel, b.villagerXP, b.villagerAge = v.level, v.xp, v.age
-	b.offers = append([]MerchantOffer(nil), v.offers...)
-	b.offersGenerated, b.lastGossipDecay = v.offersGenerated, v.lastGossipDecay
-	for target, entries := range v.gossips {
-		for kind, value := range entries {
-			b.gossips = append(b.gossips, villagerGossip{target, kind, value})
-		}
-	}
+	conversionVillagers.readVillagerMemory(n, extra, &b.villagerMemory)
 }
 
 func (b *zombieState) encodeFamily(native, extra map[string]any) {
@@ -90,14 +61,7 @@ func (b *zombieState) encodeFamily(native, extra map[string]any) {
 	if b.villagerLevel == 0 {
 		return
 	}
-	extra["VillagerData"] = map[string]any{"type": b.villagerType, "profession": b.profession, "level": int32(b.villagerLevel)}
-	extra["Xp"], extra["Age"] = int32(b.villagerXP), int32(b.villagerAge)
-	extra["Offers"], extra["OffersGenerated"] = writeMerchantOffers(b.offers), boolByte(b.offersGenerated || len(b.offers) > 0)
-	rows := make([]any, 0, len(b.gossips))
-	for _, g := range b.gossips {
-		rows = append(rows, map[string]any{"Target": villagerUUIDNBT(g.target), "Type": g.kind, "Value": int32(g.value)})
-	}
-	extra["Gossips"], extra["LastGossipDecay"] = rows, b.lastGossipDecay
+	conversionVillagers.writeVillagerMemory(extra, &b.villagerMemory)
 }
 
 func (m *zombieMob) Shaking() bool {
@@ -195,10 +159,13 @@ func (m *zombieMob) finishCure(tx *world.Tx) {
 		}
 		*b.equipment(slot) = item.Stack{}
 	}
-	config := villagerBehaviourConfig{XP: b.villagerXP, Level: b.villagerLevel, Age: b.villagerAge, Profession: b.profession, Type: b.villagerType, Offers: append([]MerchantOffer(nil), b.offers...), Finalized: true, OffersGenerated: b.offersGenerated || len(b.offers) > 0, Gossips: b.gossips, LastGossipDecay: b.lastGossipDecay}
 	opts := world.EntitySpawnOpts{Position: m.Position(), Rotation: m.Rotation(), SpawnReason: "conversion"}
-	converted := convertMob(tx, m, opts.New(entityVillagerType, config), conversion{})
-	villager, ok := converted.(*Villager)
+	h := conversionVillagers.newCuredVillager(opts, &b.villagerMemory)
+	converted := convertMob(tx, m, h, conversion{})
+	villager, ok := converted.(interface {
+		OnReputationEventFrom(string, world.Entity)
+		AddEffect(effect.Effect)
+	})
 	if !ok {
 		return
 	}
@@ -227,22 +194,21 @@ func zombifyVillager(tx *world.Tx, target world.Entity, r *vanilla.Random) {
 	if difficulty == world.DifficultyNormal && !r.NextBoolean() {
 		return
 	}
-	villager, ok := target.(*Villager)
-	if !ok {
+	villager := conversionVillagers.memorySource(target)
+	if villager == nil {
 		return
 	}
-	v := villager.behaviour()
 	// Zombie.convertVillagerToZombieVillager finalizes the spawn of the
 	// zombie villager as a conversion that is no baby of its own accord.
 	opts := world.EntitySpawnOpts{Position: target.Position(), Rotation: target.Rotation(), SpawnReason: "conversion",
 		SpawnGroup: &world.EntitySpawnGroup{Data: &zombieSpawnGroupData{canSpawnJockey: true}}}
-	config := zombieConversion{baby: v.age < 0, villager: v}
+	config := zombieConversion{baby: villager.Baby(), villager: villager}
 	convertMob(tx, target, opts.New(zombieVillagerType, config), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
 }
 
 type zombieConversion struct {
 	baby     bool
-	villager *villagerBehaviour
+	villager villagerMemorySource
 }
 
 func (c zombieConversion) Apply(d *world.EntityData) {
@@ -257,7 +223,7 @@ func (c zombieConversion) Apply(d *world.EntityData) {
 		b.speed *= 1.5
 	}
 	if c.villager != nil {
-		b.rememberVillager(c.villager)
+		c.villager.rememberVillager(&b.villagerMemory)
 	}
 }
 

@@ -267,10 +267,10 @@ push_collision.go core
 rabbit.go passive
 rabbit_ai.go passive
 raid_spawn.go spawn
-raider_ai.go villager
-raider_banner.go villager
-raider_crossbow.go villager
-raider_mobs_ai.go villager
+raider_ai.go hostile
+raider_banner.go hostile
+raider_crossbow.go hostile
+raider_mobs_ai.go hostile
 random.go ai
 random_pos.go ai
 register.go registry
@@ -334,8 +334,8 @@ warden_anger.go hostile
 warden_combat.go hostile
 wind_charge.go projectile
 wind_gust.go core
-witch.go villager
-witch_ai.go villager
+witch.go hostile
+witch_ai.go hostile
 wither.go hostile
 wither_ai.go hostile
 wither_skull.go projectile

@@ -33,6 +33,14 @@ func NewPillager(o world.EntitySpawnOpts) *world.EntityHandle {
 	return o.New(pillagerType, pillagerType)
 }
 
+// leadPatrol picks the first target from the first-open stream, before
+// MobAI starts. FinalizeSpawn equips the captain's banner.
+func (p *Pillager) leadPatrol(pos cube.Pos) {
+	b := p.state()
+	b.patrolLeader = true
+	b.findPatrolTarget(pos, &b.random)
+}
+
 func NewVindicator(o world.EntitySpawnOpts) *world.EntityHandle {
 	return o.New(vindicatorType, vindicatorType)
 }
@@ -200,14 +208,6 @@ func (b *illagerState) doHurtTarget(m *Mob, target world.Entity) bool {
 	}
 	_, hurt := b.meleeHit(m, l, knockback)
 	return hurt
-}
-
-func hostileRaidMob(kind string) bool {
-	switch kind {
-	case "minecraft:evoker", "minecraft:vindicator", "minecraft:pillager", "minecraft:ravager":
-		return true
-	}
-	return false
 }
 
 func (b *illagerState) joinRaid(e *Ent, tx *world.Tx) {

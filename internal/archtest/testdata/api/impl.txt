@@ -5508,6 +5508,7 @@ server/entity.Pillager	server/entity.Traveller	value
 server/entity.Pillager	server/entity.knockBackable	value
 server/entity.Pillager	server/entity.mobPersistenceRequired	value
 server/entity.Pillager	server/entity.moveTracked	value
+server/entity.Pillager	server/entity.patrolCaptain	*
 server/entity.Pillager	server/entity.seatHolder	value
 server/entity.Pillager	server/entity.teleporter	value
 server/entity.Pillager	server/entity/effect.living	value
@@ -10206,11 +10207,13 @@ server/entity.villagerBehaviour	server/entity.mobAIBehaviour	*
 server/entity.villagerBehaviour	server/entity.mobAfterAiStep	*
 server/entity.villagerBehaviour	server/entity.mobBrain	*
 server/entity.villagerBehaviour	server/entity.mobCustomStep	*
+server/entity.villagerBehaviour	server/entity.villagerMemorySource	*
 server/entity.villagerBehaviourConfig	server/world.EntityConfig	value
 server/entity.villagerGolemSensor	server/entity.sensor	value
 server/entity.villagerHostilesSensor	server/entity.sensor	value
 server/entity.villagerNearestBedSensor	server/entity.sensor	*
 server/entity.villagerSecondaryPoiSensor	server/entity.sensor	value
+server/entity.villagerType	server/entity.villagerConversion	value
 server/entity.villagerType	server/world.EntityType	value
 server/entity.vindicatorBreakDoorGoal	server/entity.Goal	*
 server/entity.vindicatorBreakDoorGoal	server/entity.goalContinuer	*

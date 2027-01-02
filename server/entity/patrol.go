@@ -98,11 +98,8 @@ func spawnPatrolMember(tx *world.Tx, pos cube.Pos, leader bool, random *vanilla.
 		return false
 	}
 	h := NewPillager(world.EntitySpawnOpts{Position: pos.Vec3(), SpawnReason: "patrol", SpawnRandom: random})
-	if m, ok := h.WorldlessEntity(tx).(*Pillager); ok && leader {
-		s := illagerOf(m)
-		s.patrolLeader = true
-		// The initial target uses the first-open stream, before MobAI starts.
-		s.findPatrolTarget(pos, &s.random)
+	if m, ok := h.WorldlessEntity(tx).(patrolCaptain); ok && leader {
+		m.leadPatrol(pos)
 	}
 	tx.AddEntity(h)
 	return true

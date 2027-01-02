@@ -359,12 +359,66 @@ func villagerUUIDString(raw any) string {
 	return id.String()
 }
 
-type villagerGossip struct {
-	target, kind string
-	value        int
-}
-
 type villagerInventorySlot struct {
 	Slot  int
 	Stack item.Stack
+}
+
+// readVillagerMemory decodes the same fields and defaults as a live villager.
+func (t villagerType) readVillagerMemory(n, extra map[string]any, b *villagerMemory) {
+	// Java templates may keep the villager fields at the root even
+	// when the conversion player is stored in the native extension.
+	source := make(map[string]any)
+	for _, key := range []string{"VillagerData", "Xp", "Age", "Offers", "OffersGenerated", "Gossips", "LastGossipDecay"} {
+		if value, ok := extra[key]; ok {
+			source[key] = value
+		} else if value, ok := n[key]; ok {
+			source[key] = value
+		}
+	}
+	var data world.EntityData
+	t.DecodeNBT(source, &data)
+	data.Data.(*villagerBehaviour).rememberVillager(b)
+}
+
+// memorySource only accepts a native villager, even if another entity
+// advertises the same identifier or embeds the villager's methods.
+func (villagerType) memorySource(e world.Entity) villagerMemorySource {
+	v, ok := e.(*Villager)
+	if !ok {
+		return nil
+	}
+	return v.behaviour()
+}
+
+func (v *villagerBehaviour) rememberVillager(b *villagerMemory) {
+	b.profession, b.villagerType = v.profession, v.villagerType
+	b.villagerLevel, b.villagerXP, b.villagerAge = v.level, v.xp, v.age
+	b.offers = append([]MerchantOffer(nil), v.offers...)
+	b.offersGenerated, b.lastGossipDecay = v.offersGenerated, v.lastGossipDecay
+	for target, entries := range v.gossips {
+		for kind, value := range entries {
+			b.gossips = append(b.gossips, villagerGossip{target, kind, value})
+		}
+	}
+}
+
+func (villagerType) writeVillagerMemory(extra map[string]any, b *villagerMemory) {
+	extra["VillagerData"] = map[string]any{"type": b.villagerType, "profession": b.profession, "level": int32(b.villagerLevel)}
+	extra["Xp"], extra["Age"] = int32(b.villagerXP), int32(b.villagerAge)
+	extra["Offers"], extra["OffersGenerated"] = writeMerchantOffers(b.offers), boolByte(b.offersGenerated || len(b.offers) > 0)
+	rows := make([]any, 0, len(b.gossips))
+	for _, g := range b.gossips {
+		rows = append(rows, map[string]any{"Target": villagerUUIDNBT(g.target), "Type": g.kind, "Value": int32(g.value)})
+	}
+	extra["Gossips"], extra["LastGossipDecay"] = rows, b.lastGossipDecay
+}
+
+func (t villagerType) newCuredVillager(opts world.EntitySpawnOpts, b *villagerMemory) *world.EntityHandle {
+	return opts.New(t, villagerBehaviourConfig{
+		XP: b.villagerXP, Level: b.villagerLevel, Age: b.villagerAge,
+		Profession: b.profession, Type: b.villagerType, Finalized: true,
+		Offers: append([]MerchantOffer(nil), b.offers...), OffersGenerated: b.offersGenerated || len(b.offers) > 0,
+		Gossips: b.gossips, LastGossipDecay: b.lastGossipDecay,
+	})
 }
