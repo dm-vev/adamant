@@ -74,7 +74,8 @@ func (m *Mount) leashedToKnot(tx *world.Tx) bool {
 		return false
 	}
 	e, ok := tx.EntityByUniqueID(id)
-	return ok && e.H() != nil && e.H().Type() == entityLeashKnotType
+	knot, registered := DefaultRegistry.Lookup("minecraft:leash_knot")
+	return ok && e.H() != nil && registered && e.H().Type() == knot
 }
 
 // llamaMount returns the llama behind a caravan link, or nil if it is gone.
@@ -257,8 +258,8 @@ func (g *traderLlamaDefendTraderGoal) CanUse(m *Mob) bool {
 	if !ok {
 		return false
 	}
-	attacker, stamp, ok := trader.lastAttacker(m.tx)
-	if !ok || stamp == g.stamp || !g.canAttack(m, attacker, forCombat()) {
+	attacker, stamp := ownerLastHurtBy(m.tx, trader)
+	if attacker == nil || stamp == g.stamp || !g.canAttack(m, attacker, forCombat()) {
 		return false
 	}
 	g.attacker = attacker.H()
@@ -270,7 +271,7 @@ func (g *traderLlamaDefendTraderGoal) Start(m *Mob) {
 		m.SetTarget(attacker)
 	}
 	if trader, ok := leashedTrader(m.Ent, m.tx); ok {
-		if _, stamp, ok := trader.lastAttacker(m.tx); ok {
+		if attacker, stamp := ownerLastHurtBy(m.tx, trader); attacker != nil {
 			g.stamp = stamp
 		}
 	}

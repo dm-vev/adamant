@@ -1,7 +1,10 @@
 package entity
 
 import (
+	_ "embed"
+	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -9,6 +12,7 @@ import (
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -420,7 +424,7 @@ func (p *Pig) Interact(tx *world.Tx, u item.User, c *item.UseContext) bool {
 		return true
 	}
 	if _, ok := held.Item().(item.Saddle); ok && c != nil && p.Saddle() {
-		playSaddleEquip(tx, p, "entity.pig.saddle")
+		tx.PlaySound(p.Position(), sound.Custom{Name: "entity.pig.saddle", Volume: 1, Pitch: 1})
 		c.SubtractFromCount(1)
 		return true
 	}
@@ -451,9 +455,41 @@ func (p *Pig) FinalizeSpawn(_ string, r *vanilla.Random) {
 	}
 	b := p.behaviour()
 	b.age = 0
-	b.variant = farmVariantIndex(templateFarmTemperature(spawnBiome(p.Ent)), "temperate", "warm", "cold")
-	sounds := templateSpawnRegistry.PigSounds
+	b.variant = farmVariantIndex(farmClimate(animalSpawnBiome(p.Ent)), "temperate", "warm", "cold")
+	sounds := farmVariants.PigSounds
 	b.soundVariant = strings.TrimPrefix(sounds[r.NextInt(int32(len(sounds)))], "minecraft:")
+}
+
+// Read the same ordered variant lists as template spawning. The order of
+// pig sounds determines which sound a given random draw selects.
+//
+//go:embed template_spawn_registry.json
+var farmVariantsJSON []byte
+
+var farmVariants struct {
+	PigSounds []string `json:"pig_sounds"`
+	Warm      []string `json:"spawns_warm_variant_farm_animals"`
+	Cold      []string `json:"spawns_cold_variant_farm_animals"`
+}
+
+func init() {
+	if err := json.Unmarshal(farmVariantsJSON, &farmVariants); err != nil {
+		panic(err)
+	}
+}
+
+func animalSpawnBiome(e *Ent) string {
+	return "minecraft:" + world.CanonicalBiomeName(e.tx.Biome(cube.PosFromVec3(e.Position())))
+}
+
+func farmClimate(biome string) string {
+	if slices.Contains(farmVariants.Warm, biome) {
+		return "warm"
+	}
+	if slices.Contains(farmVariants.Cold, biome) {
+		return "cold"
+	}
+	return "temperate"
 }
 
 // farmVariantIndex returns the index of a climate in the order a farm animal

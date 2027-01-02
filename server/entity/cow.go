@@ -353,7 +353,7 @@ func (c *Cow) FinalizeSpawn(_ string, random *vanilla.Random) {
 	if random == nil {
 		return
 	}
-	c.behaviour().variant = farmVariantIndex(templateFarmTemperature(spawnBiome(c.Ent)), "temperate", "warm", "cold")
+	c.behaviour().variant = farmVariantIndex(farmClimate(animalSpawnBiome(c.Ent)), "temperate", "warm", "cold")
 	if random.NextInt(2) == 0 {
 		c.behaviour().soundVariant = "classic"
 	} else {

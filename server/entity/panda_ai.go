@@ -459,11 +459,7 @@ type pandaSitGoal struct {
 // CanUse checks six blocks, then Start searches again within eight.
 func pandaGroundFood(m *Mob, distance float64) world.Entity {
 	for e := range m.tx.EntitiesOfTypesWithin(m.BBox().Grow(distance), itemEntityTypes) {
-		i, ok := e.(*Ent)
-		if !ok || i.H().Type() != ItemType {
-			continue
-		}
-		if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 && pandaEatsFromGround(b.i) {
+		if b, ok := readyGroundItem(e); ok && pandaEatsFromGround(b.Item()) {
 			return e
 		}
 	}

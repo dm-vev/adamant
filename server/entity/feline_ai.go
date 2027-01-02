@@ -29,7 +29,10 @@ func (b *catBehaviour) alliedTo(_ *Mob, target world.Entity) bool { return b.own
 
 func isRabbit(e world.Entity) bool { return e.H().Type() == entityRabbitType }
 
-func isTurtle(e world.Entity) bool { return e.H().Type() == turtleType }
+func isTurtle(e world.Entity) bool {
+	t, ok := DefaultRegistry.Lookup("minecraft:turtle")
+	return ok && e.H().Type() == t
+}
 
 // registerGoals ports Cat.registerGoals and the CatAvoidEntityGoal
 // Cat.reassessTameGoals gives stray cats.
@@ -44,7 +47,7 @@ func (b *catBehaviour) registerGoals(m *Mob) {
 	ai.Goals.Add(2, newSitWhenOrderedToGoal())
 	ai.Goals.Add(3, &catRelaxOnOwnerGoal{cat: b})
 	ai.Goals.Add(4, tempt)
-	ai.Goals.Add(5, &catLieOnBlockGoal{goalFlags: goalFlags{GoalJump | GoalMove}, moveToBlock: moveToBlock{verticalStart: -2, startDelay: 40}, cat: b})
+	ai.Goals.Add(5, &catLieOnBlockGoal{goalFlags: goalFlags{GoalJump | GoalMove}, cat: b})
 	ai.Goals.Add(6, newFollowOwnerGoal(1, 10, 5))
 	ai.Goals.Add(7, &catSitOnBlockGoal{goalFlags: goalFlags{GoalMove | GoalJump}, cat: b})
 	ai.Goals.Add(8, newLeapAtTargetGoal(.3))
@@ -220,7 +223,7 @@ func (g *ocelotAttackGoal) Tick(m *Mob) {
 // to a bed or furnace within eight blocks and lies down on it.
 type catLieOnBlockGoal struct {
 	goalFlags
-	moveToBlock
+	blockVisit
 	cat *catBehaviour
 }
 
@@ -231,24 +234,24 @@ func (g *catLieOnBlockGoal) valid(m *Mob, pos cube.Pos) bool {
 
 func (g *catLieOnBlockGoal) CanUse(m *Mob) bool {
 	c := g.cat
-	return c.tamed && !c.orderedToSit && !c.lying && g.moveToBlock.canUse(m, 8, 6, g.valid)
+	return c.tamed && !c.orderedToSit && !c.lying && g.search(m, 8, -2, 6, 40, g.valid)
 }
 
 func (g *catLieOnBlockGoal) CanContinueToUse(m *Mob) bool {
-	return g.moveToBlock.canContinueToUse(m, g.valid)
+	return g.canStay(m, g.valid)
 }
 
 func (g *catLieOnBlockGoal) RequiresUpdateEveryTick() bool { return true }
 
 func (g *catLieOnBlockGoal) Start(m *Mob) {
-	g.moveToBlock.start(m, 1.1)
+	g.start(m, 1.1)
 	g.cat.inSittingPose = false
 }
 
 func (g *catLieOnBlockGoal) Stop(*Mob) { g.cat.lying = false }
 
 func (g *catLieOnBlockGoal) Tick(m *Mob) {
-	g.moveToBlock.tick(m, 1.1)
+	g.tick(m, 1.1, 1, 40)
 	g.cat.inSittingPose = false
 	g.cat.lying = g.reached
 }
@@ -257,7 +260,7 @@ func (g *catLieOnBlockGoal) Tick(m *Mob) {
 // down on a closed chest, a lit furnace or the foot of a bed.
 type catSitOnBlockGoal struct {
 	goalFlags
-	moveToBlock
+	blockVisit
 	cat *catBehaviour
 }
 
@@ -281,24 +284,24 @@ func (g *catSitOnBlockGoal) valid(m *Mob, pos cube.Pos) bool {
 }
 
 func (g *catSitOnBlockGoal) CanUse(m *Mob) bool {
-	return g.cat.tamed && !g.cat.orderedToSit && g.moveToBlock.canUse(m, 8, 1, g.valid)
+	return g.cat.tamed && !g.cat.orderedToSit && g.search(m, 8, 0, 1, 0, g.valid)
 }
 
 func (g *catSitOnBlockGoal) CanContinueToUse(m *Mob) bool {
-	return g.moveToBlock.canContinueToUse(m, g.valid)
+	return g.canStay(m, g.valid)
 }
 
 func (g *catSitOnBlockGoal) RequiresUpdateEveryTick() bool { return true }
 
 func (g *catSitOnBlockGoal) Start(m *Mob) {
-	g.moveToBlock.start(m, .8)
+	g.start(m, .8)
 	g.cat.inSittingPose = false
 }
 
 func (g *catSitOnBlockGoal) Stop(*Mob) { g.cat.inSittingPose = false }
 
 func (g *catSitOnBlockGoal) Tick(m *Mob) {
-	g.moveToBlock.tick(m, .8)
+	g.tick(m, .8, 1, 40)
 	g.cat.inSittingPose = g.reached
 }
 
@@ -399,6 +402,31 @@ func catGiftChance(tx *world.Tx) float64 {
 	return 0
 }
 
+// catGiftLanding finds the first teleportable floor below the chosen
+// position. An unsuitable floor or obstructed landing cancels the attempt.
+func catGiftLanding(m *Mob, dest mgl64.Vec3) (mgl64.Vec3, bool) {
+	pos := cube.PosFromVec3(dest)
+	if !m.tx.ChunkLoaded(world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}) {
+		return dest, false
+	}
+	const forbidden = "minecraft:cat_does_not_teleport_to"
+	for pos[1] > m.tx.Range().Min() {
+		pos = pos.Side(cube.FaceDown)
+		floor := m.tx.Block(pos)
+		if !blockInTag(floor, "minecraft:entities_can_teleport_to") {
+			dest[1]--
+			continue
+		}
+		if blockInTag(floor, forbidden) {
+			return dest, false
+		}
+		box := m.H().Type().BBox(m.Self).Translate(dest)
+		invalid := func(p cube.Pos) bool { return blockInTag(m.tx.Block(p), forbidden) }
+		return dest, boxFreeOfLiquid(m, box) && !boxCollidesWithBlocks(m.tx, box) && !anyBlockPosition(box, invalid)
+	}
+	return dest, false
+}
+
 // giveMorningGift ports CatRelaxOnOwnerGoal.giveMorningGift: the cat
 // teleports near where it lies and drops its gift in front of it.
 func (g *catRelaxOnOwnerGoal) giveMorningGift(m *Mob) {
@@ -407,7 +435,10 @@ func (g *catRelaxOnOwnerGoal) giveMorningGift(m *Mob) {
 	x := float64(pos[0] + int(r.NextInt(11)) - 5)
 	y := float64(pos[1] + int(r.NextInt(5)) - 2)
 	z := float64(pos[2] + int(r.NextInt(11)) - 5)
-	randomTeleport(m, x, y, z, func(b world.Block) bool { return blockInTag(b, "minecraft:cat_does_not_teleport_to") }, func(float64, float64, float64) bool { return true })
+	if dest, ok := catGiftLanding(m, mgl64.Vec3{x, y, z}); ok {
+		m.Teleport(dest)
+		m.AI.nav.Stop()
+	}
 	pos = m.BlockPos()
 	stacks, err := loot.Generate("minecraft:gameplay/cat_morning_gift", int64(r.NextLong()), loot.Context{Tx: m.tx, Origin: m.data.Pos, ThisEntity: m.Self})
 	if err != nil {

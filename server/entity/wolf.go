@@ -417,7 +417,7 @@ func (w *Wolf) FinalizeSpawn(_ string, random *vanilla.Random) {
 	if pack, ok := shared.(wolfPackSpawnGroup); ok {
 		b.variant = pack.variant
 	} else {
-		b.variant = wolfVariantIn(spawnBiome(w.Ent))
+		b.variant = wolfVariantIn(animalSpawnBiome(w.Ent))
 		if group != nil {
 			group.Data = wolfPackSpawnGroup{variant: b.variant}
 		}

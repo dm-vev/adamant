@@ -75,7 +75,7 @@ func (s *foxState) registerGoals(m *Mob) {
 	ai.Goals.Add(7, &foxSleepGoal{goalFlags: goalFlags{GoalMove | GoalLook | GoalJump}, fox: s, countdown: int(m.Random().NextInt(int32(reducedTickDelay(140))))})
 	ai.Goals.Add(8, foxFollowParentGoal{newFollowParentGoal(1.25), s})
 	ai.Goals.Add(9, &foxStrollThroughVillageGoal{goalFlags: goalFlags{GoalMove}, fox: s, interval: reducedTickDelay(200)})
-	ai.Goals.Add(10, &foxEatBerriesGoal{moveToBlock: moveToBlock{acceptedDistance: 2, recalcInterval: 100}, fox: s})
+	ai.Goals.Add(10, &foxEatBerriesGoal{fox: s})
 	ai.Goals.Add(10, newLeapAtTargetGoal(.4))
 	ai.Goals.Add(11, newWaterAvoidingRandomStrollGoal(1))
 	ai.Goals.Add(11, &foxSearchForItemsGoal{goalFlags: goalFlags{GoalMove}, fox: s})

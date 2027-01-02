@@ -96,7 +96,7 @@ func (b *llamaBehaviour) ledByTrader(e *Ent, tx *world.Tx) bool {
 }
 
 // leashedTrader returns the wandering trader whose lead holds the mob.
-func leashedTrader(e *Ent, tx *world.Tx) (*wanderingTrader, bool) {
+func leashedTrader(e *Ent, tx *world.Tx) (world.Entity, bool) {
 	if e == nil || e.H() == nil || tx == nil {
 		return nil, false
 	}
@@ -108,8 +108,11 @@ func leashedTrader(e *Ent, tx *world.Tx) (*wanderingTrader, bool) {
 	if !ok {
 		return nil, false
 	}
-	trader, ok := candidate.(*wanderingTrader)
-	return trader, ok
+	trader, ok := DefaultRegistry.Lookup("minecraft:wandering_trader")
+	if !ok || candidate.H().Type() != trader {
+		return nil, false
+	}
+	return candidate, true
 }
 
 // traderLlamaDespawn ports TraderLlama.maybeDespawn: an untamed, unnamed
@@ -123,8 +126,8 @@ func (b *llamaBehaviour) traderLlamaDespawn(e *Ent, tx *world.Tx) bool {
 	if b.traderDespawn == 0 {
 		b.traderDespawn = 47999
 	}
-	if leashedToTrader {
-		b.traderDespawn = trader.DespawnDelay() - 1
+	if holder, ok := trader.(interface{ DespawnDelay() int }); ok {
+		b.traderDespawn = holder.DespawnDelay() - 1
 	} else {
 		b.traderDespawn--
 	}

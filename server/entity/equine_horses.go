@@ -250,8 +250,9 @@ func (b *equineBehaviour) finalizeMount(m *Mount, reason string, random *vanilla
 		// ZombieHorse.finalizeSpawn: zombie horses spawn ridden by a zombie
 		// with an iron spear.
 		opts := world.EntitySpawnOpts{Position: m.Position(), Rotation: cube.Rotation{m.Rotation().Yaw(), 0}, SpawnReason: reason}
-		if zomb, ok := m.tx.AddEntity(NewZombie(opts)).(*zombie); ok {
-			zomb.state().main = item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+		zomb := m.tx.AddEntity(NewZombie(opts))
+		if gear, ok := equipmentHolderOf(zomb); ok {
+			*gear.equipment(slotMainhand) = item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
 			m.addMobPassenger(m.tx, zomb, false)
 		}
 	}
@@ -361,22 +362,24 @@ func (b *equineBehaviour) springSkeletonTrap(m *Mob) {
 // trapSkeleton ports SkeletonTrapGoal.createSkeleton: a skeleton in an iron
 // helmet unless it wears another, whose weapon and helmet are enchanted as
 // mob spawn equipment.
-func trapSkeleton(tx *world.Tx, difficulty world.LocalDifficulty, pos mgl64.Vec3) *skeleton {
-	skel, ok := tx.AddEntity(NewSkeleton(world.EntitySpawnOpts{Position: pos, SpawnReason: "triggered"})).(*skeleton)
+func trapSkeleton(tx *world.Tx, difficulty world.LocalDifficulty, pos mgl64.Vec3) world.Entity {
+	skel := tx.AddEntity(NewSkeleton(world.EntitySpawnOpts{Position: pos, SpawnReason: "triggered"}))
+	m, ok := mobOf(skel)
 	if !ok {
 		return nil
 	}
-	skel.SetPersistenceRequired(true)
-	if ai, _ := skel.Ent.mobAI(); ai != nil {
-		ai.setInvulnerableTime(tx, 60)
+	gear, ok := equipmentHolderOf(skel)
+	if !ok {
+		return nil
 	}
-	s := skel.state()
-	if s.head.Empty() {
-		s.head = item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1)
+	m.Ent.SetPersistenceRequired(true)
+	m.AI.setInvulnerableTime(tx, 60)
+	main, head := gear.equipment(slotMainhand), gear.equipment(slotHead)
+	if head.Empty() {
+		*head = item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1)
 	}
-	m, _ := mobOf(skel)
 	enchant := func(stack item.Stack) item.Stack {
-		if stack.Empty() || m == nil {
+		if stack.Empty() {
 			return stack
 		}
 		var types []item.EnchantmentType
@@ -389,18 +392,7 @@ func trapSkeleton(tx *world.Tx, difficulty world.LocalDifficulty, pos mgl64.Vec3
 		}
 		return enchanted
 	}
-	s.main, s.head = enchant(s.main), enchant(s.head)
-	viewers := tx.Viewers(pos)
-	var itemsB, armourB world.Broadcast
-	for _, v := range viewers {
-		if bv, ok := v.(world.EntityBroadcastViewer); ok {
-			bv.ViewEntityItemsShared(skel, &itemsB)
-			bv.ViewEntityArmourShared(skel, &armourB)
-		} else {
-			v.ViewEntityItems(skel)
-			v.ViewEntityArmour(skel)
-		}
-	}
-	tx.ReleaseViewers(viewers)
+	*main, *head = enchant(*main), enchant(*head)
+	viewEquipment(tx, skel)
 	return skel
 }

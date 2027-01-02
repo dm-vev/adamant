@@ -58,11 +58,10 @@ func (p *Pig) ShearEquipment(tx *world.Tx, user world.Entity) bool {
 
 // ShearEquipment shears the saddle off a strider nobody rides.
 func (s *strider) ShearEquipment(tx *world.Tx, user world.Entity) bool {
-	b := s.b()
-	if !b.saddled || b.passenger != nil {
+	if !s.Saddled() || isVehicle(s) {
 		return false
 	}
-	b.saddled = false
+	s.b().saddled = false
 	s.updateState()
 	shearOff(tx, s, user, item.NewStack(item.Saddle{}, 1), 1.6, "unsaddle")
 	return true

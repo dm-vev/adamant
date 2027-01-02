@@ -242,7 +242,7 @@ func (c *Chicken) FinalizeSpawn(_ string, r *vanilla.Random) {
 		return
 	}
 	b := c.behaviour()
-	b.variant = farmVariantIndex(templateFarmTemperature(spawnBiome(c.Ent)), "temperate", "cold", "warm")
+	b.variant = farmVariantIndex(farmClimate(animalSpawnBiome(c.Ent)), "temperate", "cold", "warm")
 	b.soundVariant = [...]string{"classic", "picky"}[r.NextInt(2)]
 }
 

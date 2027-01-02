@@ -2,6 +2,7 @@ package entity
 
 import (
 	"math"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
@@ -250,7 +251,7 @@ func (b *armadilloBehaviour) scaredBy(m *Mob, e world.Entity) bool {
 	if !m.BBox().GrowVec3(mgl64.Vec3{7, 2, 7}).IntersectsWith(e.H().Type().BBox(e).Translate(e.Position())) {
 		return false
 	}
-	if witherFriend(e) {
+	if armadilloFearsSpecies(e.H().Type().EncodeEntity()) {
 		return true
 	}
 	if attacker, _ := m.LastHurtBy(); attacker != nil && attacker.H() == e.H() {
@@ -261,6 +262,16 @@ func (b *armadilloBehaviour) scaredBy(m *Mob, e world.Entity) bool {
 		return ok && s.Sprinting() || isPassenger(e)
 	}
 	return false
+}
+
+// armadilloFearsSpecies matches the undead, including the undead mounts.
+func armadilloFearsSpecies(id string) bool {
+	switch id {
+	case "minecraft:wither", "minecraft:phantom", "minecraft:zoglin", "minecraft:zombie_horse",
+		"minecraft:skeleton_horse", "minecraft:zombie_nautilus", "minecraft:camel_husk":
+		return true
+	}
+	return zombieClass[id] || slices.Contains(abstractSkeletonTypes, id)
 }
 
 // newArmadilloBrain ports ArmadilloAi and the brain provider of Armadillo.

@@ -224,7 +224,7 @@ func (b *ironGolemState) registerGoals(m *Mob) {
 	}, false)
 	enemies.RandomInterval = reducedTickDelay(5)
 	ai.Targets.Add(3, enemies)
-	ai.Targets.Add(4, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1})
+	ai.Targets.Add(4, newUniversalAngerGoal(false))
 }
 
 // canAttackEntity ports IronGolem.canAttack: a golem a player built never

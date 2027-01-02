@@ -202,8 +202,12 @@ func snowGolemThrow(m *Mob, target world.Entity, _ float64) {
 }
 
 func newGolemSnowball(opts world.EntitySpawnOpts, owner world.Entity) *world.EntityHandle {
+	// Keep the normal snowball's target damage as well as the golem's
+	// additional hit callback.
 	conf := snowballConf
-	conf.Owner = ownerHandle(owner)
+	if owner != nil {
+		conf.Owner = owner.H()
+	}
 	conf.Hit = func(projectile *Ent, tx *world.Tx, result trace.Result) {
 		hit, ok := result.(trace.EntityResult)
 		if !ok || hit.Entity().H().Type().EncodeEntity() != "minecraft:blaze" {
@@ -214,7 +218,8 @@ func newGolemSnowball(opts world.EntitySpawnOpts, owner world.Entity) *world.Ent
 			living.Hurt(3, ProjectileDamageSource{Projectile: projectile, Owner: attacker})
 		}
 	}
-	return opts.New(entitySnowballType, conf)
+	snowball, _ := DefaultRegistry.Lookup("minecraft:snowball")
+	return opts.New(snowball, conf)
 }
 
 type golemFireDamage struct{}

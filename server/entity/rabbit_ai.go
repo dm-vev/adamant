@@ -205,7 +205,7 @@ func (g rabbitAvoidEntityGoal) CanUse(m *Mob) bool {
 // down a stage once it stands on it.
 type raidGardenGoal struct {
 	goalFlags
-	moveToBlock
+	blockVisit
 	rabbit               *rabbitBehaviour
 	wantsToRaid, canRaid bool
 }
@@ -218,19 +218,19 @@ func (g *raidGardenGoal) CanUse(m *Mob) bool {
 		g.canRaid = false
 		g.wantsToRaid = g.rabbit.moreCarrotTicks <= 0
 	}
-	return g.moveToBlock.canUse(m, 16, 1, g.validTarget)
+	return g.search(m, 16, 0, 1, 0, g.validTarget)
 }
 
 func (g *raidGardenGoal) CanContinueToUse(m *Mob) bool {
-	return g.canRaid && g.moveToBlock.canContinueToUse(m, g.validTarget)
+	return g.canRaid && g.canStay(m, g.validTarget)
 }
 
 func (g *raidGardenGoal) RequiresUpdateEveryTick() bool { return true }
 
-func (g *raidGardenGoal) Start(m *Mob) { g.moveToBlock.start(m, .7) }
+func (g *raidGardenGoal) Start(m *Mob) { g.start(m, .7) }
 
 func (g *raidGardenGoal) Tick(m *Mob) {
-	g.moveToBlock.tick(m, .7)
+	g.tick(m, .7, 1, 40)
 	m.AI.look.SetLookAtWith(float64(g.pos[0])+.5, float64(g.pos[1]+1), float64(g.pos[2])+.5, 10, m.AI.MaxHeadPitch)
 	if !g.reached {
 		return

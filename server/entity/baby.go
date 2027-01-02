@@ -9,9 +9,9 @@ func (m *hostileLiving) Baby() bool {
 
 func (p *Piglin) Baby() bool          { return p.p().baby }
 func (z *ZombifiedPiglin) Baby() bool { return z.z().baby }
-func (h *hoglin) Baby() bool          { return h.beast().age < 0 }
-func (z *zoglin) Baby() bool          { return z.beast().age < 0 }
-func (s *strider) Baby() bool         { return s.b().age < 0 }
+func (h *hoglin) Baby() bool          { return h.Age() < 0 }
+func (z *zoglin) Baby() bool          { return z.Age() < 0 }
+func (s *strider) Baby() bool         { return s.Age() < 0 }
 func (m *Mount) Baby() bool           { return m.b().ageTicks < 0 }
 func (f *Fox) Baby() bool             { return f.b().age < 0 }
 func (g *Goat) Baby() bool            { return g.behaviour().age < 0 }

@@ -68,7 +68,7 @@ func (b *beeBehaviour) registerGoals(m *Mob) {
 	angry := &nearestAttackableTargetGoal{targetGoal: newTargetGoal(true, false), RandomInterval: reducedTickDelay(10), IsType: isPlayerEntity}
 	angry.Selector = func(m *Mob, target world.Entity) bool { return b.angryAt(m, target) }
 	ai.Targets.Add(2, beeBecomeAngryTargetGoal{angry, b})
-	ai.Targets.Add(3, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: true})
+	ai.Targets.Add(3, newUniversalAngerGoal(true))
 }
 
 // walkTargetValue ports Bee.getWalkTargetValue: bees fly to air.

@@ -85,7 +85,7 @@ func imitateNearbyMobs(tx *world.Tx, e world.Entity, r interface {
 	box := e.H().Type().BBox(e).Translate(e.Position()).Grow(20)
 	var sounds []string
 	for other := range tx.EntitiesWithin(box) {
-		if name, ok := parrotImitations[other.H().Type().EncodeEntity()]; ok && isMobEntity(other) {
+		if name, ok := parrotImitations[other.H().Type().EncodeEntity()]; ok && parrotRecognisesMob(other) {
 			sounds = append(sounds, name)
 		}
 	}
@@ -189,6 +189,21 @@ type shoulderCarrier interface {
 	SetEntityOnShoulder(data map[string]any) bool
 }
 
+// Parrots follow and imitate living mobs, excluding players and armour stands.
+func parrotRecognisesMob(e world.Entity) bool {
+	_, living := e.(Living)
+	id := e.H().Type().EncodeEntity()
+	return living && id != "minecraft:player" && id != "minecraft:armor_stand"
+}
+
+func parrotOwnerInWater(tx *world.Tx, owner world.Entity) bool {
+	if m, ok := mobOf(owner); ok && m.AI.started {
+		return m.InWater()
+	}
+	box := owner.H().Type().BBox(owner).Translate(owner.Position()).Grow(-.001)
+	return anyBlockPosition(box, func(pos cube.Pos) bool { return pathWater(tx, pos) })
+}
+
 // landOnOwnersShoulderGoal ports LandOnOwnersShoulderGoal: a parrot that is
 // not ordered to sit lands on the shoulder of its owner when it touches it.
 type landOnOwnersShoulderGoal struct {
@@ -200,7 +215,7 @@ type landOnOwnersShoulderGoal struct {
 func (g *landOnOwnersShoulderGoal) CanUse(m *Mob) bool {
 	b := g.parrot
 	owner, ok := b.ownerEntity(m.tx).(shoulderCarrier)
-	if !ok || spectator(owner) || entityInWater(m.tx, owner) || inPowderSnow(m.tx, owner) {
+	if !ok || spectator(owner) || parrotOwnerInWater(m.tx, owner) || inPowderSnow(m.tx, owner) {
 		return false
 	}
 	if f, ok := owner.(interface{ Flying() bool }); ok && f.Flying() {
@@ -255,7 +270,7 @@ func newFollowMobGoal(speed, stopDistance, areaSize float64) *followMobGoal {
 
 func (g *followMobGoal) CanUse(m *Mob) bool {
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(g.areaSize)) {
-		if !isMobEntity(e) || e.H().Type() == m.H().Type() {
+		if !parrotRecognisesMob(e) || e.H().Type() == m.H().Type() {
 			continue
 		}
 		if i, ok := e.(interface{ Invisible() bool }); ok && i.Invisible() {

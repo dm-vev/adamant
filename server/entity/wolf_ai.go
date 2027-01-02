@@ -50,15 +50,21 @@ func (b *wolfBehaviour) registerGoals(m *Mob) {
 		}
 		return false
 	}, false, nil))
-	ai.Targets.Add(6, newNonTameRandomTargetGoal(func(e world.Entity) bool { return e.H().Type() == turtleType }, false, turtleBabyOnLand))
+	ai.Targets.Add(6, newNonTameRandomTargetGoal(isTurtle, false, turtleBabyOnLand))
 	ai.Targets.Add(7, newNearestAttackableTypesGoal(abstractSkeletonTypes, false))
-	ai.Targets.Add(8, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: true})
+	ai.Targets.Add(8, newUniversalAngerGoal(true))
+}
+
+// newUniversalAngerGoal gives each neutral mob its own hit timestamp.
+// Wolves and bees also alert nearby members of their species.
+func newUniversalAngerGoal(alertSameType bool) Goal {
+	return &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: alertSameType}
 }
 
 // turtleBabyOnLand ports Turtle.BABY_ON_LAND_SELECTOR.
 func turtleBabyOnLand(m *Mob, e world.Entity) bool {
 	t, ok := e.(*Turtle)
-	if !ok || t.b().age >= 0 {
+	if !ok || !t.Baby() {
 		return false
 	}
 	_, inWater := m.tx.Liquid(cube.PosFromVec3(t.Position()))

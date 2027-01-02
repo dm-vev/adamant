@@ -248,6 +248,7 @@ panda_ai.go passive
 panic.go ai
 parrot.go passive
 parrot_ai.go passive
+passive_layer_helpers.go core
 patrol.go villager
 phantom.go hostile
 phantom_ai.go hostile

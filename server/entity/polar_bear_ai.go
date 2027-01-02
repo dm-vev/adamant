@@ -44,7 +44,7 @@ func (s *polarBearState) registerGoals(m *Mob) {
 		IsType:   func(e world.Entity) bool { return e.H().Type() == entityFoxType },
 		Selector: func(*Mob, world.Entity) bool { return s.age >= 0 }}
 	ai.Targets.Add(4, foxes)
-	ai.Targets.Add(5, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1})
+	ai.Targets.Add(5, newUniversalAngerGoal(false))
 }
 
 // checkAndPerformAttack ports PolarBearMeleeAttackGoal.checkAndPerformAttack:

@@ -251,7 +251,7 @@ func (g foxMeleeAttackGoal) Start(m *Mob) {
 // bush with berries or glow berries within twelve blocks, sniffing, waits
 // two seconds and picks them.
 type foxEatBerriesGoal struct {
-	moveToBlock
+	blockVisit
 	fox         *foxState
 	ticksWaited int
 }
@@ -273,11 +273,11 @@ func (g *foxEatBerriesGoal) valid(m *Mob, pos cube.Pos) bool {
 }
 
 func (g *foxEatBerriesGoal) CanUse(m *Mob) bool {
-	return !g.fox.sleeping && g.moveToBlock.canUse(m, 12, 1, g.valid)
+	return !g.fox.sleeping && g.search(m, 12, 0, 1, 0, g.valid)
 }
 
 func (g *foxEatBerriesGoal) CanContinueToUse(m *Mob) bool {
-	return g.moveToBlock.canContinueToUse(m, g.valid)
+	return g.canStay(m, g.valid)
 }
 
 func (g *foxEatBerriesGoal) RequiresUpdateEveryTick() bool { return true }
@@ -285,7 +285,7 @@ func (g *foxEatBerriesGoal) RequiresUpdateEveryTick() bool { return true }
 func (g *foxEatBerriesGoal) Start(m *Mob) {
 	g.ticksWaited = 0
 	g.fox.sitting = false
-	g.moveToBlock.start(m, 1.2)
+	g.start(m, 1.2)
 }
 
 func (g *foxEatBerriesGoal) Tick(m *Mob) {
@@ -298,7 +298,7 @@ func (g *foxEatBerriesGoal) Tick(m *Mob) {
 	} else if m.Random().NextFloat() < .05 {
 		m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.fox.sniff", Volume: 1, Pitch: 1})
 	}
-	g.moveToBlock.tick(m, 1.2)
+	g.tick(m, 1.2, 2, 100)
 }
 
 // pick ports FoxEatBerriesGoal.onReachedTarget: the fox takes a berry into
@@ -341,14 +341,23 @@ type foxSearchForItemsGoal struct {
 	fox *foxState
 }
 
+// readyGroundItem checks the exact zero delay used by foxes and pandas.
+// pickableItem also permits negative delays and rejects empty stacks.
+func readyGroundItem(e world.Entity) (*ItemBehaviour, bool) {
+	i, ok := e.(*Ent)
+	if !ok || i.H().Type() != ItemType {
+		return nil, false
+	}
+	b, ok := i.Behaviour().(*ItemBehaviour)
+	return b, ok && b.pickupDelay == 0
+}
+
 // items returns the item entities within eight blocks a fox may pick up.
 func (g *foxSearchForItemsGoal) items(m *Mob) []world.Entity {
 	var items []world.Entity
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(8)) {
-		if i, ok := e.(*Ent); ok && i.H().Type() == ItemType {
-			if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 {
-				items = append(items, e)
-			}
+		if _, ok := readyGroundItem(e); ok {
+			items = append(items, e)
 		}
 	}
 	return items

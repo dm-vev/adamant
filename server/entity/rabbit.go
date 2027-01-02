@@ -275,7 +275,7 @@ func (r *Rabbit) FinalizeSpawn(reason string, j *vanilla.Random) {
 		b.variant = 99
 		b.killer = true
 	} else {
-		b.variant = rabbitVariantIn(spawnBiome(r.Ent), int(j.NextInt(100)))
+		b.variant = rabbitVariantIn(animalSpawnBiome(r.Ent), int(j.NextInt(100)))
 	}
 	if group != nil {
 		group.Data = b.variant
