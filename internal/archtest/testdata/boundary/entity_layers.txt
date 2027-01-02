@@ -89,9 +89,9 @@
 #	spawn      from ai           11
 #	spawn      from aquatic       3
 #	spawn      from core         33
-#	spawn      from hostile       3
-#	spawn      from passive      11
-#	spawn      from villager     12
+#	spawn      from hostile       1
+#	spawn      from passive       9
+#	spawn      from villager      7
 #	vehicle    from ai           21
 #	vehicle    from core         13
 #	vehicle    from object        1

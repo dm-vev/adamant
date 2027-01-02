@@ -4,9 +4,47 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
+
+func TestSpawnEggVillagerInheritsType(t *testing.T) {
+	w := world.Config{Synchronous: true, Entities: DefaultRegistry}.New()
+	defer w.Close()
+	desert, ok := world.BiomeByName("desert")
+	if !ok {
+		t.Fatal("unknown desert biome")
+	}
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{1, 64, 1}
+		tx.SetBiome(cube.PosFromVec3(pos), desert)
+		parent := tx.AddEntity(NewVillager(world.EntitySpawnOpts{Position: pos})).(*Villager)
+		parent.SetProfession("minecraft:farmer")
+		for _, tc := range []struct {
+			seed int64
+			want string
+		}{{0, "minecraft:plains"}, {4096, "minecraft:desert"}} {
+			*tx.RegionRandom() = vanilla.NewLegacyRandom(tc.seed)
+			wantRandom := *tx.RegionRandom()
+			wantRandom.NextDouble()
+			h := w.EntityRegistry().Config().SpawnEggOffspring(tx, parent, nil)
+			e, ok := h.Entity(tx)
+			if !ok {
+				t.Error("villager egg did not add a child")
+				continue
+			}
+			child := e.(*Villager)
+			child.FinalizeSpawn("breeding", nil)
+			if child.Position() != pos || child.Age() != -24000 || child.Profession() != "minecraft:none" || child.MerchantLevel() != 1 || child.Variant() != tc.want {
+				t.Errorf("seed %d: position=%v age=%d profession=%s level=%d type=%s, want %s", tc.seed, child.Position(), child.Age(), child.Profession(), child.MerchantLevel(), child.Variant(), tc.want)
+			}
+			if tx.RegionRandom().State() != wantRandom.State() {
+				t.Errorf("seed %d: expected exactly one variant draw", tc.seed)
+			}
+		}
+	})
+}
 
 // TestSpawnedMobsTakeTheirBiomeVariant follows the finalizeSpawn variant
 // selection of Java 26.

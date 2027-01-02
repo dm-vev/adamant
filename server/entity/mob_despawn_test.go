@@ -110,6 +110,77 @@ func TestMobDespawnEdgeCases(t *testing.T) {
 	})
 }
 
+func TestDespawnWithPlayerInAnotherRegion(t *testing.T) {
+	w := world.Config{Synchronous: true, Regions: true, Entities: entity.DefaultRegistry}.New()
+	defer w.Close()
+	w.SetDifficulty(world.DifficultyNormal)
+	var plain, persistent *world.EntityHandle
+	<-w.Exec(func(tx *world.Tx) {
+		p := addSurvivalPlayer(tx, mgl64.Vec3{8, 64, 0})
+		plain = entity.NewHusk(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}})
+		persistent = entity.NewHusk(world.EntitySpawnOpts{Position: mgl64.Vec3{2, 64, 0}})
+		if tx.AddEntity(plain).(*entity.Husk).DespawnCheck(tx) {
+			t.Error("husk despawned with a nearby player")
+		}
+		tx.AddEntity(persistent).(*entity.Husk).SetPersistenceRequired(true)
+		// Synchronous region ticks share the owner's warm cache. Reinsert
+		// the same handle so its owning column changes before the next tick.
+		h := tx.RemoveEntity(p)
+		h.SetPosition(mgl64.Vec3{2048, 64, 0})
+		tx.AddEntity(h)
+	})
+	w.AdvanceTick()
+	<-w.Exec(func(tx *world.Tx) {
+		if _, ok := plain.Entity(tx); ok {
+			t.Error("ordinary husk remained with the only player in a distant region")
+		}
+		if _, ok := persistent.Entity(tx); !ok {
+			t.Error("persistent husk despawned")
+		}
+	})
+}
+
+// BenchmarkMobDespawn64 measures one pass over 64 mobs without ticking their
+// other AI. The corners put some mobs within 32 blocks and others between
+// 32 and 128. In the crowded case every mob has a player nearby.
+func BenchmarkMobDespawn64(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		step int
+	}{
+		{"FourPlayers", 128},
+		{"Crowded", 16},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			w := world.Config{Synchronous: true, Entities: entity.DefaultRegistry}.New()
+			b.Cleanup(func() { _ = w.Close() })
+			w.SetDifficulty(world.DifficultyNormal)
+			b.ReportAllocs()
+			<-w.Exec(func(tx *world.Tx) {
+				for x := 0; x <= 128; x += tc.step {
+					for z := 0; z <= 128; z += tc.step {
+						addSurvivalPlayer(tx, mgl64.Vec3{float64(x), 64, float64(z)})
+					}
+				}
+				var mobs [64]*entity.Husk
+				for i := range mobs {
+					pos := mgl64.Vec3{float64(i%8*16 + 8), 64, float64(i/8*16 + 8)}
+					mobs[i] = tx.AddEntity(entity.NewHusk(world.EntitySpawnOpts{Position: pos})).(*entity.Husk)
+					if mobs[i].DespawnCheck(tx) {
+						b.Error("unexpected despawn during warmup")
+						return
+					}
+				}
+				for b.Loop() {
+					for _, mob := range mobs {
+						mob.DespawnCheck(tx)
+					}
+				}
+			})
+		})
+	}
+}
+
 func BenchmarkMobTickTown100(b *testing.B) {
 	w := world.Config{Synchronous: true, Entities: entity.DefaultRegistry}.New()
 	b.Cleanup(func() { _ = w.Close() })

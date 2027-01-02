@@ -111,7 +111,12 @@ func spawnWanderingTrader(tx *world.Tx, random *vanilla.Random) bool {
 		return false
 	}
 	handle := NewWanderingTrader(world.EntitySpawnOpts{Position: pos.Vec3Middle(), SpawnReason: "event"})
-	e, ok := tx.AddEntity(handle).(*wanderingTrader)
+	e, ok := tx.AddEntity(handle).(interface {
+		world.Entity
+		SetDespawnDelay(int)
+		SetWanderTarget(cube.Pos)
+		SetHome(cube.Pos, int)
+	})
 	if !ok {
 		return false
 	}
@@ -125,7 +130,7 @@ func spawnWanderingTrader(tx *world.Tx, random *vanilla.Random) bool {
 }
 
 // spawnTraderLlama ports WanderingTraderSpawner.tryToSpawnLlamaFor.
-func spawnTraderLlama(tx *world.Tx, random *vanilla.Random, trader *wanderingTrader) {
+func spawnTraderLlama(tx *world.Tx, random *vanilla.Random, trader world.Entity) {
 	pos, ok := traderSpawnPosition(tx, random, cube.PosFromVec3(trader.Position()), 4)
 	if !ok {
 		return

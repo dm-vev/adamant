@@ -46,6 +46,10 @@ func despawnDistance(id string) float64 {
 // noDespawnDistance is MobCategory.getNoDespawnDistance: a mob within it never
 // leaves of its own accord.
 const noDespawnDistance = 32
+const noDespawnDistSqr = noDespawnDistance * noDespawnDistance
+
+// randomDespawnDelay is the number of idle ticks before the 1-in-800 roll.
+const randomDespawnDelay = 600
 
 // despawnSearch is the furthest despawn distance.
 const despawnSearch = 128
@@ -87,76 +91,99 @@ func (ai *MobAI) checkDespawn(m *Mob) bool {
 	if persistent && ai.noActionTime == 0 {
 		return false
 	}
-	const noDespawnDistSqr = noDespawnDistance * noDespawnDistance
-	nearest := -1.0
-	// Pass 1: check within the no-despawn radius (32 blocks). Any non-spectator
-	// player strictly within 32 blocks guarantees the mob stays and resets
-	// noActionTime, so we can stop on the first match.
-	for p := range m.tx.PlayersNear(m.data.Pos, noDespawnDistance) {
-		if spectator(p) {
-			continue
-		}
-		d := p.Position().Sub(m.data.Pos).LenSqr()
-		if d < noDespawnDistSqr {
-			nearest = d
-			break
-		}
-		if d == noDespawnDistSqr && (nearest < 0 || d < nearest) {
-			nearest = d
-		}
-	}
 	far := ai.despawnDist
 	if far == 0 {
 		far = despawnDistance(id)
 	}
+	nearest := ai.despawnPlayerDistance(m, persistent, far)
 	if nearest < 0 {
-		if persistent {
-			return false
-		}
-		farSqr := far * far
-		// Pass 2: check within this mob's instant-despawn radius. Since Pass 1
-		// found no player at or within 32 blocks, any player within far blocks
-		// satisfies noDespawnDistSqr < d <= farSqr <= 16384 and stops early.
-		for p := range m.tx.PlayersNear(m.data.Pos, far) {
-			if spectator(p) {
-				continue
-			}
-			if d := p.Position().Sub(m.data.Pos).LenSqr(); d <= farSqr {
-				nearest = d
-				break
-			}
-		}
-		// Pass 3: no player within far blocks; any non-spectator player
-		// anywhere in the world (or another region) is beyond farSqr.
-		if nearest < 0 {
-			for p := range m.tx.Players() {
-				if spectator(p) {
-					continue
-				}
-				nearest = p.Position().Sub(m.data.Pos).LenSqr()
-				break
-			}
-		}
-		if nearest < 0 {
-			if !m.tx.PlayersElsewhere() {
-				return false
-			}
-			// The nearest player is in another region, further than any
-			// despawn distance.
-			nearest = math.MaxFloat64
-		}
+		return false
 	}
 	if !persistent && nearest > far*far && mobRemoveWhenFarAway(m, id, nearest) {
 		discardMob(m)
 		return true
 	}
-	if !persistent && ai.noActionTime > 600 && m.Random().NextInt(800) == 0 && nearest > noDespawnDistSqr && mobRemoveWhenFarAway(m, id, nearest) {
+	if !persistent && ai.noActionTime > randomDespawnDelay && m.Random().NextInt(800) == 0 && nearest > noDespawnDistSqr && mobRemoveWhenFarAway(m, id, nearest) {
 		discardMob(m)
 		return true
 	} else if nearest < noDespawnDistSqr {
 		ai.noActionTime = 0
 	}
 	return false
+}
+
+type despawnPlayerKey struct{}
+
+// despawnPlayerDistance returns a squared distance sufficient for checkDespawn,
+// or -1 if there is no player to consider. Keep the random draw in checkDespawn:
+// even a player strictly inside 32 blocks can consume it before the timer resets.
+func (ai *MobAI) despawnPlayerDistance(m *Mob, persistent bool, far float64) float64 {
+	tx, pos := m.tx, m.data.Pos
+	farSqr := far * far
+	// Neighbouring mobs often share a player. Remember only the ID on this
+	// worker and recheck region ownership, game mode and position every time.
+	last := tx.Local(despawnPlayerKey{}, func() any { return new(int64) }).(*int64)
+	withinFar := -1.0
+	if *last != 0 {
+		if p, ok := tx.EntityByUniqueID(*last); ok && p.H().Type().EncodeEntity() == "minecraft:player" && !spectator(p) {
+			d := p.Position().Sub(pos).LenSqr()
+			// At zero idle ticks there is no timer to reset or roll to
+			// consume. Otherwise even an exact 32 needs a closer-player check.
+			if d < noDespawnDistSqr || ai.noActionTime == 0 && d <= farSqr {
+				return d
+			}
+			// An active timer still needs the 32-block search. Until the
+			// random roll is possible, this player settles the outer search.
+			if d <= farSqr && ai.noActionTime <= randomDespawnDelay {
+				withinFar = d
+			}
+		} else {
+			*last = 0
+		}
+	}
+	// At exactly 32 the timer neither resets nor causes a random despawn.
+	// Keep looking for a closer player before accepting that boundary.
+	nearest := -1.0
+	for p := range tx.PlayersNear(pos, noDespawnDistance) {
+		if spectator(p) {
+			continue
+		}
+		d := p.Position().Sub(pos).LenSqr()
+		if d <= noDespawnDistSqr {
+			*last = p.H().UniqueID()
+			if d < noDespawnDistSqr {
+				return d
+			}
+			nearest = d
+		}
+	}
+	if nearest >= 0 || persistent {
+		return nearest
+	}
+	if withinFar >= 0 {
+		return withinFar
+	}
+	for p := range tx.PlayersNear(pos, far) {
+		if spectator(p) {
+			continue
+		}
+		if d := p.Position().Sub(pos).LenSqr(); d <= farSqr {
+			*last = p.H().UniqueID()
+			return d
+		}
+	}
+	// Every local player is outside the instant-despawn radius. A player
+	// in another region already proves the world isn't empty, so skip the
+	// regional player snapshot that Players would allocate.
+	if tx.PlayersElsewhere() {
+		return math.MaxFloat64
+	}
+	for p := range tx.Players() {
+		if !spectator(p) {
+			return p.Position().Sub(pos).LenSqr()
+		}
+	}
+	return -1
 }
 
 // farAwayRemover is a mob whose class overrides Mob.removeWhenFarAway with
