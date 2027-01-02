@@ -195,7 +195,7 @@ func TestRound4HoglinConvertsInEnd(t *testing.T) {
 	t.Cleanup(func() { _ = w.Close() })
 	mustDo(t, w, func(tx *world.Tx) {
 		h := tx.AddEntity(NewHoglin(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64, 0.5}})).(*hoglin)
-		s := h.Behaviour().(*netherBeastState)
+		s := h.beast()
 		m := &Mob{Ent: h.Ent, AI: &s.ai, Self: h}
 		if !s.converting(m) {
 			t.Fatal("expected hoglin in the End to report converting=true")

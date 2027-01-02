@@ -12,10 +12,8 @@ import (
 
 // This file ports the goals of Java's Blaze and Ghast.
 
-func (s *netherState) mobAI() *MobAI { return &s.ai }
-
-// aiTickBlaze runs the MobAI of a blaze.
-func (s *netherState) aiTickBlaze(e *Ent, tx *world.Tx) *Movement {
+// Tick runs the MobAI of a blaze.
+func (s *blazeState) Tick(e *Ent, tx *world.Tx) *Movement {
 	ai := &s.ai
 	ai.MovementSpeed, ai.FollowRange, ai.EyeHeight = s.speed, 48, 1.53
 	// Blaze.aiStep: a blaze falls slowly.
@@ -30,15 +28,15 @@ func (s *netherState) aiTickBlaze(e *Ent, tx *world.Tx) *Movement {
 	return mov
 }
 
-// aiTickGhast runs the MobAI of a ghast.
-func (s *netherState) aiTickGhast(e *Ent, tx *world.Tx) *Movement {
+// Tick runs the MobAI of a ghast.
+func (s *ghastState) Tick(e *Ent, tx *world.Tx) *Movement {
 	ai := &s.ai
-	ai.FollowRange, ai.EyeHeight, ai.FlyingSpeed = 100, 2.6, .06
+	ai.FollowRange, ai.EyeHeight, ai.FlyingSpeed = 100, 2.6, ghastBaseSpeed
 	return ai.Tick(e, &ghast{e}, s.registerGhastGoals)
 }
 
 // registerBlazeGoals ports Blaze.registerGoals.
-func (s *netherState) registerBlazeGoals(m *Mob) {
+func (s *blazeState) registerBlazeGoals(m *Mob) {
 	ai := m.AI
 	ai.SetPathfindingMalus(PathWater, -1)
 	ai.SetPathfindingMalus(PathLava, 8)
@@ -57,7 +55,7 @@ func (s *netherState) registerBlazeGoals(m *Mob) {
 }
 
 // registerGhastGoals ports Ghast.registerGoals.
-func (s *netherState) registerGhastGoals(m *Mob) {
+func (s *ghastState) registerGhastGoals(m *Mob) {
 	ai := m.AI
 	ai.moveOverride = &s.ghastMove
 	ai.Goals.Add(5, &ghastRandomFloatAroundGoal{goalFlags: goalFlags{GoalMove}})
@@ -70,10 +68,7 @@ func (s *netherState) registerGhastGoals(m *Mob) {
 
 // customServerAiStep ports Blaze.customServerAiStep: a blaze rises to a
 // target above it, up to a height that changes every five seconds.
-func (s *netherState) customServerAiStep(m *Mob) {
-	if s.kind != blazeKind {
-		return
-	}
+func (s *blazeState) customServerAiStep(m *Mob) {
 	if s.heightTimer--; s.heightTimer <= 0 {
 		s.heightTimer = 100
 		r := m.Random()
@@ -85,12 +80,12 @@ func (s *netherState) customServerAiStep(m *Mob) {
 }
 
 // doHurtTarget ports Mob.doHurtTarget for a blaze.
-func (s *netherState) doHurtTarget(m *Mob, target world.Entity) bool {
+func (s *blazeState) doHurtTarget(m *Mob, target world.Entity) bool {
 	l, ok := target.(Living)
 	if !ok {
 		return false
 	}
-	if _, hurt := l.Hurt(s.attack, AttackDamageSource{Attacker: m.Self}); !hurt {
+	if _, hurt := l.Hurt(blazeAttackDamage, AttackDamageSource{Attacker: m.Self}); !hurt {
 		return false
 	}
 	l.KnockBack(m.data.Pos, .4, .4)
@@ -98,16 +93,13 @@ func (s *netherState) doHurtTarget(m *Mob, target world.Entity) bool {
 }
 
 // travel ports Ghast.travel: a ghast flies.
-func (s *netherState) travel(m *Mob, input mgl64.Vec3) bool {
-	if s.kind != ghastKind {
-		return false
-	}
+func (s *ghastState) travel(m *Mob, input mgl64.Vec3) bool {
 	m.AI.travelFlying(m, input, .02, .02, .02)
 	return true
 }
 
 // setBlazeCharged sets whether a blaze burns, charging its fireballs.
-func (s *netherState) setBlazeCharged(m *Mob, charged bool) {
+func (s *blazeState) setBlazeCharged(m *Mob, charged bool) {
 	if s.charging != charged {
 		s.charging = charged
 		m.updateState()
@@ -129,7 +121,7 @@ func (g *blazeAttackGoal) CanUse(m *Mob) bool {
 func (g *blazeAttackGoal) Start(*Mob) { g.attackStep = 0 }
 
 func (g *blazeAttackGoal) Stop(m *Mob) {
-	m.Behaviour().(*netherState).setBlazeCharged(m, false)
+	m.Behaviour().(*blazeState).setBlazeCharged(m, false)
 	g.lastSeen = 0
 }
 
@@ -141,7 +133,7 @@ func (g *blazeAttackGoal) Tick(m *Mob) {
 	if target == nil {
 		return
 	}
-	s := m.Behaviour().(*netherState)
+	s := m.Behaviour().(*blazeState)
 	sight := m.HasLineOfSight(target)
 	if sight {
 		g.lastSeen = 0
@@ -422,7 +414,7 @@ func (g *ghastShootFireballGoal) CanUse(m *Mob) bool { return m.Target() != nil 
 func (g *ghastShootFireballGoal) Start(*Mob) { g.chargeTime = 0 }
 
 func (g *ghastShootFireballGoal) Stop(m *Mob) {
-	m.Behaviour().(*netherState).setGhastCharging(m, false)
+	m.Behaviour().(*ghastState).setGhastCharging(m, false)
 }
 
 func (g *ghastShootFireballGoal) RequiresUpdateEveryTick() bool { return true }
@@ -432,7 +424,7 @@ func (g *ghastShootFireballGoal) Tick(m *Mob) {
 	if target == nil {
 		return
 	}
-	s := m.Behaviour().(*netherState)
+	s := m.Behaviour().(*ghastState)
 	eye := mgl64.Vec3{m.data.Pos[0], m.EyeY(), m.data.Pos[2]}
 	if target.Position().Sub(m.data.Pos).LenSqr() < 4096 && lineOfSight(m.tx, eye, mgl64.Vec3{target.Position()[0], entityEyeY(target), target.Position()[2]}) {
 		g.chargeTime++
@@ -459,7 +451,7 @@ func (g *ghastShootFireballGoal) Tick(m *Mob) {
 }
 
 // setGhastCharging sets whether a ghast opens its mouth to shoot.
-func (s *netherState) setGhastCharging(m *Mob, charging bool) {
+func (s *ghastState) setGhastCharging(m *Mob, charging bool) {
 	if s.charging != charging {
 		s.charging = charging
 		m.updateState()
