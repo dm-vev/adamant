@@ -830,6 +830,10 @@ type Boat struct {
 	*Ent
 }
 
+// Only regular boats suppress the jump control of their riders.
+func (*Boat) preventsRiderJump() bool      { return true }
+func (*ChestBoat) preventsRiderJump() bool { return false }
+
 func (b *Boat) base() *boatBehaviour {
 	return boatBaseBehaviour(b.Behaviour())
 }

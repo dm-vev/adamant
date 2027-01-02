@@ -735,7 +735,7 @@ func (m *hostileMob) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	if m.Dead() {
 		b.dead = true
 		m.viewAction(DeathAction{})
-		m.tx.Raids().RaiderKilled(m, raidDamageAttacker(s))
+		m.tx.Raids().RaiderKilled(m, directDamageAttacker(s))
 		m.dropLoot(s)
 		_ = m.CloseIn(m.tx)
 	}
@@ -1045,38 +1045,6 @@ func finalizeZombieSpawn(reason string, difficulty world.LocalDifficulty, r *van
 	halloweenHead(h, r)
 	return
 }
-func raidDamageAttacker(src world.DamageSource) world.Entity {
-	switch source := src.(type) {
-	case AttackDamageSource:
-		return source.Attacker
-	case SpearDamageSource:
-		return source.Attacker
-	case MaceSmashDamageSource:
-		return source.Attacker
-	case ProjectileDamageSource:
-		return source.Owner
-	case WindChargeDamageSource:
-		return source.Owner
-	case *AttackDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *SpearDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *MaceSmashDamageSource:
-		if source != nil {
-			return source.Attacker
-		}
-	case *ProjectileDamageSource:
-		if source != nil {
-			return source.Owner
-		}
-	}
-	return nil
-}
-
 func (m *hostileMob) FinalizeSpawn(reason string, r *vanilla.Random) {
 	if r == nil {
 		return

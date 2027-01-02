@@ -236,7 +236,7 @@ func entityLayerMatrix(uses []entityLayerUse) string {
 	slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0]+" "+a[1], b[0]+" "+b[1]) })
 	var b strings.Builder
 	b.WriteString("# Distinct unexported identifiers that each group takes from each other, as of the last regeneration.\n")
-	b.WriteString("# They are recorded here, not checked: only the lines above are.\n#\n")
+	b.WriteString("# The counts are informational. TestEntityLayers also forbids AI dependencies on families.\n#\n")
 	for _, k := range keys {
 		fmt.Fprintf(&b, "#\t%-10s from %-10s %4d\n", k[0], k[1], len(pairs[k]))
 	}
@@ -244,7 +244,7 @@ func entityLayerMatrix(uses []entityLayerUse) string {
 }
 
 // TestEntityLayers holds the core files of server/entity to the unexported identifiers of its families that
-// they use today, so that core can only stop naming families, until it names none.
+// they use today. The AI engine may only depend on core, even for exported identifiers.
 func TestEntityLayers(t *testing.T) {
 	groups, err := readEntityGroups(entityGroups)
 	if err != nil {
@@ -270,12 +270,18 @@ func TestEntityLayers(t *testing.T) {
 	var current []string
 	distinct := map[string]bool{}
 	for _, u := range uses {
+		if u.user == aiGroup && u.home != coreGroup {
+			t.Errorf("server/entity/%s (ai) uses %s from %s: keep family behaviour in the family or use a shared contract", u.file, u.name, u.home)
+		}
 		if coreTakesFromFamily(u) {
 			current = append(current, u.line())
 			distinct[u.home+" "+u.name] = true
 		}
 	}
 
+	if t.Failed() {
+		return
+	}
 	if *updateEntityLayers {
 		var b strings.Builder
 		b.WriteString(entityLayersHeader)

@@ -406,7 +406,7 @@ func TestMultiGoalAndBrainWalkPrefetch(t *testing.T) {
 		sm.AI.tickCount = 0
 		sm.AI.onGround = true
 		sm.SetTarget(targetZ)
-		if bow, _ := sm.AI.findRangedBowAttackGoal(); bow == nil {
+		if bow, _, _ := sm.AI.findRangedBowAttackGoal(); bow == nil {
 			t.Fatal("expected skeleton to have rangedBowAttackGoal")
 		}
 
@@ -414,7 +414,7 @@ func TestMultiGoalAndBrainWalkPrefetch(t *testing.T) {
 		gm.AI.tickCount = 0
 		gm.AI.onGround = true
 		gm.SetTarget(targetZ)
-		if rng, _ := gm.AI.findRangedAttackGoal(); rng == nil {
+		if rng, _, _ := gm.AI.findRangedAttackGoal(); rng == nil {
 			t.Fatal("expected snow golem to have rangedAttackGoal")
 		}
 

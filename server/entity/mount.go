@@ -731,6 +731,10 @@ func mountTypeFor(kind mountKind) world.EntityType {
 		return camelHuskType
 	}
 }
+
+// firstPassenger returns the controlling seat, which may be empty even if another seat is occupied.
+func (m *Mount) firstPassenger() *world.EntityHandle { return m.b().passengers[0] }
+
 func mountFromEntity(e world.Entity) *Mount {
 	if m, ok := e.(interface{ mount() *Mount }); ok {
 		return m.mount()

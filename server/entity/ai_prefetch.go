@@ -286,35 +286,38 @@ func (w *walkNodeEvaluator) config() walkNodeConfig {
 	return walkNodeConfig{w.canPassDoors, w.canOpenDoors, w.canFloat, w.canWalkOverFences, w.amphibious, w.prefersShallow, w.frog, w.fly}
 }
 
-func (ai *MobAI) findMeleeAttackGoal() (*meleeAttackGoal, *wrappedGoal) {
-	for _, w := range ai.Goals.goals {
-		if g, ok := w.goal.(interface{ asMeleeAttackGoal() *meleeAttackGoal }); ok {
-			return g.asMeleeAttackGoal(), w
+func (ai *MobAI) findMeleeAttackGoal() (*meleeAttackGoal, int, bool) {
+	for i := range ai.Goals.Len() {
+		goal, running := ai.Goals.At(i)
+		if g, ok := goal.(interface{ asMeleeAttackGoal() *meleeAttackGoal }); ok {
+			return g.asMeleeAttackGoal(), i, running
 		}
 	}
-	return nil, nil
+	return nil, 0, false
 }
 
-func (ai *MobAI) findRangedBowAttackGoal() (*rangedBowAttackGoal, *wrappedGoal) {
-	for _, w := range ai.Goals.goals {
-		if g, ok := w.goal.(interface{ asRangedBowAttackGoal() *rangedBowAttackGoal }); ok {
-			return g.asRangedBowAttackGoal(), w
+func (ai *MobAI) findRangedBowAttackGoal() (*rangedBowAttackGoal, int, bool) {
+	for i := range ai.Goals.Len() {
+		goal, running := ai.Goals.At(i)
+		if g, ok := goal.(interface{ asRangedBowAttackGoal() *rangedBowAttackGoal }); ok {
+			return g.asRangedBowAttackGoal(), i, running
 		}
 	}
-	return nil, nil
+	return nil, 0, false
 }
 
-func (ai *MobAI) findRangedAttackGoal() (*rangedAttackGoal, *wrappedGoal) {
-	for _, w := range ai.Goals.goals {
-		if g, ok := w.goal.(interface{ asRangedAttackGoal() *rangedAttackGoal }); ok {
-			return g.asRangedAttackGoal(), w
+func (ai *MobAI) findRangedAttackGoal() (*rangedAttackGoal, int, bool) {
+	for i := range ai.Goals.Len() {
+		goal, running := ai.Goals.At(i)
+		if g, ok := goal.(interface{ asRangedAttackGoal() *rangedAttackGoal }); ok {
+			return g.asRangedAttackGoal(), i, running
 		}
 	}
-	return nil, nil
+	return nil, 0, false
 }
 
 func (ai *MobAI) meleePrefetchTarget(v *world.ReadView, tick int64, full bool) (cube.Pos, bool) {
-	melee, wrapped := ai.findMeleeAttackGoal()
+	melee, idx, running := ai.findMeleeAttackGoal()
 	if melee == nil || ai.target == nil {
 		return cube.Pos{}, false
 	}
@@ -322,21 +325,21 @@ func (ai *MobAI) meleePrefetchTarget(v *world.ReadView, tick int64, full bool) (
 	if !ok {
 		return cube.Pos{}, false
 	}
-	if wrapped.running {
+	if running {
 		vel, _ := v.EntityVelocity(ai.target)
 		reach := 1 - (math.Hypot(vel[0], vel[2])*2 + .05)
 		moving := melee.pathedTarget == (mgl64.Vec3{}) || reach <= 0 || targetPos.Sub(melee.pathedTarget).LenSqr() >= reach*reach
 		if melee.ticksUntilNextPathRecalc > 1 || !moving && ai.nav.path != nil && !ai.nav.path.Done() {
 			return cube.Pos{}, false
 		}
-	} else if !full || melee.hasLastCanUseCheck && tick-melee.lastCanUseCheck < 20 || wrapped.flags&ai.Goals.disabled != 0 || !ai.Goals.canReplaceAll(wrapped) {
+	} else if !full || melee.hasLastCanUseCheck && tick-melee.lastCanUseCheck < 20 || !ai.Goals.CanStart(idx) {
 		return cube.Pos{}, false
 	}
 	return cube.PosFromVec3(targetPos), true
 }
 
 func (ai *MobAI) rangedBowPrefetchTarget(e *Ent, v *world.ReadView, full bool) (cube.Pos, bool) {
-	bow, wrapped := ai.findRangedBowAttackGoal()
+	bow, idx, running := ai.findRangedBowAttackGoal()
 	if bow == nil || ai.target == nil {
 		return cube.Pos{}, false
 	}
@@ -344,30 +347,30 @@ func (ai *MobAI) rangedBowPrefetchTarget(e *Ent, v *world.ReadView, full bool) (
 	if !ok || !u.holdingBow() {
 		return cube.Pos{}, false
 	}
-	if !wrapped.running && (!full || wrapped.flags&ai.Goals.disabled != 0 || !ai.Goals.canReplaceAll(wrapped)) {
+	if !running && (!full || !ai.Goals.CanStart(idx)) {
 		return cube.Pos{}, false
 	}
 	targetPos, ok := v.EntityPosition(ai.target)
 	if !ok {
 		return cube.Pos{}, false
 	}
-	if wrapped.running && e.data.Pos.Sub(targetPos).LenSqr() <= bow.attackRadiusSqr && bow.seeTime >= 20 {
+	if running && e.data.Pos.Sub(targetPos).LenSqr() <= bow.attackRadiusSqr && bow.seeTime >= 20 {
 		return cube.Pos{}, false
 	}
 	return cube.PosFromVec3(targetPos), true
 }
 
 func (ai *MobAI) rangedPrefetchTarget(e *Ent, v *world.ReadView, full bool) (cube.Pos, bool) {
-	ranged, wrapped := ai.findRangedAttackGoal()
+	ranged, idx, running := ai.findRangedAttackGoal()
 	if ranged == nil {
 		return cube.Pos{}, false
 	}
 	targetH := ai.target
-	if wrapped.running {
+	if running {
 		if ranged.target != nil {
 			targetH = ranged.target
 		}
-	} else if !full || wrapped.flags&ai.Goals.disabled != 0 || !ai.Goals.canReplaceAll(wrapped) {
+	} else if !full || !ai.Goals.CanStart(idx) {
 		return cube.Pos{}, false
 	}
 	if targetH == nil {
@@ -377,7 +380,7 @@ func (ai *MobAI) rangedPrefetchTarget(e *Ent, v *world.ReadView, full bool) (cub
 	if !ok {
 		return cube.Pos{}, false
 	}
-	if wrapped.running && e.data.Pos.Sub(targetPos).LenSqr() <= ranged.AttackRadius*ranged.AttackRadius && ranged.seeTime >= 5 {
+	if running && e.data.Pos.Sub(targetPos).LenSqr() <= ranged.AttackRadius*ranged.AttackRadius && ranged.seeTime >= 5 {
 		return cube.Pos{}, false
 	}
 	return cube.PosFromVec3(targetPos), true

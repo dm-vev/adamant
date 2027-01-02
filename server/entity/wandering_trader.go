@@ -40,7 +40,7 @@ func (wanderingTraderType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
 		c.Health, c.healthSet = h.Current, true
 	}
-	c.WanderTarget, c.HasWanderTarget = villagerReadPos(s["wander_target"])
+	c.WanderTarget, c.HasWanderTarget = readMobPos(s["wander_target"])
 	if _, ok := s["Offers"]; ok {
 		c.Offers, c.OffersGenerated = readMerchantOffers(s), true
 	}
@@ -57,7 +57,7 @@ func (wanderingTraderType) EncodeNBT(d *world.EntityData) map[string]any {
 	native := mergeNativeMobNBT(d.NativeNBT, map[string]any{"Health": float32(h.Health()), "Attributes": attrs})
 	state := map[string]any{"Health": float32(h.Health()), "DespawnDelay": int32(b.despawnDelay), "Age": int32(0)}
 	if b.hasWanderTarget {
-		state["wander_target"] = villagerPosNBT(b.wanderTarget)
+		state["wander_target"] = mobPosNBT(b.wanderTarget)
 	}
 	b.ai.home.write(state)
 	if b.offersGenerated {

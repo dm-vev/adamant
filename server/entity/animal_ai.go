@@ -80,59 +80,69 @@ func animalEyeHeight(adult float64, baby bool) float64 {
 	return adult
 }
 
-// PanicGoal makes a hurt mob run to a random spot nearby, or to water when
-// it burns, ported from Java's PanicGoal.
-type panicGoal struct {
-	goalFlags
-	SpeedModifier float64
-	// Causes selects the damage the mob panics from, panicCause if nil.
-	Causes func(world.DamageSource) bool
-
-	wanted  mgl64.Vec3
-	running bool
-}
-
-// NewPanicGoal returns a PanicGoal.
-func newPanicGoal(speedModifier float64) *panicGoal {
-	return &panicGoal{goalFlags: goalFlags{GoalMove}, SpeedModifier: speedModifier}
-}
-
-func (g *panicGoal) shouldPanic(m *Mob) bool {
-	src := m.LastDamage()
-	if src == nil {
-		return false
-	}
-	if g.Causes != nil {
-		return g.Causes(src)
-	}
-	return panicCause(src)
-}
-
-func (g *panicGoal) CanUse(m *Mob) bool {
-	if !g.shouldPanic(m) {
-		return false
-	}
-	if m.OnFireDuration() > 0 {
-		if water, ok := panicWater(m.tx, m.BlockPos(), 5); ok {
-			g.wanted = water.Vec3()
-			return true
+// newAnimalMakeLove ports AnimalMakeLove: an animal in love walks to a
+// partner of its kind it sees, the two look at each other and, after three
+// to five seconds close together, breed.
+func newAnimalMakeLove(partnerType world.EntityType, speed float64, closeEnough int) *behavior {
+	var spawnChildAt int64
+	find := func(m *Mob) breeder {
+		self := m.Self.(breeder)
+		e := visibleLiving(m).findClosest(m, func(e world.Entity) bool {
+			p, ok := e.(breeder)
+			return ok && e.H().Type() == partnerType && canMate(self, p) && !panicking(p)
+		})
+		if e == nil {
+			return nil
 		}
+		return e.(breeder)
 	}
-	pos, ok := defaultRandomPos(m, 5, 4)
-	if ok {
-		g.wanted = pos
+	partnerOf := func(m *Mob) breeder {
+		e := m.brain().entity(m, memBreedTarget)
+		if e == nil || e.H().Type() != partnerType {
+			return nil
+		}
+		p, _ := e.(breeder)
+		return p
 	}
-	return ok
+	return &behavior{
+		entry: []memoryCondition{{memNearestVisibleLivingEntities, memPresent}, {memBreedTarget, memAbsent}, {memWalkTarget, memRegistered},
+			{memLookTarget, memRegistered}, {memIsPanicking, memAbsent}},
+		minDuration: 110, maxDuration: 110,
+		checkExtra: func(m *Mob) bool { return m.Self.(breeder).InLove() && find(m) != nil },
+		start: func(m *Mob, time int64) {
+			p := find(m)
+			m.brain().setEntity(memBreedTarget, p)
+			if pm, ok := brainMobOf(p); ok {
+				pm.brain().setEntity(memBreedTarget, m.Self)
+			}
+			lockGazeAndWalkToEachOther(m, p, speed, closeEnough)
+			spawnChildAt = time + 60 + int64(m.Random().NextInt(50))
+		},
+		canStillUse: func(m *Mob, time int64) bool {
+			p := partnerOf(m)
+			self := m.Self.(breeder)
+			return p != nil && !p.Dead() && canMate(self, p) && brainCanSee(m, p) && time <= spawnChildAt && !panicking(self) && !panicking(p)
+		},
+		tick: func(m *Mob, time int64) {
+			p := partnerOf(m)
+			lockGazeAndWalkToEachOther(m, p, speed, closeEnough)
+			if m.DistanceToSqr(p) < 9 && time >= spawnChildAt {
+				breed(m.Self.(breeder), p, m.tx)
+				m.brain().erase(memBreedTarget)
+				if pm, ok := brainMobOf(p); ok {
+					pm.brain().erase(memBreedTarget)
+				}
+			}
+		},
+		stop: func(m *Mob, _ int64) {
+			b := m.brain()
+			b.erase(memBreedTarget)
+			b.erase(memWalkTarget)
+			b.erase(memLookTarget)
+			spawnChildAt = 0
+		},
+	}
 }
-
-func (g *panicGoal) CanContinueToUse(m *Mob) bool { return !m.AI.nav.IsDone() }
-
-func (g *panicGoal) Start(m *Mob) {
-	m.AI.nav.MoveToPos(m, g.wanted[0], g.wanted[1], g.wanted[2], g.SpeedModifier)
-	g.running = true
-}
-
-func (g *panicGoal) Stop(*Mob) { g.running = false }
 
 // BreedGoal walks an animal in love to a partner in love nearby and breeds
 // with it once both spent three seconds together, ported from Java's
@@ -201,6 +211,13 @@ func (g *breedGoal) Tick(m *Mob) {
 	if g.loveTime >= adjustedTickDelay(g, 60) && m.DistanceToSqr(p) < 9 {
 		breed(g.self(m), p, m.tx)
 	}
+}
+
+// animalTemptation is the temptation of TemptingSensor.forAnimal: the food
+// of the animal.
+func animalTemptation(m *Mob, s item.Stack) bool {
+	a, ok := m.Self.(breeder)
+	return ok && a.breedingFood(s)
 }
 
 // TemptGoal makes a mob follow a player holding food it likes, ported from

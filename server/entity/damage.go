@@ -269,3 +269,35 @@ func mobKiller(src world.DamageSource) world.Entity {
 	}
 	return nil
 }
+
+func directDamageAttacker(src world.DamageSource) world.Entity {
+	switch source := src.(type) {
+	case AttackDamageSource:
+		return source.Attacker
+	case SpearDamageSource:
+		return source.Attacker
+	case MaceSmashDamageSource:
+		return source.Attacker
+	case ProjectileDamageSource:
+		return source.Owner
+	case WindChargeDamageSource:
+		return source.Owner
+	case *AttackDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *SpearDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *MaceSmashDamageSource:
+		if source != nil {
+			return source.Attacker
+		}
+	case *ProjectileDamageSource:
+		if source != nil {
+			return source.Owner
+		}
+	}
+	return nil
+}

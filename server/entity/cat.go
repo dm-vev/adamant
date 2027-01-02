@@ -296,6 +296,8 @@ func (c *Cat) SetCollarColor(v uint8) { c.b().collarColor = v % 16; c.updateStat
 func (c *Cat) Sitting() bool          { return c.b().inSittingPose }
 func (c *Cat) SetSitting(v bool)      { c.b().orderedToSit = v }
 
+func (c *Cat) blocksChest() bool { return c.Sitting() }
+
 // Lying reports if the cat lies down on a bed, a furnace or its sleeping
 // owner's bed.
 func (c *Cat) Lying() bool { return c.b().lying }

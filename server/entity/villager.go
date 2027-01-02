@@ -68,10 +68,10 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 	c.LastSlept = nbtconv.Int64(source, "VillagerLastSlept")
 	c.HasSlept = nbtconv.Bool(source, "VillagerHasSlept")
 	c.GolemDetectedUntil = nbtconv.Int64(source, "VillagerGolemDetectedUntil")
-	c.JobSite, c.HasJobSite = villagerReadPos(source["VillagerJobSite"])
-	c.Home, c.HasHome = villagerReadPos(source["VillagerHome"])
-	c.PotentialJobSite, c.HasPotentialJobSite = villagerReadPos(source["VillagerPotentialJobSite"])
-	c.MeetingPoint, c.HasMeetingPoint = villagerReadPos(source["VillagerMeetingPoint"])
+	c.JobSite, c.HasJobSite = readMobPos(source["VillagerJobSite"])
+	c.Home, c.HasHome = readMobPos(source["VillagerHome"])
+	c.PotentialJobSite, c.HasPotentialJobSite = readMobPos(source["VillagerPotentialJobSite"])
+	c.MeetingPoint, c.HasMeetingPoint = readMobPos(source["VillagerMeetingPoint"])
 	for _, raw := range nbtconv.Slice(source, "Inventory") {
 		row, ok := raw.(map[string]any)
 		if !ok {
@@ -147,16 +147,16 @@ func (villagerType) EncodeNBT(data *world.EntityData) map[string]any {
 	mem := b.savedMemories()
 	result["VillagerLastSlept"], result["VillagerHasSlept"], result["VillagerGolemDetectedUntil"] = mem.lastSlept, boolByte(mem.hasSlept), mem.golemDetectedUntil
 	if mem.hasJobSite {
-		result["VillagerJobSite"] = villagerPosNBT(mem.jobSite)
+		result["VillagerJobSite"] = mobPosNBT(mem.jobSite)
 	}
 	if mem.hasHome {
-		result["VillagerHome"] = villagerPosNBT(mem.home)
+		result["VillagerHome"] = mobPosNBT(mem.home)
 	}
 	if mem.hasPotentialJobSite {
-		result["VillagerPotentialJobSite"] = villagerPosNBT(mem.potentialJobSite)
+		result["VillagerPotentialJobSite"] = mobPosNBT(mem.potentialJobSite)
 	}
 	if mem.hasMeetingPoint {
-		result["VillagerMeetingPoint"] = villagerPosNBT(mem.meetingPoint)
+		result["VillagerMeetingPoint"] = mobPosNBT(mem.meetingPoint)
 	}
 	health := b.health
 	maxHealth := health.MaxHealth()
@@ -265,16 +265,6 @@ func villagerUUIDNBT(target string) []int32 {
 	}
 	bytes := id[:]
 	return []int32{int32(binary.BigEndian.Uint32(bytes[0:4])), int32(binary.BigEndian.Uint32(bytes[4:8])), int32(binary.BigEndian.Uint32(bytes[8:12])), int32(binary.BigEndian.Uint32(bytes[12:16]))}
-}
-func villagerPosNBT(pos cube.Pos) []int32 {
-	return []int32{int32(pos[0]), int32(pos[1]), int32(pos[2])}
-}
-func villagerReadPos(raw any) (cube.Pos, bool) {
-	coordinates, ok := raw.([]int32)
-	if !ok || len(coordinates) != 3 {
-		return cube.Pos{}, false
-	}
-	return cube.Pos{int(coordinates[0]), int(coordinates[1]), int(coordinates[2])}, true
 }
 func villagerString(data map[string]any, key, fallback string) string {
 	if s, ok := data[key].(string); ok && s != "" {

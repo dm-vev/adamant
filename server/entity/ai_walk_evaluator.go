@@ -1317,3 +1317,26 @@ func (m *Mob) maxFallDistance() int {
 	sacrifice -= (3 - difficulty) * 4
 	return 3 + max(sacrifice, 0)
 }
+
+// legacySolid ports BlockStateBase.calculateSolid without Java's per-block
+// force overrides: a block is solid when its collision bounds average at
+// least 0.7291666 blocks per axis or are at least a block tall. Redstone
+// diodes also support hanging entities.
+func legacySolid(tx world.BlockSource, b world.Block, pos cube.Pos) bool {
+	switch b.(type) {
+	case block.RedstoneRepeater, block.RedstoneComparator:
+		return true
+	}
+	boxes := b.Model().BBox(pos, tx)
+	if len(boxes) == 0 {
+		return false
+	}
+	lo, hi := boxes[0].Min(), boxes[0].Max()
+	for _, bb := range boxes[1:] {
+		for i := range 3 {
+			lo[i], hi[i] = min(lo[i], bb.Min()[i]), max(hi[i], bb.Max()[i])
+		}
+	}
+	size := hi.Sub(lo)
+	return (size[0]+size[1]+size[2])/3 >= 0.7291666666666666 || size[1] >= 1
+}

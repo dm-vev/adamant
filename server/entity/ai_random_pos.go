@@ -409,3 +409,13 @@ func airRandomPosTowards(m *Mob, horizontal, vertical, flyingHeight int, towards
 	}
 	return finishRandomPos(best, found)
 }
+
+// randomSwimmablePosWithin ports BehaviorUtils.getRandomSwimmablePos: a
+// random spot within the distances a mob may swim to.
+func randomSwimmablePosWithin(m *Mob, horizontal, vertical int) (mgl64.Vec3, bool) {
+	pos, ok := defaultRandomPos(m, horizontal, vertical)
+	for count := 0; ok && !pathfindableWater(m, cube.PosFromVec3(pos)) && count < 10; count++ {
+		pos, ok = defaultRandomPos(m, horizontal, vertical)
+	}
+	return pos, ok
+}

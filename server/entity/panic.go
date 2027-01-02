@@ -5,6 +5,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // panicWater ports PanicGoal.lookForWater: the first water block within a
@@ -58,3 +59,57 @@ func panicEnvironmentalCause(src world.DamageSource) bool {
 	}
 	return false
 }
+
+// PanicGoal makes a hurt mob run to a random spot nearby, or to water when
+// it burns, ported from Java's PanicGoal.
+type panicGoal struct {
+	goalFlags
+	SpeedModifier float64
+	// Causes selects the damage the mob panics from, panicCause if nil.
+	Causes func(world.DamageSource) bool
+
+	wanted  mgl64.Vec3
+	running bool
+}
+
+// NewPanicGoal returns a PanicGoal.
+func newPanicGoal(speedModifier float64) *panicGoal {
+	return &panicGoal{goalFlags: goalFlags{GoalMove}, SpeedModifier: speedModifier}
+}
+
+func (g *panicGoal) shouldPanic(m *Mob) bool {
+	src := m.LastDamage()
+	if src == nil {
+		return false
+	}
+	if g.Causes != nil {
+		return g.Causes(src)
+	}
+	return panicCause(src)
+}
+
+func (g *panicGoal) CanUse(m *Mob) bool {
+	if !g.shouldPanic(m) {
+		return false
+	}
+	if m.OnFireDuration() > 0 {
+		if water, ok := panicWater(m.tx, m.BlockPos(), 5); ok {
+			g.wanted = water.Vec3()
+			return true
+		}
+	}
+	pos, ok := defaultRandomPos(m, 5, 4)
+	if ok {
+		g.wanted = pos
+	}
+	return ok
+}
+
+func (g *panicGoal) CanContinueToUse(m *Mob) bool { return !m.AI.nav.IsDone() }
+
+func (g *panicGoal) Start(m *Mob) {
+	m.AI.nav.MoveToPos(m, g.wanted[0], g.wanted[1], g.wanted[2], g.SpeedModifier)
+	g.running = true
+}
+
+func (g *panicGoal) Stop(*Mob) { g.running = false }

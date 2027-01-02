@@ -498,3 +498,23 @@ func (s *piglinState) setDropChance(slot int, chance float32) {
 		s.guaranteedArmour[slotHead-slot] = chance > 1
 	}
 }
+
+// selectVehicle lets baby piglins stack up to three high on a hoglin.
+func (piglinType) selectVehicle(tx *world.Tx, rider, vehicle world.Entity) world.Entity {
+	if mobBaby(rider) && vehicle.H().Type() == hoglinType {
+		return topPassenger(tx, vehicle, 3)
+	}
+	return vehicle
+}
+
+// topPassenger ports Piglin.getTopPassenger: the passenger counter-1 high
+// in the stack riding vehicle, or the topmost below that.
+func topPassenger(tx *world.Tx, vehicle world.Entity, counter int) world.Entity {
+	if counter == 1 {
+		return vehicle
+	}
+	if first, ok := firstPassenger(tx, vehicle); ok {
+		return topPassenger(tx, first, counter-1)
+	}
+	return vehicle
+}

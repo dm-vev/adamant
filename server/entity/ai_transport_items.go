@@ -402,7 +402,7 @@ func chestBlockedAt(tx *world.Tx, pos cube.Pos) bool {
 	}
 	box := cube.Box(0, 1, 0, 1, 2, 1).Translate(pos.Vec3())
 	for e := range tx.EntitiesWithin(box) {
-		if c, ok := e.(*Cat); ok && c.Sitting() && e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
+		if c, ok := e.(interface{ blocksChest() bool }); ok && c.blocksChest() && e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
 			return true
 		}
 	}

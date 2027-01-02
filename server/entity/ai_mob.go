@@ -778,7 +778,7 @@ func recordLastHurtMob(attacker, target world.Entity) {
 
 // damageAttacker returns the entity responsible for damage, if any.
 func damageAttacker(src world.DamageSource) world.Entity {
-	if attacker := raidDamageAttacker(src); attacker != nil {
+	if attacker := directDamageAttacker(src); attacker != nil {
 		return attacker
 	}
 	if a, ok := src.(interface{ Attacker() world.Entity }); ok {

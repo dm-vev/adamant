@@ -26,9 +26,20 @@ func (h mobHome) contains(pos cube.Pos) bool {
 	return float64(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]) < float64(h.radius*h.radius)
 }
 
+func mobPosNBT(pos cube.Pos) []int32 {
+	return []int32{int32(pos[0]), int32(pos[1]), int32(pos[2])}
+}
+func readMobPos(raw any) (cube.Pos, bool) {
+	coordinates, ok := raw.([]int32)
+	if !ok || len(coordinates) != 3 {
+		return cube.Pos{}, false
+	}
+	return cube.Pos{int(coordinates[0]), int(coordinates[1]), int(coordinates[2])}, true
+}
+
 // readMobHome decodes Mob's home_pos and home_radius.
 func readMobHome(m map[string]any) mobHome {
-	pos, ok := villagerReadPos(m["home_pos"])
+	pos, ok := readMobPos(m["home_pos"])
 	radius, hasRadius := m["home_radius"].(int32)
 	if !ok || !hasRadius {
 		return noHome
@@ -39,7 +50,7 @@ func readMobHome(m map[string]any) mobHome {
 // writeMobHome encodes Mob's home_pos and home_radius into m.
 func (h mobHome) write(m map[string]any) {
 	if h.set() {
-		m["home_pos"], m["home_radius"] = villagerPosNBT(h.pos), int32(h.radius)
+		m["home_pos"], m["home_radius"] = mobPosNBT(h.pos), int32(h.radius)
 	}
 }
 

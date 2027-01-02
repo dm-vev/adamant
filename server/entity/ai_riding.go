@@ -15,8 +15,8 @@ import (
 // Vehicles that keep no seats of their own are found riding by their
 // passengers alone.
 func firstPassenger(tx *world.Tx, vehicle world.Entity) (world.Entity, bool) {
-	if m := mountFromEntity(vehicle); m != nil {
-		if h := m.b().passengers[0]; h != nil {
+	if seats, ok := vehicle.(interface{ firstPassenger() *world.EntityHandle }); ok {
+		if h := seats.firstPassenger(); h != nil {
 			return h.Entity(tx)
 		}
 		return nil, false
@@ -85,14 +85,16 @@ func (ai *MobAI) steer(vehicle *Mob) {
 // mob in a boat does not jump.
 func (ai *MobAI) updateControlFlags(m *Mob) {
 	_, controlled := controllingMob(m.tx, m.Self)
-	inBoat := false
+	jumpBlocked := false
 	if m.data.Riding != nil {
 		if vehicle, ok := m.data.Riding.Entity(m.tx); ok {
-			_, inBoat = vehicle.(*Boat)
+			if v, ok := vehicle.(interface{ preventsRiderJump() bool }); ok {
+				jumpBlocked = v.preventsRiderJump()
+			}
 		}
 	}
 	ai.Goals.SetControlFlag(GoalMove, !controlled)
-	ai.Goals.SetControlFlag(GoalJump, !controlled && !inBoat)
+	ai.Goals.SetControlFlag(GoalJump, !controlled && !jumpBlocked)
 	ai.Goals.SetControlFlag(GoalLook, !controlled)
 }
 
@@ -102,9 +104,10 @@ func (ai *MobAI) updateControlFlags(m *Mob) {
 // the viewers of the vehicle, which those spawning together with their
 // vehicle do not need, as they are shown riding it.
 func mobStartRiding(tx *world.Tx, rider, vehicle world.Entity, announce bool) bool {
-	if rider.H().Type() == (piglinType{}) && mobBaby(rider) && vehicle.H().Type() == hoglinType {
-		// Piglin.startRiding: baby piglins stack up to three high on a hoglin.
-		vehicle = topPassenger(tx, vehicle, 3)
+	if selector, ok := rider.H().Type().(interface {
+		selectVehicle(*world.Tx, world.Entity, world.Entity) world.Entity
+	}); ok {
+		vehicle = selector.selectVehicle(tx, rider, vehicle)
 	}
 	r, ok := rider.(Rider)
 	if !ok || r.Riding() != nil || rider.H() == vehicle.H() || rootVehicle(tx, vehicle) == rider.H() {
@@ -118,18 +121,6 @@ func mobStartRiding(tx *world.Tx, rider, vehicle world.Entity, announce bool) bo
 		viewRidingLink(tx, vehicle, rider.H(), true)
 	}
 	return true
-}
-
-// topPassenger ports Piglin.getTopPassenger: the passenger counter-1 high
-// in the stack riding vehicle, or the topmost below that.
-func topPassenger(tx *world.Tx, vehicle world.Entity, counter int) world.Entity {
-	if counter == 1 {
-		return vehicle
-	}
-	if first, ok := firstPassenger(tx, vehicle); ok {
-		return topPassenger(tx, first, counter-1)
-	}
-	return vehicle
 }
 
 // mobPassengerSeater is implemented by vehicles that keep the seats of the

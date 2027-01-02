@@ -2,7 +2,9 @@
 #
 # Each line is "<file> <group>". core is what every entity builds on: Ent, living, damage, effects, physics,
 # prefetch, line of sight and NBT. ai is the AI engine of mobs: brain, memories, goals, behaviours, navigation
-# and pathfinding. registry is the registration of every entity type (DefaultRegistry, its config and the spawn
+# and pathfinding. Goals and behaviour registration that require a particular family belong to that
+# family. Movement, piston collision and interaction contracts are shared by entities with and without AI.
+# registry is the registration of every entity type (DefaultRegistry, its config and the spawn
 # table): it names every family, sits above them, and becomes server/entity/vanilla with spawn. Every other group
 # is a family of entities.
 #
@@ -33,7 +35,7 @@ ai_swim_evaluator.go ai
 ai_transport_items.go ai
 ai_walk_evaluator.go ai
 allay.go passive
-animal_ai.go ai
+animal_ai.go passive
 animal_goals.go ai
 aquatic_mob.go aquatic
 aquatic_species.go aquatic
@@ -125,11 +127,11 @@ happy_ghast.go nether
 healing.go core
 health.go core
 horse_ai.go passive
-hostile_ai.go ai
+hostile_ai.go hostile
 hostile_mobs.go hostile
 ice_ball.go projectile
 insider.go core
-interaction.go object
+interaction.go core
 item.go object
 item_behaviour.go object
 item_escape.go object
@@ -157,9 +159,9 @@ mob_knockback.go core
 mob_loot.go core
 mooshroom.go passive
 mount.go passive
-mount_ai.go ai
+mount_ai.go passive
 move_tracker.go ai
-movement.go ai
+movement.go core
 native_mob_nbt.go core
 natural_spawn.go spawn
 natural_spawn_rules.go spawn
@@ -187,7 +189,7 @@ pig.go passive
 piglin.go nether
 piglin_ai.go nether
 piglin_brute.go nether
-piston_movement.go object
+piston_movement.go core
 polar_bear.go passive
 polar_bear_ai.go passive
 projectile.go projectile
@@ -211,7 +213,7 @@ sniffer.go passive
 snowball.go projectile
 spawn.go spawn
 spawn_egg_offspring.go spawn
-species_ai.go ai
+species_ai.go passive
 species_mobs.go passive
 species_native_state.go passive
 spider_jockey.go hostile

@@ -149,13 +149,6 @@ func (s temptingSensor) doTick(m *Mob, b *brain) {
 	b.setEntity(memTemptingPlayer, best)
 }
 
-// animalTemptation is the temptation of TemptingSensor.forAnimal: the food
-// of the animal.
-func animalTemptation(m *Mob, s item.Stack) bool {
-	a, ok := m.Self.(breeder)
-	return ok && a.breedingFood(s)
-}
-
 // adultSensor ports AdultSensor: the nearest adult of the kind of the mob it
 // sees. With anyType it ports AdultSensorAnyType: the nearest adult of the
 // friendly mobs babies follow.

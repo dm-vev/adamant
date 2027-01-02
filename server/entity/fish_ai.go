@@ -212,16 +212,6 @@ func (b *aquaticMobBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
 // swims through, after at most ten more tries.
 func randomSwimmablePos(m *Mob) (mgl64.Vec3, bool) { return randomSwimmablePosWithin(m, 10, 7) }
 
-// randomSwimmablePosWithin ports BehaviorUtils.getRandomSwimmablePos: a
-// random spot within the distances a mob may swim to.
-func randomSwimmablePosWithin(m *Mob, horizontal, vertical int) (mgl64.Vec3, bool) {
-	pos, ok := defaultRandomPos(m, horizontal, vertical)
-	for count := 0; ok && !pathfindableWater(m, cube.PosFromVec3(pos)) && count < 10; count++ {
-		pos, ok = defaultRandomPos(m, horizontal, vertical)
-	}
-	return pos, ok
-}
-
 // fishMoveControl ports AbstractFish.FishMoveControl: a fish under water
 // floats up a little, and swims towards where it wants to go while its
 // navigation has a path.

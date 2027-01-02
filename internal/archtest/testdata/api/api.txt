@@ -6787,6 +6787,8 @@ server/ecs	method	Key.Name	func() string
 server/ecs	type	Bag	struct{slots []any}
 server/ecs	type	Key	struct{id uint16; name string; codec *server/ecs.codec[T]}
 server/ecs	type	Option	func(*server/ecs.keyConfig[T])
+server/entity	alias	GoalFlag	= server/entity.GoalFlag
+server/entity	alias	GoalSelector	= server/entity.GoalSelector
 server/entity	const	CloudParticleDragonBreath	server/entity.CloudParticle = 47
 server/entity	const	CloudParticlePotion	server/entity.CloudParticle = 0
 server/entity	const	ContainerChestBoat	server/entity.ContainerKind = 1
@@ -6798,10 +6800,10 @@ server/entity	const	CopperGolemDroppingNoItem	server/entity.CopperGolemState = 4
 server/entity	const	CopperGolemGettingItem	server/entity.CopperGolemState = 1
 server/entity	const	CopperGolemGettingNoItem	server/entity.CopperGolemState = 2
 server/entity	const	CopperGolemIdle	server/entity.CopperGolemState = 0
-server/entity	const	GoalJump	server/entity.GoalFlag = 4
-server/entity	const	GoalLook	server/entity.GoalFlag = 2
-server/entity	const	GoalMove	server/entity.GoalFlag = 1
-server/entity	const	GoalTarget	server/entity.GoalFlag = 8
+server/entity	const	GoalJump	server/entity/ai.GoalFlag = 4
+server/entity	const	GoalLook	server/entity/ai.GoalFlag = 2
+server/entity	const	GoalMove	server/entity/ai.GoalFlag = 1
+server/entity	const	GoalTarget	server/entity/ai.GoalFlag = 8
 server/entity	const	LinkPassenger	server/entity.LinkType = 2
 server/entity	const	LinkRemove	server/entity.LinkType = 0
 server/entity	const	LinkRider	server/entity.LinkType = 1
@@ -8908,12 +8910,6 @@ server/entity	method	GlideDamageSource.Fire	func() bool
 server/entity	method	GlideDamageSource.IgnoreTotem	func() bool
 server/entity	method	GlideDamageSource.ReducedByArmour	func() bool
 server/entity	method	GlideDamageSource.ReducedByResistance	func() bool
-server/entity	method	GoalSelector.Add	func(priority int, g server/entity.Goal)
-server/entity	method	GoalSelector.Remove	func(m *server/entity.Mob, f func(server/entity.Goal) bool)
-server/entity	method	GoalSelector.Running	func(f func(server/entity.Goal) bool) bool
-server/entity	method	GoalSelector.SetControlFlag	func(flag server/entity.GoalFlag, enabled bool)
-server/entity	method	GoalSelector.Tick	func(m *server/entity.Mob)
-server/entity	method	GoalSelector.TickRunning	func(m *server/entity.Mob, all bool)
 server/entity	method	Goat.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
 server/entity	method	Goat.AddEffect	func(e server/entity/effect.Effect)
 server/entity	method	Goat.AddGoal	func(priority int, g server/entity.Goal)
@@ -12504,7 +12500,7 @@ server/entity	type	GenericDamageSource	struct{}
 server/entity	type	GlideDamageSource	struct{}
 server/entity	type	Goal	interface{CanUse(m *server/entity.Mob) bool; Flags() server/entity.GoalFlag}
 server/entity	type	GoalFlag	uint8
-server/entity	type	GoalSelector	struct{goals []*server/entity.wrappedGoal; runningIndices []uint16; locked [4]*server/entity.wrappedGoal; runningFlags server/entity.GoalFlag; disabled server/entity.GoalFlag}
+server/entity	type	GoalSelector	struct{goals []*server/entity/ai.wrappedGoal[*server/entity.Mob, server/entity.Goal]; runningIndices []uint16; locked [4]*server/entity/ai.wrappedGoal[*server/entity.Mob, server/entity.Goal]; runningFlags server/entity/ai.GoalFlag; disabled server/entity/ai.GoalFlag}
 server/entity	type	Goat	struct{*server/entity.Ent}
 server/entity	type	HappyGhast	struct{*server/entity.Ent}
 server/entity	type	Harnessable	interface{CanEquipHarness(user server/world.Entity) bool; EquipHarness(tx *server/world.Tx, user server/world.Entity, harness server/world.Item) bool; ShearHarness(tx *server/world.Tx, user server/world.Entity) bool}
@@ -12622,6 +12618,22 @@ server/entity	var	LingeringPotionType	server/entity.lingeringPotionType
 server/entity	var	PigType	server/entity.pigType
 server/entity	var	SulfurCubeType	server/entity.sulfurCubeType
 server/entity	var	TextType	server/entity.textType
+server/entity/ai	const	GoalJump	server/entity/ai.GoalFlag = 4
+server/entity/ai	const	GoalLook	server/entity/ai.GoalFlag = 2
+server/entity/ai	const	GoalMove	server/entity/ai.GoalFlag = 1
+server/entity/ai	const	GoalTarget	server/entity/ai.GoalFlag = 8
+server/entity/ai	method	GoalSelector.Add	func(priority int, g G)
+server/entity/ai	method	GoalSelector.At	func(i int) (G, bool)
+server/entity/ai	method	GoalSelector.CanStart	func(i int) bool
+server/entity/ai	method	GoalSelector.Len	func() int
+server/entity/ai	method	GoalSelector.Remove	func(m M, f func(G) bool)
+server/entity/ai	method	GoalSelector.Running	func(f func(G) bool) bool
+server/entity/ai	method	GoalSelector.SetControlFlag	func(flag server/entity/ai.GoalFlag, enabled bool)
+server/entity/ai	method	GoalSelector.Tick	func(m M)
+server/entity/ai	method	GoalSelector.TickRunning	func(m M, all bool)
+server/entity/ai	type	Goal	interface{CanUse(m M) bool; Flags() server/entity/ai.GoalFlag}
+server/entity/ai	type	GoalFlag	uint8
+server/entity/ai	type	GoalSelector	struct{goals []*server/entity/ai.wrappedGoal[M, G]; runningIndices []uint16; locked [4]*server/entity/ai.wrappedGoal[M, G]; runningFlags server/entity/ai.GoalFlag; disabled server/entity/ai.GoalFlag}
 server/entity/effect	const	RaidOmenDuration	time.Duration = 30000000000
 server/entity/effect	func	ByID	func(id int) (server/entity/effect.Type, bool)
 server/entity/effect	func	ByName	func(name string) (server/entity/effect.Type, bool)

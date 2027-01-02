@@ -187,7 +187,7 @@ func (w *witch) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	if w.Dead() {
 		b.dead = true
 		w.viewAction(DeathAction{})
-		w.tx.Raids().RaiderKilled(w, raidDamageAttacker(s))
+		w.tx.Raids().RaiderKilled(w, directDamageAttacker(s))
 		dropAllDeathLoot(w.tx, w, s)
 		_ = w.CloseIn(w.tx)
 	} else {

@@ -24,8 +24,8 @@ func TestGhastlingsTakeAdultControlsWhenGrown(t *testing.T) {
 	<-w.Exec(func(tx *world.Tx) {
 		e, _ := h.Entity(tx)
 		b := e.(*HappyGhast).state()
-		if _, flying := b.ai.moveOverride.(flyingMoveControl); !flying || len(b.ai.Goals.goals) != 0 {
-			t.Fatalf("ghastling move control %T with %d goals, want a FlyingMoveControl and none", b.ai.moveOverride, len(b.ai.Goals.goals))
+		if _, flying := b.ai.moveOverride.(flyingMoveControl); !flying || b.ai.Goals.Len() != 0 {
+			t.Fatalf("ghastling move control %T with %d goals, want a FlyingMoveControl and none", b.ai.moveOverride, b.ai.Goals.Len())
 		}
 	})
 	for range 3 {
@@ -34,8 +34,8 @@ func TestGhastlingsTakeAdultControlsWhenGrown(t *testing.T) {
 	<-w.Exec(func(tx *world.Tx) {
 		e, _ := h.Entity(tx)
 		b := e.(*HappyGhast).state()
-		if b.ai.moveOverride != &b.ghastMove || len(b.ai.Goals.goals) != 3 {
-			t.Fatalf("grown happy ghast move control %T with %d goals, want its GhastMoveControl and three goals", b.ai.moveOverride, len(b.ai.Goals.goals))
+		if b.ai.moveOverride != &b.ghastMove || b.ai.Goals.Len() != 3 {
+			t.Fatalf("grown happy ghast move control %T with %d goals, want its GhastMoveControl and three goals", b.ai.moveOverride, b.ai.Goals.Len())
 		}
 		if _, ok := b.ai.lookOverride.(happyGhastLookControl); !ok {
 			t.Fatalf("grown happy ghast look control %T, want HappyGhastLookControl", b.ai.lookOverride)

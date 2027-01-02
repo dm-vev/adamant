@@ -5,6 +5,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
@@ -17,6 +18,44 @@ import (
 type uniformInt struct{ min, max int }
 
 func (u uniformInt) sample(m *Mob) int { return u.min + int(m.Random().NextInt(int32(u.max-u.min+1))) }
+
+// woodenDoor reports if a position holds a door a mob opens by hand.
+func woodenDoor(tx *world.Tx, pos cube.Pos) bool {
+	switch tx.Block(pos).(type) {
+	case block.WoodDoor, block.CopperDoor:
+		return true
+	}
+	return false
+}
+
+func doorOpen(tx *world.Tx, pos cube.Pos) (open, ok bool) {
+	switch d := tx.Block(pos).(type) {
+	case block.WoodDoor:
+		return d.Open, true
+	case block.CopperDoor:
+		return d.Open, true
+	}
+	return false, false
+}
+
+// setDoorOpen ports DoorBlock.setOpen: it opens or closes the wooden door
+// at a position, with its sound.
+func setDoorOpen(tx *world.Tx, pos cube.Pos, open bool) {
+	if current, ok := doorOpen(tx, pos); !ok || current == open {
+		return
+	}
+	switch d := tx.Block(pos).(type) {
+	case block.WoodDoor:
+		d.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{})
+	case block.CopperDoor:
+		d.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{})
+	}
+	event := world.GameEventBlockClose
+	if open {
+		event = world.GameEventBlockOpen
+	}
+	tx.EmitGameEvent(event, pos.Vec3Centre(), world.GameEventContext{})
+}
 
 // newMoveToTargetSink ports MoveToTargetSink: a mob walks to its walk
 // target, finding a path again when the target moves more than two blocks,
@@ -131,6 +170,30 @@ func newMoveToTargetSink(minTimeout, maxTimeout int, extra func(m *Mob) bool) *b
 				start(m, time)
 			}
 		},
+	}
+}
+
+// manhattanOrdered ports BlockPos.manhattanOrdered: the blocks within reach of
+// origin on each axis, by Manhattan distance up to maxDepth, until visit
+// returns false.
+func manhattanOrdered(origin cube.Pos, reachX, reachY, reachZ, maxDepth int, visit func(cube.Pos) bool) {
+	for depth := 0; depth <= maxDepth; depth++ {
+		maxX := min(reachX, depth)
+		for x := -maxX; x <= maxX; x++ {
+			maxY := min(reachY, depth-absInt(x))
+			for y := -maxY; y <= maxY; y++ {
+				z := depth - absInt(x) - absInt(y)
+				if z > reachZ {
+					continue
+				}
+				if !visit(origin.Add(cube.Pos{x, y, z})) {
+					return
+				}
+				if z != 0 && !visit(origin.Add(cube.Pos{x, y, -z})) {
+					return
+				}
+			}
+		}
 	}
 }
 
@@ -310,70 +373,6 @@ func newSetEntityLookTarget(filter func(world.Entity) bool, maxDist float64) *on
 
 // isPlayerType is a filter for players.
 func isPlayerType(e world.Entity) bool { return isPlayerEntity(e) }
-
-// newAnimalMakeLove ports AnimalMakeLove: an animal in love walks to a
-// partner of its kind it sees, the two look at each other and, after three
-// to five seconds close together, breed.
-func newAnimalMakeLove(partnerType world.EntityType, speed float64, closeEnough int) *behavior {
-	var spawnChildAt int64
-	find := func(m *Mob) breeder {
-		self := m.Self.(breeder)
-		e := visibleLiving(m).findClosest(m, func(e world.Entity) bool {
-			p, ok := e.(breeder)
-			return ok && e.H().Type() == partnerType && canMate(self, p) && !panicking(p)
-		})
-		if e == nil {
-			return nil
-		}
-		return e.(breeder)
-	}
-	partnerOf := func(m *Mob) breeder {
-		e := m.brain().entity(m, memBreedTarget)
-		if e == nil || e.H().Type() != partnerType {
-			return nil
-		}
-		p, _ := e.(breeder)
-		return p
-	}
-	return &behavior{
-		entry: []memoryCondition{{memNearestVisibleLivingEntities, memPresent}, {memBreedTarget, memAbsent}, {memWalkTarget, memRegistered},
-			{memLookTarget, memRegistered}, {memIsPanicking, memAbsent}},
-		minDuration: 110, maxDuration: 110,
-		checkExtra: func(m *Mob) bool { return m.Self.(breeder).InLove() && find(m) != nil },
-		start: func(m *Mob, time int64) {
-			p := find(m)
-			m.brain().setEntity(memBreedTarget, p)
-			if pm, ok := brainMobOf(p); ok {
-				pm.brain().setEntity(memBreedTarget, m.Self)
-			}
-			lockGazeAndWalkToEachOther(m, p, speed, closeEnough)
-			spawnChildAt = time + 60 + int64(m.Random().NextInt(50))
-		},
-		canStillUse: func(m *Mob, time int64) bool {
-			p := partnerOf(m)
-			self := m.Self.(breeder)
-			return p != nil && !p.Dead() && canMate(self, p) && brainCanSee(m, p) && time <= spawnChildAt && !panicking(self) && !panicking(p)
-		},
-		tick: func(m *Mob, time int64) {
-			p := partnerOf(m)
-			lockGazeAndWalkToEachOther(m, p, speed, closeEnough)
-			if m.DistanceToSqr(p) < 9 && time >= spawnChildAt {
-				breed(m.Self.(breeder), p, m.tx)
-				m.brain().erase(memBreedTarget)
-				if pm, ok := brainMobOf(p); ok {
-					pm.brain().erase(memBreedTarget)
-				}
-			}
-		},
-		stop: func(m *Mob, _ int64) {
-			b := m.brain()
-			b.erase(memBreedTarget)
-			b.erase(memWalkTarget)
-			b.erase(memLookTarget)
-			spawnChildAt = 0
-		},
-	}
-}
 
 // lockGazeAndWalkToEachOther ports BehaviorUtils.lockGazeAndWalkToEachOther.
 func lockGazeAndWalkToEachOther(m *Mob, other world.Entity, speed float64, closeEnough int) {

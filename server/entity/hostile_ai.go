@@ -354,44 +354,6 @@ func newBreakDoorGoal(valid func(world.Difficulty) bool) *breakDoorGoal {
 
 const doorBreakTime = 240
 
-// woodenDoor reports if a position holds a door a mob opens by hand.
-func woodenDoor(tx *world.Tx, pos cube.Pos) bool {
-	switch tx.Block(pos).(type) {
-	case block.WoodDoor, block.CopperDoor:
-		return true
-	}
-	return false
-}
-
-func doorOpen(tx *world.Tx, pos cube.Pos) (open, ok bool) {
-	switch d := tx.Block(pos).(type) {
-	case block.WoodDoor:
-		return d.Open, true
-	case block.CopperDoor:
-		return d.Open, true
-	}
-	return false, false
-}
-
-// setDoorOpen ports DoorBlock.setOpen: it opens or closes the wooden door
-// at a position, with its sound.
-func setDoorOpen(tx *world.Tx, pos cube.Pos, open bool) {
-	if current, ok := doorOpen(tx, pos); !ok || current == open {
-		return
-	}
-	switch d := tx.Block(pos).(type) {
-	case block.WoodDoor:
-		d.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{})
-	case block.CopperDoor:
-		d.Activate(pos, cube.FaceUp, tx, nil, &item.UseContext{})
-	}
-	event := world.GameEventBlockClose
-	if open {
-		event = world.GameEventBlockOpen
-	}
-	tx.EmitGameEvent(event, pos.Vec3Centre(), world.GameEventContext{})
-}
-
 // open ports DoorInteractGoal.isOpen.
 func (d *doorInteract) open(m *Mob) bool {
 	if !d.hasDoor {
