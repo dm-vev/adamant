@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/player"
@@ -149,6 +150,11 @@ func (c msgCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	)
 }
 
+const (
+	maxComponentDepth = 64
+	maxComponentBytes = 32 * 1024
+)
+
 func componentText(raw string) string {
 	var v any
 	if json.Unmarshal([]byte(raw), &v) != nil {
@@ -156,63 +162,95 @@ func componentText(raw string) string {
 	}
 	return renderComponent(v)
 }
+
 func renderComponent(v any) string {
+	var b strings.Builder
+	renderComponentTo(&b, v, 0)
+	return b.String()
+}
+
+func writeComponentLimited(b *strings.Builder, s string) {
+	rem := maxComponentBytes - b.Len()
+	if rem <= 0 || s == "" {
+		return
+	}
+	if len(s) <= rem {
+		b.WriteString(s)
+		return
+	}
+	n := rem
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	b.WriteString(s[:n])
+}
+
+func renderComponentTo(b *strings.Builder, v any, depth int) {
+	if depth >= maxComponentDepth || b.Len() >= maxComponentBytes {
+		return
+	}
 	switch x := v.(type) {
 	case string:
-		return x
+		writeComponentLimited(b, x)
 	case []any:
-		var b strings.Builder
 		for _, e := range x {
-			b.WriteString(renderComponent(e))
+			if b.Len() >= maxComponentBytes {
+				return
+			}
+			renderComponentTo(b, e, depth+1)
 		}
-		return b.String()
 	case map[string]any:
-		var b strings.Builder
-		codes := make([]string, 0, 6)
-		if color, ok := x["color"].(string); ok {
-			if c := legacyColor(color); c != "" {
-				codes = append(codes, c)
-			}
+		renderComponentObject(b, x, depth)
+	}
+}
+
+func renderComponentObject(b *strings.Builder, x map[string]any, depth int) {
+	codes := make([]string, 0, 6)
+	if color, ok := x["color"].(string); ok {
+		if c := legacyColor(color); c != "" {
+			codes = append(codes, c)
 		}
-		for _, pair := range [][2]string{{"bold", "l"}, {"italic", "o"}, {"underlined", "n"}, {"strikethrough", "m"}, {"obfuscated", "k"}} {
-			if on, _ := x[pair[0]].(bool); on {
-				codes = append(codes, pair[1])
-			}
+	}
+	for _, pair := range [][2]string{{"bold", "l"}, {"italic", "o"}, {"underlined", "n"}, {"strikethrough", "m"}, {"obfuscated", "k"}} {
+		if on, _ := x[pair[0]].(bool); on {
+			codes = append(codes, pair[1])
 		}
-		if len(codes) > 0 {
-			b.WriteString("§")
-			b.WriteString(strings.Join(codes, "§"))
-		}
-		// Bedrock wraps its components in rawtext.
-		if raw, ok := x["rawtext"]; ok {
-			b.WriteString(renderComponent(raw))
-		}
-		if t, ok := x["text"]; ok {
-			b.WriteString(fmt.Sprint(t))
-		}
-		if tr, ok := x["translate"].(string); ok {
-			b.WriteString(tr)
-			if with, ok := x["with"].([]any); ok {
-				for _, e := range with {
-					b.WriteByte(' ')
-					b.WriteString(renderComponent(e))
+	}
+	if len(codes) > 0 {
+		writeComponentLimited(b, "§"+strings.Join(codes, "§"))
+	}
+	// Bedrock wraps its components in rawtext.
+	if raw, ok := x["rawtext"]; ok {
+		renderComponentTo(b, raw, depth+1)
+	}
+	if t, ok := x["text"]; ok {
+		writeComponentLimited(b, fmt.Sprint(t))
+	}
+	if tr, ok := x["translate"].(string); ok {
+		writeComponentLimited(b, tr)
+		if with, ok := x["with"].([]any); ok {
+			for _, e := range with {
+				if b.Len() >= maxComponentBytes {
+					return
 				}
+				writeComponentLimited(b, " ")
+				renderComponentTo(b, e, depth+1)
 			}
 		}
-		if sel, ok := x["selector"].(string); ok {
-			b.WriteString(sel)
-		}
-		if sc, ok := x["score"].(map[string]any); ok {
-			b.WriteString(fmt.Sprint(sc["value"]))
-		}
-		if extra, ok := x["extra"].([]any); ok {
-			for _, e := range extra {
-				b.WriteString(renderComponent(e))
+	}
+	if sel, ok := x["selector"].(string); ok {
+		writeComponentLimited(b, sel)
+	}
+	if sc, ok := x["score"].(map[string]any); ok {
+		writeComponentLimited(b, fmt.Sprint(sc["value"]))
+	}
+	if extra, ok := x["extra"].([]any); ok {
+		for _, e := range extra {
+			if b.Len() >= maxComponentBytes {
+				return
 			}
+			renderComponentTo(b, e, depth+1)
 		}
-		return b.String()
-	default:
-		return ""
 	}
 }
 func legacyColor(c string) string {

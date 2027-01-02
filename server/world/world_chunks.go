@@ -210,6 +210,12 @@ func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err
 	if w.saver != nil {
 		var from Provider
 		if column, staged, from, err = w.saver.takeStaged(pos); staged || err != nil {
+			if !staged && err != nil {
+				if recovered, ok, recErr := w.saver.materializeFailed(pos); ok && recErr == nil {
+					delete(w.prefetched, pos)
+					return recovered, true, nil
+				}
+			}
 			delete(w.prefetched, pos)
 			return column, staged, err
 		}
@@ -242,6 +248,11 @@ func (w *World) readColumn(pos ChunkPos) (column *chunk.Column, staged bool, err
 func (w *World) retryReadAfterCommitError(pos ChunkPos, from Provider, origCol *chunk.Column, origErr error) (*chunk.Column, bool, error) {
 	col, staged, retryFrom, retryErr := w.saver.takeStaged(pos)
 	if staged || retryErr != nil {
+		if !staged && retryErr != nil {
+			if recovered, ok, recErr := w.saver.materializeFailed(pos); ok && recErr == nil {
+				return recovered, true, nil
+			}
+		}
 		return col, staged, retryErr
 	}
 	if retryFrom == from {

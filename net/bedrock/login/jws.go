@@ -41,26 +41,34 @@ type jws struct {
 	sig    []byte
 }
 
-// Bounds on base64-encoded JWS header and signature segments.
+// Bounds on base64-encoded JWS header and signature segments and JSON objects.
 const (
 	maxJWSHeader    = 4 << 10
 	maxJWSSignature = 2 << 10
+	maxJSONMembers  = 256
 )
 
 // parseJWS splits a compact JWS signed with one of algs. Its signature is
 // not checked yet.
 func parseJWS(s string, algs ...string) (*jws, error) {
-	parts := strings.Split(s, ".")
-	if len(parts) != 3 {
-		return nil, fmt.Errorf("login: JWS of %d parts", len(parts))
+	hPart, rest, ok := strings.Cut(s, ".")
+	if !ok {
+		return nil, errors.New("login: JWS of 1 parts")
 	}
-	if len(parts[0]) > maxJWSHeader {
+	pPart, sPart, ok := strings.Cut(rest, ".")
+	if !ok {
+		return nil, errors.New("login: JWS of 2 parts")
+	}
+	if strings.IndexByte(sPart, '.') >= 0 {
+		return nil, errors.New("login: JWS has more than 3 parts")
+	}
+	if len(hPart) > maxJWSHeader {
 		return nil, errors.New("login: JWS header too large")
 	}
-	if len(parts[2]) > maxJWSSignature {
+	if len(sPart) > maxJWSSignature {
 		return nil, errors.New("login: JWS signature too large")
 	}
-	header, err := b64decode(parts[0])
+	header, err := b64decode(hPart)
 	if err != nil {
 		return nil, fmt.Errorf("login: JWS header: %w", err)
 	}
@@ -78,13 +86,13 @@ func parseJWS(s string, algs ...string) (*jws, error) {
 	if !slices.Contains(algs, t.alg) {
 		return nil, fmt.Errorf("login: JWS signed with %q", t.alg)
 	}
-	if t.payload, err = b64decode(parts[1]); err != nil {
+	if t.payload, err = b64decode(pPart); err != nil {
 		return nil, fmt.Errorf("login: JWS payload: %w", err)
 	}
-	if t.sig, err = b64decode(parts[2]); err != nil {
+	if t.sig, err = b64decode(sPart); err != nil {
 		return nil, fmt.Errorf("login: JWS signature: %w", err)
 	}
-	t.signed = s[:len(parts[0])+1+len(parts[1])]
+	t.signed = s[:len(hPart)+1+len(pPart)]
 	return &t, nil
 }
 
@@ -146,6 +154,9 @@ func object(b []byte) (map[string]json.RawMessage, error) {
 		}
 		if _, ok := m[name]; ok {
 			return nil, fmt.Errorf("login: JSON names %q twice", name)
+		}
+		if len(m) >= maxJSONMembers {
+			return nil, errors.New("login: too many JSON object members")
 		}
 		m[name] = v
 	}

@@ -76,7 +76,7 @@ func TestDragonPerchedBreathCloud(t *testing.T) {
 			t.Fatal("expected a cloud on the tenth flaming tick")
 		}
 		checkCloudConfig(t, cloud, AreaEffectCloudBehaviourConfig{
-			Potion: potion.Harming(), Particle: CloudParticleDragonBreath, Owner: d.H(), Radius: 5,
+			Potion: potion.Harming(), Particle: CloudParticleDragonBreath, Owner: d.H(), Radius: 5, RadiusUseGrowth: -0.5,
 			Duration: 10 * time.Second, DurationScale: .25, ReapplicationDelay: time.Second, WaitTime: time.Second,
 		})
 	})

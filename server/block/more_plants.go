@@ -138,7 +138,6 @@ func (RedMushroom) EncodeBlock() (string, map[string]any) { return "minecraft:re
 // Azalea is a decorative shrub.
 type Azalea struct {
 	transparent
-	replaceable
 	empty
 }
 
@@ -181,7 +180,6 @@ func (Azalea) EncodeBlock() (string, map[string]any) { return "minecraft:azalea"
 // FloweringAzalea is a flowering decorative shrub.
 type FloweringAzalea struct {
 	transparent
-	replaceable
 	empty
 }
 

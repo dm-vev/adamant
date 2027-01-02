@@ -69,7 +69,10 @@ func (srv *Server) enforceWhitelist() {
 		if srv.operatorOf(p.id) || srv.whitelisted(p.id) {
 			continue
 		}
-		go player.Do(p.handle, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		go func(h *world.EntityHandle) {
+			defer srv.recoverGoroutine("enforceWhitelist")
+			player.Do(h, func(_ *world.Tx, p *player.Player) { p.Disconnect(msg) })
+		}(p.handle)
 	}
 }
 

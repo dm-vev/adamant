@@ -61,7 +61,10 @@ func publishXbox(l *netconn.Listener, tokenFile string, opts xboxOptions, log *s
 	_, _ = rand.Read(b[:])
 	// A positive network ID, as the game makes them.
 	networkID := binary.BigEndian.Uint64(b[:])>>1 | 1
-	go serveXboxSignaling(ctx, l, s, networkID, opts.legacySignaling, log)
+	go func() {
+		defer recoverGoroutine("bedrock xbox signaling", log)
+		serveXboxSignaling(ctx, l, s, networkID, opts.legacySignaling, log)
+	}()
 	keepXboxSession(ctx, l, s, networkID, opts, log)
 }
 
@@ -221,8 +224,9 @@ func (x *xboxSignalingLoop) serve(ctx context.Context, mc *auth.MCToken) (*auth.
 	relayDone := x.relay(ctx, conn)
 	served := make(chan struct{})
 	go func() {
+		defer close(served)
+		defer recoverGoroutine("bedrock xbox serve", x.log)
 		_ = x.l.Serve(conn)
-		close(served)
 	}()
 	defer func() {
 		_ = conn.Close()
@@ -298,7 +302,10 @@ func keepXboxSession(ctx context.Context, l *netconn.Listener, s *auth.Session, 
 	var notify func()
 	if opts.acceptFriends {
 		notify = friends.notify
-		go friends.run(ctx)
+		go func() {
+			defer recoverGoroutine("bedrock xbox friends", log)
+			friends.run(ctx)
+		}()
 	}
 	var host *mpsd.Host
 	t := time.NewTicker(xboxUpdateInterval)

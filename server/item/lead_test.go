@@ -31,6 +31,7 @@ func TestLeadUseOnMobConsumesOneLeadAndSetsHolder(t *testing.T) {
 	mobHandle := entity.NewCow(world.EntitySpawnOpts{})
 	user := &leadUser{h: world.NewEntity(entity.CowType, entity.CowConfig{})}
 	<-w.Exec(func(tx *world.Tx) {
+		tx.AddEntity(user.h)
 		mob := tx.AddEntity(mobHandle)
 		ctx := item.UseContext{}
 		if !(item.Lead{}).UseOnEntity(mob, tx, user, &ctx) {

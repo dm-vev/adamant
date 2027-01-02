@@ -229,7 +229,24 @@ func (Crossbow) EncodeItem() (name string, meta int16) {
 
 // DecodeNBT ...
 func (c Crossbow) DecodeNBT(data map[string]any) any {
-	c.Item = MapNBT(data, "chargedItem")
+	c.Item = Stack{}
+	m, ok := data["chargedItem"].(map[string]any)
+	if !ok {
+		return c
+	}
+	if _, hasBlock := m["Block"]; hasBlock {
+		return c
+	}
+	switch nbtString(m, "Name") {
+	case "minecraft:arrow", "minecraft:tipped_arrow", "minecraft:spectral_arrow", "minecraft:firework_rocket":
+	default:
+		return c
+	}
+	st := readNBT(m, NBTDepth(data)+1, world.BlockRegistryFromNBT(data))
+	switch st.Item().(type) {
+	case Arrow, Firework:
+		c.Item = st
+	}
 	return c
 }
 

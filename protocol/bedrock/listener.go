@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dm-vev/adamant/internal/faultcheck"
 	"github.com/dm-vev/adamant/net/acme"
 	"github.com/dm-vev/adamant/net/bedrock"
 	"github.com/dm-vev/adamant/net/bedrock/login"
@@ -185,7 +186,10 @@ func (c Config) netherNetListener(conf server.Config, host server.Host) (session
 		if tokenFile == "" {
 			tokenFile = "xbox-token.json"
 		}
-		go publishXbox(l, tokenFile, xboxOptions{acceptFriends: c.Xbox.AcceptFriends, legacySignaling: c.Xbox.LegacySignaling}, conf.Log)
+		go func() {
+			defer recoverGoroutine("bedrock publish xbox", conf.Log)
+			publishXbox(l, tokenFile, xboxOptions{acceptFriends: c.Xbox.AcceptFriends, legacySignaling: c.Xbox.LegacySignaling}, conf.Log)
+		}()
 	}
 	if c.Network.LAN {
 		publishLAN(l, c, conf.Log, "")
@@ -255,6 +259,7 @@ func serveProxies(l *netconn.Listener, addr, secret string, log *slog.Logger) er
 		_ = pl.Close()
 	}()
 	go func() {
+		defer recoverGoroutine("bedrock proxy serve", log)
 		if err := l.ServeProxy(pl); err != nil && !errors.Is(err, proxy.ErrClosed) {
 			log.Warn("The links of proxies ended.", "err", err)
 		}
@@ -291,12 +296,22 @@ func publishLAN(l *netconn.Listener, c Config, log *slog.Logger, addr string) *l
 		_ = ll.Close()
 	}()
 	go func() {
+		defer recoverGoroutine("bedrock lan serve", log)
 		// Serve returns only once the signaling ends, never with nil.
 		if err := l.Serve(ll); !errors.Is(err, net.ErrClosed) {
 			log.Warn("LAN signaling ended.", "err", err)
 		}
 	}()
 	return ll
+}
+
+func recoverGoroutine(where string, log *slog.Logger) {
+	if v := recover(); v != nil {
+		faultcheck.Report(where, v)
+		if log != nil {
+			log.Error("background goroutine panicked", "where", where, "panic", v)
+		}
+	}
 }
 
 // unbounded returns a bound of the NetherNet listener as the [Network]

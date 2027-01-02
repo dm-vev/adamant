@@ -25,6 +25,9 @@ func (s *executeStep) forkTargets(
 	selector string, silent bool, rest []string,
 	narrow func(next *cmd.ExecutionContext, nextEye *float64, r cmd.Result[executeTargetSnap]) bool,
 ) bool {
+	if s.forks.isExceeded() {
+		return false
+	}
 	sel, err := cmd.ParseEntities(selector, s.at())
 	if err != nil {
 		if !silent {
@@ -76,6 +79,9 @@ func (s *executeStep) forkTargets(
 			baseSrc := unwrapContextSource(nSrc)
 			ranBranch := false
 			for _, r := range rs {
+				if forks.isExceeded() {
+					break
+				}
 				next := baseCtx
 				nextEye := baseEye
 				if !narrow(&next, &nextEye, r) {
@@ -152,6 +158,9 @@ func executeOn(s *executeStep) bool {
 	}
 	relation := s.words[1]
 	rest := slices.Clone(s.words[2:])
+	if s.forks.isExceeded() {
+		return false
+	}
 	if s.ctx.Executor != nil {
 		related := relatedEntities(s.ctx.Executor, relation, s.tx)
 		if len(related) == 0 {
@@ -163,6 +172,9 @@ func executeOn(s *executeStep) bool {
 			return false
 		}
 		for _, e := range related {
+			if s.forks.isExceeded() {
+				break
+			}
 			next := s.ctx
 			next.Executor, next.ExecutorHandle = e, e.H()
 			addStores(s.stores)
@@ -217,6 +229,9 @@ func executeOn(s *executeStep) bool {
 			}
 			baseSrc := unwrapContextSource(nSrc)
 			for _, snap := range snaps {
+				if forks.isExceeded() {
+					break
+				}
 				next := baseCtx
 				next.Executor, next.ExecutorHandle = nil, snap.handle
 				addStores(stores)

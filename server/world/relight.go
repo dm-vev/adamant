@@ -304,7 +304,7 @@ func (w *World) notifyLightChanged(pos ChunkPos) {
 	if !ok || !col.Ready() || !col.lightReady.Load() {
 		return
 	}
-	col.invalidateFullChunkCaches()
+	col.invalidateNetworkSubChunkPayloads()
 	for viewer := range col.viewers {
 		if lv, ok := viewer.(LightViewer); ok {
 			w.view(viewer, func(Viewer) { lv.ViewLightUpdate(pos, w.Dimension(), col) })

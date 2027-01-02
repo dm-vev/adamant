@@ -24,23 +24,20 @@ func (tx *Tx) findLightningRod(center cube.Pos) (cube.Pos, bool) {
 	if !w.raining() {
 		return cube.Pos{}, false
 	}
-	positions := make([]cube.Pos, 0)
 	minCX, maxCX := int32((center[0]-64)>>4), int32((center[0]+64)>>4)
 	minCZ, maxCZ := int32((center[2]-64)>>4), int32((center[2]+64)>>4)
-	w.forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, false, func(pos cube.Pos, poi POI) bool {
-		if poi.Kind != Other || !lightningRodName(poi.Type) {
-			return true
-		}
-		b, loaded := w.blockLoaded(pos)
+	raw := tx.lightningRodCandidates(minCX, minCZ, maxCX, maxCZ)
+	positions := make([]cube.Pos, 0, len(raw))
+	for _, pos := range raw {
+		b, loaded := tx.blockLoaded(pos)
 		if !loaded {
-			return true
+			continue
 		}
 		name, _ := b.EncodeBlock()
 		if lightningRodName(name) {
 			positions = append(positions, pos)
 		}
-		return true
-	})
+	}
 	for _, candidate := range orderLightningRods(center, positions) {
 		pos := candidate.pos
 		above := pos.Side(cube.FaceUp)
@@ -53,13 +50,48 @@ func (tx *Tx) findLightningRod(center cube.Pos) (cube.Pos, bool) {
 	return cube.Pos{}, false
 }
 
-func (tx *Tx) lightningRainReaches(pos cube.Pos) bool {
+func (tx *Tx) lightningRodCandidates(minCX, minCZ, maxCX, maxCZ int32) []cube.Pos {
 	w := tx.World()
-	c, ok := w.loadedChunk(chunkPosFromBlockPos(pos))
+	tx.lockShared()
+	defer tx.unlockShared()
+	var positions []cube.Pos
+	w.forPOIsInChunks(minCX, minCZ, maxCX, maxCZ, false, func(pos cube.Pos, poi POI) bool {
+		if poi.Kind != Other || !lightningRodName(poi.Type) {
+			return true
+		}
+		if r := tx.region; r != nil && !r.owns(w, chunkPosFromBlockPos(pos)) {
+			return true
+		}
+		positions = append(positions, pos)
+		return true
+	})
+	return positions
+}
+
+// txLoadedSource reads blocks via a transaction without loading or generating
+// chunks, restricting reads to owned columns during a region phase.
+type txLoadedSource struct {
+	tx       *Tx
+	complete bool
+}
+
+func (s *txLoadedSource) Block(pos cube.Pos) Block {
+	if pos.OutOfBounds(s.tx.Range()) {
+		return s.tx.World().conf.Blocks.Air()
+	}
+	if block, ok := s.tx.blockLoaded(pos); ok {
+		return block
+	}
+	s.complete = false
+	return s.tx.World().conf.Blocks.Air()
+}
+
+func (tx *Tx) lightningRainReaches(pos cube.Pos) bool {
+	c, ok := tx.lightReadyColumn(chunkPosFromBlockPos(pos))
 	if !ok {
 		return false
 	}
-	src := &loadedWorldSource{w: w, complete: true}
+	src := &txLoadedSource{tx: tx, complete: true}
 	for y := int(c.HighestBlock(uint8(pos[0]), uint8(pos[2]))); y >= pos[1]; y-- {
 		p := cube.Pos{pos[0], y, pos[2]}
 		b := src.Block(p)

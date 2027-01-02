@@ -577,12 +577,19 @@ func (a *lightArea) RelightOptions(changed []cube.Pos, relightBlock, relightSky 
 		skyChanged := (*skyBuf)[:0]
 		skyChanged = append(skyChanged, changed...)
 		minY, maxY := a.r.Min(), a.r.Max()
+		areaSpan := a.w << 4
 		for _, pos := range changed {
+			if pos[1] < minY || pos[1] > maxY || pos[0] < a.baseX || pos[0] >= a.baseX+areaSpan || pos[2] < a.baseZ || pos[2] >= a.baseZ+areaSpan {
+				continue
+			}
+			c := a.chunk(pos)
+			if c == nil {
+				continue
+			}
 			h, alreadyScanned := heights.get(a, pos[0], pos[2])
 			if alreadyScanned {
 				continue
 			}
-			c := a.chunk(pos)
 			lx, lz := byte(pos[0]&15), byte(pos[2]&15)
 			for y := max(h, minY); y <= maxY; y++ {
 				if c.sub[(y-minY)>>4].SkyLight(lx, byte(y&15), lz) >= 15 {

@@ -223,6 +223,7 @@ func (b *backups) close() {
 // deletes the backups a crash left unfinished.
 func (b *backups) run() {
 	defer close(b.done)
+	defer b.srv.recoverGoroutine("backups.run")
 	b.sweepAtStart()
 	conf := b.srv.conf.Backup
 	if conf.Interval <= 0 || conf.Folder == "" {

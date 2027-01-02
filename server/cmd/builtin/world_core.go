@@ -86,6 +86,21 @@ type locateCommand struct {
 	Kind   locateKindEnum `cmd:"kind"`
 	Target string         `cmd:"target"`
 }
+type locateStructureCommand struct {
+	worldOpCommand
+	Structure cmd.SubCommand    `cmd:"structure"`
+	Target    structureNameEnum `cmd:"structure"`
+}
+type locateBiomeCommand struct {
+	worldOpCommand
+	Biome  cmd.SubCommand `cmd:"biome"`
+	Target biomeNameEnum  `cmd:"biome"`
+}
+type locatePOICommand struct {
+	worldOpCommand
+	POI    cmd.SubCommand `cmd:"poi"`
+	Target poiNameEnum    `cmd:"poi"`
+}
 
 func registerWorldCoreCommands(srv serverAdapter) {
 	guard := worldOpCommand{srv: srv}
@@ -100,7 +115,11 @@ func registerWorldCoreCommands(srv serverAdapter) {
 	cmd.Register(newCommand("summon", nil, summonCommand{worldOpCommand: guard}))
 	cmd.Register(newCommand("setworldspawn", nil, setWorldSpawnCommand{worldOpCommand: guard}))
 	cmd.Register(newCommand("defaultgamemode", nil, defaultGameModeCommand{worldOpCommand: guard}))
-	cmd.Register(newCommand("locate", nil, locateCommand{worldOpCommand: guard}))
+	cmd.Register(newCommand("locate", nil,
+		locateStructureCommand{worldOpCommand: guard},
+		locateBiomeCommand{worldOpCommand: guard},
+		locatePOICommand{worldOpCommand: guard},
+	))
 	registerPlaceCommand(guard)
 	registerRotateCommand(guard)
 	registerSpectateCommand(guard)
@@ -155,6 +174,36 @@ func boxVolumeWithin(lo, hi cube.Pos, limit int) (int, bool) {
 	return int(vol), true
 }
 
+// chunksLoaded reports whether every chunk overlapping the inclusive block box
+// [lo, hi] is currently loaded in tx, preventing synchronous chunk generation.
+func chunksLoaded(tx *world.Tx, lo, hi cube.Pos) bool {
+	if lo[0] > hi[0] || lo[2] > hi[2] {
+		return false
+	}
+	minCX, maxCX := lo[0]>>4, hi[0]>>4
+	minCZ, maxCZ := lo[2]>>4, hi[2]>>4
+	if minCX < math.MinInt32 || maxCX > math.MaxInt32 || minCZ < math.MinInt32 || maxCZ > math.MaxInt32 {
+		return false
+	}
+	for cx := minCX; cx <= maxCX; cx++ {
+		for cz := minCZ; cz <= maxCZ; cz++ {
+			if !tx.ChunkLoaded(world.ChunkPos{int32(cx), int32(cz)}) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// posAddNoOverflow adds size (non-negative) to base and returns false if any
+// axis would overflow int.
+func posAddNoOverflow(base, size cube.Pos) (cube.Pos, bool) {
+	if base[0] > math.MaxInt-size[0] || base[1] > math.MaxInt-size[1] || base[2] > math.MaxInt-size[2] {
+		return cube.Pos{}, false
+	}
+	return cube.Pos{base[0] + size[0], base[1] + size[1], base[2] + size[2]}, true
+}
+
 // commandBox returns the inclusive block box and rejects volumes over Java's limit.
 func commandBox(tx *world.Tx, a, b mgl64.Vec3, o *cmd.Output) (lo, hi cube.Pos, volume int, ok bool) {
 	if tx == nil || tx.World() == nil {
@@ -199,6 +248,10 @@ func (s setBlockCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	pos := cube.PosFromVec3(s.Position)
 	if pos.OutOfBounds(tx.Range()) {
 		o.Error("Cannot place blocks outside of the world")
+		return
+	}
+	if !tx.ChunkLoaded(world.ChunkPosition(pos)) {
+		o.Error("That position is not loaded")
 		return
 	}
 	destroyed := false
@@ -255,6 +308,10 @@ func fillBlocks(tx *world.Tx, o *cmd.Output, from, to mgl64.Vec3, spec, mode, fi
 	}
 	lo, hi, _, ok := commandBox(tx, from, to, o)
 	if !ok {
+		return
+	}
+	if !chunksLoaded(tx, lo, hi) {
+		o.Error("That position is not loaded")
 		return
 	}
 	air, _ := world.BlockByName("minecraft:air", nil)
@@ -319,9 +376,13 @@ func (c cloneCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	}
 	dest := cube.PosFromVec3(c.Destination)
 	size := hi.Sub(lo)
-	destHi := dest.Add(size)
-	if dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
+	destHi, fits := posAddNoOverflow(dest, size)
+	if !fits || dest.OutOfBounds(tx.Range()) || destHi.OutOfBounds(tx.Range()) {
 		o.Error("Cannot clone blocks outside of the world")
+		return
+	}
+	if !chunksLoaded(tx, lo, hi) || !chunksLoaded(tx, dest, destHi) {
+		o.Error("That position is not loaded")
 		return
 	}
 	mask, mode := c.Mask.LoadOr("replace"), c.Clone.LoadOr("normal")
@@ -665,6 +726,18 @@ func (g defaultGameModeCommand) Run(_ cmd.Source, o *cmd.Output, tx *world.Tx) {
 	tx.World().SetDefaultGameMode(mode)
 	o.Printf("Set default game mode to %s.", label)
 }
+func (l locateStructureCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "structure", Target: string(l.Target)}.Run(src, o, tx)
+}
+
+func (l locateBiomeCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "biome", Target: string(l.Target)}.Run(src, o, tx)
+}
+
+func (l locatePOICommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
+	locateCommand{worldOpCommand: l.worldOpCommand, Kind: "poi", Target: string(l.Target)}.Run(src, o, tx)
+}
+
 func (l locateCommand) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 	if tx == nil || tx.World() == nil {
 		o.Error("world unavailable")

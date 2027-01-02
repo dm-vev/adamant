@@ -189,9 +189,14 @@ func (b CommandBlock) execute(pos cube.Pos, tx *world.Tx) {
 		return
 	}
 	facing := b.run(pos, tx).Facing
-	for range w.GameRuleInt("max_command_sequence_length") {
+	limit := min(max(w.GameRuleInt("max_command_sequence_length"), 0), maxCommandBlockChainLength)
+	for range limit {
 		pos = pos.Side(facing)
-		next, ok := tx.Block(pos).(CommandBlock)
+		nextBlock, loaded := tx.BlockLoaded(pos)
+		if !loaded {
+			return
+		}
+		next, ok := nextBlock.(CommandBlock)
 		if !ok || next.Mode != CommandBlockChain {
 			return
 		}
@@ -208,8 +213,9 @@ func (b CommandBlock) execute(pos cube.Pos, tx *world.Tx) {
 func (b CommandBlock) run(pos cube.Pos, tx *world.Tx) CommandBlock {
 	b.ConditionMet = true
 	if b.Conditional {
-		behind, ok := tx.Block(pos.Side(b.Facing.Opposite())).(CommandBlock)
-		b.ConditionMet = ok && behind.SuccessCount > 0
+		behindBlock, loaded := tx.BlockLoaded(pos.Side(b.Facing.Opposite()))
+		behind, ok := behindBlock.(CommandBlock)
+		b.ConditionMet = loaded && ok && behind.SuccessCount > 0
 	}
 	switch {
 	case b.ConditionMet:
@@ -217,8 +223,10 @@ func (b CommandBlock) run(pos cube.Pos, tx *world.Tx) CommandBlock {
 	case b.Conditional:
 		b.SuccessCount = 0
 	}
-	if _, ok := tx.Block(pos).(CommandBlock); ok {
-		tx.SetBlock(pos, b, nil)
+	if cur, loaded := tx.BlockLoaded(pos); loaded {
+		if _, ok := cur.(CommandBlock); ok {
+			tx.SetBlock(pos, b, nil)
+		}
 	}
 	return b
 }
@@ -263,7 +271,11 @@ func (b CommandBlock) perform(pos cube.Pos, tx *world.Tx) CommandBlock {
 		}
 		task := w.Do(func(rtx *world.Tx) {
 			defer clearInFlight()
-			cur, ok := rtx.Block(pos).(CommandBlock)
+			curBlock, loaded := rtx.BlockLoaded(pos)
+			if !loaded {
+				return
+			}
+			cur, ok := curBlock.(CommandBlock)
 			if !ok {
 				return
 			}

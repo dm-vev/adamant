@@ -83,6 +83,7 @@ type Conn struct {
 	closed  bool // a close frame was sent; guarded by writeMu
 
 	writeTimeout atomic.Int64 // a time.Duration
+	pendingPongs atomic.Int32
 	readTimeout  time.Duration
 	readLimit    int
 	// message is the message being reassembled from fragments.
@@ -235,10 +236,12 @@ func Upgrade(w http.ResponseWriter, r *http.Request) (*Conn, error) {
 		return nil, err
 	}
 	resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acceptKey(key) + "\r\n\r\n"
+	_ = conn.SetWriteDeadline(time.Now().Add(upgradeWriteTimeout))
 	if _, err := io.WriteString(conn, resp); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
+	_ = conn.SetWriteDeadline(time.Time{})
 	return &Conn{conn: conn, br: brw.Reader, readLimit: DefaultReadLimit}, nil
 }
 
@@ -274,11 +277,44 @@ func (c *Conn) Ping(data []byte) error {
 	if len(data) > 125 {
 		return errors.New("websocket: ping payload over 125 bytes")
 	}
-	return c.writeFrame(opPing, data)
+	incremented := false
+	for {
+		cur := c.pendingPongs.Load()
+		if cur >= 8 {
+			break
+		}
+		if c.pendingPongs.CompareAndSwap(cur, cur+1) {
+			incremented = true
+			break
+		}
+	}
+	err := c.writeFrame(opPing, data)
+	if err != nil && incremented {
+		c.consumePendingPong()
+	}
+	return err
 }
 
-// closeWait bounds how long Close waits for its close frame to go out.
-const closeWait = time.Second
+func (c *Conn) consumePendingPong() bool {
+	for {
+		cur := c.pendingPongs.Load()
+		if cur <= 0 {
+			return false
+		}
+		if c.pendingPongs.CompareAndSwap(cur, cur-1) {
+			return true
+		}
+	}
+}
+
+// Bounds on frame processing and fallback write deadlines.
+const (
+	closeWait           = time.Second
+	upgradeWriteTimeout = 10 * time.Second
+	defaultPongTimeout  = 10 * time.Second
+	maxFragments        = 1024
+	maxControlFrames    = 32
+)
 
 // Close sends a close frame, if none was sent yet and no write is under
 // way, and closes the connection. A write blocked on a peer that stopped
@@ -294,7 +330,7 @@ func (c *Conn) Close() error {
 
 // closeWith sends a close frame with a code and a reason.
 func (c *Conn) closeWith(code int, reason string) error {
-	return c.writeFrame(opClose, closePayload(code, reason))
+	return c.writeFrameWithFallback(opClose, closePayload(code, reason), closeWait)
 }
 
 // closePayload returns the payload of a close frame.
@@ -305,12 +341,26 @@ func closePayload(code int, reason string) []byte {
 }
 
 func (c *Conn) writeFrame(op byte, data []byte) error {
+	return c.writeFrameWithFallback(op, data, 0)
+}
+
+func (c *Conn) writeFrameWithFallback(op byte, data []byte, fallback time.Duration) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if d := time.Duration(c.writeTimeout.Load()); d > 0 {
+	d := time.Duration(c.writeTimeout.Load())
+	clearAfter := false
+	if d <= 0 && fallback > 0 {
+		d = fallback
+		clearAfter = true
+	}
+	if d > 0 {
 		_ = c.conn.SetWriteDeadline(time.Now().Add(d))
 	}
-	return c.writeFrameLocked(op, data)
+	err := c.writeFrameLocked(op, data)
+	if clearAfter {
+		_ = c.conn.SetWriteDeadline(time.Time{})
+	}
+	return err
 }
 
 // writeFrameLocked writes a frame with writeMu held.
@@ -358,18 +408,37 @@ func (c *Conn) writeFrameLocked(op byte, data []byte) error {
 // and pongs dropped on the way; a close frame of the peer is answered and
 // returned as a *CloseError.
 func (c *Conn) ReadMessage() (text bool, data []byte, err error) {
+	var msgDeadline time.Time
+	if c.readTimeout > 0 {
+		msgDeadline = time.Now().Add(c.readTimeout)
+	}
+	var fragments, controlFrames int
 	for {
-		fin, op, payload, err := c.readFrame()
+		fin, op, payload, err := c.readFrame(msgDeadline)
 		if err != nil {
 			return false, nil, err
 		}
 		switch op {
 		case opPing:
-			if err := c.writeFrame(opPong, payload); err != nil && !errors.Is(err, ErrClosed) {
+			controlFrames++
+			if controlFrames > maxControlFrames {
+				return false, nil, c.fail(CloseProtocolError)
+			}
+			if err := c.writeFrameWithFallback(opPong, payload, defaultPongTimeout); err != nil && !errors.Is(err, ErrClosed) {
 				return false, nil, err
 			}
 			continue
 		case opPong:
+			if c.message == nil && c.consumePendingPong() {
+				if c.readTimeout > 0 {
+					msgDeadline = time.Now().Add(c.readTimeout)
+				}
+				continue
+			}
+			controlFrames++
+			if controlFrames > maxControlFrames {
+				return false, nil, c.fail(CloseProtocolError)
+			}
 			continue
 		case opClose:
 			code, reason := CloseNormal, ""
@@ -390,13 +459,20 @@ func (c *Conn) ReadMessage() (text bool, data []byte, err error) {
 				// A new message before the last one finished.
 				return false, nil, c.fail(CloseProtocolError)
 			}
+			controlFrames = 0
 			if fin {
 				return c.finish(op, payload)
 			}
+			fragments = 1
 			c.messageOp, c.message = op, append(make([]byte, 0, len(payload)), payload...)
 		case opContinuation:
 			if c.message == nil {
 				return false, nil, c.fail(CloseProtocolError)
+			}
+			controlFrames = 0
+			fragments++
+			if fragments > maxFragments {
+				return false, nil, c.fail(CloseTooLarge)
 			}
 			if c.readLimit < 0 || len(payload) > c.readLimit-len(c.message) {
 				return false, nil, c.fail(CloseTooLarge)
@@ -445,9 +521,9 @@ func validCloseCode(code int) bool {
 }
 
 // readFrame reads one frame, unmasked.
-func (c *Conn) readFrame() (fin bool, op byte, payload []byte, err error) {
-	if c.readTimeout > 0 {
-		_ = c.conn.SetReadDeadline(time.Now().Add(c.readTimeout))
+func (c *Conn) readFrame(deadline time.Time) (fin bool, op byte, payload []byte, err error) {
+	if !deadline.IsZero() {
+		_ = c.conn.SetReadDeadline(deadline)
 	}
 	var h [2]byte
 	if _, err := io.ReadFull(c.br, h[:]); err != nil {

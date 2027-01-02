@@ -158,3 +158,16 @@ func FuzzSignaling(f *testing.F) {
 		_ = verifyFingerprints(pub, jws, d.fingerprints)
 	})
 }
+
+func TestIdentityNilKeyAndManyDotJWS(t *testing.T) {
+	if verifyES384(nil, []byte("data"), make([]byte, 96)) {
+		t.Fatal("verifyES384(nil) returned true")
+	}
+	dots := strings.Repeat(".", 4096)
+	if err := verifyFingerprints(nil, dots, nil); err == nil {
+		t.Fatal("verifyFingerprints accepted many-dot JWS")
+	}
+	if _, err := tokenKey(dots, time.Now()); err == nil {
+		t.Fatal("tokenKey accepted many-dot token")
+	}
+}

@@ -116,7 +116,13 @@ func BenchmarkAIHotpath(b *testing.B) {
 				s.Add(i, &stageBStaticGoal{flags: GoalMove << (i % 3), canUse: true, canContinue: true, everyTick: i%2 == 0})
 			}
 			s.Tick(m)
-			if len(s.runningIndices) != 3 {
+			runningCount := 0
+			for i := range s.Len() {
+				if _, running := s.At(i); running {
+					runningCount++
+				}
+			}
+			if runningCount != 3 {
 				b.Fatal("expected three flag owners")
 			}
 			for b.Loop() {
@@ -150,7 +156,7 @@ func BenchmarkAIHotpath(b *testing.B) {
 				}
 				v := m.tx.NewReadView()
 				c.Prefetch(cow, v)
-				if len(c.AI.Goals.goals) == 0 || c.AI.pre.collisions.ok != (name == "PrefetchMoving") {
+				if c.AI.Goals.Len() == 0 || c.AI.pre.collisions.ok != (name == "PrefetchMoving") {
 					b.Fatal("unexpected prefetch state")
 				}
 				for b.Loop() {

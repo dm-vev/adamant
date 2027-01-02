@@ -171,3 +171,16 @@ func TestSendBatchSegmentsBrokenFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestSendBatchInvalidAddrNoPanic(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "[::]:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pc.Close() }()
+	sock := pc.(*net.UDPConn)
+	b := NewSendBatch()
+	g := &sendGroup{socks: []*net.UDPConn{sock}, count: []func(int, int){func(int, int) {}}}
+	b.add(g, []byte("hello"), 5, 1, netip.AddrPort{})
+	b.Flush()
+}

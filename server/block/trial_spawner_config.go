@@ -74,9 +74,13 @@ func decodeTrialConfig(c *trialSpawnerConfig, m map[string]any) {
 	if n, ok := trialInteger(m["ticks_between_spawn"]); ok && n >= 0 {
 		c.ticksBetweenSpawn = int(n)
 	}
+	const maxTrialConfigEntries = 64
 	if raw, ok := m["spawn_potentials"].([]any); ok {
-		c.spawnPotentials = nil
+		c.spawnPotentials = make([]trialSpawnPotential, 0, min(len(raw), maxTrialConfigEntries))
 		for _, value := range raw {
+			if len(c.spawnPotentials) >= maxTrialConfigEntries {
+				break
+			}
 			entry, _ := value.(map[string]any)
 			data, _ := entry["data"].(map[string]any)
 			if data == nil {
@@ -87,8 +91,11 @@ func decodeTrialConfig(c *trialSpawnerConfig, m map[string]any) {
 		}
 	}
 	if raw, ok := m["loot_tables_to_eject"].([]any); ok {
-		c.lootTablesToEject = nil
+		c.lootTablesToEject = make([]trialLootChoice, 0, min(len(raw), maxTrialConfigEntries))
 		for _, value := range raw {
+			if len(c.lootTablesToEject) >= maxTrialConfigEntries {
+				break
+			}
 			entry, _ := value.(map[string]any)
 			table, _ := entry["data"].(string)
 			if table == "" {
@@ -300,7 +307,7 @@ func trialWeightedIndex(total int64, r *vanilla.Random) int64 {
 	return int64(v)
 }
 
-// trialNumber reads a number of any NBT or JSON type.
+// trialNumber reads a finite number of any NBT or JSON type.
 func trialNumber(v any) (float64, bool) {
 	switch n := v.(type) {
 	case uint8:
@@ -312,8 +319,15 @@ func trialNumber(v any) (float64, bool) {
 	case int64:
 		return float64(n), true
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
 		return n, true
 	}
 	return 0, false

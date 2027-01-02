@@ -324,6 +324,9 @@ func (b *Builder) AddFlag(t uint16) {
 // AddXORAddress appends an XOR-MAPPED-ADDRESS attribute.
 func (b *Builder) AddXORAddress(addr netip.AddrPort) {
 	ip := addr.Addr().Unmap()
+	if !ip.IsValid() {
+		return
+	}
 	var v [20]byte
 	binary.BigEndian.PutUint16(v[2:], addr.Port()^magicCookie>>16)
 	if ip.Is4() {

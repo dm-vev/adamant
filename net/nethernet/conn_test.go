@@ -585,3 +585,28 @@ func TestConnOnClose(t *testing.T) {
 		t.Fatal("a closer set after the close was not called at once")
 	}
 }
+
+func TestConnPendingBytesBounded(t *testing.T) {
+	n := newVnet(t, 15, true, nil)
+	srv := n.ends[server].c
+	n.open(t)
+
+	srv.mu.Lock()
+	srv.receiver = func([]byte) {}
+	srv.delivering = true
+	chunk := make([]byte, 5<<20)
+	for range 3 {
+		srv.deliver(chunk)
+	}
+	if srv.err != nil {
+		srv.mu.Unlock()
+		t.Fatalf("failed below queueBytes: %v", srv.err)
+	}
+	srv.deliver(chunk) // 20 MiB > 16 MiB
+	err := srv.err
+	srv.delivering = false
+	srv.mu.Unlock()
+	if !errors.Is(err, errQueueFull) {
+		t.Fatalf("pendingBytes overflow err = %v, want errQueueFull", err)
+	}
+}

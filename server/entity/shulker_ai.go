@@ -234,6 +234,7 @@ func (b *shulkerBehaviour) teleportSomewhere(m *Mob) bool {
 		m.tx.EmitGameEvent(world.GameEventTeleport, old.Vec3Centre(), world.GameEventContext{Source: m.Self})
 		b.peek = 0
 		m.SetTarget(nil)
+		m.Self.(*Shulker).updateState()
 		return true
 	}
 	return false

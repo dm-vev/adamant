@@ -402,6 +402,7 @@ func (w *World) initSubsystems() {
 	w.loadVillagePOIs()
 	w.loadRaids()
 	w.loadECSComponents()
+	w.loadGameRules()
 }
 
 // joinSettings registers the world in its settings, which the caller holds

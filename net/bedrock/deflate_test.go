@@ -3,7 +3,9 @@ package bedrock
 import (
 	"bytes"
 	"compress/flate"
+	"errors"
 	"io"
+	"math"
 	"math/rand/v2"
 	"testing"
 
@@ -220,5 +222,17 @@ func TestFixedDeflateBlockMultiSegment(t *testing.T) {
 		if err != nil || !bytes.Equal(got2, want) {
 			t.Fatalf("tc %d: Flate.Decompress mismatch len=%d want=%d err=%v", tcIdx, len(got2), len(want), err)
 		}
+	}
+}
+
+func TestFlateDecompressLimitEdgeCases(t *testing.T) {
+	src := []byte("hello world hello world")
+	comp := fixedDeflate(nil, src)
+	if _, err := (Flate{}).Decompress(nil, comp, -1); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("negative limit err = %v, want ErrTooLarge", err)
+	}
+	got, err := (Flate{}).Decompress(nil, comp, math.MaxInt)
+	if err != nil || !bytes.Equal(got, src) {
+		t.Fatalf("MaxInt limit got %q err=%v, want %q", got, err, src)
 	}
 }

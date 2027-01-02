@@ -406,6 +406,30 @@ func (w *World) maintainSleepingEntity(tx *Tx, handle *EntityHandle, state *enti
 // that is not loaded is moved by the owner after the phase instead, and
 // moveEntityChunk reports it did not move it.
 func (w *World) moveEntityChunk(tx *Tx, handle *EntityHandle, state *entityState, chunkPos ChunkPos, ref entityChunkRef) (Entity, bool) {
+	oldViewers, newViewers, moved := w.relocateEntityChunk(tx, handle, state, chunkPos, ref)
+	if !moved {
+		return nil, false
+	}
+	if len(oldViewers) == 0 && len(newViewers) == 0 {
+		return nil, true
+	}
+	// Entity handles lazily open their backing implementation. The opened
+	// entity is returned so the caller reuses the same pointer.
+	ent := state.entity(tx, handle)
+	for v := range oldViewers {
+		if _, ok := newViewers[v]; !ok {
+			w.view(v, func(v Viewer) { v.HideEntity(ent) })
+		}
+	}
+	for v := range newViewers {
+		if _, ok := oldViewers[v]; !ok {
+			showEntity(ent, v)
+		}
+	}
+	return ent, true
+}
+
+func (w *World) relocateEntityChunk(tx *Tx, handle *EntityHandle, state *entityState, chunkPos ChunkPos, ref entityChunkRef) (map[Viewer]struct{}, map[Viewer]struct{}, bool) {
 	if r := tx.region; r != nil {
 		tx.lockShared()
 		defer tx.unlockShared()
@@ -418,7 +442,7 @@ func (w *World) moveEntityChunk(tx *Tx, handle *EntityHandle, state *entityState
 					w.moveEntityChunk(tx, handle, state, now, entityChunkRef{pos: state.pos, col: w.chunks[state.pos]})
 				}
 			}, handle)
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	oldPos := state.pos
@@ -458,21 +482,5 @@ func (w *World) moveEntityChunk(tx *Tx, handle *EntityHandle, state *entityState
 		viewers = old.viewers
 	}
 
-	if len(viewers) == 0 && len(newChunk.viewers) == 0 {
-		return nil, true
-	}
-	// Entity handles lazily open their backing implementation. The opened
-	// entity is returned so the caller reuses the same pointer.
-	ent := state.entity(tx, handle)
-	for v := range viewers {
-		if _, ok := newChunk.viewers[v]; !ok {
-			v.HideEntity(ent)
-		}
-	}
-	for v := range newChunk.viewers {
-		if _, ok := viewers[v]; !ok {
-			showEntity(ent, v)
-		}
-	}
-	return ent, true
+	return viewers, newChunk.viewers, true
 }

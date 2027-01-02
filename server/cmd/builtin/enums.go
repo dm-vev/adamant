@@ -100,6 +100,142 @@ type locateKindEnum string
 func (locateKindEnum) Type() string                { return "LocateKind" }
 func (locateKindEnum) Options(cmd.Source) []string { return []string{"structure", "biome", "poi"} }
 
+// structureNameEnum is the hard enum of /locate structure targets, listing all
+// supported structures and `#`-prefixed structure tags while accepting bare,
+// minecraft:-prefixed, and tag forms in Parse.
+type structureNameEnum string
+
+var structureNameOptions = []string{
+	"#abandoned_camp",
+	"#cats_spawn_as_black",
+	"#cats_spawn_in",
+	"#dolphin_located",
+	"#eye_of_ender_located",
+	"#mineshaft",
+	"#ocean_ruin",
+	"#on_abandoned_camp_bamboo_jungle",
+	"#on_abandoned_camp_birch_forest",
+	"#on_abandoned_camp_cherry_grove",
+	"#on_abandoned_camp_dappled_forest",
+	"#on_abandoned_camp_flower_forest",
+	"#on_abandoned_camp_pale_garden",
+	"#on_abandoned_camp_swamp",
+	"#on_abandoned_camp_windswept_forest",
+	"#on_ancient_city_maps",
+	"#on_buried_trial_chambers_maps",
+	"#on_desert_pyramid_maps",
+	"#on_desert_village_maps",
+	"#on_jungle_pyramid_maps",
+	"#on_mineshaft_maps",
+	"#on_ocean_monument_maps",
+	"#on_ocean_ruin_warm_maps",
+	"#on_plains_village_maps",
+	"#on_savanna_village_maps",
+	"#on_snowy_village_maps",
+	"#on_swamp_hut_maps",
+	"#on_taiga_village_maps",
+	"#on_treasure_maps",
+	"#on_woodland_mansion_maps",
+	"#ruined_portal",
+	"#shipwreck",
+	"#village",
+	"abandoned_camp_bamboo_jungle",
+	"abandoned_camp_birch_forest",
+	"abandoned_camp_cherry_grove",
+	"abandoned_camp_dappled_forest",
+	"abandoned_camp_flower_forest",
+	"abandoned_camp_forest",
+	"abandoned_camp_meadow",
+	"abandoned_camp_old_growth_birch_forest",
+	"abandoned_camp_old_growth_pine_taiga",
+	"abandoned_camp_old_growth_spruce_taiga",
+	"abandoned_camp_pale_garden",
+	"abandoned_camp_savanna",
+	"abandoned_camp_snowy_taiga",
+	"abandoned_camp_sparse_jungle",
+	"abandoned_camp_swamp",
+	"abandoned_camp_taiga",
+	"abandoned_camp_windswept_forest",
+	"abandoned_camp_wooded_badlands",
+	"ancient_city",
+	"bastion_remnant",
+	"buried_treasure",
+	"desert_pyramid",
+	"end_city",
+	"fortress",
+	"igloo",
+	"jungle_pyramid",
+	"mansion",
+	"mineshaft",
+	"mineshaft_mesa",
+	"monument",
+	"nether_fossil",
+	"ocean_ruin_cold",
+	"ocean_ruin_warm",
+	"pillager_outpost",
+	"ruined_portal",
+	"ruined_portal_desert",
+	"ruined_portal_jungle",
+	"ruined_portal_mountain",
+	"ruined_portal_nether",
+	"ruined_portal_ocean",
+	"ruined_portal_swamp",
+	"shipwreck",
+	"shipwreck_beached",
+	"stronghold",
+	"swamp_hut",
+	"trail_ruins",
+	"trial_chambers",
+	"village_desert",
+	"village_plains",
+	"village_savanna",
+	"village_snowy",
+	"village_taiga",
+}
+
+func (structureNameEnum) Type() string { return "Structure" }
+func (structureNameEnum) Parse(line *cmd.Line, v reflect.Value) error {
+	return parseRegistryArgument(line, v)
+}
+func (structureNameEnum) Options(cmd.Source) []string { return slices.Clone(structureNameOptions) }
+
+// poiNameEnum is the hard enum of /locate poi targets supported by world POI
+// indexing while accepting bare and minecraft:-prefixed names in Parse.
+type poiNameEnum string
+
+var poiNameOptions = []string{
+	"barrel",
+	"bed",
+	"bee_nest",
+	"beehive",
+	"bell",
+	"blast_furnace",
+	"brewing_stand",
+	"cartography_table",
+	"cauldron",
+	"composter",
+	"fletching_table",
+	"grindstone",
+	"lava_cauldron",
+	"lectern",
+	"lightning_rod",
+	"lodestone",
+	"loom",
+	"nether_portal",
+	"powder_snow_cauldron",
+	"smithing_table",
+	"smoker",
+	"stonecutter",
+	"test_instance_block",
+	"water_cauldron",
+}
+
+func (poiNameEnum) Type() string { return "POI" }
+func (poiNameEnum) Parse(line *cmd.Line, v reflect.Value) error {
+	return parseRegistryArgument(line, v)
+}
+func (poiNameEnum) Options(cmd.Source) []string { return slices.Clone(poiNameOptions) }
+
 // biomeNameEnum exposes registered biome names while accepting bare and
 // minecraft:-prefixed identifiers in Parse.
 type biomeNameEnum string
@@ -159,7 +295,8 @@ type damageTypeEnum string
 
 var damageTypeOptions = []string{
 	"bad_respawn_point", "cactus", "drown", "explosion", "fall",
-	"fire", "fireball", "fly_into_wall", "generic", "generic_kill",
+	"falling_anvil", "falling_block", "falling_stalactite",
+	"fire", "fireball", "fly_into_wall", "freeze", "generic", "generic_kill",
 	"hot_floor", "in_fire", "in_wall", "lava", "lightning_bolt",
 	"magic", "mob_attack", "on_fire", "out_of_world", "player_attack",
 	"player_explosion", "stalagmite", "starve", "sweet_berry_bush", "wither",

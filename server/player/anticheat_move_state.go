@@ -207,6 +207,9 @@ func (p *Player) groundWithin(pos mgl64.Vec3, margin, depth float64) bool {
 					continue
 				}
 				if b, ok := p.blockAtRID(bp, rid, flags, reg); ok {
+					if _, isPortal := b.(block.Portal); isPortal {
+						continue
+					}
 					for _, bb := range b.Model().BBox(bp, p.tx) {
 						if bb.Translate(bp.Vec3()).IntersectsWith(box) {
 							return true

@@ -49,6 +49,166 @@ func readNetworkItemNBT(tag map[string]any, s item.Stack) item.Stack {
 	return withoutJavaOnlyLore(readNetworkTag(tag, s))
 }
 
+const (
+	maxClientItemNBTDepth      = 8
+	maxClientItemNestedEntries = 64
+	maxClientItemNBTNodes      = 2048
+)
+
+type nbtBudget struct {
+	nested int
+	nodes  int
+}
+
+// sanitizeClientItemNBT returns a bounded copy of untrusted client item NBT
+// with every "dragonflyData" entry stripped recursively (so untrusted wire
+// bytes never reach encoding/gob) and nested container depth, item counts,
+// and total NBT nodes capped.
+func sanitizeClientItemNBT(tag map[string]any) map[string]any {
+	if len(tag) == 0 {
+		return nil
+	}
+	budget := nbtBudget{
+		nested: maxClientItemNestedEntries,
+		nodes:  maxClientItemNBTNodes,
+	}
+	return sanitizeNBTMap(tag, 0, &budget)
+}
+
+func isNestedItemKey(k string) bool {
+	return k == "Items" || k == "items" || k == "chargedItem" || k == "ChargedItem"
+}
+
+func sanitizeNBTMap(m map[string]any, depth int, budget *nbtBudget) map[string]any {
+	if len(m) == 0 || depth > maxClientItemNBTDepth || budget.nodes <= 0 {
+		return nil
+	}
+	out := make(map[string]any, min(len(m), budget.nodes))
+	for k, v := range m {
+		if budget.nodes <= 0 {
+			break
+		}
+		if k == "dragonflyData" {
+			continue
+		}
+		budget.nodes--
+		if isNestedItemKey(k) {
+			if sv, ok := sanitizeNestedItemValue(v, depth+1, budget); ok {
+				out[k] = sv
+			}
+			continue
+		}
+		if sv, ok := sanitizeNBTValue(v, depth+1, budget); ok {
+			out[k] = sv
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func sanitizeNestedItemValue(v any, depth int, budget *nbtBudget) (any, bool) {
+	if depth > maxClientItemNBTDepth || budget.nested <= 0 || budget.nodes <= 0 {
+		return nil, false
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		budget.nested--
+		m := sanitizeNBTMap(x, depth, budget)
+		return m, m != nil
+	case []any:
+		return sanitizeNestedItemAnySlice(x, depth, budget)
+	case []map[string]any:
+		return sanitizeNestedItemMapSlice(x, depth, budget)
+	default:
+		return sanitizeNBTValue(v, depth, budget)
+	}
+}
+
+func sanitizeNestedItemAnySlice(s []any, depth int, budget *nbtBudget) ([]any, bool) {
+	if len(s) == 0 || budget.nested <= 0 || budget.nodes <= 0 {
+		return nil, false
+	}
+	n := min(len(s), budget.nested)
+	out := make([]any, 0, n)
+	for _, elem := range s {
+		if budget.nested <= 0 || budget.nodes <= 0 {
+			break
+		}
+		if m, ok := elem.(map[string]any); ok {
+			budget.nested--
+			budget.nodes--
+			if sm := sanitizeNBTMap(m, depth, budget); sm != nil {
+				out = append(out, sm)
+			}
+		}
+	}
+	return out, len(out) > 0
+}
+
+func sanitizeNestedItemMapSlice(s []map[string]any, depth int, budget *nbtBudget) ([]map[string]any, bool) {
+	if len(s) == 0 || budget.nested <= 0 || budget.nodes <= 0 {
+		return nil, false
+	}
+	n := min(len(s), budget.nested)
+	out := make([]map[string]any, 0, n)
+	for _, elem := range s {
+		if budget.nested <= 0 || budget.nodes <= 0 {
+			break
+		}
+		budget.nested--
+		budget.nodes--
+		if sm := sanitizeNBTMap(elem, depth, budget); sm != nil {
+			out = append(out, sm)
+		}
+	}
+	return out, len(out) > 0
+}
+
+func sanitizeNBTValue(v any, depth int, budget *nbtBudget) (any, bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		if depth > maxClientItemNBTDepth || budget.nodes <= 0 {
+			return nil, false
+		}
+		m := sanitizeNBTMap(x, depth, budget)
+		return m, m != nil
+	case []any:
+		if depth > maxClientItemNBTDepth || budget.nodes <= 0 {
+			return nil, false
+		}
+		out := make([]any, 0, min(len(x), budget.nodes))
+		for _, elem := range x {
+			if budget.nodes <= 0 {
+				break
+			}
+			budget.nodes--
+			if sv, ok := sanitizeNBTValue(elem, depth+1, budget); ok {
+				out = append(out, sv)
+			}
+		}
+		return out, len(x) == 0 || len(out) > 0
+	case []map[string]any:
+		if depth > maxClientItemNBTDepth || budget.nodes <= 0 {
+			return nil, false
+		}
+		out := make([]map[string]any, 0, min(len(x), budget.nodes))
+		for _, elem := range x {
+			if budget.nodes <= 0 {
+				break
+			}
+			budget.nodes--
+			if sm := sanitizeNBTMap(elem, depth+1, budget); sm != nil {
+				out = append(out, sm)
+			}
+		}
+		return out, len(x) == 0 || len(out) > 0
+	default:
+		return v, true
+	}
+}
+
 // readNetworkTag applies item NBT a client sent to s as readNetworkItemNBT
 // does, lore lines and all.
 func readNetworkTag(tag map[string]any, s item.Stack) item.Stack {

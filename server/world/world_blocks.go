@@ -285,6 +285,7 @@ func (w *World) removeLiquidOnLayer(c *Column, x uint8, y int16, z, layer uint8)
 		c.invalidateRandomTickSubChunks()
 		c.invalidateSubChunkHeightMaps()
 		c.invalidateSubChunk(c.SubIndex(y))
+		c.setModified()
 		return true, true
 	}
 	return id == airRID, false

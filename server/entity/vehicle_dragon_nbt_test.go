@@ -413,7 +413,7 @@ func TestDragonBinaryNBTPartial(t *testing.T) {
 			}
 			b.health.SetMaxHealth(33)
 			b.health.AddHealth(33)
-			b.setPhase(nil, dragonLanding)
+			b.setPhase(nil, nil, dragonLanding)
 			b.deathTime = 0
 			saved := saveVehicleDragon(t, entityEnderDragonType, d)
 			if tc.name == "native" {

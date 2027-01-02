@@ -219,6 +219,10 @@ func (s *Session) sendBlobHashes(pos world.ChunkPos, dim world.Dimension, col *w
 		biomes := s.tables().networkBiomePayload(col)
 		hash := xxhash.Sum64(biomes)
 		s.blobMu.Lock()
+		if s.closing.Load() || s.blobs == nil {
+			s.blobMu.Unlock()
+			return
+		}
 		if len(s.blobs) >= maxPendingBlobs {
 			s.blobMu.Unlock()
 			s.conf.Log.Error("too many blobs pending", "n", maxPendingBlobs)
@@ -253,6 +257,10 @@ func (s *Session) sendBlobHashes(pos world.ChunkPos, dim world.Dimension, col *w
 	}
 
 	s.blobMu.Lock()
+	if s.closing.Load() || s.blobs == nil {
+		s.blobMu.Unlock()
+		return
+	}
 	pending := len(s.blobs)
 	if pending+len(hashes) > maxPendingBlobs {
 		s.blobMu.Unlock()
@@ -304,6 +312,10 @@ func (s *Session) sendNetworkChunk(pos world.ChunkPos, dim world.Dimension, col 
 // connection.
 func (s *Session) trackBlob(hash uint64, blob []byte) bool {
 	s.blobMu.Lock()
+	if s.closing.Load() || s.blobs == nil {
+		s.blobMu.Unlock()
+		return false
+	}
 	if len(s.blobs) >= maxPendingBlobs {
 		s.blobMu.Unlock()
 		s.conf.Log.Error("too many blobs pending", "n", maxPendingBlobs)

@@ -19,6 +19,11 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+type invSlotKey struct {
+	inv  *inventory.Inventory
+	slot byte
+}
+
 // ItemStackRequestHandler handles the ItemStackRequest packet. It handles the actions done within the
 // inventory: each request is a batch of server/menu, whose operations the actions name.
 type ItemStackRequestHandler struct {
@@ -26,6 +31,7 @@ type ItemStackRequestHandler struct {
 
 	changes         map[byte]map[byte]changeInfo
 	responseChanges map[int32]map[*inventory.Inventory]map[byte]responseChange
+	pendingSlotReqs map[invSlotKey]map[int32]struct{}
 	recordedResp    []respUndo
 
 	// batch is the batch of server/menu that the request being handled
@@ -36,6 +42,7 @@ type ItemStackRequestHandler struct {
 	autoCraft  *autoCraft
 
 	current       time.Time
+	lastPrune     time.Time
 	ignoreDestroy bool
 }
 
@@ -47,7 +54,12 @@ type respUndo struct {
 	prev    responseChange
 }
 
-const maxResponseChanges = 256
+const (
+	maxResponseChanges            = 256
+	maxItemStackRequestsPerPacket = 64
+	maxItemStackActionsPerRequest = 64
+	maxItemStackActionsPerPacket  = 256
+)
 
 // responseChange represents a change in a specific item stack response. It holds the timestamp of the
 // response which is used to get rid of changes that the client will have received.
@@ -87,7 +99,21 @@ type autoCraft struct {
 // Handle ...
 func (h *ItemStackRequestHandler) Handle(p proto.Packet, s *Session, tx *world.Tx, c Controllable) error {
 	pk := p.(*mc.ItemStackRequestPacket)
+	if len(pk.Requests) > maxItemStackRequestsPerPacket {
+		return fmt.Errorf("too many item stack requests in packet: %d", len(pk.Requests))
+	}
+	totalActions := 0
+	for _, req := range pk.Requests {
+		if len(req.Actions) > maxItemStackActionsPerRequest {
+			return fmt.Errorf("too many actions in item stack request: %d", len(req.Actions))
+		}
+		totalActions += len(req.Actions)
+		if totalActions > maxItemStackActionsPerPacket {
+			return fmt.Errorf("too many total item stack actions in packet: %d", totalActions)
+		}
+	}
 	h.current = time.Now()
+	h.maybePruneResponseChanges()
 
 	s.inTransaction.Store(true)
 	defer s.inTransaction.Store(false)
@@ -105,7 +131,11 @@ func (h *ItemStackRequestHandler) Handle(p proto.Packet, s *Session, tx *world.T
 // handleRequest resolves a single item stack request from the client: each
 // action is dispatched by concrete type via handleAction.
 func (h *ItemStackRequestHandler) handleRequest(req mc.ItemStackRequest, s *Session, tx *world.Tx, c Controllable) (err error) {
+	if len(req.Actions) > maxItemStackActionsPerRequest {
+		return fmt.Errorf("too many actions in item stack request: %d", len(req.Actions))
+	}
 	h.current = time.Now()
+	h.maybePruneResponseChanges()
 	h.currentRequest = req.RequestID
 	h.multiCraft, h.autoCraft = nil, nil
 	clear(h.recordedResp)
@@ -321,6 +351,9 @@ func (h *ItemStackRequestHandler) handleDrop(a *mc.DropStackRequestAction, s *Se
 // handleMineBlock handles the action associated with a block being mined by the player. This seems to be a workaround
 // by Mojang to deal with the durability changes client-side.
 func (h *ItemStackRequestHandler) handleMineBlock(a *mc.MineBlockStackRequestAction, s *Session, tx *world.Tx) error {
+	if a.HotbarSlot < 0 || a.HotbarSlot > 8 {
+		return fmt.Errorf("mine block hotbar slot %d exceeds range 0-8", a.HotbarSlot)
+	}
 	slot := mc.StackRequestSlotInfo{
 		Container:      mc.FullContainerName{ContainerID: mc.ContainerInventory},
 		Slot:           byte(a.HotbarSlot),
@@ -697,6 +730,10 @@ func (h *ItemStackRequestHandler) resolveID(inv *inventory.Inventory, slot mc.St
 	if !ok {
 		return 0, fmt.Errorf("slot pointed to stack request %v with container %v and slot %v, but that slot was not changed in the request", slot.StackNetworkID, slot.Container.ContainerID, slot.Slot)
 	}
+	if h.current.Sub(actual.timestamp) > time.Second*5 {
+		h.removeResponseSlot(slot.StackNetworkID, inv, slot.Slot)
+		return 0, fmt.Errorf("slot pointed to expired stack request %v", slot.StackNetworkID)
+	}
 	return actual.id, nil
 }
 
@@ -721,33 +758,84 @@ type packedStackReject struct {
 	resps [1]mc.ItemStackResponse
 }
 
-// tryAcknowledgeChanges iterates through all cached response changes and checks if the stack request slot
-// info passed from the client has the right stack network ID in any of the stored slots. If this is the case,
-// that entry is removed, so that the maps are cleaned up eventually.
+// tryAcknowledgeChanges acknowledges any cached response changes for the slot
+// named by a non-negative client stack network ID in O(1) via pendingSlotReqs.
 func (h *ItemStackRequestHandler) tryAcknowledgeChanges(s *Session, tx *world.Tx, slot mc.StackRequestSlotInfo) error {
 	inv, ok := s.invByID(int32(slot.Container.ContainerID), tx)
 	if !ok {
 		return fmt.Errorf("could not find container with id %v", slot.Container.ContainerID)
 	}
-
-	for requestID, containerChanges := range h.responseChanges {
-		for newInv, changes := range containerChanges {
-			for slotIndex, val := range changes {
-				if (slot.Slot == slotIndex && slot.StackNetworkID >= 0 && newInv == inv) || h.current.Sub(val.timestamp) > time.Second*5 {
-					delete(changes, slotIndex)
-				}
-			}
-			if len(changes) == 0 {
-				delete(containerChanges, newInv)
-				respSlotMapPool.Put(changes)
-			}
-		}
-		if len(containerChanges) == 0 {
-			delete(h.responseChanges, requestID)
-			respInvMapPool.Put(containerChanges)
-		}
+	if slot.StackNetworkID < 0 || len(h.pendingSlotReqs) == 0 {
+		return nil
+	}
+	key := invSlotKey{inv: inv, slot: slot.Slot}
+	reqs, ok := h.pendingSlotReqs[key]
+	if !ok {
+		return nil
+	}
+	delete(h.pendingSlotReqs, key)
+	for requestID := range reqs {
+		h.deleteResponseEntry(requestID, inv, slot.Slot)
 	}
 	return nil
+}
+
+func (h *ItemStackRequestHandler) trackPendingSlot(reqID int32, inv *inventory.Inventory, slot byte) {
+	if h.pendingSlotReqs == nil {
+		h.pendingSlotReqs = make(map[invSlotKey]map[int32]struct{})
+	}
+	key := invSlotKey{inv: inv, slot: slot}
+	reqs := h.pendingSlotReqs[key]
+	if reqs == nil {
+		reqs = make(map[int32]struct{}, 1)
+		h.pendingSlotReqs[key] = reqs
+	}
+	reqs[reqID] = struct{}{}
+}
+
+func (h *ItemStackRequestHandler) untrackPendingSlot(reqID int32, inv *inventory.Inventory, slot byte) {
+	key := invSlotKey{inv: inv, slot: slot}
+	reqs := h.pendingSlotReqs[key]
+	if reqs == nil {
+		return
+	}
+	delete(reqs, reqID)
+	if len(reqs) == 0 {
+		delete(h.pendingSlotReqs, key)
+	}
+}
+
+func (h *ItemStackRequestHandler) deleteResponseEntry(reqID int32, inv *inventory.Inventory, slot byte) {
+	byInv := h.responseChanges[reqID]
+	if byInv == nil {
+		return
+	}
+	if bySlot := byInv[inv]; bySlot != nil {
+		delete(bySlot, slot)
+		if len(bySlot) == 0 {
+			delete(byInv, inv)
+			respSlotMapPool.Put(bySlot)
+		}
+	}
+	if len(byInv) == 0 {
+		delete(h.responseChanges, reqID)
+		respInvMapPool.Put(byInv)
+	}
+}
+
+func (h *ItemStackRequestHandler) removeResponseSlot(reqID int32, inv *inventory.Inventory, slot byte) {
+	h.deleteResponseEntry(reqID, inv, slot)
+	h.untrackPendingSlot(reqID, inv, slot)
+}
+
+func (h *ItemStackRequestHandler) maybePruneResponseChanges() {
+	if len(h.responseChanges) == 0 {
+		return
+	}
+	if !h.lastPrune.IsZero() && h.current.Sub(h.lastPrune) < time.Second {
+		return
+	}
+	h.pruneResponseChanges(0)
 }
 
 // itemInSlot looks for the item in the slot as indicated by the slot info passed.
@@ -781,6 +869,9 @@ func (h *ItemStackRequestHandler) recordChange(container, slot byte, inv *invent
 	}
 	slotMap[slot] = changeInfo{after: respSlot}
 
+	if h.currentRequest >= 0 {
+		return
+	}
 	if h.responseChanges == nil {
 		h.responseChanges = map[int32]map[*inventory.Inventory]map[byte]responseChange{}
 	}
@@ -812,17 +903,20 @@ func (h *ItemStackRequestHandler) recordChange(container, slot byte, inv *invent
 		id:        respSlot.StackNetworkID,
 		timestamp: h.current,
 	}
+	h.trackPendingSlot(h.currentRequest, inv, slot)
 }
 
 func (h *ItemStackRequestHandler) pruneResponseChanges(excludeReq int32) {
+	h.lastPrune = h.current
 	for requestID, containerChanges := range h.responseChanges {
-		if requestID == excludeReq {
+		if excludeReq != 0 && requestID == excludeReq {
 			continue
 		}
 		for newInv, changes := range containerChanges {
 			for slotIndex, val := range changes {
 				if h.current.Sub(val.timestamp) > time.Second*5 {
 					delete(changes, slotIndex)
+					h.untrackPendingSlot(requestID, newInv, slotIndex)
 				}
 			}
 			if len(changes) == 0 {
@@ -960,24 +1054,20 @@ func (h *ItemStackRequestHandler) reject(id int32, s *Session, status uint8) {
 	h.batch = nil
 	for i := len(h.recordedResp) - 1; i >= 0; i-- {
 		u := h.recordedResp[i]
-		byInv := h.responseChanges[u.reqID]
 		if !u.hadPrev {
-			if byInv != nil {
-				if bySlot := byInv[u.inv]; bySlot != nil {
-					delete(bySlot, u.slot)
-					if len(bySlot) == 0 {
-						delete(byInv, u.inv)
-						respSlotMapPool.Put(bySlot)
-					}
-				}
-				if len(byInv) == 0 {
-					delete(h.responseChanges, u.reqID)
-					respInvMapPool.Put(byInv)
-				}
-			}
+			h.removeResponseSlot(u.reqID, u.inv, u.slot)
 			continue
 		}
+		if h.responseChanges == nil || h.current.Sub(u.prev.timestamp) > time.Second*5 {
+			h.untrackPendingSlot(u.reqID, u.inv, u.slot)
+			continue
+		}
+		byInv := h.responseChanges[u.reqID]
 		if byInv == nil {
+			if len(h.responseChanges) >= maxResponseChanges {
+				h.untrackPendingSlot(u.reqID, u.inv, u.slot)
+				continue
+			}
 			byInv = respInvMapPool.Get().(map[*inventory.Inventory]map[byte]responseChange)
 			h.responseChanges[u.reqID] = byInv
 		}
@@ -987,6 +1077,7 @@ func (h *ItemStackRequestHandler) reject(id int32, s *Session, status uint8) {
 			byInv[u.inv] = bySlot
 		}
 		bySlot[u.slot] = u.prev
+		h.trackPendingSlot(u.reqID, u.inv, u.slot)
 	}
 	clear(h.recordedResp)
 	h.recordedResp = h.recordedResp[:0]

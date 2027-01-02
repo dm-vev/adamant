@@ -5,6 +5,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/dm-vev/adamant/internal/faultcheck"
 	"github.com/dm-vev/adamant/net/bedrock/proto"
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	bedrocktext "github.com/dm-vev/adamant/protocol/bedrock/text"
@@ -43,10 +44,19 @@ func (s *Session) Disconnect(message text.Text) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer func() {
+			if v := recover(); v != nil {
+				faultcheck.Report("session disconnect write", v)
+				if s.conf.Log != nil {
+					s.conf.Log.Error("panic writing disconnect packet", "panic", v)
+				}
+				s.CloseConnection()
+			}
+		}()
 		s.connWriteMu.Lock()
+		defer s.connWriteMu.Unlock()
 		_ = s.conn.WritePacket(pk)
 		_ = s.conn.Flush()
-		s.connWriteMu.Unlock()
 	}()
 	timer := time.NewTimer(disconnectWriteTimeout)
 	defer timer.Stop()
@@ -184,7 +194,9 @@ func (s *Session) SendForm(f form.Form) {
 		oldest := h.order[0]
 		h.order = h.order[1:]
 		if _, exists := h.forms[oldest]; exists {
-			s.conf.Log.Debug("SendForm: more than 10 active forms: dropping oldest one", "id", oldest)
+			if s.conf.Log != nil {
+				s.conf.Log.Debug("SendForm: more than 10 active forms: dropping oldest one", "id", oldest)
+			}
 			delete(h.forms, oldest)
 		}
 	}

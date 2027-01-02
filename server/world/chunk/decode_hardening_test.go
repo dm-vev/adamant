@@ -38,14 +38,14 @@ func (r testBlockRegistry) RuntimeIDToState(rid uint32) (string, map[string]any,
 	}
 }
 
-func (r testBlockRegistry) AirRuntimeID() uint32          { return r.air }
-func (r testBlockRegistry) LightBlock(uint32) uint8       { return 0 }
-func (r testBlockRegistry) FilteringBlock(uint32) uint8   { return 0 }
-func (r testBlockRegistry) BlockCount() int               { return 2 }
-func (r testBlockRegistry) RandomTickBlock(uint32) bool   { return false }
-func (r testBlockRegistry) NBTBlock(uint32) bool          { return false }
+func (r testBlockRegistry) AirRuntimeID() uint32              { return r.air }
+func (r testBlockRegistry) LightBlock(uint32) uint8           { return 0 }
+func (r testBlockRegistry) FilteringBlock(uint32) uint8       { return 0 }
+func (r testBlockRegistry) BlockCount() int                   { return 2 }
+func (r testBlockRegistry) RandomTickBlock(uint32) bool       { return false }
+func (r testBlockRegistry) NBTBlock(uint32) bool              { return false }
 func (r testBlockRegistry) LiquidDisplacingBlock(uint32) bool { return false }
-func (r testBlockRegistry) LiquidBlock(uint32) bool       { return false }
+func (r testBlockRegistry) LiquidBlock(uint32) bool           { return false }
 
 func encodeBlockNBT(t *testing.T, name string) []byte {
 	t.Helper()

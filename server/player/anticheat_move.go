@@ -68,7 +68,7 @@ const maxTrustedChunks = 4
 func (p *Player) blocksTrusted(m client.Move) bool {
 	box := Type.BBox(p)
 	from, to := p.Position(), m.Position
-	if !finiteVec3(from) || !finiteVec3(to) || math.Abs(to[0]-from[0]) > 64 || math.Abs(to[2]-from[2]) > 64 {
+	if !finiteVec3(from) || !finiteVec3(to) || math.Abs(to[0]-from[0]) > 64 || math.Abs(to[1]-from[1]) > 64 || math.Abs(to[2]-from[2]) > 64 {
 		return false
 	}
 	lo := cube.PosFromVec3(mgl64.Vec3{min(from[0], to[0]) + box.Min()[0] - 1, 0, min(from[2], to[2]) + box.Min()[2] - 1})

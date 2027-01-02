@@ -6,6 +6,8 @@ import (
 	"math"
 )
 
+const maxTraverseSteps = 4096
+
 func nonFiniteVec3(v mgl64.Vec3) bool {
 	return math.IsNaN(v[0]) || math.IsInf(v[0], 0) ||
 		math.IsNaN(v[1]) || math.IsInf(v[1], 0) ||
@@ -44,7 +46,7 @@ func TraverseBlocks(start, end mgl64.Vec3, f func(pos cube.Pos) (con bool)) {
 	if math.IsNaN(r) || math.IsInf(r, 0) {
 		return
 	}
-	for {
+	for steps := 0; steps < maxTraverseSteps; steps++ {
 		if !f(b) {
 			return
 		}

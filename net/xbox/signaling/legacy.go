@@ -113,6 +113,12 @@ func (c *LegacyConn) Credentials() []ICEServer {
 
 // ReadSignal returns the next signal a peer sent, with its network ID.
 func (c *LegacyConn) ReadSignal() (nethernet.Signal, error) {
+	return c.ReadSignalContext(context.Background())
+}
+
+// ReadSignalContext returns the next signal a peer sent, or ctx.Err() if ctx
+// ends first.
+func (c *LegacyConn) ReadSignalContext(ctx context.Context) (nethernet.Signal, error) {
 	select {
 	case s := <-c.signals:
 		return s, nil
@@ -123,6 +129,8 @@ func (c *LegacyConn) ReadSignal() (nethernet.Signal, error) {
 		default:
 		}
 		return nethernet.Signal{}, c.err
+	case <-ctx.Done():
+		return nethernet.Signal{}, ctx.Err()
 	}
 }
 
@@ -177,6 +185,11 @@ func (c *LegacyConn) Err() error {
 // keepAlive pings the service as the game does, and with WebSocket pings,
 // whose pongs tell the service is still there.
 func (c *LegacyConn) keepAlive(interval time.Duration) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.end(fmt.Errorf("signaling: legacy keepalive panic: %v", r))
+		}
+	}()
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -197,6 +210,11 @@ func (c *LegacyConn) keepAlive(interval time.Duration) {
 
 // read handles what the service sends until the connection ends.
 func (c *LegacyConn) read() {
+	defer func() {
+		if r := recover(); r != nil {
+			c.end(fmt.Errorf("signaling: legacy read panic: %v", r))
+		}
+	}()
 	for {
 		_, data, err := c.ws.ReadMessage()
 		if err != nil {

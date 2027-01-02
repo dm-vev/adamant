@@ -44,7 +44,14 @@ func (w *World) armCacheRelease() {
 // waits to be generated or is being: the generation of that one arms the
 // release again.
 func (w *World) releaseIdleCaches() {
-	if w.closed.Load() || w.generatorQueue.length.Load() > 0 || w.stats.GenerationBusy.Load() > 0 {
+	defer func() {
+		if r := recover(); r != nil {
+			f := newFault(FaultGeneration, r)
+			f.Type = "cache release"
+			w.reportFault(f, quarantineKey{})
+		}
+	}()
+	if w.releaser == nil || w.closed.Load() || (w.generatorQueue != nil && w.generatorQueue.length.Load() > 0) || w.stats.GenerationBusy.Load() > 0 {
 		return
 	}
 	w.releaser.ReleaseGenerationCaches()

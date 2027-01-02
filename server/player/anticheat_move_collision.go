@@ -73,7 +73,7 @@ func (p *Player) solidBoxes(box cube.BBox, f func(pos cube.Pos, bb cube.BBox) bo
 					continue
 				}
 				switch b.(type) {
-				case block.Scaffolding, block.MovingBlock:
+				case block.Scaffolding, block.MovingBlock, block.Portal:
 					continue
 				}
 				for _, bb := range b.Model().BBox(pos, p.tx) {
@@ -179,6 +179,9 @@ func (p *Player) sweep(ac *acState, shape cube.BBox, pos, delta mgl64.Vec3) mgl6
 // sweepStep clips a single axis-separated move of delta from pos against
 // nearby block collision boxes using a stack-backed buffer.
 func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
+	if !finiteVec3(pos) || !finiteVec3(delta) {
+		return mgl64.Vec3{}
+	}
 	const epsilon = 0.001
 	deltaX, deltaY, deltaZ := delta[0], delta[1], delta[2]
 	moveY := !mgl64.FloatEqualThreshold(deltaY, 0, epsilon)
@@ -198,6 +201,11 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 
 	reg := p.tx.World().BlockRegistry()
 	worldRange := p.tx.Range()
+	minY = max(minY, worldRange[0])
+	maxY = min(maxY, worldRange[1]+1)
+	if (maxX-minX) > 64 || (maxY-minY) > 64 || (maxZ-minZ) > 64 {
+		return mgl64.Vec3{}
+	}
 	var stackBlocks [64]cube.BBox
 	blocks := stackBlocks[:0]
 	for x := minX; x < maxX; x++ {
@@ -206,11 +214,6 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 				bp := cube.Pos{x, y, z}
 				rid, loaded := p.tx.BlockRID(bp)
 				if !loaded {
-					if !bp.OutOfBounds(worldRange) {
-						for _, bb := range p.tx.Block(bp).Model().BBox(bp, p.tx) {
-							blocks = append(blocks, bb.Translate(bp.Vec3()))
-						}
-					}
 					continue
 				}
 				flags := reg.BlockFlags(rid)
@@ -226,7 +229,7 @@ func (p *Player) sweepStep(shape cube.BBox, pos, delta mgl64.Vec3) mgl64.Vec3 {
 				}
 				if b, ok := p.blockAtRID(bp, rid, flags, reg); ok {
 					switch b.(type) {
-					case block.Scaffolding, block.MovingBlock:
+					case block.Scaffolding, block.MovingBlock, block.Portal:
 						continue
 					}
 					for _, bb := range b.Model().BBox(bp, p.tx) {

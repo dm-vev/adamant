@@ -141,8 +141,9 @@ func TestS31TurtlePrey(t *testing.T) {
 			m := passiveTestMob(t, tx, h)
 			m.Behaviour().(interface{ registerGoals(*Mob) }).registerGoals(m)
 			var prey *nearestAttackableTargetGoal
-			for _, target := range m.AI.Targets.goals {
-				switch g := target.goal.(type) {
+			for i := range m.AI.Targets.Len() {
+				target, _ := m.AI.Targets.At(i)
+				switch g := target.(type) {
 				case nonTameRandomTargetGoal:
 					if g.IsType(turtle) {
 						prey = g.nearestAttackableTargetGoal

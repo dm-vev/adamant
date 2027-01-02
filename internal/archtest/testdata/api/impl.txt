@@ -201,16 +201,12 @@ server/block.Azalea	server/block.Breakable	value
 server/block.Azalea	server/block.Flammable	value
 server/block.Azalea	server/block.LightDiffuser	value
 server/block.Azalea	server/block.LiquidRemovable	value
-server/block.Azalea	server/block.Replaceable	value
-server/block.Azalea	server/entity.replaceable	value
 server/block.Azalea	server/item.BoneMealAffected	value
 server/block.Azalea	server/item.UsableOnBlock	value
-server/block.Azalea	server/item.replaceable	value
 server/block.Azalea	server/world.Block	value
 server/block.Azalea	server/world.Item	value
 server/block.Azalea	server/world.NeighbourUpdateTicker	value
 server/block.Azalea	server/world.lightDiffuser	value
-server/block.Azalea	server/world.replaceableBlock	value
 server/block.Bamboo	server/block.Breakable	value
 server/block.Bamboo	server/block.Flammable	value
 server/block.Bamboo	server/block.LightDiffuser	value
@@ -508,15 +504,11 @@ server/block.Cactus	server/world.lightDiffuser	value
 server/block.CactusFlower	server/block.Breakable	value
 server/block.CactusFlower	server/block.LightDiffuser	value
 server/block.CactusFlower	server/block.LiquidRemovable	value
-server/block.CactusFlower	server/block.Replaceable	value
-server/block.CactusFlower	server/entity.replaceable	value
 server/block.CactusFlower	server/item.UsableOnBlock	value
-server/block.CactusFlower	server/item.replaceable	value
 server/block.CactusFlower	server/world.Block	value
 server/block.CactusFlower	server/world.Item	value
 server/block.CactusFlower	server/world.NeighbourUpdateTicker	value
 server/block.CactusFlower	server/world.lightDiffuser	value
-server/block.CactusFlower	server/world.replaceableBlock	value
 server/block.Cake	server/block.Activatable	value
 server/block.Cake	server/block.Breakable	value
 server/block.Cake	server/block.LightDiffuser	value
@@ -1285,12 +1277,14 @@ server/block.EndGateway	server/world.NBTer	value
 server/block.EndGateway	server/world.TickerBlock	value
 server/block.EndGateway	server/world.lightDiffuser	value
 server/block.EndGateway	server/world.lightEmitter	value
+server/block.EndGatewayCooldownAction	server/world.BlockAction	value
 server/block.EndPortal	server/block.EntityInsider	value
 server/block.EndPortal	server/block.LightDiffuser	value
 server/block.EndPortal	server/block.LightEmitter	value
 server/block.EndPortal	server/block.LiquidRemovable	value
 server/block.EndPortal	server/world.Block	value
 server/block.EndPortal	server/world.NBTer	value
+server/block.EndPortal	server/world.NeighbourUpdateTicker	value
 server/block.EndPortal	server/world.lightDiffuser	value
 server/block.EndPortal	server/world.lightEmitter	value
 server/block.EndPortal	server/world/portal.portalBlock	value
@@ -1382,16 +1376,12 @@ server/block.FireflyBush	server/block.Breakable	value
 server/block.FireflyBush	server/block.Flammable	value
 server/block.FireflyBush	server/block.LightDiffuser	value
 server/block.FireflyBush	server/block.LiquidRemovable	value
-server/block.FireflyBush	server/block.Replaceable	value
-server/block.FireflyBush	server/entity.replaceable	value
 server/block.FireflyBush	server/item.BoneMealAffected	value
 server/block.FireflyBush	server/item.UsableOnBlock	value
-server/block.FireflyBush	server/item.replaceable	value
 server/block.FireflyBush	server/world.Block	value
 server/block.FireflyBush	server/world.Item	value
 server/block.FireflyBush	server/world.NeighbourUpdateTicker	value
 server/block.FireflyBush	server/world.lightDiffuser	value
-server/block.FireflyBush	server/world.replaceableBlock	value
 server/block.FletchingTable	server/block.Breakable	value
 server/block.FletchingTable	server/world.Block	value
 server/block.FletchingTable	server/world.Item	value
@@ -1419,16 +1409,12 @@ server/block.FloweringAzalea	server/block.Breakable	value
 server/block.FloweringAzalea	server/block.Flammable	value
 server/block.FloweringAzalea	server/block.LightDiffuser	value
 server/block.FloweringAzalea	server/block.LiquidRemovable	value
-server/block.FloweringAzalea	server/block.Replaceable	value
-server/block.FloweringAzalea	server/entity.replaceable	value
 server/block.FloweringAzalea	server/item.BoneMealAffected	value
 server/block.FloweringAzalea	server/item.UsableOnBlock	value
-server/block.FloweringAzalea	server/item.replaceable	value
 server/block.FloweringAzalea	server/world.Block	value
 server/block.FloweringAzalea	server/world.Item	value
 server/block.FloweringAzalea	server/world.NeighbourUpdateTicker	value
 server/block.FloweringAzalea	server/world.lightDiffuser	value
-server/block.FloweringAzalea	server/world.replaceableBlock	value
 server/block.FrogSpawn	server/block.Breakable	value
 server/block.FrogSpawn	server/block.EntityInsider	value
 server/block.FrogSpawn	server/block.LightDiffuser	value
@@ -1865,11 +1851,15 @@ server/block.LeafLitter	server/block.Flammable	value
 server/block.LeafLitter	server/block.HasFacing	value
 server/block.LeafLitter	server/block.LightDiffuser	value
 server/block.LeafLitter	server/block.LiquidRemovable	value
+server/block.LeafLitter	server/block.Replaceable	value
+server/block.LeafLitter	server/entity.replaceable	value
 server/block.LeafLitter	server/item.UsableOnBlock	value
+server/block.LeafLitter	server/item.replaceable	value
 server/block.LeafLitter	server/world.Block	value
 server/block.LeafLitter	server/world.Item	value
 server/block.LeafLitter	server/world.NeighbourUpdateTicker	value
 server/block.LeafLitter	server/world.lightDiffuser	value
+server/block.LeafLitter	server/world.replaceableBlock	value
 server/block.Leaves	server/block.Breakable	value
 server/block.Leaves	server/block.Flammable	value
 server/block.Leaves	server/block.LightDiffuser	value
@@ -2161,16 +2151,12 @@ server/block.PaleHangingMoss	server/block.Breakable	value
 server/block.PaleHangingMoss	server/block.Flammable	value
 server/block.PaleHangingMoss	server/block.LightDiffuser	value
 server/block.PaleHangingMoss	server/block.LiquidRemovable	value
-server/block.PaleHangingMoss	server/block.Replaceable	value
-server/block.PaleHangingMoss	server/entity.replaceable	value
 server/block.PaleHangingMoss	server/item.BoneMealAffected	value
 server/block.PaleHangingMoss	server/item.UsableOnBlock	value
-server/block.PaleHangingMoss	server/item.replaceable	value
 server/block.PaleHangingMoss	server/world.Block	value
 server/block.PaleHangingMoss	server/world.Item	value
 server/block.PaleHangingMoss	server/world.NeighbourUpdateTicker	value
 server/block.PaleHangingMoss	server/world.lightDiffuser	value
-server/block.PaleHangingMoss	server/world.replaceableBlock	value
 server/block.PaleMossBlock	server/block.Breakable	value
 server/block.PaleMossBlock	server/block.Soil	value
 server/block.PaleMossBlock	server/item.BoneMealAffected	value
@@ -2289,6 +2275,7 @@ server/block.Portal	server/block.LightEmitter	value
 server/block.Portal	server/block.LiquidRemovable	value
 server/block.Portal	server/world.Block	value
 server/block.Portal	server/world.NeighbourUpdateTicker	value
+server/block.Portal	server/world.ProjectileCollider	value
 server/block.Portal	server/world.RandomTicker	value
 server/block.Portal	server/world.lightDiffuser	value
 server/block.Portal	server/world.lightEmitter	value
@@ -2631,13 +2618,17 @@ server/block.SculkVein	server/world.lightDiffuser	value
 server/block.SculkVein	server/world.replaceableBlock	value
 server/block.SeaGrass	server/block.Breakable	value
 server/block.SeaGrass	server/block.LightDiffuser	value
+server/block.SeaGrass	server/block.Replaceable	value
+server/block.SeaGrass	server/entity.replaceable	value
 server/block.SeaGrass	server/item.BoneMealAffected	value
 server/block.SeaGrass	server/item.UsableOnBlock	value
+server/block.SeaGrass	server/item.replaceable	value
 server/block.SeaGrass	server/world.Block	value
 server/block.SeaGrass	server/world.Item	value
 server/block.SeaGrass	server/world.LiquidDisplacer	value
 server/block.SeaGrass	server/world.NeighbourUpdateTicker	value
 server/block.SeaGrass	server/world.lightDiffuser	value
+server/block.SeaGrass	server/world.replaceableBlock	value
 server/block.SeaLantern	server/block.Breakable	value
 server/block.SeaLantern	server/block.LightDiffuser	value
 server/block.SeaLantern	server/block.LightEmitter	value
@@ -3113,10 +3104,7 @@ server/block.TrialSpawner	server/world.lightEmitter	value
 server/block.Tripwire	server/block.Breakable	value
 server/block.Tripwire	server/block.EntityInsider	value
 server/block.Tripwire	server/block.LightDiffuser	value
-server/block.Tripwire	server/block.Replaceable	value
-server/block.Tripwire	server/entity.replaceable	value
 server/block.Tripwire	server/item.UsableOnBlock	value
-server/block.Tripwire	server/item.replaceable	value
 server/block.Tripwire	server/world.Block	value
 server/block.Tripwire	server/world.Item	value
 server/block.Tripwire	server/world.MissingStateReconstructor	value
@@ -3125,7 +3113,6 @@ server/block.Tripwire	server/world.PlacementHandler	value
 server/block.Tripwire	server/world.PlayerBlockDestroyer	value
 server/block.Tripwire	server/world.ScheduledTicker	value
 server/block.Tripwire	server/world.lightDiffuser	value
-server/block.Tripwire	server/world.replaceableBlock	value
 server/block.TripwireHook	server/block.Breakable	value
 server/block.TripwireHook	server/block.HasFacing	value
 server/block.TripwireHook	server/block.LightDiffuser	value
@@ -3725,9 +3712,15 @@ server/cmd/builtin.killCommand	server/cmd.Requirer	value
 server/cmd/builtin.killCommand	server/cmd.Runnable	value
 server/cmd/builtin.killDamageSource	server/world.DamageSource	value
 server/cmd/builtin.listCommand	server/cmd.Runnable	value
+server/cmd/builtin.locateBiomeCommand	server/cmd.Requirer	value
+server/cmd/builtin.locateBiomeCommand	server/cmd.Runnable	value
 server/cmd/builtin.locateCommand	server/cmd.Requirer	value
 server/cmd/builtin.locateCommand	server/cmd.Runnable	value
 server/cmd/builtin.locateKindEnum	server/cmd.Enum	value
+server/cmd/builtin.locatePOICommand	server/cmd.Requirer	value
+server/cmd/builtin.locatePOICommand	server/cmd.Runnable	value
+server/cmd/builtin.locateStructureCommand	server/cmd.Requirer	value
+server/cmd/builtin.locateStructureCommand	server/cmd.Runnable	value
 server/cmd/builtin.lootGiveCommand	server/cmd.Requirer	value
 server/cmd/builtin.lootGiveCommand	server/cmd.Runnable	value
 server/cmd/builtin.lootInsertCommand	server/cmd.Requirer	value
@@ -3766,6 +3759,8 @@ server/cmd/builtin.placeTemplateCommand	server/cmd.Requirer	value
 server/cmd/builtin.placeTemplateCommand	server/cmd.Runnable	value
 server/cmd/builtin.playSoundCommand	server/cmd.Requirer	value
 server/cmd/builtin.playSoundCommand	server/cmd.Runnable	value
+server/cmd/builtin.poiNameEnum	server/cmd.Enum	value
+server/cmd/builtin.poiNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.randomValue	server/cmd.Requirer	value
 server/cmd/builtin.randomValue	server/cmd.Runnable	value
 server/cmd/builtin.recipeGiveCommand	server/cmd.Requirer	value
@@ -3852,6 +3847,8 @@ server/cmd/builtin.stopSoundCommand	server/cmd.Runnable	value
 server/cmd/builtin.storeSource	server/cmd.Source	*
 server/cmd/builtin.storeSource	server/cmd.Target	value
 server/cmd/builtin.storeSource	server/cmd.Wrapper	*
+server/cmd/builtin.structureNameEnum	server/cmd.Enum	value
+server/cmd/builtin.structureNameEnum	server/cmd.Parameter	value
 server/cmd/builtin.summonCommand	server/cmd.Requirer	value
 server/cmd/builtin.summonCommand	server/cmd.Runnable	value
 server/cmd/builtin.tagAddCommand	server/cmd.Requirer	value
@@ -4818,7 +4815,6 @@ server/entity.Frostbite	server/world.Prefetcher	value
 server/entity.Frostbite	server/world.TickerEntity	*
 server/entity.GenericDamageSource	server/world.DamageSource	value
 server/entity.GlideDamageSource	server/world.DamageSource	value
-server/entity.GoalSelector	server/entity.goalTicker	*
 server/entity.Goat	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.Goat	protocol/bedrock/session.baby	*
 server/entity.Goat	protocol/bedrock/session.behaviourHolder	value
@@ -6531,6 +6527,7 @@ server/entity.beeAttackGoal	server/entity.goalEveryTick	value
 server/entity.beeAttackGoal	server/entity.goalStarter	value
 server/entity.beeAttackGoal	server/entity.goalStopper	value
 server/entity.beeAttackGoal	server/entity.goalTicker	value
+server/entity.beeAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.beeBecomeAngryTargetGoal	server/entity.Goal	value
 server/entity.beeBecomeAngryTargetGoal	server/entity.goalContinuer	value
 server/entity.beeBecomeAngryTargetGoal	server/entity.goalStarter	value
@@ -6576,6 +6573,7 @@ server/entity.beePollinateGoal	server/entity.goalEveryTick	*
 server/entity.beePollinateGoal	server/entity.goalStarter	*
 server/entity.beePollinateGoal	server/entity.goalStopper	*
 server/entity.beePollinateGoal	server/entity.goalTicker	*
+server/entity.beePollinateGoal	server/entity/ai.goalEveryTick	*
 server/entity.beeType	server/world.EntityType	value
 server/entity.beeValidateGoal	server/entity.Goal	*
 server/entity.beeValidateGoal	server/entity.goalContinuer	*
@@ -6632,6 +6630,7 @@ server/entity.blazeAttackGoal	server/entity.goalEveryTick	*
 server/entity.blazeAttackGoal	server/entity.goalStarter	*
 server/entity.blazeAttackGoal	server/entity.goalStopper	*
 server/entity.blazeAttackGoal	server/entity.goalTicker	*
+server/entity.blazeAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.blazeConfig	server/world.EntityConfig	value
 server/entity.blazeState	server/entity.Behaviour	*
 server/entity.blazeState	server/entity.effectHolder	*
@@ -6663,10 +6662,12 @@ server/entity.breakDoorGoal	server/entity.goalEveryTick	*
 server/entity.breakDoorGoal	server/entity.goalStarter	*
 server/entity.breakDoorGoal	server/entity.goalStopper	*
 server/entity.breakDoorGoal	server/entity.goalTicker	*
+server/entity.breakDoorGoal	server/entity/ai.goalEveryTick	*
 server/entity.breathAirGoal	server/entity.Goal	*
 server/entity.breathAirGoal	server/entity.goalInterruptable	*
 server/entity.breathAirGoal	server/entity.goalStarter	*
 server/entity.breathAirGoal	server/entity.goalTicker	*
+server/entity.breathAirGoal	server/entity/ai.goalInterruptable	*
 server/entity.breedGoal	server/entity.Goal	*
 server/entity.breedGoal	server/entity.goalContinuer	*
 server/entity.breedGoal	server/entity.goalStopper	*
@@ -6757,6 +6758,7 @@ server/entity.catLieOnBlockGoal	server/entity.goalEveryTick	*
 server/entity.catLieOnBlockGoal	server/entity.goalStarter	*
 server/entity.catLieOnBlockGoal	server/entity.goalStopper	*
 server/entity.catLieOnBlockGoal	server/entity.goalTicker	*
+server/entity.catLieOnBlockGoal	server/entity/ai.goalEveryTick	*
 server/entity.catRelaxOnOwnerGoal	server/entity.Goal	*
 server/entity.catRelaxOnOwnerGoal	server/entity.goalContinuer	*
 server/entity.catRelaxOnOwnerGoal	server/entity.goalStarter	*
@@ -6768,6 +6770,7 @@ server/entity.catSitOnBlockGoal	server/entity.goalEveryTick	*
 server/entity.catSitOnBlockGoal	server/entity.goalStarter	*
 server/entity.catSitOnBlockGoal	server/entity.goalStopper	*
 server/entity.catSitOnBlockGoal	server/entity.goalTicker	*
+server/entity.catSitOnBlockGoal	server/entity/ai.goalEveryTick	*
 server/entity.catTemptGoal	server/entity.Goal	*
 server/entity.catTemptGoal	server/entity.goalContinuer	value
 server/entity.catTemptGoal	server/entity.goalStarter	value
@@ -6840,6 +6843,7 @@ server/entity.chickenType	server/world.EntityType	value
 server/entity.climbOnTopOfPowderSnowGoal	server/entity.Goal	*
 server/entity.climbOnTopOfPowderSnowGoal	server/entity.goalEveryTick	*
 server/entity.climbOnTopOfPowderSnowGoal	server/entity.goalTicker	*
+server/entity.climbOnTopOfPowderSnowGoal	server/entity/ai.goalEveryTick	*
 server/entity.cod	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.cod	protocol/bedrock/session.baby	value
 server/entity.cod	protocol/bedrock/session.behaviourHolder	value
@@ -7063,9 +7067,11 @@ server/entity.cubeAttackGoal	server/entity.goalContinuer	*
 server/entity.cubeAttackGoal	server/entity.goalEveryTick	*
 server/entity.cubeAttackGoal	server/entity.goalStarter	*
 server/entity.cubeAttackGoal	server/entity.goalTicker	*
+server/entity.cubeAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.cubeFloatGoal	server/entity.Goal	*
 server/entity.cubeFloatGoal	server/entity.goalEveryTick	*
 server/entity.cubeFloatGoal	server/entity.goalTicker	*
+server/entity.cubeFloatGoal	server/entity/ai.goalEveryTick	*
 server/entity.cubeKeepOnJumpingGoal	server/entity.Goal	*
 server/entity.cubeKeepOnJumpingGoal	server/entity.goalTicker	*
 server/entity.cubeMoveControl	server/entity.mobMoveControl	*
@@ -7126,6 +7132,7 @@ server/entity.dolphinJumpGoal	server/entity.goalInterruptable	*
 server/entity.dolphinJumpGoal	server/entity.goalStarter	*
 server/entity.dolphinJumpGoal	server/entity.goalStopper	*
 server/entity.dolphinJumpGoal	server/entity.goalTicker	*
+server/entity.dolphinJumpGoal	server/entity/ai.goalInterruptable	*
 server/entity.dolphinMoveToItemGoal	server/entity.Goal	*
 server/entity.dolphinMoveToItemGoal	server/entity.goalStarter	*
 server/entity.dolphinMoveToItemGoal	server/entity.goalStopper	*
@@ -7139,6 +7146,7 @@ server/entity.dolphinSwimToTreasureGoal	server/entity.goalInterruptable	*
 server/entity.dolphinSwimToTreasureGoal	server/entity.goalStarter	*
 server/entity.dolphinSwimToTreasureGoal	server/entity.goalStopper	*
 server/entity.dolphinSwimToTreasureGoal	server/entity.goalTicker	*
+server/entity.dolphinSwimToTreasureGoal	server/entity/ai.goalInterruptable	*
 server/entity.dolphinSwimWithPlayerGoal	server/entity.Goal	*
 server/entity.dolphinSwimWithPlayerGoal	server/entity.goalContinuer	*
 server/entity.dolphinSwimWithPlayerGoal	server/entity.goalStopper	*
@@ -7204,6 +7212,7 @@ server/entity.drownedAttackGoal	server/entity.goalEveryTick	value
 server/entity.drownedAttackGoal	server/entity.goalStarter	*
 server/entity.drownedAttackGoal	server/entity.goalStopper	*
 server/entity.drownedAttackGoal	server/entity.goalTicker	value
+server/entity.drownedAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.drownedBehaviour	server/entity.Behaviour	*
 server/entity.drownedBehaviour	server/entity.dispenserWearer	*
 server/entity.drownedBehaviour	server/entity.effectHolder	*
@@ -7222,6 +7231,7 @@ server/entity.drownedGoToBeachGoal	server/entity.goalContinuer	*
 server/entity.drownedGoToBeachGoal	server/entity.goalEveryTick	*
 server/entity.drownedGoToBeachGoal	server/entity.goalStarter	*
 server/entity.drownedGoToBeachGoal	server/entity.goalTicker	*
+server/entity.drownedGoToBeachGoal	server/entity/ai.goalEveryTick	*
 server/entity.drownedGoToWaterGoal	server/entity.Goal	*
 server/entity.drownedGoToWaterGoal	server/entity.goalContinuer	*
 server/entity.drownedGoToWaterGoal	server/entity.goalStarter	*
@@ -7237,6 +7247,7 @@ server/entity.drownedTridentAttackGoal	server/entity.goalEveryTick	value
 server/entity.drownedTridentAttackGoal	server/entity.goalStarter	*
 server/entity.drownedTridentAttackGoal	server/entity.goalStopper	*
 server/entity.drownedTridentAttackGoal	server/entity.goalTicker	value
+server/entity.drownedTridentAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.drownedType	server/world.EntityType	value
 server/entity.eatBlockGoal	server/entity.Goal	*
 server/entity.eatBlockGoal	server/entity.goalContinuer	*
@@ -7559,6 +7570,7 @@ server/entity.fleeSunGoal	server/entity.goalStarter	*
 server/entity.floatGoal	server/entity.Goal	*
 server/entity.floatGoal	server/entity.goalEveryTick	*
 server/entity.floatGoal	server/entity.goalTicker	*
+server/entity.floatGoal	server/entity/ai.goalEveryTick	*
 server/entity.flyNodeEvaluator	server/entity.nodeEvaluator	value
 server/entity.flyingMoveControl	server/entity.mobMoveControl	value
 server/entity.followFlockLeaderGoal	server/entity.Goal	*
@@ -7601,6 +7613,7 @@ server/entity.foxEatBerriesGoal	server/entity.goalContinuer	*
 server/entity.foxEatBerriesGoal	server/entity.goalEveryTick	*
 server/entity.foxEatBerriesGoal	server/entity.goalStarter	*
 server/entity.foxEatBerriesGoal	server/entity.goalTicker	*
+server/entity.foxEatBerriesGoal	server/entity/ai.goalEveryTick	*
 server/entity.foxFaceplantGoal	server/entity.Goal	*
 server/entity.foxFaceplantGoal	server/entity.goalContinuer	*
 server/entity.foxFaceplantGoal	server/entity.goalStarter	*
@@ -7610,6 +7623,7 @@ server/entity.foxFloatGoal	server/entity.Goal	value
 server/entity.foxFloatGoal	server/entity.goalEveryTick	value
 server/entity.foxFloatGoal	server/entity.goalStarter	value
 server/entity.foxFloatGoal	server/entity.goalTicker	value
+server/entity.foxFloatGoal	server/entity/ai.goalEveryTick	value
 server/entity.foxFollowParentGoal	server/entity.Goal	value
 server/entity.foxFollowParentGoal	server/entity.goalContinuer	value
 server/entity.foxFollowParentGoal	server/entity.goalStarter	value
@@ -7627,6 +7641,7 @@ server/entity.foxMeleeAttackGoal	server/entity.goalEveryTick	value
 server/entity.foxMeleeAttackGoal	server/entity.goalStarter	value
 server/entity.foxMeleeAttackGoal	server/entity.goalStopper	value
 server/entity.foxMeleeAttackGoal	server/entity.goalTicker	value
+server/entity.foxMeleeAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.foxMoveControl	server/entity.mobMoveControl	value
 server/entity.foxPerchAndSearchGoal	server/entity.Goal	*
 server/entity.foxPerchAndSearchGoal	server/entity.goalContinuer	*
@@ -7639,6 +7654,7 @@ server/entity.foxPounceGoal	server/entity.goalInterruptable	*
 server/entity.foxPounceGoal	server/entity.goalStarter	*
 server/entity.foxPounceGoal	server/entity.goalStopper	*
 server/entity.foxPounceGoal	server/entity.goalTicker	*
+server/entity.foxPounceGoal	server/entity/ai.goalInterruptable	*
 server/entity.foxSearchForItemsGoal	server/entity.Goal	*
 server/entity.foxSearchForItemsGoal	server/entity.goalStarter	*
 server/entity.foxSearchForItemsGoal	server/entity.goalTicker	*
@@ -7731,6 +7747,7 @@ server/entity.frostbiteRangedAttackGoal	server/entity.goalEveryTick	*
 server/entity.frostbiteRangedAttackGoal	server/entity.goalStarter	*
 server/entity.frostbiteRangedAttackGoal	server/entity.goalStopper	*
 server/entity.frostbiteRangedAttackGoal	server/entity.goalTicker	*
+server/entity.frostbiteRangedAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.frostbiteState	server/entity.Behaviour	*
 server/entity.frostbiteState	server/entity.dispenserWearer	*
 server/entity.frostbiteState	server/entity.effectHolder	*
@@ -7792,6 +7809,7 @@ server/entity.ghastFireballType	server/world.EntityType	value
 server/entity.ghastLookGoal	server/entity.Goal	*
 server/entity.ghastLookGoal	server/entity.goalEveryTick	*
 server/entity.ghastLookGoal	server/entity.goalTicker	*
+server/entity.ghastLookGoal	server/entity/ai.goalEveryTick	*
 server/entity.ghastMoveControl	server/entity.mobMoveControl	*
 server/entity.ghastRandomFloatAroundGoal	server/entity.Goal	*
 server/entity.ghastRandomFloatAroundGoal	server/entity.goalContinuer	*
@@ -7801,6 +7819,7 @@ server/entity.ghastShootFireballGoal	server/entity.goalEveryTick	*
 server/entity.ghastShootFireballGoal	server/entity.goalStarter	*
 server/entity.ghastShootFireballGoal	server/entity.goalStopper	*
 server/entity.ghastShootFireballGoal	server/entity.goalTicker	*
+server/entity.ghastShootFireballGoal	server/entity/ai.goalEveryTick	*
 server/entity.ghastState	server/entity.Behaviour	*
 server/entity.ghastState	server/entity.effectHolder	*
 server/entity.ghastState	server/entity.mobAIBehaviour	*
@@ -7944,6 +7963,7 @@ server/entity.guardianAttackGoal	server/entity.goalEveryTick	*
 server/entity.guardianAttackGoal	server/entity.goalStarter	*
 server/entity.guardianAttackGoal	server/entity.goalStopper	*
 server/entity.guardianAttackGoal	server/entity.goalTicker	*
+server/entity.guardianAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.guardianBehaviour	server/entity.Behaviour	*
 server/entity.guardianBehaviour	server/entity.dispenserWearer	*
 server/entity.guardianBehaviour	server/entity.effectHolder	*
@@ -8018,6 +8038,7 @@ server/entity.happyGhastConfig	server/world.EntityConfig	value
 server/entity.happyGhastFloatGoal	server/entity.Goal	*
 server/entity.happyGhastFloatGoal	server/entity.goalEveryTick	value
 server/entity.happyGhastFloatGoal	server/entity.goalTicker	value
+server/entity.happyGhastFloatGoal	server/entity/ai.goalEveryTick	value
 server/entity.happyGhastLookControl	server/entity.mobMoveControl	value
 server/entity.happyGhastType	server/world.EntityType	value
 server/entity.hoglin	protocol/bedrock/session.alwaysShowNameTag	value
@@ -8077,6 +8098,7 @@ server/entity.holdGroundAttackGoal	server/entity.goalEveryTick	*
 server/entity.holdGroundAttackGoal	server/entity.goalStarter	*
 server/entity.holdGroundAttackGoal	server/entity.goalStopper	*
 server/entity.holdGroundAttackGoal	server/entity.goalTicker	*
+server/entity.holdGroundAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.hopperMinecartBehaviour	protocol/bedrock/session.containerMeta	value
 server/entity.hopperMinecartBehaviour	protocol/bedrock/session.displayTile	value
 server/entity.hopperMinecartBehaviour	protocol/bedrock/session.minecartDamage	value
@@ -8322,6 +8344,7 @@ server/entity.landOnOwnersShoulderGoal	server/entity.Goal	*
 server/entity.landOnOwnersShoulderGoal	server/entity.goalInterruptable	*
 server/entity.landOnOwnersShoulderGoal	server/entity.goalStarter	*
 server/entity.landOnOwnersShoulderGoal	server/entity.goalTicker	*
+server/entity.landOnOwnersShoulderGoal	server/entity/ai.goalInterruptable	*
 server/entity.leapAtTargetGoal	server/entity.Goal	*
 server/entity.leapAtTargetGoal	server/entity.goalContinuer	*
 server/entity.leapAtTargetGoal	server/entity.goalStarter	*
@@ -8457,6 +8480,7 @@ server/entity.meleeAttackGoal	server/entity.goalEveryTick	*
 server/entity.meleeAttackGoal	server/entity.goalStarter	*
 server/entity.meleeAttackGoal	server/entity.goalStopper	*
 server/entity.meleeAttackGoal	server/entity.goalTicker	*
+server/entity.meleeAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.minecart	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.minecart	protocol/bedrock/session.behaviourHolder	value
 server/entity.minecart	protocol/bedrock/session.freezingMeta	value
@@ -8903,6 +8927,7 @@ server/entity.ocelotAttackGoal	server/entity.goalContinuer	*
 server/entity.ocelotAttackGoal	server/entity.goalEveryTick	*
 server/entity.ocelotAttackGoal	server/entity.goalStopper	*
 server/entity.ocelotAttackGoal	server/entity.goalTicker	*
+server/entity.ocelotAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.ocelotBehaviour	server/entity.Behaviour	*
 server/entity.ocelotBehaviour	server/entity.effectHolder	*
 server/entity.ocelotBehaviour	server/entity.mobAIBehaviour	*
@@ -8971,6 +8996,7 @@ server/entity.pandaAttackGoal	server/entity.goalEveryTick	value
 server/entity.pandaAttackGoal	server/entity.goalStarter	value
 server/entity.pandaAttackGoal	server/entity.goalStopper	value
 server/entity.pandaAttackGoal	server/entity.goalTicker	value
+server/entity.pandaAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.pandaAvoidGoal	server/entity.Goal	value
 server/entity.pandaAvoidGoal	server/entity.goalContinuer	value
 server/entity.pandaAvoidGoal	server/entity.goalStarter	value
@@ -9003,6 +9029,7 @@ server/entity.pandaRollGoal	server/entity.Goal	*
 server/entity.pandaRollGoal	server/entity.goalContinuer	*
 server/entity.pandaRollGoal	server/entity.goalInterruptable	*
 server/entity.pandaRollGoal	server/entity.goalStarter	*
+server/entity.pandaRollGoal	server/entity/ai.goalInterruptable	*
 server/entity.pandaSitGoal	server/entity.Goal	*
 server/entity.pandaSitGoal	server/entity.goalContinuer	*
 server/entity.pandaSitGoal	server/entity.goalStarter	*
@@ -9140,6 +9167,7 @@ server/entity.polarBearMeleeAttackGoal	server/entity.goalEveryTick	value
 server/entity.polarBearMeleeAttackGoal	server/entity.goalStarter	value
 server/entity.polarBearMeleeAttackGoal	server/entity.goalStopper	value
 server/entity.polarBearMeleeAttackGoal	server/entity.goalTicker	value
+server/entity.polarBearMeleeAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.polarBearState	server/entity.Behaviour	*
 server/entity.polarBearState	server/entity.effectHolder	*
 server/entity.polarBearState	server/entity.mobAIBehaviour	*
@@ -9225,6 +9253,7 @@ server/entity.raidGardenGoal	server/entity.goalContinuer	*
 server/entity.raidGardenGoal	server/entity.goalEveryTick	*
 server/entity.raidGardenGoal	server/entity.goalStarter	*
 server/entity.raidGardenGoal	server/entity.goalTicker	*
+server/entity.raidGardenGoal	server/entity/ai.goalEveryTick	*
 server/entity.raidSpawn	server/world.EntityConfig	value
 server/entity.raiderCelebrationGoal	server/entity.Goal	*
 server/entity.raiderCelebrationGoal	server/entity.goalStarter	*
@@ -9243,10 +9272,12 @@ server/entity.randomLookAroundGoal	server/entity.goalContinuer	*
 server/entity.randomLookAroundGoal	server/entity.goalEveryTick	*
 server/entity.randomLookAroundGoal	server/entity.goalStarter	*
 server/entity.randomLookAroundGoal	server/entity.goalTicker	*
+server/entity.randomLookAroundGoal	server/entity/ai.goalEveryTick	*
 server/entity.randomStandGoal	server/entity.Goal	*
 server/entity.randomStandGoal	server/entity.goalContinuer	*
 server/entity.randomStandGoal	server/entity.goalEveryTick	*
 server/entity.randomStandGoal	server/entity.goalStarter	*
+server/entity.randomStandGoal	server/entity/ai.goalEveryTick	*
 server/entity.randomStrollGoal	server/entity.Goal	*
 server/entity.randomStrollGoal	server/entity.goalContinuer	*
 server/entity.randomStrollGoal	server/entity.goalStarter	*
@@ -9256,17 +9287,20 @@ server/entity.rangedAttackGoal	server/entity.goalContinuer	*
 server/entity.rangedAttackGoal	server/entity.goalEveryTick	*
 server/entity.rangedAttackGoal	server/entity.goalStopper	*
 server/entity.rangedAttackGoal	server/entity.goalTicker	*
+server/entity.rangedAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.rangedBowAttackGoal	server/entity.Goal	*
 server/entity.rangedBowAttackGoal	server/entity.goalContinuer	*
 server/entity.rangedBowAttackGoal	server/entity.goalEveryTick	*
 server/entity.rangedBowAttackGoal	server/entity.goalStarter	*
 server/entity.rangedBowAttackGoal	server/entity.goalStopper	*
 server/entity.rangedBowAttackGoal	server/entity.goalTicker	*
+server/entity.rangedBowAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.rangedCrossbowAttackGoal	server/entity.Goal	*
 server/entity.rangedCrossbowAttackGoal	server/entity.goalContinuer	*
 server/entity.rangedCrossbowAttackGoal	server/entity.goalEveryTick	*
 server/entity.rangedCrossbowAttackGoal	server/entity.goalStopper	*
 server/entity.rangedCrossbowAttackGoal	server/entity.goalTicker	*
+server/entity.rangedCrossbowAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.ravager	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.ravager	protocol/bedrock/session.baby	value
 server/entity.ravager	protocol/bedrock/session.behaviourHolder	value
@@ -9347,6 +9381,7 @@ server/entity.shulkerAttackGoal	server/entity.goalEveryTick	*
 server/entity.shulkerAttackGoal	server/entity.goalStarter	*
 server/entity.shulkerAttackGoal	server/entity.goalStopper	*
 server/entity.shulkerAttackGoal	server/entity.goalTicker	*
+server/entity.shulkerAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.shulkerBehaviour	server/entity.Behaviour	*
 server/entity.shulkerBehaviour	server/entity.effectHolder	*
 server/entity.shulkerBehaviour	server/entity.mobAIBehaviour	*
@@ -9731,6 +9766,7 @@ server/entity.spearUseGoal	server/entity.goalEveryTick	*
 server/entity.spearUseGoal	server/entity.goalStarter	*
 server/entity.spearUseGoal	server/entity.goalStopper	*
 server/entity.spearUseGoal	server/entity.goalTicker	*
+server/entity.spearUseGoal	server/entity/ai.goalEveryTick	*
 server/entity.speciesMob	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.speciesMob	protocol/bedrock/session.behaviourHolder	value
 server/entity.speciesMob	protocol/bedrock/session.effectBearer	*
@@ -9831,6 +9867,7 @@ server/entity.spiderAttackGoal	server/entity.goalEveryTick	value
 server/entity.spiderAttackGoal	server/entity.goalStarter	value
 server/entity.spiderAttackGoal	server/entity.goalStopper	value
 server/entity.spiderAttackGoal	server/entity.goalTicker	value
+server/entity.spiderAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.spiderBody	server/entity.effectHolder	*
 server/entity.spiderBody	server/entity.mobAIBehaviour	*
 server/entity.spiderBody	server/entity.mobMeleeAttacker	*
@@ -9895,6 +9932,7 @@ server/entity.squidFleeGoal	server/entity.Goal	*
 server/entity.squidFleeGoal	server/entity.goalEveryTick	*
 server/entity.squidFleeGoal	server/entity.goalStarter	*
 server/entity.squidFleeGoal	server/entity.goalTicker	*
+server/entity.squidFleeGoal	server/entity/ai.goalEveryTick	*
 server/entity.squidRandomMovementGoal	server/entity.Goal	*
 server/entity.squidRandomMovementGoal	server/entity.goalTicker	*
 server/entity.strider	protocol/bedrock/session.alwaysShowNameTag	value
@@ -9954,6 +9992,7 @@ server/entity.striderGoToLavaGoal	server/entity.goalContinuer	*
 server/entity.striderGoToLavaGoal	server/entity.goalEveryTick	*
 server/entity.striderGoToLavaGoal	server/entity.goalStarter	*
 server/entity.striderGoToLavaGoal	server/entity.goalTicker	*
+server/entity.striderGoToLavaGoal	server/entity/ai.goalEveryTick	*
 server/entity.striderState	server/entity.Behaviour	*
 server/entity.striderState	server/entity.effectHolder	*
 server/entity.striderState	server/entity.mobAIBehaviour	*
@@ -9982,6 +10021,7 @@ server/entity.swellGoal	server/entity.goalEveryTick	*
 server/entity.swellGoal	server/entity.goalStarter	*
 server/entity.swellGoal	server/entity.goalStopper	*
 server/entity.swellGoal	server/entity.goalTicker	*
+server/entity.swellGoal	server/entity/ai.goalEveryTick	*
 server/entity.swimNodeEvaluator	server/entity.nodeEvaluator	*
 server/entity.tadpole	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.tadpole	protocol/bedrock/session.baby	value
@@ -10096,6 +10136,7 @@ server/entity.traderShowTradesGoal	server/entity.goalEveryTick	*
 server/entity.traderShowTradesGoal	server/entity.goalStarter	*
 server/entity.traderShowTradesGoal	server/entity.goalStopper	*
 server/entity.traderShowTradesGoal	server/entity.goalTicker	*
+server/entity.traderShowTradesGoal	server/entity/ai.goalEveryTick	*
 server/entity.traderUseItemGoal	server/entity.Goal	*
 server/entity.traderUseItemGoal	server/entity.goalContinuer	*
 server/entity.traderUseItemGoal	server/entity.goalStarter	*
@@ -10130,11 +10171,13 @@ server/entity.turtleGoToWaterGoal	server/entity.goalContinuer	*
 server/entity.turtleGoToWaterGoal	server/entity.goalEveryTick	*
 server/entity.turtleGoToWaterGoal	server/entity.goalStarter	*
 server/entity.turtleGoToWaterGoal	server/entity.goalTicker	*
+server/entity.turtleGoToWaterGoal	server/entity/ai.goalEveryTick	*
 server/entity.turtleLayEggGoal	server/entity.Goal	*
 server/entity.turtleLayEggGoal	server/entity.goalContinuer	*
 server/entity.turtleLayEggGoal	server/entity.goalEveryTick	*
 server/entity.turtleLayEggGoal	server/entity.goalStarter	*
 server/entity.turtleLayEggGoal	server/entity.goalTicker	*
+server/entity.turtleLayEggGoal	server/entity/ai.goalEveryTick	*
 server/entity.turtleMoveControl	server/entity.mobMoveControl	value
 server/entity.turtlePanicGoal	server/entity.Goal	value
 server/entity.turtlePanicGoal	server/entity.goalContinuer	value
@@ -10207,6 +10250,7 @@ server/entity.vexChargeAttackGoal	server/entity.goalEveryTick	*
 server/entity.vexChargeAttackGoal	server/entity.goalStarter	*
 server/entity.vexChargeAttackGoal	server/entity.goalStopper	*
 server/entity.vexChargeAttackGoal	server/entity.goalTicker	*
+server/entity.vexChargeAttackGoal	server/entity/ai.goalEveryTick	*
 server/entity.vexCopyOwnerTargetGoal	server/entity.Goal	*
 server/entity.vexCopyOwnerTargetGoal	server/entity.goalContinuer	*
 server/entity.vexCopyOwnerTargetGoal	server/entity.goalStarter	*
@@ -10237,6 +10281,7 @@ server/entity.vindicatorBreakDoorGoal	server/entity.goalEveryTick	value
 server/entity.vindicatorBreakDoorGoal	server/entity.goalStarter	*
 server/entity.vindicatorBreakDoorGoal	server/entity.goalStopper	value
 server/entity.vindicatorBreakDoorGoal	server/entity.goalTicker	value
+server/entity.vindicatorBreakDoorGoal	server/entity/ai.goalEveryTick	value
 server/entity.vindicatorJohnnyAttackGoal	server/entity.Goal	*
 server/entity.vindicatorJohnnyAttackGoal	server/entity.goalContinuer	value
 server/entity.vindicatorJohnnyAttackGoal	server/entity.goalStarter	*
@@ -10493,7 +10538,6 @@ server/entity.wolfBehaviour	server/entity.mobWalkTarget	*
 server/entity.wolfBehaviour	server/entity.neutralMob	*
 server/entity.wolfBehaviour	server/entity.tamableBehaviour	*
 server/entity.wolfType	server/world.EntityType	value
-server/entity.wrappedGoal	server/entity.mobMoveControl	*
 server/entity.zoglin	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.zoglin	protocol/bedrock/session.baby	*
 server/entity.zoglin	protocol/bedrock/session.behaviourHolder	value
@@ -10592,6 +10636,7 @@ server/entity.zombieAttackGoal	server/entity.goalEveryTick	value
 server/entity.zombieAttackGoal	server/entity.goalStarter	*
 server/entity.zombieAttackGoal	server/entity.goalStopper	*
 server/entity.zombieAttackGoal	server/entity.goalTicker	value
+server/entity.zombieAttackGoal	server/entity/ai.goalEveryTick	value
 server/entity.zombieConversion	server/world.EntityConfig	value
 server/entity.zombieHorse	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.zombieHorse	protocol/bedrock/session.baby	value
@@ -11741,6 +11786,7 @@ server/world.regionHandler	server/world.Handler	value
 server/world.scheduledTransaction	server/world.transaction	value
 server/world.spectator	server/world.GameMode	value
 server/world.survival	server/world.GameMode	value
+server/world.txLoadedSource	server/world.BlockSource	*
 server/world.unknownBiome	protocol/bedrock/session.scaled	value
 server/world.unknownBiome	server/world.Biome	value
 server/world.unknownBlock	server/world.Block	value

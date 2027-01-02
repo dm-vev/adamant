@@ -74,7 +74,8 @@ func (l *limiter) fail(a netip.Addr, now time.Time) uint64 {
 		s = &addrState{tokens: float64(l.perMinute), last: now}
 		l.addrs[a] = s
 	}
-	s.tokens = min(float64(l.perMinute), s.tokens+now.Sub(s.last).Minutes()*float64(l.perMinute))
+	elapsed := max(0.0, now.Sub(s.last).Minutes())
+	s.tokens = min(float64(l.perMinute), s.tokens+elapsed*float64(l.perMinute))
 	s.last = now
 	s.tokens--
 	if s.tokens < 1 {

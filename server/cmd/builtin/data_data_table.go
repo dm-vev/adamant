@@ -305,7 +305,12 @@ func dataBlock(c *dataCall) {
 		return
 	}
 	pos := cube.PosFromVec3(vec)
-	actor, ok := c.tx.Block(pos).(world.NBTer)
+	b, loaded := c.tx.BlockLoaded(pos)
+	if !loaded {
+		c.out.Error("That position is not loaded")
+		return
+	}
+	actor, ok := b.(world.NBTer)
 	if !ok {
 		c.out.Error("block has no data")
 		return

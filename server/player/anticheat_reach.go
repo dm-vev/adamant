@@ -52,9 +52,12 @@ func (p *Player) canReachBlock(pos cube.Pos) bool {
 		return false
 	}
 	eyes := entity.EyePosition(p)
+	if !finiteVec3(eyes) {
+		return false
+	}
 	ac := p.anticheat()
 	if ac == nil {
-		return p.canReach(pos.Vec3Centre())
+		return p.canReach(pos.Vec3Centre()) && p.canReachUnchecked(pos)
 	}
 	if !ac.conf.Active(anticheat.BlockReach) || p.exemptFrom(ac, anticheat.BlockReach) {
 		return p.canReachUnchecked(pos)
@@ -66,13 +69,13 @@ func (p *Player) canReachBlock(pos cube.Pos) bool {
 	}
 	reach := p.reachOf(s)
 	if dist <= reach {
-		return true
+		return p.canReachUnchecked(pos)
 	}
 	if !p.clientInput() {
 		return false
 	}
-	// Only a check that logs lets the action through.
-	return p.violate(ac, anticheat.BlockReach, "distance", dist-reach, fmt.Sprintf("%.2f > %.2f to %v", dist, reach, pos)) == anticheat.Log
+	// Only a check that logs lets the action through, still bounded by maxExemptBlockReach and loaded chunks.
+	return p.violate(ac, anticheat.BlockReach, "distance", dist-reach, fmt.Sprintf("%.2f > %.2f to %v", dist, reach, pos)) == anticheat.Log && p.canReachUnchecked(pos)
 }
 
 // maxExemptBlockReach bounds block interaction reach even when BlockReach is
@@ -80,7 +83,15 @@ func (p *Player) canReachBlock(pos cube.Pos) bool {
 const maxExemptBlockReach = 64.0
 
 func (p *Player) canReachUnchecked(pos cube.Pos) bool {
-	if p.tx == nil || entity.EyePosition(p).Sub(pos.Vec3Centre()).Len() > maxExemptBlockReach {
+	if p.tx == nil {
+		return false
+	}
+	eyes := entity.EyePosition(p)
+	if !finiteVec3(eyes) {
+		return false
+	}
+	dist := eyes.Sub(pos.Vec3Centre()).Len()
+	if math.IsNaN(dist) || math.IsInf(dist, 0) || dist > maxExemptBlockReach {
 		return false
 	}
 	_, loaded := p.tx.ChunkState(world.ChunkPosition(pos))
@@ -90,8 +101,15 @@ func (p *Player) canReachUnchecked(pos cube.Pos) bool {
 // canReachPoint reports whether the player reaches the point passed within
 // the reach of its game mode as before the anti-cheat.
 func (p *Player) canReachPoint(pos mgl64.Vec3) bool {
-	dist := entity.EyePosition(p).Sub(pos).Len()
-	return !p.Dead() && p.GameMode().AllowsInteraction() &&
+	if !finiteVec3(pos) {
+		return false
+	}
+	eyes := entity.EyePosition(p)
+	if !finiteVec3(eyes) {
+		return false
+	}
+	dist := eyes.Sub(pos).Len()
+	return !math.IsNaN(dist) && !p.Dead() && p.GameMode().AllowsInteraction() &&
 		(dist <= defaultReach || (dist <= defaultCreativeReach && p.GameMode().CreativeInventory()))
 }
 
@@ -121,10 +139,16 @@ func (p *Player) canReachEntity(ac *acState, e world.Entity, point *mgl64.Vec3) 
 		return false
 	}
 	eyes := entity.EyePosition(p)
+	if !finiteVec3(eyes) || !finiteVec3(target) {
+		return false
+	}
 	s := ac.conf.EntityReach
 	dist := eyes.Sub(target).Len()
 	if s.Measure == "box" && point == nil {
 		dist = distanceToBox(eyes, e.H().Type().BBox(e).Translate(e.Position()))
+	}
+	if math.IsNaN(dist) || math.IsInf(dist, 0) {
+		return false
 	}
 	reach := p.reachOf(s)
 	if dist <= reach {

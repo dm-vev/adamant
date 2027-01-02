@@ -193,6 +193,9 @@ func (c *Client) Server() netip.AddrPort { return c.cfg.Server }
 // once the allocation is made and renewed while wanted.
 func (c *Client) Permit(peer netip.Addr, now time.Time) {
 	peer = peer.Unmap()
+	if !peer.IsValid() {
+		return
+	}
 	if !c.wanted[peer] && len(c.wanted) >= maxPermits {
 		return
 	}
@@ -240,6 +243,14 @@ func (c *Client) Permitted(peer netip.Addr, now time.Time) bool {
 func (c *Client) Send(peer netip.AddrPort, data []byte) error {
 	if c.state != stateAllocated {
 		return ErrNotAllocated
+	}
+	if !peer.Addr().IsValid() {
+		return errors.New("turn: invalid peer address")
+	}
+	// STUN message length is uint16; reserve room for XOR-PEER-ADDRESS (<=24B)
+	// and the DATA attribute header (4B) plus 4-byte padding.
+	if len(data) > 0xffff-32 {
+		return errors.New("turn: data too large")
 	}
 	var tx [12]byte
 	_, _ = rand.Read(tx[:])
@@ -410,7 +421,9 @@ func (c *Client) request(m uint16, peer netip.Addr, now time.Time) *transaction 
 			b.AddUint32(attrLifetime, 0)
 		}
 	case methodCreatePermission:
-		b.Add(attrXORPeerAddress, xorAddress(netip.AddrPortFrom(peer, 0), tx))
+		if xa := xorAddress(netip.AddrPortFrom(peer, 0), tx); len(xa) > 0 {
+			b.Add(attrXORPeerAddress, xa)
+		}
 	}
 	if c.key != nil {
 		b.AddString(stun.AttrUsername, c.cfg.Username)
@@ -566,6 +579,9 @@ func (c *Client) Close(now time.Time) {
 // addresses carry it.
 func xorAddress(addr netip.AddrPort, tx [12]byte) []byte {
 	ip := addr.Addr().Unmap()
+	if !ip.IsValid() {
+		return nil
+	}
 	port := addr.Port() ^ uint16(magicCookie>>16)
 	if ip.Is4() {
 		v := make([]byte, 8)

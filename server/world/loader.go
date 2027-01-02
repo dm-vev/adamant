@@ -58,6 +58,10 @@ func (l *Loader) World() *World {
 // Loading in the new world waits until every prior detach has finished, so old
 // entity hides cannot overtake publication of the new view.
 func (l *Loader) ChangeWorld(tx *Tx, new *World) {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { l.ChangeWorld(tx, new) })
+		return
+	}
 	l.changeMu.Lock()
 
 	l.mu.Lock()
@@ -86,6 +90,10 @@ func (l *Loader) ChangeWorld(tx *Tx, new *World) {
 
 // ChangeRadius changes the maximum chunk radius of the Loader.
 func (l *Loader) ChangeRadius(tx *Tx, new int) {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { l.ChangeRadius(tx, new) })
+		return
+	}
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -103,6 +111,10 @@ func (l *Loader) ChangeRadius(tx *Tx, new int) {
 
 // Move moves the loader to the position passed. The position is translated to a chunk position to load
 func (l *Loader) Move(tx *Tx, pos mgl64.Vec3) {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { l.Move(tx, pos) })
+		return
+	}
 	l.mu.Lock()
 	chunkPos := chunkPosFromVec3(pos)
 	if l.closed || chunkPos == l.pos {
@@ -129,6 +141,10 @@ const generationRequestsPerLoad = 4
 // ViewChunk is called for each chunk once ready, which may be after Load returns. Load does nothing for
 // n <= 0.
 func (l *Loader) Load(tx *Tx, n int) {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { l.Load(tx, n) })
+		return
+	}
 	l.mu.RLock()
 	queueLen := len(l.loadQueue)
 	l.mu.RUnlock()
@@ -279,6 +295,10 @@ func (l *Loader) Chunk(pos ChunkPos) (*Column, bool) {
 // Close closes the loader and prevents further chunk publication. Removal from
 // another world's chunks is queued there rather than blocking this owner.
 func (l *Loader) Close(tx *Tx) {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { l.Close(tx) })
+		return
+	}
 	l.changeMu.Lock()
 
 	l.mu.Lock()
@@ -320,7 +340,7 @@ func (l *Loader) detach(tx *Tx, w *World, loaded map[ChunkPos]*Column, released 
 		l.changing = l.detaching != 0
 		l.mu.Unlock()
 	}
-	if tx.World() == w {
+	if tx != nil && tx.World() == w {
 		defer finish()
 		remove(tx)
 		return
@@ -412,10 +432,11 @@ func (l *Loader) awaits(w *World, pos ChunkPos) bool {
 // withinLoadRadius checks if a chunk position is within the Loader's radius.
 func (l *Loader) withinLoadRadius(pos ChunkPos) bool {
 	if l.square {
-		dx, dz := pos[0]-l.pos[0], pos[1]-l.pos[1]
-		return max(dx, -dx, dz, -dz) <= int32(l.r)
+		dx, dz := int64(pos[0])-int64(l.pos[0]), int64(pos[1])-int64(l.pos[1])
+		return max(dx, -dx, dz, -dz) <= int64(l.r)
 	}
-	return chunkDistance(pos, l.pos) <= int32(l.r)
+	diffX, diffZ := float64(pos[0])-float64(l.pos[0]), float64(pos[1])-float64(l.pos[1])
+	return math.Round(math.Sqrt(diffX*diffX+diffZ*diffZ)) <= float64(l.r)
 }
 
 // chunkDistance returns the rounded distance between two chunk positions.

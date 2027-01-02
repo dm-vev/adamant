@@ -1,6 +1,10 @@
 package world
 
-import "github.com/dm-vev/adamant/server/block/cube"
+import (
+	"math"
+
+	"github.com/dm-vev/adamant/server/block/cube"
+)
 
 // Liquid attempts to return a Liquid block at the position passed. This
 // Liquid may be in the foreground or in any other layer. If found, the Liquid
@@ -63,6 +67,23 @@ func (tx *Tx) liquid(pos cube.Pos) (Liquid, bool) {
 	return w.liquidInColumn(tx.chunk(chunkPosFromBlockPos(pos)), pos)
 }
 
+const (
+	maxLoadAreaChunks    = 1 << 14
+	maxLiquidQueryChunks = 1024
+)
+
+func chunkRectCount64(minX, minZ, maxX, maxZ, limit int64) (int64, bool) {
+	if minX > maxX || minZ > maxZ || minX < math.MinInt32 || maxX > math.MaxInt32 || minZ < math.MinInt32 || maxZ > math.MaxInt32 {
+		return 0, false
+	}
+	dx := maxX - minX + 1
+	dz := maxZ - minZ + 1
+	if dx <= 0 || dz <= 0 || dx > limit || dz > limit/dx {
+		return 0, false
+	}
+	return dx * dz, true
+}
+
 // mayContainLiquid reports whether a block from lo to hi, inclusive, may
 // hold a liquid: it is false only if none of the sub chunks the range
 // touches has a liquid in the palette of any of its layers.
@@ -73,8 +94,12 @@ func (tx *Tx) mayContainLiquid(lo, hi cube.Pos) bool {
 	if minY > maxY || !validChunkArea(lo, hi) {
 		return false
 	}
-	for cx := lo[0] >> 4; cx <= hi[0]>>4; cx++ {
-		for cz := lo[2] >> 4; cz <= hi[2]>>4; cz++ {
+	minX, minZ, maxX, maxZ := int64(lo[0]>>4), int64(lo[2]>>4), int64(hi[0]>>4), int64(hi[2]>>4)
+	if _, ok := chunkRectCount64(minX, minZ, maxX, maxZ, maxLiquidQueryChunks); !ok {
+		return true
+	}
+	for cx := minX; cx <= maxX; cx++ {
+		for cz := minZ; cz <= maxZ; cz++ {
 			if w.subChunksMayContainLiquid(tx.chunk(ChunkPos{int32(cx), int32(cz)}), minY, maxY) {
 				return true
 			}

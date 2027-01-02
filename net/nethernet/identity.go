@@ -57,7 +57,7 @@ func signES384(key *ecdsa.PrivateKey, data []byte) ([]byte, error) {
 }
 
 func verifyES384(key *ecdsa.PublicKey, data, sig []byte) bool {
-	if len(sig) != 96 || key.Curve != elliptic.P384() {
+	if key == nil || len(sig) != 96 || key.Curve != elliptic.P384() {
 		return false
 	}
 	sum := sha512.Sum384(data)
@@ -82,11 +82,15 @@ func signFingerprints(key *ecdsa.PrivateKey, fps []Fingerprint) (string, error) 
 
 // verifyFingerprints checks a detached JWS of the fingerprints.
 func verifyFingerprints(key *ecdsa.PublicKey, jws string, fps []Fingerprint) error {
-	parts := strings.Split(jws, ".")
-	if len(parts) != 3 || parts[1] != "" {
+	hPart, rest, ok := strings.Cut(jws, ".")
+	if !ok {
 		return errors.New("nethernet: malformed fingerprint assertion")
 	}
-	header, err := b64.DecodeString(parts[0])
+	pPart, sPart, ok := strings.Cut(rest, ".")
+	if !ok || pPart != "" || strings.IndexByte(sPart, '.') >= 0 {
+		return errors.New("nethernet: malformed fingerprint assertion")
+	}
+	header, err := b64.DecodeString(hPart)
 	if err != nil {
 		return errors.New("nethernet: malformed fingerprint assertion header")
 	}
@@ -96,11 +100,11 @@ func verifyFingerprints(key *ecdsa.PublicKey, jws string, fps []Fingerprint) err
 	if json.Unmarshal(header, &h) != nil || h.Alg != "ES384" {
 		return fmt.Errorf("nethernet: fingerprint assertion signed with %q", h.Alg)
 	}
-	sig, err := b64.DecodeString(parts[2])
+	sig, err := b64.DecodeString(sPart)
 	if err != nil {
 		return errors.New("nethernet: malformed fingerprint assertion signature")
 	}
-	if !verifyES384(key, []byte(parts[0]+"."+b64.EncodeToString(fingerprintPayload(fps))), sig) {
+	if !verifyES384(key, []byte(hPart+"."+b64.EncodeToString(fingerprintPayload(fps))), sig) {
 		return errors.New("nethernet: fingerprint assertion does not verify")
 	}
 	return nil
@@ -167,11 +171,15 @@ type tokenClaims struct {
 // Minecraft's authorization service and checked with the Login, whose key
 // must be the same.
 func tokenKey(token string, now time.Time) (*ecdsa.PublicKey, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
+	_, rest, ok := strings.Cut(token, ".")
+	if !ok {
 		return nil, errors.New("nethernet: malformed token")
 	}
-	payload, err := b64.DecodeString(strings.TrimRight(parts[1], "="))
+	pPart, sPart, ok := strings.Cut(rest, ".")
+	if !ok || strings.IndexByte(sPart, '.') >= 0 {
+		return nil, errors.New("nethernet: malformed token")
+	}
+	payload, err := b64.DecodeString(strings.TrimRight(pPart, "="))
 	if err != nil {
 		return nil, errors.New("nethernet: malformed token payload")
 	}

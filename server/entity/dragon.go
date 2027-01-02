@@ -53,7 +53,7 @@ var dragonParts = [8]struct {
 }{
 	{"head", 1, 1}, {"neck", 3, 3}, {"body", 5, 3},
 	{"tail1", 2, 2}, {"tail2", 2, 2}, {"tail3", 2, 2},
-	{"wing1", 4, 2}, {"wing2", 4, 2},
+	{"wing1", 4, 3}, {"wing2", 4, 3},
 }
 
 // EnderDragonBehaviourConfig configures an EnderDragon's persistent runtime state.
@@ -147,10 +147,14 @@ func (c enderDragonBehaviourConfig) New() *enderDragonBehaviour {
 	if phase < dragonHoldingPattern || phase > dragonHovering {
 		phase = dragonHovering
 	}
-	b := &enderDragonBehaviour{health: NewHealthManager(health, maximum), movement: &MovementComputer{NoBlockCollisions: true}, origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage), fight: c.Fight, flightHead: -1}
+	b := &enderDragonBehaviour{
+		health: NewHealthManager(health, maximum), movement: &MovementComputer{NoBlockCollisions: true},
+		origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage),
+		fight: c.Fight, flightHead: -1, growlTime: 100,
+	}
 	// readAdditionalSaveData sets the phase through the manager, so that it
 	// begins.
-	b.setPhase(nil, phase)
+	b.setPhase(nil, nil, phase)
 	return b
 }
 
@@ -182,6 +186,10 @@ type enderDragonBehaviour struct {
 	lastHurt         float32
 	wingHitTicks     map[*world.EntityHandle]int64
 	dead             bool
+
+	flapTime  float64
+	oFlapTime float64
+	growlTime int
 
 	nodes            [24]cube.Pos
 	nodesInitialized bool
@@ -306,10 +314,39 @@ func (b *enderDragonBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		dragon = &enderDragon{Ent: e}
 	}
 	b.placeParts(dragon, true)
+	b.updateAmbientSounds(e, tx)
 	if b.fight != nil {
 		b.fight.UpdateDragon(tx, dragon)
 	}
 	return m
+}
+
+// updateAmbientSounds ports the wing-flap and ambient-growl timers of
+// EnderDragon::postAiStep (bds/26.51.1 0x5993E11..0x5993F46).
+func (b *enderDragonBehaviour) updateAmbientSounds(e *Ent, tx *world.Tx) {
+	b.oFlapTime = b.flapTime
+	if dragonSitting(b.phase) {
+		b.flapTime += 0.1
+	} else {
+		vel := e.data.Vel
+		horizVel := math.Hypot(vel[0], vel[2])
+		flapSpeed := (0.2 / (horizVel*10 + 1)) * math.Pow(2, vel[1])
+		if b.inWall {
+			flapSpeed *= 0.5
+		}
+		b.flapTime += flapSpeed
+	}
+	r := tx.RegionRandom()
+	if math.Cos(b.oFlapTime*2*math.Pi) <= -0.3 && math.Cos(b.flapTime*2*math.Pi) >= -0.3 {
+		tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.flap", Volume: 5, Pitch: float64(0.8 + r.NextFloat()*0.3)})
+	}
+	if !dragonSitting(b.phase) {
+		b.growlTime--
+		if b.growlTime <= 0 {
+			tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.growl", Volume: 2.5, Pitch: float64(0.8 + r.NextFloat()*0.3)})
+			b.growlTime = 200 + int(r.NextInt(200))
+		}
+	}
 }
 
 // tickDeath ports EnderDragon.tickDeath: the dragon rises for ten seconds,
@@ -335,7 +372,10 @@ func (b *enderDragonBehaviour) tickDeath(e *Ent, tx *world.Tx) *Movement {
 		}
 	}
 	if b.deathTime == 1 {
+		world.BroadcastEntityState(tx, dragon)
 		dragon.viewAction(DragonDeathAction{})
+	}
+	if b.deathTime == 2 {
 		tx.PlayGlobalSound(e.Position(), sound.Custom{Name: "entity.ender_dragon.death", Volume: 10, Pitch: 1})
 	}
 	m := b.movement.TickMovement(e, e.Position(), mgl64.Vec3{0, float64(float32(.1)), 0}, e.Rotation(), e.Rotation(), tx)
@@ -395,7 +435,8 @@ func (d *enderDragon) EyeHeight() float64        { return dragonEyeHeight }
 func (d *enderDragon) CanUsePortal() bool { return false }
 
 func (d *enderDragon) Phase() dragonPhase                     { return d.behaviour().phase }
-func (d *enderDragon) SetPhase(p dragonPhase)                 { d.behaviour().setPhase(d.tx, p) }
+func (d *enderDragon) DragonPhaseID() int32                   { return int32(d.behaviour().phase) }
+func (d *enderDragon) SetPhase(p dragonPhase)                 { d.behaviour().setPhase(d.tx, d.Ent, p) }
 func (d *enderDragon) SetDragonFight(fight world.DragonFight) { d.behaviour().fight = fight }
 func (d *enderDragon) SetFightOrigin(origin cube.Pos)         { d.behaviour().origin = origin }
 func (d *enderDragon) FightOrigin() cube.Pos                  { return d.behaviour().origin }

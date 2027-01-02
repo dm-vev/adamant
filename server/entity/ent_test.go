@@ -75,7 +75,7 @@ func TestCoreEntNativeBinaryNBT(t *testing.T) {
 		saved = w.EntityNBT(h)
 	})
 	wire := binaryNBT(t, saved)
-	if wire["NameTag"] != "" || wire["CustomName"] != nil || wire["CustomNameVisible"] != nil || wire["Fire"] != int16(40) {
+	if wire["NameTag"] != "" || wire["CustomName"] != nil || wire["CustomNameVisible"] != byte(0) || wire["Fire"] != int16(40) {
 		t.Errorf("stale actor fields after save: name=%v custom=%v visible=%v fire=%v", wire["NameTag"], wire["CustomName"], wire["CustomNameVisible"], wire["Fire"])
 	}
 	if readNativeMobExtraState(wire)["Future"] != int32(7) || patch["CustomName"] != "old" || patch["Fire"] != int16(20) {

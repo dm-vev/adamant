@@ -12,19 +12,19 @@ import (
 
 type testReleaser struct{ held item.Stack }
 
-func (r *testReleaser) Close() error                       { return nil }
-func (r *testReleaser) H() *world.EntityHandle             { return nil }
-func (r *testReleaser) Position() mgl64.Vec3               { return mgl64.Vec3{} }
-func (r *testReleaser) Rotation() cube.Rotation            { return cube.Rotation{} }
-func (r *testReleaser) GameMode() world.GameMode           { return world.GameModeSurvival }
+func (r *testReleaser) Close() error                        { return nil }
+func (r *testReleaser) H() *world.EntityHandle              { return nil }
+func (r *testReleaser) Position() mgl64.Vec3                { return mgl64.Vec3{} }
+func (r *testReleaser) Rotation() cube.Rotation             { return cube.Rotation{} }
+func (r *testReleaser) GameMode() world.GameMode            { return world.GameModeSurvival }
 func (r *testReleaser) HeldItems() (item.Stack, item.Stack) { return r.held, item.Stack{} }
-func (r *testReleaser) SetHeldItems(main, _ item.Stack)    { r.held = main }
-func (r *testReleaser) PlaySound(world.Sound)              {}
-func (r *testReleaser) EyeHeight() float64                 { return 1.62 }
-func (r *testReleaser) SetCooldown(world.Item, int)        {}
-func (r *testReleaser) UsingItem() bool                    { return false }
-func (r *testReleaser) ReleaseItem()                       {}
-func (r *testReleaser) UseItem()                           {}
+func (r *testReleaser) SetHeldItems(main, _ item.Stack)     { r.held = main }
+func (r *testReleaser) PlaySound(world.Sound)               {}
+func (r *testReleaser) EyeHeight() float64                  { return 1.62 }
+func (r *testReleaser) SetCooldown(world.Item, int)         {}
+func (r *testReleaser) UsingItem() bool                     { return false }
+func (r *testReleaser) ReleaseItem()                        {}
+func (r *testReleaser) UseItem()                            {}
 
 func TestCrossbowInvalidChargedItemNoPanic(t *testing.T) {
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()

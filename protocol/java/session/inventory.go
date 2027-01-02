@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/dm-vev/adamant/net/java"
+	"github.com/dm-vev/adamant/net/java/proto/codec"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
 	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
@@ -21,6 +22,11 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+type pendingPassenger struct {
+	rider    *world.EntityHandle
+	linkType entity.LinkType
+}
+
 type creativeSlotEntry struct {
 	wire  v777.ItemStack
 	stack item.Stack
@@ -33,6 +39,8 @@ type sessionExtras struct {
 	swingingArm          atomic.Bool
 	placingBlock         atomic.Bool
 	selfEquipping        atomic.Bool
+	showingCredits       atomic.Bool
+	seenCredits          atomic.Bool
 	lastSelfEquipNano    atomic.Int64
 	lastHealth           float64
 	lastAbsorption       float64
@@ -41,6 +49,13 @@ type sessionExtras struct {
 	foodSent             bool
 	lastXP               float32
 	lastLevel            int32
+	armorAttrsSent       bool
+	lastArmor            float64
+	lastToughness        float64
+	lastKnockbackRes     float64
+	selfCtrl             Controllable
+	speedSent            bool
+	lastBaseSpeed        float64
 	prevInputFlags       uint8
 	menuSlotCount        int
 	anvilName            string
@@ -59,6 +74,7 @@ type sessionExtras struct {
 	debugShapes          map[debug.Shape]struct{}
 	inputLocks           map[input.Lock]bool
 	passengers           map[int32][]int32
+	pendingLinks         map[*world.EntityHandle][]pendingPassenger
 	wardenSonicBoom      map[int32]bool
 	dyingEntities        map[int32]int
 	dyingCount           atomic.Int32
@@ -83,6 +99,7 @@ func (s *Session) extras() *sessionExtras {
 		s.extrasState.passengers = make(map[int32][]int32)
 		s.extrasState.wardenSonicBoom = make(map[int32]bool)
 		s.extrasState.dyingEntities = make(map[int32]int)
+		s.extrasState.pendingLinks = make(map[*world.EntityHandle][]pendingPassenger)
 		s.extrasState.animatingPistons = make(map[cube.Pos]*animatingPistonState)
 		s.extrasState.animatingPistonHeads = make(map[cube.Pos]cube.Pos)
 		s.extrasState.itemFrames = make(map[cube.Pos]virtualItemFrame)
@@ -119,6 +136,7 @@ func (s *Session) ViewInventories(_ *world.Tx, c Controllable, inv menu.Inventor
 				return
 			}
 			s.sendPlayerSlot(int16(5+slot), after)
+			s.sendArmorAttributes(false)
 		},
 	}
 }
@@ -225,7 +243,7 @@ func (s *Session) encodePlayerSlotStack(data *javadata.Table, ex *sessionExtras,
 }
 
 const (
-	maxCreativePatchBytes      = 64 << 10
+	maxCreativePatchBytes      = 16 << 10
 	maxCreativePatchComponents = 32
 	maxCreativeNestingDepth    = 4
 	maxCreativeBundleItems     = 256
@@ -342,10 +360,14 @@ func isForbiddenCreativeWireItemDepth(data *javadata.Table, wire v777.ItemStack,
 }
 
 func sanitizeCreativeWirePatch(data *javadata.Table, patch v777.DataComponentPatch) v777.DataComponentPatch {
-	return sanitizeCreativeWirePatchDepth(data, patch, 0)
+	return sanitizeCreativeWirePatchFor(nil, data, patch, 0)
 }
 
 func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataComponentPatch, depth int) v777.DataComponentPatch {
+	return sanitizeCreativeWirePatchFor(nil, data, patch, depth)
+}
+
+func sanitizeCreativeWirePatchFor(wc *codec.Codec, data *javadata.Table, patch v777.DataComponentPatch, depth int) v777.DataComponentPatch {
 	if depth > maxCreativeNestingDepth {
 		return v777.DataComponentPatch{}
 	}
@@ -353,7 +375,7 @@ func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataCompone
 		data = javadata.Latest()
 	}
 	var kept []v777.DataComponent
-	rawTotal := 0
+	totalBytes := 0
 	for _, c := range patch.Added {
 		if len(kept) >= maxCreativePatchComponents {
 			break
@@ -377,7 +399,7 @@ func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataCompone
 				if isForbiddenCreativeWireItemDepth(data, child, depth+1) {
 					continue
 				}
-				child.Patch = sanitizeCreativeWirePatchDepth(data, child.Patch, depth+1)
+				child.Patch = sanitizeCreativeWirePatchFor(wc, data, child.Patch, depth+1)
 				sanitized = append(sanitized, child)
 			}
 			kept = append(kept, v777.DataComponent{
@@ -386,10 +408,11 @@ func sanitizeCreativeWirePatchDepth(data *javadata.Table, patch v777.DataCompone
 			})
 			continue
 		}
-		if len(c.Raw) > maxCreativePatchBytes-rawTotal {
+		size, err := wc.EncodedDataComponentSize(c)
+		if err != nil || size > maxCreativePatchBytes-totalBytes {
 			continue
 		}
-		rawTotal += len(c.Raw)
+		totalBytes += size
 		kept = append(kept, v777.DataComponent{
 			TypeID: c.TypeID,
 			Value:  c.Value,
@@ -417,7 +440,7 @@ func (s *Session) rememberCreativeSlot(slot int16, wire v777.ItemStack, st item.
 		ex.creativeMem[slot] = creativeSlotEntry{}
 	} else {
 		wire.Count = int32(st.Count())
-		wire.Patch = sanitizeCreativeWirePatch(s.table(), wire.Patch)
+		wire.Patch = sanitizeCreativeWirePatchFor(s.codec(), s.table(), wire.Patch, 0)
 		ex.creativeMem[slot] = creativeSlotEntry{wire: wire, stack: st}
 	}
 	ex.mu.Unlock()
@@ -446,6 +469,8 @@ func (s *Session) ViewSlotChange(slot int, newItem item.Stack) {
 	}
 	if m.Kind() == menu.BrewingStand {
 		slot = serverToJavaBrewingSlot(slot)
+	} else if isChestedMountMenu(m) {
+		slot += 2
 	}
 	s.sendOpenMenuSlot(int16(slot), newItem)
 	if m.Kind() == menu.Crafter && slot >= 0 && slot < 9 {
@@ -516,6 +541,7 @@ func (s *Session) flushResyncInventory() {
 	if m := s.menu.Load(); m != nil {
 		s.sendMenuContent(m)
 	}
+	s.sendArmorAttributes(false)
 }
 
 func (s *Session) currentCursor() item.Stack {

@@ -315,8 +315,9 @@ func TestAIPrefetchRetainedRangedTarget(t *testing.T) {
 		target := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{10.5, 64, .5}}))
 		goal := newRangedAttackGoal(1, 20, 4, nil)
 		m.AddGoal(1, goal)
+		m.AI.target = target.H()
+		m.AI.Goals.Tick(m)
 		goal.target = target.H()
-		m.AI.Goals.goals[0].running = true
 		m.AI.target = nil
 		pos, reach, ok := m.AI.selectPrefetchTarget(m.Ent, tx.NewReadView(), tx.CurrentTick())
 		if !ok || reach != 1 || pos != cube.PosFromVec3(target.Position()) {

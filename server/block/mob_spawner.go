@@ -127,7 +127,7 @@ func (m MobSpawner) resetDelay() {
 	if max < min {
 		max = min
 	}
-	delay := min + int32(rand.IntN(int(max-min+1)))
+	delay := min + int32(rand.Int64N(int64(max)-int64(min)+1))
 	m.delay.Store(delay)
 }
 
@@ -179,8 +179,8 @@ func (m MobSpawner) canSpawnAt(tx *world.Tx, pos mgl64.Vec3) bool {
 		for x := minX; x <= maxX; x++ {
 			for z := minZ; z <= maxZ; z++ {
 				blockPos := cube.Pos{x, y, z}
-				b := tx.Block(blockPos)
-				if len(b.Model().BBox(blockPos, tx)) > 0 {
+				b, loaded := tx.BlockLoaded(blockPos)
+				if !loaded || len(b.Model().BBox(blockPos, tx)) > 0 {
 					return false
 				}
 			}

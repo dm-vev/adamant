@@ -88,16 +88,26 @@ const (
 	initialRetransmit = time.Second
 	maxRetransmit     = 60 * time.Second
 	// maxQueued bounds the records of the next epoch and the application
-	// data held until the handshake reaches them.
-	maxQueued = 16
+	// data held until the handshake reaches them; maxQueuedBytes bounds
+	// their total bytes per queue.
+	maxQueued      = 16
+	maxQueuedBytes = 64 << 10
 	// reorderWindow bounds how far ahead of the next message a fragment is
-	// kept.
-	reorderWindow = 8
+	// kept, and maxPartialBytes bounds total reassembly buffer bytes.
+	reorderWindow   = 8
+	maxPartialBytes = 64 << 10
 	// maxTranscript bounds the accumulated handshake transcript bytes.
 	maxTranscript = 64 << 10
 	// maxHelloVerifyRetries bounds HelloVerifyRequest retries accepted by
 	// a client in stateWaitServerHello.
 	maxHelloVerifyRetries = 8
+	// maxFragmentRanges bounds disjoint fragment ranges kept per partial
+	// handshake message.
+	maxFragmentRanges = 64
+	// minMTU floors Config.MTU so handshake fragmentation always makes progress;
+	// maxMTU caps it so records never exceed maxPlaintextLen.
+	minMTU = 256
+	maxMTU = maxPlaintextLen
 )
 
 // flightMessage is a message of the last flight sent, kept to send again.
@@ -120,9 +130,21 @@ type partial struct {
 	have []int
 }
 
-func (p *partial) add(start, end int) {
+func (p *partial) add(start, end int) bool {
 	if start == end {
-		return
+		return true
+	}
+	if len(p.have)/2 >= maxFragmentRanges {
+		merges := false
+		for i := 0; i < len(p.have); i += 2 {
+			if start <= p.have[i+1] && end >= p.have[i] {
+				merges = true
+				break
+			}
+		}
+		if !merges {
+			return false
+		}
 	}
 	p.have = append(p.have, start, end)
 	// Merge: the lists are short, keep them sorted by start.
@@ -140,6 +162,7 @@ func (p *partial) add(start, end int) {
 		merged = append(merged, p.have[i], p.have[i+1])
 	}
 	p.have = merged
+	return true
 }
 
 func (p *partial) complete() bool {
@@ -188,15 +211,17 @@ type Conn struct {
 	ccsReceived      bool
 
 	// Records.
-	writeSeq     [2]uint64
-	readEpoch    uint16
-	writeCipher  *cipherState
-	readCipher   *cipherState
-	pendingRead  *cipherState
-	replay       replayWindow
-	queued       [][]byte
-	queuedAppDat [][]byte
-	out          []byte
+	writeSeq         [2]uint64
+	readEpoch        uint16
+	writeCipher      *cipherState
+	readCipher       *cipherState
+	pendingRead      *cipherState
+	replay           replayWindow
+	queued           [][]byte
+	queuedBytes      int
+	queuedAppDat     [][]byte
+	queuedAppDatByte int
+	out              []byte
 	// deliver is the callback of the HandleDatagram call in progress.
 	deliver func([]byte)
 	// accepted counts records authenticated or handshake messages accepted.
@@ -224,6 +249,10 @@ func newConn(cfg Config, client bool, send func([]byte)) *Conn {
 	c := &Conn{cfg: cfg, client: client, send: send, mtu: cfg.MTU}
 	if c.mtu == 0 {
 		c.mtu = 1200
+	} else if c.mtu < minMTU {
+		c.mtu = minMTU
+	} else if c.mtu > maxMTU {
+		c.mtu = maxMTU
 	}
 	if c.cfg.HandshakeTimeout == 0 {
 		c.cfg.HandshakeTimeout = 30 * time.Second
@@ -326,8 +355,11 @@ func (c *Conn) HandleDatagram(b []byte, now time.Time, deliver func([]byte)) err
 			// Application data that came ahead of the end of the handshake.
 			queued := c.queuedAppDat
 			c.queuedAppDat = nil
-			for _, data := range queued {
-				deliver(data)
+			c.queuedAppDatByte = 0
+			if deliver != nil {
+				for _, data := range queued {
+					deliver(data)
+				}
 			}
 		}
 	}
@@ -356,8 +388,9 @@ func (c *Conn) handleRecord(h recordHeader, record []byte, now time.Time) error 
 		return nil
 	case 1:
 		if c.readCipher == nil {
-			if len(c.queued) < maxQueued && c.state != stateStart {
+			if len(c.queued) < maxQueued && c.queuedBytes+len(record) <= maxQueuedBytes && c.state != stateStart && c.state != stateWaitClientHello {
 				c.queued = append(c.queued, bytes.Clone(record))
+				c.queuedBytes += len(record)
 			}
 			return nil
 		}
@@ -379,12 +412,15 @@ func (c *Conn) handleRecord(h recordHeader, record []byte, now time.Time) error 
 			return c.handleAlert(plain)
 		case contentApplicationData:
 			if c.state != stateEstablished {
-				if len(c.queuedAppDat) < maxQueued {
+				if len(c.queuedAppDat) < maxQueued && c.queuedAppDatByte+len(plain) <= maxQueuedBytes {
 					c.queuedAppDat = append(c.queuedAppDat, bytes.Clone(plain))
+					c.queuedAppDatByte += len(plain)
 				}
 				return nil
 			}
-			c.deliver(plain)
+			if c.deliver != nil {
+				c.deliver(plain)
+			}
 		}
 	}
 	return nil
@@ -433,6 +469,7 @@ func (c *Conn) installReadCipher(now time.Time) error {
 	c.readEpoch = 1
 	queued := c.queued
 	c.queued = nil
+	c.queuedBytes = 0
 	for _, record := range queued {
 		h, err := parseRecordHeader(record)
 		if err != nil {
@@ -503,13 +540,22 @@ func (c *Conn) handleFragment(epoch uint16, h handshakeHeader, fragment []byte, 
 		}
 	}
 	if p == nil {
+		partialBytes := 0
+		for _, q := range c.partials {
+			partialBytes += q.length
+		}
+		if partialBytes+h.length > maxPartialBytes {
+			return nil
+		}
 		p = &partial{seq: h.messageSeq, typ: h.typ, epoch: epoch, length: h.length, body: make([]byte, h.length)}
 		c.partials = append(c.partials, p)
 	} else if p.typ != h.typ || p.length != h.length || p.epoch != epoch {
 		return &AlertError{Description: alertDecodeError}
 	}
+	if !p.add(h.fragmentOffset, h.fragmentOffset+h.fragmentLength) {
+		return nil
+	}
 	copy(p.body[h.fragmentOffset:], fragment)
-	p.add(h.fragmentOffset, h.fragmentOffset+h.fragmentLength)
 
 	for {
 		var next *partial
@@ -986,7 +1032,9 @@ func (c *Conn) clearHandshakeBuffers() {
 	c.transcript = nil
 	c.hello = nil
 	c.queued = nil
+	c.queuedBytes = 0
 	c.queuedAppDat = nil
+	c.queuedAppDatByte = 0
 }
 
 func (c *Conn) established() {
@@ -994,8 +1042,10 @@ func (c *Conn) established() {
 	c.retransmit = time.Time{}
 	c.deadline = time.Time{}
 	queuedAppDat := c.queuedAppDat
+	queuedAppDatByte := c.queuedAppDatByte
 	c.clearHandshakeBuffers()
 	c.queuedAppDat = queuedAppDat
+	c.queuedAppDatByte = queuedAppDatByte
 	if c.client {
 		// The server sent the last flight: nothing of ours is resent.
 		c.flight = nil

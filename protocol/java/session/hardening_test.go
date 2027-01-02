@@ -460,9 +460,9 @@ func TestAuditFixesActionSwapCursorShieldAndFrostbite(t *testing.T) {
 		t.Fatal("minecraft:frostbite missing from zombieLikeBabyIDs")
 	}
 
-	// Creative patch byte limit raised to 64 KiB.
-	if maxCreativePatchBytes != 64<<10 {
-		t.Fatalf("maxCreativePatchBytes = %d, want %d", maxCreativePatchBytes, 64<<10)
+	// Creative patch byte limit capped at 16 KiB per slot.
+	if maxCreativePatchBytes != 16<<10 {
+		t.Fatalf("maxCreativePatchBytes = %d, want %d", maxCreativePatchBytes, 16<<10)
 	}
 
 	// Waterlogged non-waterloggable block (stone) maps to non-waterlogged Java state, not air.

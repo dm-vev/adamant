@@ -716,7 +716,7 @@ func (c *crossMVJavaClient) readLoop() {
 			r := java.NewReader(body)
 			ck.DecodeWith(r, c.proto >= 777)
 			if r.Err() == nil && r.Len() == 0 && ck.X == 0 && ck.Z == 0 {
-				secs, err := v777.DecodeChunkSections(ck.ChunkData.Data, 24)
+				secs, err := v777.DecodeChunkSectionsWith(ck.ChunkData.Data, 24, c.proto >= 778)
 				if err == nil {
 					c.mu.Lock()
 					c.chunk00 = secs

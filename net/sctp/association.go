@@ -178,6 +178,7 @@ func (f *inFragment) size() int { return dataHeaderSize + len(f.data) }
 // inStream is the receiving side of a stream.
 type inStream struct {
 	nextSSN uint16
+	touched bool
 	held    fragStore
 	ready   map[uint16]uint32
 }
@@ -904,7 +905,7 @@ func (a *Association) handleInitAck(c chunk, now time.Time) {
 		return
 	}
 	peer, ok := parseInit(c.value)
-	if !ok || peer.cookie == nil {
+	if !ok || peer.cookie == nil || commonHeaderSize+chunkSize(len(peer.cookie)) > a.cfg.MaxPacketSize {
 		return
 	}
 	a.adopt(peer)
@@ -1229,14 +1230,34 @@ func (a *Association) duplicate(tsn uint32) {
 // turn: the work is that of the messages delivered, however many
 // fragments are held.
 func (a *Association) getInStream(stream uint16) *inStream {
+	return a.getInStreamFor(stream, true)
+}
+
+func (a *Association) getInStreamFor(stream uint16, allowEvictTouched bool) *inStream {
 	if s := a.streams[stream]; s != nil {
 		return s
 	}
 	if len(a.streams) >= maxInStreams {
 		for id, existing := range a.streams {
-			if existing.held.len() == 0 && existing.nextSSN == 0 {
+			if existing.held.len() == 0 && len(existing.ready) == 0 && !existing.touched && existing.nextSSN == 0 {
 				delete(a.streams, id)
 				break
+			}
+		}
+		if len(a.streams) >= maxInStreams {
+			for id, existing := range a.streams {
+				if existing.held.len() == 0 && len(existing.ready) == 0 && !existing.touched {
+					delete(a.streams, id)
+					break
+				}
+			}
+		}
+		if len(a.streams) >= maxInStreams && allowEvictTouched {
+			for id, existing := range a.streams {
+				if existing.held.len() == 0 && len(existing.ready) == 0 {
+					delete(a.streams, id)
+					break
+				}
 			}
 		}
 		if len(a.streams) >= maxInStreams {
@@ -1266,6 +1287,7 @@ func (a *Association) receive(f inFragment) {
 	if s == nil {
 		return
 	}
+	s.touched = true
 	if whole && f.ssn == s.nextSSN {
 		s.nextSSN++
 		a.deliver(f.stream, f.ppid, f.data)
@@ -1399,7 +1421,7 @@ func (a *Association) handleForwardTSN(c chunk) {
 	for off := 4; off+4 <= len(c.value); off += 4 {
 		stream := binary.BigEndian.Uint16(c.value[off:])
 		ssn := binary.BigEndian.Uint16(c.value[off+2:])
-		s := a.getInStream(stream)
+		s := a.getInStreamFor(stream, false)
 		if s == nil {
 			continue
 		}

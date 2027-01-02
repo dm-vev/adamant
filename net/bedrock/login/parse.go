@@ -97,9 +97,85 @@ func Parse(ctx context.Context, request []byte, keys *Keys, now time.Time) (Logi
 	if err := json.Unmarshal(t.payload, &l.ClientData); err != nil {
 		return Login{}, fmt.Errorf("login: client data: %w", err)
 	}
+	if err := validateClientData(&l.ClientData); err != nil {
+		return Login{}, fmt.Errorf("login: client data: %w", err)
+	}
 	l.ClientDataJSON = t.payload
 	l.ClientData.ServerAddress = bracketIPv6(l.ClientData.ServerAddress)
 	return l, nil
+}
+
+// Bounds on ClientData skin/cape/animation assets.
+const (
+	maxSkinDimension   = 512
+	maxAnimatedImages  = 16
+	maxTotalImageBytes = 4 << 20
+	maxPersonaPieces   = 64
+	maxPieceTints      = 64
+)
+
+func validateClientData(d *ClientData) error {
+	var total int
+	n, err := validateImage(d.SkinImageWidth, d.SkinImageHeight, d.SkinData, "skin")
+	if err != nil {
+		return err
+	}
+	total += n
+	n, err = validateImage(d.CapeImageWidth, d.CapeImageHeight, d.CapeData, "cape")
+	if err != nil {
+		return err
+	}
+	total += n
+	if total > maxTotalImageBytes {
+		return fmt.Errorf("total image data exceeds %d bytes", maxTotalImageBytes)
+	}
+	if len(d.AnimatedImageData) > maxAnimatedImages {
+		return fmt.Errorf("too many animated images (%d)", len(d.AnimatedImageData))
+	}
+	for i, anim := range d.AnimatedImageData {
+		n, err = validateImage(anim.ImageWidth, anim.ImageHeight, anim.Image, fmt.Sprintf("animation[%d]", i))
+		if err != nil {
+			return err
+		}
+		total += n
+		if total > maxTotalImageBytes {
+			return fmt.Errorf("total image data exceeds %d bytes", maxTotalImageBytes)
+		}
+	}
+	if len(d.PersonaPieces) > maxPersonaPieces {
+		return fmt.Errorf("too many persona pieces (%d)", len(d.PersonaPieces))
+	}
+	if len(d.PieceTintColours) > maxPieceTints {
+		return fmt.Errorf("too many piece tint colours (%d)", len(d.PieceTintColours))
+	}
+	return nil
+}
+
+func validateImage(w, h int, dataB64, label string) (int, error) {
+	if w < 0 || h < 0 || w > maxSkinDimension || h > maxSkinDimension {
+		return 0, fmt.Errorf("%s dimensions %dx%d out of range", label, w, h)
+	}
+	if dataB64 == "" {
+		return 0, nil
+	}
+	expected := w * h * 4
+	if expected == 0 {
+		return 0, fmt.Errorf("%s image data present for %dx%d image", label, w, h)
+	}
+	// Bound base64 input relative to the declared dimensions (with small slack
+	// for optional MIME line wrapping) before decoding.
+	maxB64 := (expected*4)/3 + expected/16 + 16
+	if len(dataB64) > maxB64 {
+		return 0, fmt.Errorf("%s image data too large", label)
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(dataB64, "="))
+	if err != nil {
+		return 0, fmt.Errorf("%s image data: %w", label, err)
+	}
+	if len(raw) != expected {
+		return 0, fmt.Errorf("%s image data length %d does not match %dx%d RGBA", label, len(raw), w, h)
+	}
+	return len(raw), nil
 }
 
 // connectionRequest is a connection request split into its parts.
@@ -143,6 +219,9 @@ func parseRequest(b []byte) (connectionRequest, error) {
 	}
 	if j.AuthenticationType == guest {
 		return connectionRequest{}, errors.New("login: guests may not log in")
+	}
+	if len(req.chain) > 3 {
+		return connectionRequest{}, fmt.Errorf("login: chain of %d tokens", len(req.chain))
 	}
 	data, b, err := part(b)
 	if err != nil {

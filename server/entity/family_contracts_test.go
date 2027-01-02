@@ -197,8 +197,9 @@ func TestS44ZombieGoalsAndSpawnGroup(t *testing.T) {
 			case interface{ registerGoals(*Mob) }:
 				b.registerGoals(m)
 			}
-			for _, entry := range m.AI.Goals.goals {
-				switch a := entry.goal.(type) {
+			for i := range m.AI.Goals.Len() {
+				goal, _ := m.AI.Goals.At(i)
+				switch a := goal.(type) {
 				case *zombieAttackGoal:
 					g = a
 				case *drownedAttackGoal:

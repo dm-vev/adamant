@@ -176,6 +176,9 @@ func (w *Wolf) Hurt(damage float64, src world.DamageSource) (float64, bool) {
 // bypassesWolfArmour reports if src is in Java's #bypasses_wolf_armor
 // damage type tag.
 func bypassesWolfArmour(src world.DamageSource) bool {
+	if bypassesInvulnerability(src) {
+		return true
+	}
 	switch src.(type) {
 	case VoidDamageSource, StarvationDamageSource, DrowningDamageSource, SuffocationDamageSource, FreezeDamageSource,
 		effect.FreezingDamageSource, IndirectMagicDamageSource, effect.InstantDamageSource, effect.PoisonDamageSource, effect.WitherDamageSource,

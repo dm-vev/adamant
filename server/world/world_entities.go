@@ -77,6 +77,8 @@ type entityState struct {
 	lastPostBlockTick int64
 	lastPreBlockTick  int64
 	faults            faultCount
+	pendingRegion     *region
+	removing          bool
 }
 
 func entityTickAfterBlocks(t EntityType) bool {
@@ -182,6 +184,7 @@ func (w *World) addEntity(tx *Tx, handle *EntityHandle) Entity {
 
 	if r := tx.region; r != nil {
 		if _, ok := r.loaded(w, pos); !ok {
+			state.pendingRegion = r
 			// The column is not loaded or another region's: the owner puts the
 			// entity in it after the phase. Until then no column lists it.
 			e := state.entity(tx, handle)
@@ -228,6 +231,7 @@ func (w *World) placeEntity(tx *Tx, handle *EntityHandle, state *entityState) *C
 	// Entity membership is owner-only even while the terrain worker fills the
 	// column. Like Java's entity sections, attaching an entity must not await
 	// terrain generation; block reads retain their normal readiness checks.
+	state.pendingRegion = nil
 	pos := state.pos
 	c, loaded := w.chunks[pos]
 	if !loaded {
@@ -253,14 +257,19 @@ func (w *World) placeEntity(tx *Tx, handle *EntityHandle, state *entityState) *C
 // removeEntity returns the EntityHandle of the Entity. After removing an Entity
 // from the World, the Entity is no longer usable.
 func (w *World) removeEntity(e Entity, tx *Tx) *EntityHandle {
+	if e == nil {
+		return nil
+	}
 	tx.lockShared()
 	defer tx.unlockShared()
 	handle := e.H()
 	state, found := w.entities[handle]
-	if !found {
-		// The entity currently isn't in this world.
+	if !found || state.removing {
+		// The entity currently isn't in this world or is already being removed.
 		return nil
 	}
+	state.removing = true
+	defer func() { state.removing = false }()
 	pos := state.pos
 	w.Handler().HandleEntityDespawn(tx, e)
 	if event.HasListeners[EntityDespawnEvent](w.events) {
@@ -324,6 +333,76 @@ func (w *World) entitiesWithin(tx *Tx, box cube.BBox) iter.Seq[Entity] {
 	}
 }
 
+func (w *World) forEachEntityColumnInRange(tx *Tx, minPos, maxPos ChunkPos, visit func(*Column) bool) {
+	dx := int64(maxPos[0]) - int64(minPos[0]) + 1
+	dz := int64(maxPos[1]) - int64(minPos[1]) + 1
+	if dx <= 0 || dz <= 0 {
+		return
+	}
+	var limit int64
+	if r := tx.region; r != nil {
+		limit = int64(len(r.refs))
+	} else {
+		limit = int64(len(w.entityColumns))
+	}
+	if dx <= limit && dz <= limit/dx {
+		for x := int64(minPos[0]); x <= int64(maxPos[0]); x++ {
+			for z := int64(minPos[1]); z <= int64(maxPos[1]); z++ {
+				c, ok := tx.loadedColumn(ChunkPos{int32(x), int32(z)})
+				if !ok || len(c.Entities) == 0 {
+					continue
+				}
+				if !visit(c) {
+					return
+				}
+			}
+		}
+		return
+	}
+	for _, ref := range w.snapshotEntityColumnsInRange(tx, minPos, maxPos) {
+		if !visit(ref.col) {
+			return
+		}
+	}
+}
+
+func (w *World) snapshotEntityColumnsInRange(tx *Tx, minPos, maxPos ChunkPos) []columnRef {
+	if tx.region != nil {
+		tx.lockShared()
+		defer tx.unlockShared()
+	}
+	var matched []columnRef
+	r := tx.region
+	for _, ref := range w.entityColumns {
+		if ref.col == nil || ref.pos[0] < minPos[0] || ref.pos[0] > maxPos[0] || ref.pos[1] < minPos[1] || ref.pos[1] > maxPos[1] {
+			continue
+		}
+		if r != nil && !r.owns(w, ref.pos) {
+			continue
+		}
+		if len(ref.col.Entities) == 0 {
+			continue
+		}
+		matched = append(matched, ref)
+	}
+	slices.SortFunc(matched, func(a, b columnRef) int {
+		if a.pos[0] != b.pos[0] {
+			if a.pos[0] < b.pos[0] {
+				return -1
+			}
+			return 1
+		}
+		if a.pos[1] < b.pos[1] {
+			return -1
+		}
+		if a.pos[1] > b.pos[1] {
+			return 1
+		}
+		return 0
+	})
+	return matched
+}
+
 func (w *World) forEachEntityWithin(tx *Tx, box cube.BBox, yield func(Entity) bool) {
 	var iterCol *Column
 	defer func() {
@@ -341,35 +420,29 @@ func (w *World) forEachEntityWithin(tx *Tx, box cube.BBox, yield func(Entity) bo
 	minPos, maxPos := chunkPosFromVec3(minV), chunkPosFromVec3(maxV)
 	minX, minY, minZ := minV[0], minV[1], minV[2]
 	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
-	for x := minPos[0]; x <= maxPos[0]; x++ {
-		for z := minPos[1]; z <= maxPos[1]; z++ {
-			c, ok := tx.loadedColumn(ChunkPos{x, z})
-			if !ok || len(c.Entities) == 0 {
-				// The chunk wasn't loaded, so there are no entities here.
+	w.forEachEntityColumnInRange(tx, minPos, maxPos, func(c *Column) bool {
+		entities := c.Entities
+		c.entityIterators++
+		iterCol = c
+		for _, handle := range entities {
+			p := handle.data.Pos
+			if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
 				continue
 			}
-			entities := c.Entities
-			c.entityIterators++
-			iterCol = c
-			for _, handle := range entities {
-				p := handle.data.Pos
-				if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
-					continue
-				}
-				// An entity removed while the column is walked has no
-				// state any more.
-				state := handle.state
-				if state == nil {
-					continue
-				}
-				if !yield(state.entity(tx, handle)) {
-					return
-				}
+			// An entity removed while the column is walked has no
+			// state any more.
+			state := handle.state
+			if state == nil {
+				continue
 			}
-			iterCol = nil
-			c.entityIterators--
+			if !yield(state.entity(tx, handle)) {
+				return false
+			}
 		}
-	}
+		iterCol = nil
+		c.entityIterators--
+		return true
+	})
 }
 
 // entitiesOfTypesWithin yields the entities entitiesWithin yields for box
@@ -414,39 +487,37 @@ func (w *World) forEachEntityOfTypesWithin(tx *Tx, box cube.BBox, types []string
 	minPos, maxPos := chunkPosFromVec3(minV), chunkPosFromVec3(maxV)
 	minX, minY, minZ := minV[0], minV[1], minV[2]
 	maxX, maxY, maxZ := maxV[0], maxV[1], maxV[2]
-	for x := minPos[0]; x <= maxPos[0]; x++ {
-		for z := minPos[1]; z <= maxPos[1]; z++ {
-			c, ok := tx.loadedColumn(ChunkPos{x, z})
-			if !ok || len(c.Entities) == 0 || (itemsOnly && c.itemCount == 0) || c.typeMask()&queryMask == 0 {
+	w.forEachEntityColumnInRange(tx, minPos, maxPos, func(c *Column) bool {
+		if (itemsOnly && c.itemCount == 0) || c.typeMask()&queryMask == 0 {
+			return true
+		}
+		entities := c.Entities
+		c.entityIterators++
+		iterCol = c
+		for _, handle := range entities {
+			if single {
+				if handle.typeID != singleType {
+					continue
+				}
+			} else if handle.typeBit&queryMask == 0 || !slices.Contains(types, handle.typeID) {
 				continue
 			}
-			entities := c.Entities
-			c.entityIterators++
-			iterCol = c
-			for _, handle := range entities {
-				if single {
-					if handle.typeID != singleType {
-						continue
-					}
-				} else if handle.typeBit&queryMask == 0 || !slices.Contains(types, handle.typeID) {
-					continue
-				}
-				p := handle.data.Pos
-				if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
-					continue
-				}
-				state := handle.state
-				if state == nil {
-					continue
-				}
-				if !yield(state.entity(tx, handle)) {
-					return
-				}
+			p := handle.data.Pos
+			if !(p[0] > minX && p[0] < maxX && p[2] > minZ && p[2] < maxZ && p[1] > minY && p[1] < maxY) {
+				continue
 			}
-			iterCol = nil
-			c.entityIterators--
+			state := handle.state
+			if state == nil {
+				continue
+			}
+			if !yield(state.entity(tx, handle)) {
+				return false
+			}
 		}
-	}
+		iterCol = nil
+		c.entityIterators--
+		return true
+	})
 }
 
 // tickingEntities yields the entities of the columns tickEntities ticks
@@ -504,25 +575,29 @@ var entityHandleSlicePool = sync.Pool{
 	},
 }
 
+func (w *World) snapshotEntitiesOfType(tx *Tx, handles []*EntityHandle, match func(EntityType) bool) []*EntityHandle {
+	tx.lockShared()
+	defer tx.unlockShared()
+	if cap(handles) < len(w.entities) {
+		handles = make([]*EntityHandle, 0, len(w.entities))
+	}
+	for handle := range w.entities {
+		if match != nil && !match(handle.t) {
+			continue
+		}
+		if r := tx.region; r == nil || r.ownsEntity(w, handle) {
+			handles = append(handles, handle)
+		}
+	}
+	return handles
+}
+
 func (w *World) entitiesOfType(tx *Tx, match func(EntityType) bool) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
 		// The handles are listed first, so entities may join or leave the
 		// world while they are walked.
 		bufPtr := entityHandleSlicePool.Get().(*[]*EntityHandle)
 		handles := (*bufPtr)[:0]
-		tx.lockShared()
-		if cap(handles) < len(w.entities) {
-			handles = make([]*EntityHandle, 0, len(w.entities))
-		}
-		for handle := range w.entities {
-			if match != nil && !match(handle.t) {
-				continue
-			}
-			if r := tx.region; r == nil || r.ownsEntity(w, handle) {
-				handles = append(handles, handle)
-			}
-		}
-		tx.unlockShared()
 		defer func() {
 			clear(handles)
 			if cap(handles) <= 16384 {
@@ -530,6 +605,7 @@ func (w *World) entitiesOfType(tx *Tx, match func(EntityType) bool) iter.Seq[Ent
 				entityHandleSlicePool.Put(bufPtr)
 			}
 		}()
+		handles = w.snapshotEntitiesOfType(tx, handles, match)
 		for _, handle := range handles {
 			state := handle.state
 			if state == nil || handle.w != w {
@@ -544,21 +620,26 @@ func (w *World) entitiesOfType(tx *Tx, match func(EntityType) bool) iter.Seq[Ent
 	}
 }
 
+func (w *World) snapshotPlayers(tx *Tx) []*EntityHandle {
+	tx.lockShared()
+	defer tx.unlockShared()
+	handles := w.playerList
+	if r := tx.region; r != nil {
+		handles = make([]*EntityHandle, 0, len(w.playerList))
+		for _, handle := range w.playerList {
+			if r.ownsEntity(w, handle) {
+				handles = append(handles, handle)
+			}
+		}
+	}
+	return handles
+}
+
 // allPlayers returns an iterator that yields all player entities in the World.
 func (w *World) allPlayers(tx *Tx) iter.Seq[Entity] {
 	return func(yield func(Entity) bool) {
 		// A snapshot of the players, as yielding may add or remove some.
-		tx.lockShared()
-		handles := w.playerList
-		if r := tx.region; r != nil {
-			handles = make([]*EntityHandle, 0, len(w.playerList))
-			for _, handle := range w.playerList {
-				if r.ownsEntity(w, handle) {
-					handles = append(handles, handle)
-				}
-			}
-		}
-		tx.unlockShared()
+		handles := w.snapshotPlayers(tx)
 		for _, handle := range handles {
 			state := handle.state
 			if state == nil || handle.w != w {

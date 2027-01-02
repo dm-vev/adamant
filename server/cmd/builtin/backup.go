@@ -3,6 +3,8 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -10,6 +12,12 @@ import (
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/world"
 )
+
+func recoverCommandGoroutine(name string) {
+	if r := recover(); r != nil {
+		slog.Error("command goroutine panicked", "goroutine", name, "panic", r, "stack", string(debug.Stack()))
+	}
+}
 
 // backupCmd backs the server up: it answers at once, and once the backup
 // is done, through the output a source is sent later (cmd.Deferrer).
@@ -84,6 +92,7 @@ func (c backupCmd) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 	o.Print("Backing up...")
 	send, by := cmd.Later(src), actorOf(c.srv, src)
 	go func() {
+		defer recoverCommandGoroutine("backup")
 		info, err := c.srv.Backup(context.Background(), by, "manual")
 		out := &cmd.Output{}
 		if err != nil {
@@ -175,6 +184,7 @@ func (c backupVerifyCmd) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 	o.Printf("Verifying %s (%s)...", c.Name, how)
 	send := cmd.Later(src)
 	go func() {
+		defer recoverCommandGoroutine("backup.verify")
 		info, err := c.srv.VerifyBackup(c.Name, full)
 		out := &cmd.Output{}
 		switch {
@@ -227,6 +237,7 @@ func (c saveQueryCmd) Run(_ cmd.Source, o *cmd.Output, _ *world.Tx) {
 func (c saveResumeCmd) Run(src cmd.Source, o *cmd.Output, _ *world.Tx) {
 	send := cmd.Later(src)
 	go func() {
+		defer recoverCommandGoroutine("save.resume")
 		out := &cmd.Output{}
 		if err := c.srv.ResumeSave(); err != nil {
 			out.Error(err)

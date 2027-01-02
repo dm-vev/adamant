@@ -147,7 +147,7 @@ func (c *packetConn) writeHandshake(addr net.Addr, sequence int32) {
 	resp = strconv.AppendInt(resp, int64(int32(binary.BigEndian.Uint32(digest[:]))), 10)
 	resp = append(resp, 0x00)
 
-	if _, err := c.PacketConn.WriteTo(resp, addr); err != nil {
+	if _, err := c.PacketConn.WriteTo(resp, addr); err != nil && c.log != nil {
 		c.log.Debug("query handshake write failed", "err", err, "raddr", addr.String())
 	}
 }
@@ -175,7 +175,7 @@ func (c *packetConn) writeInfo(addr net.Addr, sequence int32, long bool) {
 	binary.BigEndian.PutUint32(resp[1:5], uint32(sequence))
 	copy(resp[5:], payload)
 
-	if _, err := c.PacketConn.WriteTo(resp, addr); err != nil {
+	if _, err := c.PacketConn.WriteTo(resp, addr); err != nil && c.log != nil {
 		c.log.Debug("query info write failed", "err", err, "raddr", addr.String())
 	}
 }

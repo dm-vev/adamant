@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/recipe"
 	"github.com/dm-vev/adamant/server/menu"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -94,7 +96,7 @@ func (s *Session) handleContainerClose(pk *v777.PlayC2SContainerClosePacket, _ *
 }
 
 func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotStateChangedPacket, _ *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -105,21 +107,35 @@ func (s *Session) handleContainerSlotStateChanged(pk *v777.PlayC2SContainerSlotS
 	return nil
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	count := 0
+	for i := 0; i < len(s); {
+		if count == maxRunes {
+			return strings.Clone(s[:i])
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		count++
+	}
+	return s
+}
+
 func (s *Session) handleRenameItem(pk *v777.PlayC2SRenameItemPacket, _ *world.Tx, _ Controllable) error {
 	m := s.menu.Load()
 	if m == nil || m.Kind() != menu.Anvil || !utf8.ValidString(pk.Name) {
 		return nil
 	}
-	name := pk.Name
-	if utf8.RuneCountInString(name) > maxAnvilNameChars {
-		runes := []rune(name)
-		name = string(runes[:maxAnvilNameChars])
-	}
+	name := truncateRunes(pk.Name, maxAnvilNameChars)
 	ex := s.extras()
 	ex.mu.Lock()
 	ex.anvilName = name
 	ex.anvilNameSet = true
 	ex.mu.Unlock()
+	preview, _ := s.previewMenuResult(m)
+	s.sendOpenMenuSlot(2, preview)
 	return nil
 }
 
@@ -230,7 +246,7 @@ func (s *Session) fillTradeInputSlot(b *menu.Tx, uiSlot int, cost item.Stack) {
 }
 
 func (s *Session) handleSetBeacon(pk *v777.PlayC2SSetBeaconPacket, _ *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -278,7 +294,7 @@ func beaconEffectFromOptional(data *javadata.Table, optID interface{ Value() (in
 }
 
 func (s *Session) handleContainerButtonClick(pk *v777.PlayC2SContainerButtonClickPacket, tx *world.Tx, c Controllable) error {
-	if c == nil {
+	if c == nil || c.Dead() {
 		return nil
 	}
 	m := s.menu.Load()
@@ -382,7 +398,7 @@ func (s *Session) handleLecternButtonClick(pk *v777.PlayC2SContainerButtonClickP
 }
 
 func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotPacket, _ *world.Tx, c Controllable) error {
-	if c == nil || !c.GameMode().CreativeInventory() {
+	if c == nil || c.Dead() || !c.GameMode().CreativeInventory() {
 		return nil
 	}
 	if isForbiddenCreativeWireItem(s.table(), pk.Item) {
@@ -396,7 +412,7 @@ func (s *Session) handleSetCreativeModeSlot(pk *v777.PlayC2SSetCreativeModeSlotP
 	}
 	wanted := decodeItemStack(s.table(), pk.Item)
 	if pk.SlotNum < 0 {
-		if !wanted.Empty() {
+		if !wanted.Empty() && s.creativeDropLimit.allow(time.Now(), 16, 32) {
 			c.Drop(wanted)
 		}
 		return nil
@@ -478,8 +494,8 @@ func (s *Session) currentMenuContainerID() int32 {
 	return cid
 }
 
-func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *world.Tx, c Controllable) error {
-	if c == nil || s.ui == nil || s.inv == nil {
+func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, tx *world.Tx, c Controllable) error {
+	if c == nil || c.Dead() || s.ui == nil || s.inv == nil {
 		return nil
 	}
 	m := s.menu.Load()
@@ -503,7 +519,7 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	}
 
 	b := c.BeginMenu(s.nameMenuSlot)
-	err := s.applyContainerClick(&b, pk, m, c)
+	err := s.applyContainerClick(&b, tx, pk, m, c)
 	if err != nil {
 		b.Rollback()
 		ex.mu.Lock()
@@ -550,7 +566,7 @@ func (s *Session) handleContainerClick(pk *v777.PlayC2SContainerClickPacket, _ *
 	return nil
 }
 
-func (s *Session) applyContainerClick(bPtr **menu.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, c Controllable) error {
+func (s *Session) applyContainerClick(bPtr **menu.Tx, tx *world.Tx, pk *v777.PlayC2SContainerClickPacket, m *menu.Menu, c Controllable) error {
 	b := *bPtr
 	cursorSlot := menu.Slot{Inv: s.ui, Index: menu.UICursor}
 	cursorRef := menu.Ref{Slot: cursorSlot, Name: s.nameMenuSlot(cursorSlot, 0)}
@@ -574,7 +590,7 @@ func (s *Session) applyContainerClick(bPtr **menu.Tx, pk *v777.PlayC2SContainerC
 	case v777.ContainerInputPickup:
 		return s.applyPickupClick(b, pk.ButtonNum, m, c, targetRef, cursorRef)
 	case v777.ContainerInputQuickMove:
-		return s.applyQuickMoveClick(bPtr, m, c, int(pk.SlotNum), targetRef)
+		return s.applyQuickMoveClick(bPtr, tx, m, c, int(pk.SlotNum), targetRef)
 	case v777.ContainerInputSwap:
 		return s.applySwapClick(b, pk.ButtonNum, targetRef)
 	case v777.ContainerInputClone:
@@ -777,13 +793,7 @@ func (s *Session) materializePrimaryResult(b *menu.Tx) error {
 }
 
 func (s *Session) drainRemainingCraftResults(b *menu.Tx, resRef menu.Ref) (int, error) {
-	var invTargets []menu.Slot
-	if s.inv != nil {
-		invTargets = make([]menu.Slot, 36)
-		for i := range 36 {
-			invTargets[i] = menu.Slot{Inv: s.inv, Index: i}
-		}
-	}
+	invTargets := s.playerInvReversed()
 	drained := 0
 	for i := 1; b.TakeResult(i) == nil; i++ {
 		drained++
@@ -844,6 +854,24 @@ func (s *Session) prepareMenuResult(b *menu.Tx, m *menu.Menu, _ Controllable) er
 		ex.anvilNameUsed = true
 		ex.mu.Unlock()
 		return nil
+	case menu.Cartography:
+		r, _, ok := matchCartographyRecipe(s.ui)
+		if !ok {
+			return fmt.Errorf("no matching cartography recipe")
+		}
+		mc, err := b.BeginMultiCraft(r, 1)
+		if err != nil {
+			return err
+		}
+		for _, in := range mc.Inputs() {
+			if err := mc.Consume(in, 1); err != nil {
+				return err
+			}
+		}
+		if err := mc.Finish(nil); err != nil {
+			return err
+		}
+		return s.materializePrimaryResult(b)
 	case menu.Grindstone:
 		return b.Grind()
 	case menu.Stonecutter:
@@ -896,6 +924,22 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 		return p, true, func(b *menu.Tx) error { return b.Craft(r, 1) }
 	}
 	switch m.Kind() {
+	case menu.Cartography:
+		if r, p, ok := matchCartographyRecipe(s.ui); ok {
+			return p, true, func(b *menu.Tx) error {
+				mc, err := b.BeginMultiCraft(r, 1)
+				if err != nil {
+					return err
+				}
+				for _, in := range mc.Inputs() {
+					if err := mc.Consume(in, 1); err != nil {
+						return err
+					}
+				}
+				return mc.Finish(nil)
+			}
+		}
+		return item.Stack{}, false, func(*menu.Tx) error { return fmt.Errorf("no matching cartography recipe") }
 	case menu.Stonecutter:
 		ex := s.extras()
 		ex.mu.Lock()
@@ -929,16 +973,16 @@ func (s *Session) resolveMenuCraftAction(m *menu.Menu, c Controllable) (preview 
 	}
 }
 
-func (s *Session) applyQuickMoveClick(bPtr **menu.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
+func (s *Session) applyQuickMoveClick(bPtr **menu.Tx, tx *world.Tx, m *menu.Menu, c Controllable, clickSlot int, srcRef menu.Ref) error {
 	if srcRef.Inv == s.ui && srcRef.Index == menu.UIResult {
-		return s.applyResultQuickMove(bPtr, m, c)
+		return s.applyResultQuickMove(bPtr, tx, m, c, clickSlot)
 	}
 	b := *bPtr
 	srcStack, err := b.Item(srcRef.Slot)
 	if err != nil || srcStack.Empty() {
 		return nil
 	}
-	return s.moveStackToTargets(b, srcRef, srcStack, s.quickMoveTargets(m, clickSlot))
+	return s.moveStackToTargets(b, srcRef, srcStack, s.quickMoveTargetsForStack(b, tx, m, clickSlot, srcStack))
 }
 
 func (s *Session) beginContinuationMenu(c Controllable) *menu.Tx {
@@ -947,11 +991,11 @@ func (s *Session) beginContinuationMenu(c Controllable) *menu.Tx {
 	return c.BeginMenu(s.nameMenuSlot)
 }
 
-func (s *Session) applyResultQuickMove(bPtr **menu.Tx, m *menu.Menu, c Controllable) error {
+func (s *Session) applyResultQuickMove(bPtr **menu.Tx, tx *world.Tx, m *menu.Menu, c Controllable, resultClickSlot int) error {
 	resSlot := menu.Slot{Inv: s.ui, Index: menu.UIResult}
 	resRef := menu.Ref{Slot: resSlot, Name: s.nameMenuSlot(resSlot, menu.RoleResult)}
-	targets := s.quickMoveTargets(m, 0)
 	preview, hasPreview, craft := s.resolveMenuCraftAction(m, c)
+	targets := s.quickMoveTargetsForStack(*bPtr, tx, m, resultClickSlot, preview)
 	for crafted := range 64 {
 		b := *bPtr
 		if crafted > 0 {
@@ -1036,6 +1080,9 @@ func (s *Session) moveStackToTargets(b *menu.Tx, srcRef menu.Ref, srcStack item.
 		if rem <= 0 {
 			break
 		}
+		if s.isSingleItemUISlot(dstSlot) {
+			continue
+		}
 		dstStack, err := b.Item(dstSlot)
 		if err != nil || dstStack.Empty() || !srcStack.Comparable(dstStack) {
 			continue
@@ -1055,40 +1102,268 @@ func (s *Session) moveStackToTargets(b *menu.Tx, srcRef menu.Ref, srcStack item.
 		if err != nil || !dstStack.Empty() {
 			continue
 		}
-		if err := b.Move(srcRef, menu.Ref{Slot: dstSlot}, rem); err == nil {
-			rem = 0
+		want := rem
+		if s.isSingleItemUISlot(dstSlot) {
+			want = 1
+		}
+		dstRef := menu.Ref{Slot: dstSlot}
+		if err := b.Move(srcRef, dstRef, want); err == nil {
+			rem -= want
+		} else if want > 1 {
+			if err := b.Move(srcRef, dstRef, 1); err == nil {
+				rem--
+			}
 		}
 	}
 	return nil
 }
 
-func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
-	var out []menu.Slot
-	if m == nil {
-		if clickSlot >= 36 && clickSlot <= 44 {
-			for i := 9; i < 36; i++ {
-				out = append(out, menu.Slot{Inv: s.inv, Index: i})
-			}
-			return out
-		}
-		for i := 0; i < 9; i++ {
+func (s *Session) isSingleItemUISlot(sl menu.Slot) bool {
+	return s.ui != nil && sl.Inv == s.ui && (sl.Index == menu.UIBeaconPayment || sl.Index == menu.UIEnchantingInput)
+}
+
+func (s *Session) playerInvForward() []menu.Slot {
+	if s.inv == nil {
+		return nil
+	}
+	out := make([]menu.Slot, 0, 36)
+	for i := 9; i < 36; i++ {
+		out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	}
+	for i := 0; i < 9; i++ {
+		out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	}
+	return out
+}
+
+func (s *Session) playerInvReversed() []menu.Slot {
+	if s.inv == nil {
+		return nil
+	}
+	out := make([]menu.Slot, 0, 36)
+	for i := 8; i >= 0; i-- {
+		out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	}
+	for i := 35; i >= 9; i-- {
+		out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	}
+	return out
+}
+
+func (s *Session) playerMainOrHotbarSwap(inHotbar bool) []menu.Slot {
+	if s.inv == nil {
+		return nil
+	}
+	if inHotbar {
+		out := make([]menu.Slot, 0, 27)
+		for i := 9; i < 36; i++ {
 			out = append(out, menu.Slot{Inv: s.inv, Index: i})
 		}
-		if clickSlot < 9 || clickSlot > 35 {
-			for i := 9; i < 36; i++ {
-				out = append(out, menu.Slot{Inv: s.inv, Index: i})
-			}
-		}
 		return out
+	}
+	out := make([]menu.Slot, 0, 9)
+	for i := 0; i < 9; i++ {
+		out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	}
+	return out
+}
+
+func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
+	return s.quickMoveTargetsForStack(nil, nil, m, clickSlot, item.Stack{})
+}
+
+func (s *Session) quickMoveTargetsForStack(b *menu.Tx, tx *world.Tx, m *menu.Menu, clickSlot int, srcStack item.Stack) []menu.Slot {
+	if m == nil {
+		return s.playerQuickMoveTargets(b, clickSlot, srcStack)
 	}
 	menuSlots := menuSlotCountOf(m)
-	if clickSlot < menuSlots {
-		for i := 0; i < 36; i++ {
-			out = append(out, menu.Slot{Inv: s.inv, Index: i})
+	switch m.Kind() {
+	case menu.Crafting:
+		if clickSlot == 0 {
+			return s.playerInvReversed()
 		}
-		return out
+		if clickSlot < menuSlots {
+			return s.playerInvForward()
+		}
+		return s.playerMainOrHotbarSwap(clickSlot >= menuSlots+27)
+	case menu.Furnace, menu.BlastFurnace, menu.Smoker:
+		return s.furnaceQuickMoveTargets(m, clickSlot, menuSlots, srcStack)
+	case menu.BrewingStand:
+		return s.brewingQuickMoveTargets(m, clickSlot, menuSlots, srcStack)
+	case menu.Enchantment:
+		return s.enchantQuickMoveTargets(b, m, clickSlot, menuSlots, srcStack)
+	case menu.Crafter:
+		return s.crafterQuickMoveTargets(tx, m, clickSlot, menuSlots)
+	case menu.Anvil, menu.Grindstone, menu.Stonecutter, menu.Loom, menu.Smithing, menu.Cartography, menu.Beacon, menu.Merchant:
+		return s.stationQuickMoveTargets(m, clickSlot, menuSlots, srcStack)
+	default:
+		return s.genericQuickMoveTargets(m, clickSlot, menuSlots)
 	}
-	for i := 0; i < menuSlots; i++ {
+}
+
+func (s *Session) playerQuickMoveTargets(b *menu.Tx, clickSlot int, srcStack item.Stack) []menu.Slot {
+	if clickSlot == 0 {
+		return s.playerInvReversed()
+	}
+	if (clickSlot >= 1 && clickSlot <= 8) || clickSlot == 45 {
+		return s.playerInvForward()
+	}
+	inHotbar := clickSlot >= 36 && clickSlot <= 44
+	if !srcStack.Empty() {
+		if armourSlot, ok := armourSlotForItem(srcStack.Item()); ok && b != nil && s.armour != nil && s.armour.Inventory() != nil {
+			dst := menu.Slot{Inv: s.armour.Inventory(), Index: armourSlot}
+			if slotIsEmpty(b, dst) {
+				return []menu.Slot{dst}
+			}
+		} else if _, isShield := srcStack.Item().(item.Shield); isShield && b != nil && s.offHand != nil {
+			dst := menu.Slot{Inv: s.offHand, Index: 0}
+			if slotIsEmpty(b, dst) {
+				return []menu.Slot{dst}
+			}
+		}
+	}
+	return s.playerMainOrHotbarSwap(inHotbar)
+}
+
+func (s *Session) furnaceQuickMoveTargets(m *menu.Menu, clickSlot, menuSlots int, srcStack item.Stack) []menu.Slot {
+	if clickSlot == 2 {
+		return s.playerInvReversed()
+	}
+	if clickSlot < menuSlots {
+		return s.playerInvForward()
+	}
+	if !srcStack.Empty() {
+		cookKind := item.Smelting
+		switch m.Kind() {
+		case menu.BlastFurnace:
+			cookKind = item.Blasting
+		case menu.Smoker:
+			cookKind = item.Smoking
+		}
+		if _, ok := item.CookingRecipeFor(cookKind, srcStack.Item()); ok {
+			return s.singleMenuSlot(m, 0)
+		}
+		if item.CookingBurnTime(srcStack.Item(), false) > 0 {
+			return s.singleMenuSlot(m, 1)
+		}
+	}
+	return s.playerMainOrHotbarSwap(clickSlot >= menuSlots+27)
+}
+
+func (s *Session) brewingQuickMoveTargets(m *menu.Menu, clickSlot, menuSlots int, srcStack item.Stack) []menu.Slot {
+	if clickSlot >= 0 && clickSlot <= 2 {
+		return s.playerInvReversed()
+	}
+	if clickSlot < menuSlots {
+		return s.playerInvForward()
+	}
+	if !srcStack.Empty() {
+		if _, ok := srcStack.Item().(item.BlazePowder); ok {
+			return s.singleMenuSlot(m, 4)
+		}
+		if recipe.ValidBrewingReagent(srcStack.Item()) {
+			return s.singleMenuSlot(m, 3)
+		}
+		if isBrewingBottle(srcStack.Item()) {
+			return s.menuSlotsSlice(m, 0, 1, 2)
+		}
+	}
+	return s.playerMainOrHotbarSwap(clickSlot >= menuSlots+27)
+}
+
+func (s *Session) enchantQuickMoveTargets(b *menu.Tx, m *menu.Menu, clickSlot, menuSlots int, srcStack item.Stack) []menu.Slot {
+	if clickSlot < menuSlots {
+		return s.playerInvForward()
+	}
+	if !srcStack.Empty() {
+		if _, ok := srcStack.Item().(item.LapisLazuli); ok {
+			return s.singleMenuSlot(m, 1)
+		}
+		if dst, ok := s.openMenuSlotToGameSlot(m, 0); ok && (b == nil || slotIsEmpty(b, dst)) {
+			return []menu.Slot{dst}
+		}
+	}
+	return s.playerMainOrHotbarSwap(clickSlot >= menuSlots+27)
+}
+
+func (s *Session) crafterQuickMoveTargets(tx *world.Tx, m *menu.Menu, clickSlot, menuSlots int) []menu.Slot {
+	if clickSlot < menuSlots {
+		return s.playerInvForward()
+	}
+	var disabled uint16
+	if tx != nil {
+		if cr, ok := tx.Block(m.Pos()).(block.Crafter); ok {
+			disabled = cr.DisabledSlots
+		}
+	}
+	var out []menu.Slot
+	for i := range menuSlots {
+		if disabled&(1<<i) != 0 {
+			continue
+		}
+		if sl, ok := s.openMenuSlotToGameSlot(m, i); ok {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+func (s *Session) stationQuickMoveTargets(m *menu.Menu, clickSlot, menuSlots int, srcStack item.Stack) []menu.Slot {
+	if clickSlot < menuSlots {
+		if m.Kind() != menu.Beacon && clickSlot == menuSlots-1 {
+			return s.playerInvReversed()
+		}
+		return s.playerInvForward()
+	}
+	inHotbar := clickSlot >= menuSlots+27
+	if srcStack.Empty() {
+		return s.playerMainOrHotbarSwap(inHotbar)
+	}
+	switch m.Kind() {
+	case menu.Anvil:
+		return s.menuSlotsSlice(m, 0, 1)
+	case menu.Grindstone:
+		if isGrindstoneItem(srcStack) {
+			return s.menuSlotsSlice(m, 0, 1)
+		}
+	case menu.Stonecutter:
+		if isStonecutterInput(srcStack) {
+			return s.singleMenuSlot(m, 0)
+		}
+	case menu.Loom:
+		switch srcStack.Item().(type) {
+		case block.Banner:
+			return s.singleMenuSlot(m, 0)
+		case item.Dye:
+			return s.singleMenuSlot(m, 1)
+		case item.BannerPattern:
+			return s.singleMenuSlot(m, 2)
+		}
+	case menu.Smithing:
+		if slot, ok := smithingSlotForItem(srcStack); ok {
+			return s.singleMenuSlot(m, slot)
+		}
+	case menu.Cartography:
+		switch srcStack.Item().(type) {
+		case item.FilledMap:
+			return s.singleMenuSlot(m, 0)
+		case item.Paper, item.EmptyMap, block.GlassPane:
+			return s.singleMenuSlot(m, 1)
+		}
+	case menu.Beacon:
+		if bp, ok := srcStack.Item().(item.BeaconPayment); ok && bp.PayableForBeacon() {
+			return s.singleMenuSlot(m, 0)
+		}
+	}
+	return s.playerMainOrHotbarSwap(inHotbar)
+}
+
+func (s *Session) genericQuickMoveTargets(m *menu.Menu, clickSlot, menuSlots int) []menu.Slot {
+	if clickSlot < menuSlots {
+		return s.playerInvReversed()
+	}
+	out := make([]menu.Slot, 0, menuSlots)
+	for i := range menuSlots {
 		if sl, ok := s.openMenuSlotToGameSlot(m, i); ok {
 			if sl.Inv == s.ui && sl.Index == menu.UIResult {
 				continue
@@ -1097,6 +1372,98 @@ func (s *Session) quickMoveTargets(m *menu.Menu, clickSlot int) []menu.Slot {
 		}
 	}
 	return out
+}
+
+func (s *Session) singleMenuSlot(m *menu.Menu, slot int) []menu.Slot {
+	if sl, ok := s.openMenuSlotToGameSlot(m, slot); ok {
+		return []menu.Slot{sl}
+	}
+	return nil
+}
+
+func (s *Session) menuSlotsSlice(m *menu.Menu, slots ...int) []menu.Slot {
+	out := make([]menu.Slot, 0, len(slots))
+	for _, slot := range slots {
+		if sl, ok := s.openMenuSlotToGameSlot(m, slot); ok {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+func slotIsEmpty(b *menu.Tx, sl menu.Slot) bool {
+	cur, err := b.Item(sl)
+	return err == nil && cur.Empty()
+}
+
+func armourSlotForItem(it world.Item) (int, bool) {
+	if it == nil {
+		return 0, false
+	}
+	if h, ok := it.(item.HelmetType); ok && h.Helmet() {
+		return 0, true
+	}
+	if c, ok := it.(item.ChestplateType); ok && c.Chestplate() {
+		return 1, true
+	}
+	if l, ok := it.(item.LeggingsType); ok && l.Leggings() {
+		return 2, true
+	}
+	if b, ok := it.(item.BootsType); ok && b.Boots() {
+		return 3, true
+	}
+	return 0, false
+}
+
+func isBrewingBottle(it world.Item) bool {
+	switch it.(type) {
+	case item.Potion, item.SplashPotion, item.LingeringPotion, item.GlassBottle:
+		return true
+	}
+	return false
+}
+
+func isGrindstoneItem(st item.Stack) bool {
+	if _, dur := st.Item().(item.Durable); dur {
+		return true
+	}
+	if len(st.Enchantments()) > 0 {
+		return true
+	}
+	_, isBook := st.Item().(item.EnchantedBook)
+	return isBook
+}
+
+func isStonecutterInput(st item.Stack) bool {
+	for _, r := range recipesForBlock("stonecutter") {
+		inputs := r.Input()
+		if len(inputs) == 1 && recipeInputMatches(st, inputs[0], false) {
+			return true
+		}
+	}
+	return false
+}
+
+func smithingSlotForItem(st item.Stack) (int, bool) {
+	if _, ok := st.Item().(item.SmithingTemplate); ok {
+		return 0, true
+	}
+	for _, r := range recipesForBlock("smithing_table") {
+		exp := r.Input()
+		if len(exp) != 3 {
+			continue
+		}
+		if recipeInputMatches(st, exp[2], false) {
+			return 0, true
+		}
+		if recipeInputMatches(st, exp[0], false) {
+			return 1, true
+		}
+		if recipeInputMatches(st, exp[1], false) {
+			return 2, true
+		}
+	}
+	return 0, false
 }
 
 func (s *Session) applySwapClick(b *menu.Tx, btn int8, srcRef menu.Ref) error {

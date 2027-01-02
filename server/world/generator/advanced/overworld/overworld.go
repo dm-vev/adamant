@@ -63,13 +63,13 @@ func New(seed int64) *Overworld {
 // NewOverworld returns a Java 26.3 Overworld generator using the provided seed.
 func NewOverworld(seed int64) *Overworld {
 	g := &Overworld{
-		seed:         seed,
-		noise:        vanilla.NewOverworldNoise(seed),
-		zoomSeed:     vanilla.BiomeZoomSeed(seed),
-		airRID:       world.BlockRuntimeID(block.Air{}),
-		stoneRID:     world.BlockRuntimeID(block.Stone{}),
-		waterRID:     world.BlockRuntimeID(block.Water{Depth: 8, Still: true}),
-		lavaRID:      world.BlockRuntimeID(block.Lava{Depth: 8, Still: true}),
+		seed:       seed,
+		noise:      vanilla.NewOverworldNoise(seed),
+		zoomSeed:   vanilla.BiomeZoomSeed(seed),
+		airRID:     world.BlockRuntimeID(block.Air{}),
+		stoneRID:   world.BlockRuntimeID(block.Stone{}),
+		waterRID:   world.BlockRuntimeID(block.Water{Depth: 8, Still: true}),
+		lavaRID:    world.BlockRuntimeID(block.Lava{Depth: 8, Still: true}),
 		rawCache:   newPreviewCache(128),
 		rawHeights: newRawHeightCache(512),
 	}

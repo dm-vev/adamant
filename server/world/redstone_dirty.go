@@ -178,6 +178,14 @@ func (e *redstoneEngine) dropDirty() {
 	e.dirty = make(map[cube.Pos]redstoneDirty)
 	e.dirtyScratch = nil
 	e.dirtyByChanged = nil
+	clear(e.pendingProducers)
+	clear(e.circuitOutputs)
+	clear(e.circuitOutputCauses)
+	clear(e.circuitPowerOutputs)
+	clear(e.circuitInputs)
+	clear(e.evaluating)
+	clear(e.suppressedSources)
+	e.readingCircuitOutputs = false
 	e.releaseScratch()
 }
 

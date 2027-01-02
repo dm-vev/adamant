@@ -21,10 +21,23 @@ func ParseCompoundArgument(input string, offset int) (map[string]any, int, error
 	return value, p.i, err
 }
 
+const maxSNBTDepth = 512
+
 type parser struct {
-	s string
-	i int
+	s     string
+	i     int
+	depth int
 }
+
+func (p *parser) enter() error {
+	if p.depth >= maxSNBTDepth {
+		return p.err("maximum SNBT nesting depth exceeded")
+	}
+	p.depth++
+	return nil
+}
+
+func (p *parser) leave() { p.depth-- }
 
 func (p *parser) err(message string) error { return fmt.Errorf("SNBT at byte %d: %s", p.i, message) }
 
@@ -72,6 +85,10 @@ func (p *parser) word() (string, error) {
 }
 
 func (p *parser) compound() (map[string]any, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	if p.take("{") == 0 {
 		return nil, p.err("expected compound")
 	}
@@ -154,6 +171,10 @@ func (p *parser) value() (any, error) {
 }
 
 func (p *parser) list() (any, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	p.i++ // Opening bracket, already identified by value.
 	start := p.i
 	if kind := p.take("BIL"); kind != 0 && p.take(";") != 0 {
@@ -238,6 +259,10 @@ func (p *parser) array(kind byte) (any, error) {
 }
 
 func (p *parser) operation(name string) (any, error) {
+	if err := p.enter(); err != nil {
+		return nil, err
+	}
+	defer p.leave()
 	var argument any
 	count := 0
 	if p.take(")") == 0 {

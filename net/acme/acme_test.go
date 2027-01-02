@@ -17,6 +17,8 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -231,5 +233,96 @@ func TestDefaultHTTPClientHasTimeout(t *testing.T) {
 	}
 	if c.Timeout <= 0 {
 		t.Fatalf("default HTTP client timeout = %v, want > 0", c.Timeout)
+	}
+}
+
+func TestHardeningACMEPollCapTerminalStatusAndCurve(t *testing.T) {
+	// Reject non-P-256 cached account key.
+	dir := t.TempDir()
+	k384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalECPrivateKey(k384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, accountFile), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mKey := &Manager{CacheDir: dir}
+	if _, err := mKey.loadAccountKey(); err == nil {
+		t.Fatal("loadAccountKey accepted non-P-256 key")
+	}
+
+	// Terminal authorization status ("revoked") fails immediately, and stuck
+	// "pending" authorization terminates after maxPollAttempts.
+	oldInterval := pollInterval
+	pollInterval = time.Millisecond
+	t.Cleanup(func() { pollInterval = oldInterval })
+
+	for _, status := range []string{"revoked", "pending"} {
+		t.Run("authz_"+status, func(t *testing.T) {
+			var polls int
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Replay-Nonce", fmt.Sprint(time.Now().UnixNano()))
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/directory":
+					_ = json.NewEncoder(w).Encode(map[string]string{
+						"newNonce":   srv.URL + "/nonce",
+						"newAccount": srv.URL + "/account",
+						"newOrder":   srv.URL + "/order",
+					})
+				case "/nonce":
+				case "/account":
+					w.Header().Set("Location", srv.URL+"/account/1")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, `{"status":"valid"}`)
+				case "/order":
+					w.Header().Set("Location", srv.URL+"/order/1")
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"status":         "pending",
+						"authorizations": []string{srv.URL + "/authz/1"},
+						"finalize":       srv.URL + "/finalize",
+					})
+				case "/authz/1":
+					polls++
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"status": status,
+						"challenges": []map[string]string{
+							{"type": "http-01", "url": srv.URL + "/chall/1", "token": "tok"},
+						},
+					})
+				case "/chall/1":
+					_, _ = io.WriteString(w, `{"status":"processing"}`)
+				}
+			}))
+			defer srv.Close()
+
+			m := &Manager{Directory: srv.URL + "/directory", Domain: "example.org"}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := m.obtain(ctx); err == nil {
+				t.Fatalf("obtain succeeded for status %q", status)
+			}
+			if status == "revoked" && polls > 2 {
+				t.Fatalf("revoked authz polled %d times, want <= 2", polls)
+			}
+			if status == "pending" && polls > maxPollAttempts+2 {
+				t.Fatalf("pending authz polled %d times, exceeded maxPollAttempts", polls)
+			}
+		})
+	}
+}
+
+func TestNilStateNoPanic(t *testing.T) {
+	m := &Manager{Domain: "example.org"}
+	if _, err := m.takeNonce(context.Background()); err == nil {
+		t.Fatal("takeNonce with nil dir succeeded")
+	}
+	if _, err := m.jws("https://example.org", "n", nil); err == nil {
+		t.Fatal("jws with nil accountKey succeeded")
 	}
 }

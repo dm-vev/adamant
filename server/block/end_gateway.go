@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -41,6 +42,7 @@ func (e EndGateway) Tick(_ int64, pos cube.Pos, tx *world.Tx) {
 		e.teleportCooldown.Add(-1)
 	} else if age%2400 == 0 {
 		e.teleportCooldown.Store(40)
+		emitEndGatewayCooldown(pos, tx)
 	}
 	tx.SetBlockEntity(pos, e)
 	if age == 200 || cooling != (e.teleportCooldown.Load() > 0) {
@@ -54,7 +56,13 @@ func (e EndGateway) EntityInside(pos cube.Pos, tx *world.Tx, ent world.Entity) {
 	if traveller, ok := ent.(interface{ CanUsePortal() bool }); ok && !traveller.CanUsePortal() {
 		return
 	}
-	if e.teleportCooldown == nil || e.teleportCooldown.Load() > 0 {
+	if e.age == nil {
+		e.age = &atomic.Int64{}
+	}
+	if e.teleportCooldown == nil {
+		e.teleportCooldown = &atomic.Int32{}
+	}
+	if e.teleportCooldown.Load() > 0 {
 		return
 	}
 	if dead, ok := ent.(interface{ Dead() bool }); ok && dead.Dead() {
@@ -63,11 +71,16 @@ func (e EndGateway) EntityInside(pos cube.Pos, tx *world.Tx, ent world.Entity) {
 	if rider, ok := ent.(interface{ Riding() *world.EntityHandle }); ok && rider.Riding() != nil {
 		return
 	}
+	if h := ent.H(); h != nil && h.Type() != nil && h.Type().EncodeEntity() == "minecraft:ender_pearl" {
+		e.teleportEnderPearlOwner(pos, tx, ent)
+		return
+	}
 	teleportable, ok := ent.(interface{ Teleport(mgl64.Vec3) })
 	if !ok {
 		return
 	}
 	e.teleportCooldown.Store(40)
+	emitEndGatewayCooldown(pos, tx)
 	destination, found := e.destination(tx, pos)
 	tx.SetBlock(pos, e, nil)
 	if !found {
@@ -78,6 +91,44 @@ func (e EndGateway) EntityInside(pos cube.Pos, tx *world.Tx, ent world.Entity) {
 	} else {
 		teleportable.Teleport(destination.Vec3Middle())
 	}
+}
+
+func (e *EndGateway) teleportEnderPearlOwner(pos cube.Pos, tx *world.Tx, ent world.Entity) {
+	e.teleportCooldown.Store(40)
+	emitEndGatewayCooldown(pos, tx)
+	destination, found := e.destination(tx, pos)
+	tx.SetBlock(pos, *e, nil)
+	if found {
+		var owner world.Entity
+		if pe, ok := ent.(interface{ ProjectileOwner() *world.EntityHandle }); ok {
+			if h := pe.ProjectileOwner(); h != nil {
+				owner, _ = h.Entity(tx)
+			}
+		}
+		if owner != nil {
+			if dead, ok := owner.(interface{ Dead() bool }); !ok || !dead.Dead() {
+				dest := destination.Vec3Middle()
+				if tp, ok := owner.(interface{ Teleport(mgl64.Vec3) }); ok {
+					tp.Teleport(dest)
+					if f, ok := owner.(interface{ ResetFallDistance() }); ok {
+						f.ResetFallDistance()
+					}
+					tx.PlaySound(dest, sound.Teleport{})
+				}
+			}
+		}
+	}
+	if cl, ok := ent.(interface{ CloseIn(*world.Tx) error }); ok {
+		_ = cl.CloseIn(tx)
+	}
+}
+
+func emitEndGatewayCooldown(pos cube.Pos, tx *world.Tx) {
+	viewers := tx.Viewers(pos.Vec3())
+	for _, v := range viewers {
+		v.ViewBlockAction(pos, EndGatewayCooldownAction{})
+	}
+	tx.ReleaseViewers(viewers)
 }
 
 func (e *EndGateway) destination(tx *world.Tx, entry cube.Pos) (cube.Pos, bool) {

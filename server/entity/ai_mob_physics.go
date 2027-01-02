@@ -79,7 +79,7 @@ type mobAfterAiStep interface {
 }
 
 // teleported keeps the next tick from counting a teleport as movement.
-func (ai *MobAI) teleported(pos mgl64.Vec3) { ai.prevPos = pos }
+func (ai *MobAI) teleported(pos mgl64.Vec3) { ai.prevPos = pos; ai.onGround = false }
 
 func (ai *MobAI) headRotation() (float64, bool) { return ai.headYaw, ai.started }
 

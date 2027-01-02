@@ -199,20 +199,29 @@ func (s *Session) Disconnect(reason text.Text) {
 		s.clearPacketQueue()
 		pkt := &v777.PlayS2CDisconnectPacket{Reason: javatext.NBT(reason)}
 		if s.connWriteMu.TryLock() {
-			_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
-			_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
-			_ = s.conn.SetWriteDeadline(time.Time{})
-			s.connWriteMu.Unlock()
-		} else {
-			timer := time.AfterFunc(250*time.Millisecond, s.CloseConnection)
-			go func() {
-				defer timer.Stop()
-				s.connWriteMu.Lock()
+			func() {
+				defer s.connWriteMu.Unlock()
 				_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 				_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
 				_ = s.conn.SetWriteDeadline(time.Time{})
-				s.connWriteMu.Unlock()
-				s.CloseConnection()
+			}()
+		} else {
+			timer := time.AfterFunc(250*time.Millisecond, s.CloseConnection)
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if s.conf.Log != nil {
+							s.conf.Log.Error("Java Disconnect panicked", "panic", r)
+						}
+					}
+					timer.Stop()
+					s.CloseConnection()
+				}()
+				s.connWriteMu.Lock()
+				defer s.connWriteMu.Unlock()
+				_ = s.conn.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+				_ = s.codec().WritePacket(s.conn, codec.StatePlay, pkt)
+				_ = s.conn.SetWriteDeadline(time.Time{})
 			}()
 			return
 		}

@@ -228,6 +228,12 @@ func (c *Conn) Credentials() []ICEServer {
 
 // ReadSignal returns the next signal a peer sent.
 func (c *Conn) ReadSignal() (nethernet.Signal, error) {
+	return c.ReadSignalContext(context.Background())
+}
+
+// ReadSignalContext returns the next signal a peer sent, or ctx.Err() if ctx
+// ends first.
+func (c *Conn) ReadSignalContext(ctx context.Context) (nethernet.Signal, error) {
 	select {
 	case s := <-c.signals:
 		return s, nil
@@ -239,6 +245,8 @@ func (c *Conn) ReadSignal() (nethernet.Signal, error) {
 		default:
 			return nethernet.Signal{}, c.err
 		}
+	case <-ctx.Done():
+		return nethernet.Signal{}, ctx.Err()
 	}
 }
 
@@ -357,6 +365,11 @@ func (c *Conn) write(v any) error {
 // keepAlive pings the service, which drops a host that goes quiet and
 // answers each ping.
 func (c *Conn) keepAlive(first, interval time.Duration) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.end(fmt.Errorf("signaling: keepalive panic: %v", r))
+		}
+	}()
 	t := time.NewTimer(first)
 	defer t.Stop()
 	for {
@@ -374,6 +387,11 @@ func (c *Conn) keepAlive(first, interval time.Duration) {
 
 // read handles what the service sends until the connection ends.
 func (c *Conn) read() {
+	defer func() {
+		if r := recover(); r != nil {
+			c.end(fmt.Errorf("signaling: read panic: %v", r))
+		}
+	}()
 	for {
 		_, data, err := c.ws.ReadMessage()
 		if err != nil {

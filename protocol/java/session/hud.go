@@ -14,6 +14,7 @@ import (
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/player/bossbar"
 	"github.com/dm-vev/adamant/server/player/debug"
 	"github.com/dm-vev/adamant/server/player/dialogue"
@@ -63,7 +64,9 @@ func (s *Session) SetTitleDurations(fadeIn, remain, fadeOut time.Duration) {
 	inTicks := int32(fadeIn.Milliseconds() / 50)
 	stayTicks := int32(remain.Milliseconds() / 50)
 	outTicks := int32(fadeOut.Milliseconds() / 50)
-	s.titleFadeIn, s.titleStay, s.titleFadeOut = inTicks, stayTicks, outTicks
+	s.titleFadeIn.Store(inTicks)
+	s.titleStay.Store(stayTicks)
+	s.titleFadeOut.Store(outTicks)
 	s.writePacket(&v777.PlayS2CSetTitlesAnimationPacket{
 		FadeIn:  inTicks,
 		Stay:    stayTicks,
@@ -74,9 +77,9 @@ func (s *Session) SetTitleDurations(fadeIn, remain, fadeOut time.Duration) {
 // SendTitle sends the main title text with current title timings.
 func (s *Session) SendTitle(t text.Text) {
 	s.writePacket(&v777.PlayS2CSetTitlesAnimationPacket{
-		FadeIn:  s.titleFadeIn,
-		Stay:    s.titleStay,
-		FadeOut: s.titleFadeOut,
+		FadeIn:  s.titleFadeIn.Load(),
+		Stay:    s.titleStay.Load(),
+		FadeOut: s.titleFadeOut.Load(),
 	})
 	s.writePacket(&v777.PlayS2CSetTitleTextPacket{Text: javatext.NBT(t)})
 }
@@ -353,6 +356,21 @@ func (s *Session) SendEffectModification(e effect.Effect) {
 }
 
 func (s *Session) sendSelfEffect(e effect.Effect) {
+	if _, lasting := e.Type().(effect.LastingType); !lasting {
+		return
+	}
+	var ticks int32
+	if e.Infinite() {
+		ticks = -1
+	} else {
+		if e.Duration() <= 0 {
+			return
+		}
+		ticks = int32(e.Duration().Milliseconds() / 50)
+		if ticks < 1 {
+			ticks = 1
+		}
+	}
 	name, ok := effect.Name(e.Type())
 	if !ok {
 		return
@@ -360,12 +378,6 @@ func (s *Session) sendSelfEffect(e effect.Effect) {
 	id, _, _, ok := s.table().ResolveMobEffect("minecraft:" + name)
 	if !ok {
 		return
-	}
-	var ticks int32
-	if e.Infinite() {
-		ticks = -1
-	} else {
-		ticks = int32(e.Duration().Milliseconds() / 50)
 	}
 	var flags byte = 0x04 // showIcon
 	if e.Ambient() {
@@ -402,13 +414,99 @@ func (s *Session) SendEffectRemoval(t effect.Type) {
 
 // SendSpeed sends the movement speed attribute for the player entity.
 func (s *Session) SendSpeed(speed float64) {
+	s.sendBaseSpeed(speed, false)
+}
+
+func (s *Session) baseSpeedOf(speed float64, c Controllable) float64 {
+	base := speed
+	if c != nil {
+		if c.Sprinting() {
+			base /= 1.3
+		}
+		for _, ef := range c.Effects() {
+			switch ef.Type() {
+			case effect.Speed:
+				base /= 1 + float64(ef.Level())*0.2
+			case effect.Slowness:
+				base /= max(0.00001, 1-float64(ef.Level())*0.15)
+			}
+		}
+	}
+	if math.Abs(base-0.1) < 1e-6 {
+		base = 0.1
+	}
+	return base
+}
+
+func (s *Session) sendBaseSpeed(speed float64, force bool) {
+	ex := s.extras()
+	ex.mu.Lock()
+	c := ex.selfCtrl
+	ex.mu.Unlock()
+
+	base := s.baseSpeedOf(speed, c)
+
+	ex.mu.Lock()
+	if !force && ex.speedSent && math.Abs(base-ex.lastBaseSpeed) < 1e-6 {
+		ex.mu.Unlock()
+		return
+	}
+	ex.lastBaseSpeed = base
+	ex.speedSent = true
+	ex.mu.Unlock()
+
 	if attrID, ok := s.table().RegistryID("minecraft:attribute", "minecraft:movement_speed"); ok {
 		s.writePacket(&v777.PlayS2CUpdateAttributesPacket{
 			EntityID: selfEntityID,
 			Attributes: []v777.AttributeSnapshot{{
 				AttributeID: attrID,
-				Base:        speed,
+				Base:        base,
 			}},
+		})
+	}
+}
+
+func (s *Session) sendArmorAttributes(force bool) {
+	var armor, toughness, kbRes float64
+	if s.armour != nil {
+		for _, st := range s.armour.Slots() {
+			if st.Empty() {
+				continue
+			}
+			if a, ok := st.Item().(item.Armour); ok {
+				armor += a.DefencePoints()
+				toughness += a.Toughness()
+				kbRes += a.KnockBackResistance()
+			}
+		}
+	}
+	ex := s.extras()
+	ex.mu.Lock()
+	if !force && ex.armorAttrsSent && ex.lastArmor == armor && ex.lastToughness == toughness && ex.lastKnockbackRes == kbRes {
+		ex.mu.Unlock()
+		return
+	}
+	ex.armorAttrsSent = true
+	ex.lastArmor = armor
+	ex.lastToughness = toughness
+	ex.lastKnockbackRes = kbRes
+	ex.mu.Unlock()
+
+	data := s.table()
+	var attrs []v777.AttributeSnapshot
+	if id, ok := data.RegistryID("minecraft:attribute", "minecraft:armor"); ok {
+		attrs = append(attrs, v777.AttributeSnapshot{AttributeID: id, Base: armor})
+	}
+	if id, ok := data.RegistryID("minecraft:attribute", "minecraft:armor_toughness"); ok {
+		attrs = append(attrs, v777.AttributeSnapshot{AttributeID: id, Base: toughness})
+	}
+	if id, ok := data.RegistryID("minecraft:attribute", "minecraft:knockback_resistance"); ok {
+		attrs = append(attrs, v777.AttributeSnapshot{AttributeID: id, Base: kbRes})
+	}
+	if len(attrs) > 0 {
+		s.writePacket(&v777.PlayS2CUpdateAttributesPacket{
+			EntityID:   selfEntityID,
+			Attributes: attrs,
 		})
 	}
 }
@@ -436,7 +534,11 @@ func (s *Session) SendAbilities(c Controllable) {
 	if flySpeed <= 0 {
 		flySpeed = 0.05
 	}
-	walkSpeed := float32(c.Speed())
+	ex := s.extras()
+	ex.mu.Lock()
+	speedCtrl := ex.selfCtrl
+	ex.mu.Unlock()
+	walkSpeed := float32(s.baseSpeedOf(c.Speed(), speedCtrl))
 	if walkSpeed <= 0 {
 		walkSpeed = 0.1
 	}
@@ -486,7 +588,7 @@ func (s *Session) SendRespawn(pos mgl64.Vec3, c Controllable) {
 
 	s.dimMu.Lock()
 	dim := s.dim
-	if dim == nil {
+	if s.spawnDim != nil && s.spawnDim != dim {
 		dim = s.spawnDim
 	}
 	if dim == nil {
@@ -532,7 +634,10 @@ func (s *Session) resetClientWorldState() {
 		if h != s.ent {
 			removeIDs = append(removeIDs, id)
 			delete(s.entityRuntimeIDs, h)
-			delete(s.entities, id)
+			span := entityIDSpan(h)
+			for i := int32(0); i < span; i++ {
+				delete(s.entities, id+i)
+			}
 			delete(s.entityUUIDs, h)
 		}
 	}
@@ -545,6 +650,7 @@ func (s *Session) resetClientWorldState() {
 	ex := s.extras()
 	ex.mu.Lock()
 	clear(ex.passengers)
+	clear(ex.pendingLinks)
 	clear(ex.wardenSonicBoom)
 	ex.foodSent = false
 	ex.mu.Unlock()
@@ -554,6 +660,11 @@ func (s *Session) resyncPlayerAfterRespawn(pos mgl64.Vec3, c Controllable) {
 	if c == nil {
 		return
 	}
+	ex := s.extras()
+	ex.mu.Lock()
+	ex.lastFood = c.Food()
+	ex.mu.Unlock()
+
 	rot := c.Rotation()
 	s.sendSelfTeleport(pos, float32(rot.Yaw()), float32(rot.Pitch()), true)
 	s.resyncPlayerStateAfterRespawn(c)
@@ -565,19 +676,17 @@ func (s *Session) resyncPlayerStateAfterRespawn(c Controllable) {
 	}
 	s.SendHealth(c.Health(), c.MaxHealth(), c.Absorption())
 	s.SendExperience(c.ExperienceLevel(), c.ExperienceProgress())
+	s.SendSpeed(c.Speed())
 	s.SendAbilities(c)
-
-	held := 0
-	if slotPtr := s.heldSlot.Load(); slotPtr != nil {
-		held = int(*slotPtr)
-	}
-	s.SendHeldSlot(held, c, true)
-
+	s.SendPermissions(c)
+	s.sendBaseSpeed(c.Speed(), true)
+	s.SendHeldSlot(s.currentHeldSlotIndex(), c, true)
 	for _, ef := range c.Effects() {
 		s.SendEffect(ef)
 	}
 	s.ViewEntityState(c)
 	s.ResyncInventory()
+	s.sendArmorAttributes(true)
 }
 
 // SendPlayerSpawn sends the world spawn / compass target position.

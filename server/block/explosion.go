@@ -163,8 +163,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 	} else {
 		c.RandSource = lockRandSource(c.RandSource)
 	}
-	size, explosionPos := src.Size(), src.Position()
-	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) {
+	size, explosionPos, ok := validExplosionSource(src)
+	if !ok {
 		return
 	}
 	if c.ItemDropChance == 0 {
@@ -191,9 +191,7 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 		if sourceHandle != nil && e.H() == sourceHandle {
 			continue
 		}
-		pos := e.Position()
-		dist := pos.Sub(explosionPos).Len()
-		if dist > d {
+		if e.Position().Sub(explosionPos).Len() > d {
 			continue
 		}
 
@@ -254,6 +252,8 @@ func (c ExplosionConfig) Explode(tx *world.Tx, src world.ExplosionSource) {
 				dropItem(tx, drop, pos.Vec3Centre())
 			}
 			removeDependents(pos, tx, blast)
+		} else if _, ok := bl.(Fire); ok {
+			tx.SetBlock(pos, nil, nil)
 		}
 	}
 
@@ -331,8 +331,15 @@ func explosionRayBlocks(tx *world.Tx, explosionPos mgl64.Vec3, size float64, r *
 				} else if i, ok := currentBlock.(Breakable); ok {
 					info.resistance = i.BreakInfo().BlastResistance
 					info.flags = explosionBlockResists
-				} else if _, ok = currentBlock.(Air); !ok {
-					info.flags = explosionBlockStopsRay
+				} else {
+					switch currentBlock.(type) {
+					case Fire:
+						info.resistance = 0
+						info.flags = explosionBlockResists
+					case Air, Light, StructureVoid:
+					default:
+						info.flags = explosionBlockStopsRay
+					}
 				}
 				if loaded && immune != nil && immune(currentBlock) {
 					info.resistance, info.flags = 3600000, explosionBlockResists
@@ -445,13 +452,17 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 				// does not see that block.
 				var collided bool
 				trace.TraverseBlocks(point, origin, func(pos cube.Pos) (cont bool) {
+					b, loaded := tx.BlockLoaded(pos)
+					if !loaded {
+						return false
+					}
 					if c.SuppressUnderwaterImpact {
 						if _, liquid := tx.Liquid(pos); liquid {
 							collided = true
 							return false
 						}
 					}
-					_, collided = trace.BlockIntercept(pos, tx, tx.Block(pos), point, origin, trace.CollisionShape)
+					_, collided = trace.BlockIntercept(pos, tx, b, point, origin, trace.CollisionShape)
 					return !collided
 				})
 
@@ -466,6 +477,18 @@ func (c ExplosionConfig) boxExposure(tx *world.Tx, origin mgl64.Vec3, box cube.B
 		return 0.0
 	}
 	return misses / checks
+}
+
+func validExplosionSource(src world.ExplosionSource) (float64, mgl64.Vec3, bool) {
+	size, pos := src.Size(), src.Position()
+	if !(size > 0) || math.IsNaN(size) || math.IsInf(size, 0) ||
+		math.IsNaN(pos[0]) || math.IsInf(pos[0], 0) ||
+		math.IsNaN(pos[1]) || math.IsInf(pos[1], 0) ||
+		math.IsNaN(pos[2]) || math.IsInf(pos[2], 0) {
+		return 0, mgl64.Vec3{}, false
+	}
+	const maxExplosionSize = 128.0
+	return min(size, maxExplosionSize), pos, true
 }
 
 // lerp returns the linear interpolation between a and b at t.

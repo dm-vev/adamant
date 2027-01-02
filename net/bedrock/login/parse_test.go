@@ -449,6 +449,75 @@ func TestParseChainRequiresMojangExp(t *testing.T) {
 	}
 }
 
+func TestHardeningLoginJWSObjectsAndClientData(t *testing.T) {
+	// Many-dot JWS rejected without splitting into thousands of parts.
+	if _, err := parseJWS(strings.Repeat(".", 4096), es384); err == nil {
+		t.Fatal("many-dot JWS accepted")
+	}
+
+	// JSON object with > maxJSONMembers rejected.
+	var sb strings.Builder
+	sb.WriteByte('{')
+	for i := range maxJSONMembers + 1 {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteString(`"k`)
+		sb.WriteString(strings.Repeat("0", 4))
+		sb.WriteByte(byte('a' + i%26))
+		sb.WriteByte(byte('a' + (i/26)%26))
+		sb.WriteString(`":1`)
+	}
+	sb.WriteByte('}')
+	if _, err := object([]byte(sb.String())); err == nil {
+		t.Fatal("oversized JSON object accepted")
+	}
+
+	// Chain longer than 3 tokens rejected early in parseRequest.
+	req4 := joinRequest(t, "", []string{"a", "b", "c", "d"}, "x")
+	if _, err := parseRequest(req4); err == nil {
+		t.Fatal("chain of 4 tokens accepted by parseRequest")
+	}
+
+	// Invalid ClientData skin/cape/animation dimensions and counts rejected.
+	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	now := time.Now()
+	id := Identity{DisplayName: "Bot", Identity: NewUUID()}
+	cases := map[string]func(*ClientData){
+		"negative skin width":    func(d *ClientData) { d.SkinImageWidth = -1 },
+		"oversized skin width":   func(d *ClientData) { d.SkinImageWidth = maxSkinDimension + 1 },
+		"mismatched skin length": func(d *ClientData) { d.SkinImageWidth = 128 },
+		"invalid cape length":    func(d *ClientData) { d.CapeImageWidth = 64; d.CapeImageHeight = 32; d.CapeData = "AAAA" },
+		"too many animations":    func(d *ClientData) { d.AnimatedImageData = make([]SkinAnimation, maxAnimatedImages+1) },
+		"bad animation dims": func(d *ClientData) {
+			d.AnimatedImageData = []SkinAnimation{{ImageWidth: 16, ImageHeight: 16, Image: "AAAA"}}
+		},
+		"too many persona pieces": func(d *ClientData) { d.PersonaPieces = make([]PersonaPiece, maxPersonaPieces+1) },
+		"too many piece tints":    func(d *ClientData) { d.PieceTintColours = make([]PieceTintColour, maxPieceTints+1) },
+		"data for zero dims":      func(d *ClientData) { d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 0, 0, "AAAA" },
+		"oversized b64 for dims":  func(d *ClientData) { d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 1, 1, strings.Repeat("A", 128) },
+		"total image bytes exceeded": func(d *ClientData) {
+			img := strings.Repeat("A", (512*512*4*4)/3)
+			d.SkinImageWidth, d.SkinImageHeight, d.SkinData = 512, 512, img
+			d.AnimatedImageData = make([]SkinAnimation, 5)
+			for i := range d.AnimatedImageData {
+				d.AnimatedImageData[i] = SkinAnimation{ImageWidth: 512, ImageHeight: 512, Image: img}
+			}
+		},
+	}
+	for name, mutate := range cases {
+		data := DefaultClientData("127.0.0.1:19132", "Bot", "1.26.50")
+		mutate(&data)
+		raw, err := EncodeOffline(id, data, key, now)
+		if err != nil {
+			t.Fatalf("%s: encode: %v", name, err)
+		}
+		if _, err := Parse(context.Background(), raw, nil, now); err == nil {
+			t.Errorf("%s: Parse accepted invalid ClientData", name)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	req, _ := EncodeOffline(Identity{DisplayName: "Bot", Identity: NewUUID()}, DefaultClientData("127.0.0.1:19132", "Bot", "1.26.50"), key, time.Now())

@@ -63,9 +63,15 @@ func (tx *Tx) rainingAt(pos cube.Pos) bool {
 // world.
 func (tx *Tx) thunderingAt(pos cube.Pos) bool {
 	w := tx.World()
+	if w == nil || !w.Dimension().WeatherCycle() {
+		return false
+	}
 	raining := tx.rainingAt(pos)
+	if !raining {
+		return false
+	}
 	w.set.Lock()
-	a := w.set.Thundering && raining
+	a := w.set.Thundering
 	w.set.Unlock()
 	return a && tx.highestObstructingBlock(pos[0], pos[2]) < pos[1]
 }

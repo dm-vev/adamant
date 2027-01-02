@@ -195,13 +195,16 @@ type XPDropRange [2]int
 // RandomValue returns a random XP value that falls within the drop range.
 func (r XPDropRange) RandomValue() int {
 	minDrop, maxDrop := r[0], r[1]
-	if maxDrop < minDrop {
+	if maxDrop <= minDrop {
 		// Guard against invalid ranges so we do not panic on rand.IntN.
 		return minDrop
 	}
-	diff := maxDrop - minDrop
+	span := uint64(maxDrop) - uint64(minDrop)
+	if span == math.MaxUint64 {
+		return minDrop + int(rand.Uint64())
+	}
 	// Add one because it's a [r[0], r[1]] interval.
-	return rand.IntN(diff+1) + minDrop
+	return minDrop + int(rand.Uint64N(span+1))
 }
 
 // pickaxeEffective is a convenience function for blocks that are effectively mined with a pickaxe.
@@ -317,7 +320,7 @@ func fortuneLevel(enchantments []item.Enchantment) int {
 	if index == -1 {
 		return 0
 	}
-	return enchantments[index].Level()
+	return min(max(enchantments[index].Level(), 0), 255)
 }
 
 // fortuneOreCount computes the drop count for an ore after applying the Fortune ore multiplier to a given base
@@ -341,8 +344,11 @@ func fortuneDiscreteCount(minCount, maxCount, capCount int, enchantments []item.
 	return min(capCount, rand.IntN(maxWithFortune-minCount+1)+minCount)
 }
 
+const maxFortuneBinomialAttempts = 258
+
 // fortuneBinomial computes the binomial distribution B(n=attempts, p=8/15) for crop seed drops.
 func fortuneBinomial(attempts int) int {
+	attempts = min(max(attempts, 0), maxFortuneBinomialAttempts)
 	count := 0
 	for range attempts {
 		if rand.IntN(15) < 8 {

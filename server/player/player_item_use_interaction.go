@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"math"
 )
 
 // UseItemOnBlock uses the item held in the main hand of the player on a block at the position passed. The
@@ -15,11 +16,22 @@ import (
 // returns immediately.
 // UseItemOnBlock does nothing if the block at the cube.Pos passed is of the type block.Air.
 func (p *Player) UseItemOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec3) {
+	if face < 0 || face > cube.FaceEast || !finiteVec3(clickPos) ||
+		math.Abs(clickPos[0]) > 16 || math.Abs(clickPos[1]) > 16 || math.Abs(clickPos[2]) > 16 {
+		return
+	}
 	if !p.canReachBlock(pos) || p.refuseUseOnBlock(pos, face, clickPos) {
 		p.resendNearbyBlocks(pos, face)
 		return
 	}
-	if _, ok := p.tx.Block(pos).(block.Air); ok {
+	for axis := range 3 {
+		clickPos[axis] = max(-1, min(2, clickPos[axis]))
+	}
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
+	if _, ok := b.(block.Air); ok {
 		// The client used its item on a block that does not exist server-side. Stop trying
 		// to use the item immediately.
 		p.resendNearbyBlocks(pos, face)
@@ -30,7 +42,10 @@ func (p *Player) UseItemOnBlock(pos cube.Pos, face cube.Face, clickPos mgl64.Vec
 		return
 	}
 	i, left := p.HeldItems()
-	b := p.tx.Block(pos)
+	b, loaded = p.tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
 	if p.refuseLockedBlockUse(b, i) {
 		p.resendNearbyBlocks(pos, face)
 		return
@@ -108,7 +123,11 @@ func (p *Player) placeHeldBlock(pos cube.Pos, face cube.Face, b world.Block, i, 
 		// The block clicked was either not replaceable, or not replaceable using the block passed.
 		replacedPos = pos.Side(face)
 	}
-	if replaceable, ok := p.tx.Block(replacedPos).(block.Replaceable); !ok || !replaceable.ReplaceableBy(ib) || replacedPos.OutOfBounds(p.tx.Range()) {
+	targetBlock, loaded := p.tx.BlockLoaded(replacedPos)
+	if !loaded {
+		return
+	}
+	if replaceable, ok := targetBlock.(block.Replaceable); !ok || !replaceable.ReplaceableBy(ib) || replacedPos.OutOfBounds(p.tx.Range()) {
 		return
 	}
 	if p.refusePlaceRate(replacedPos) {
@@ -118,7 +137,9 @@ func (p *Player) placeHeldBlock(pos cube.Pos, face cube.Face, b world.Block, i, 
 	if !p.placeBlock(replacedPos, ib, false) {
 		return
 	}
-	p.emitGameEvent(world.GameEventBlockPlace, replacedPos.Vec3Centre(), p.tx.Block(replacedPos))
+	if placedBlock, ok := p.tx.BlockLoaded(replacedPos); ok {
+		p.emitGameEvent(world.GameEventBlockPlace, replacedPos.Vec3Centre(), placedBlock)
+	}
 	if p.GameMode().CreativeInventory() {
 		return
 	}

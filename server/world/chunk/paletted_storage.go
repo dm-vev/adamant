@@ -289,6 +289,20 @@ func (storage *PalettedStorage) paletteIndexForMetadata(rid, canonicalID uint32,
 // SetPaletteIndex sets a precomputed palette index at x, y and z.
 // x, y and z are masked to 0..15.
 func (storage *PalettedStorage) SetPaletteIndex(x, y, z byte, index uint16) {
+	if storage == nil || storage.palette == nil || int(index) >= storage.palette.Len() {
+		return
+	}
+	if uint32(index) > storage.indexMask {
+		size := paletteSizeFor(int(index) + 1)
+		if size == 0 {
+			return
+		}
+		if storage.palette.size > size {
+			size = storage.palette.size
+		}
+		storage.palette.size = size
+		storage.resize(size)
+	}
 	x, y, z = x&15, y&15, z&15
 	if len(storage.stateIDs) != 0 {
 		current := storage.paletteIndex(x, y, z)

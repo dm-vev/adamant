@@ -23,7 +23,7 @@ func (dragonFireballType) Open(tx *world.Tx, h *world.EntityHandle, data *world.
 	}
 	return &Ent{tx: tx, handle: h, data: data}
 }
-func (dragonFireballType) BBox(world.Entity) cube.BBox { return cube.Box(-.25, 0, -.25, .25, .5, .25) }
+func (dragonFireballType) BBox(world.Entity) cube.BBox { return cube.Box(-.5, 0, -.5, .5, 1, .5) }
 func (dragonFireballType) DecodeNBT(_ map[string]any, data *world.EntityData) {
 	data.Data = dragonFireballConf.New()
 }

@@ -258,7 +258,13 @@ func (r *region) reach(w *World) {
 // owns. The region must hold the shared lock.
 func (r *region) ownsEntity(w *World, handle *EntityHandle) bool {
 	s := handle.state
-	return s != nil && r.owns(w, s.pos)
+	if s == nil {
+		return false
+	}
+	if s.pendingRegion != nil {
+		return s.pendingRegion == r
+	}
+	return r.owns(w, s.pos)
 }
 
 // regionsOf groups the columns ticking actively passed, kept in the order

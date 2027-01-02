@@ -140,8 +140,11 @@ func (w *World) columnEntityTickingReady(pos ChunkPos, c *Column) bool {
 }
 
 func (w *World) postProcessGeneration(tx *Tx, pos ChunkPos, col *Column) {
+	markers := col.postProcessing
+	col.postProcessing = nil
+	defer col.setModified()
 	context := shapeContext{tx: tx}
-	for section, positions := range col.postProcessing {
+	for section, positions := range markers {
 		for _, packed := range positions {
 			context.pos = cube.Pos{int(pos[0])<<4 | int(packed&15), tx.Range().Min() + section*16 + int(packed>>4&15), int(pos[1])<<4 | int(packed>>8&15)}
 			if !validCanonicalState(tx.canonicalBlockStateID(context.pos)) {
@@ -161,11 +164,9 @@ func (w *World) postProcessGeneration(tx *Tx, pos ChunkPos, col *Column) {
 			if name == "water" || name == "lava" {
 				tickLiquidBlock(&context, state)
 			} else if updated := context.updateFromNeighbourShapes(state); updated != state {
-				context.set(context.pos, updated, 276)
+				context.set(context.pos, updated, 278)
 			}
 		}
-		col.postProcessing[section] = nil
+		markers[section] = nil
 	}
-	col.postProcessing = nil
-	col.setModified()
 }

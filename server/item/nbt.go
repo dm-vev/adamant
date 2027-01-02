@@ -13,10 +13,13 @@ import (
 )
 
 const (
-	maxDragonflyDataBytes = 64 * 1024
-	maxItemNameBytes      = 256
-	maxItemLoreLines      = 64
-	maxItemLoreBytes      = 256
+	maxDragonflyDataBytes      = 16 * 1024
+	maxItemNameBytes           = 256
+	maxItemLoreLines           = 64
+	maxItemLoreBytes           = 256
+	maxItemNBTDepth            = 16
+	maxDecodedEnchantmentLevel = 255
+	nbtDepthKey                = "\x00adamant_nbt_depth"
 )
 
 // WriteNBT encodes a Stack in the world format into a map that can be
@@ -99,8 +102,28 @@ func cloneItemTag(src map[string]any) map[string]any {
 // ReadNBT decodes data of the world format, as WriteNBT encodes it, into an
 // item stack, whose item's name and count it reads from data itself.
 func ReadNBT(data map[string]any, registries ...world.BlockRegistry) Stack {
+	return readNBT(data, NBTDepth(data), registries...)
+}
+
+// ReadNBTDepth decodes data of the world format at a known nesting depth so
+// recursive container/item decoding stops cleanly at maxItemNBTDepth.
+func ReadNBTDepth(data map[string]any, depth int, registries ...world.BlockRegistry) Stack {
+	return readNBT(data, depth, registries...)
+}
+
+// NBTDepth returns the internal item-NBT recursion depth carried on a decoded
+// tag map, or 0 if none is present.
+func NBTDepth(m map[string]any) int {
+	d, _ := m[nbtDepthKey].(int)
+	return d
+}
+
+func readNBT(data map[string]any, depth int, registries ...world.BlockRegistry) Stack {
+	if depth >= maxItemNBTDepth || data == nil {
+		return Stack{}
+	}
 	tag, _ := data["tag"].(map[string]any)
-	return ReadTag(tag, readItemStack(data, tag, registries...))
+	return ReadTag(tag, readItemStack(data, tag, depth, registries...))
 }
 
 // ReadTag applies a tag compound of the world format, as WriteTag encodes it,
@@ -124,7 +147,7 @@ func MapNBT(x map[string]any, k string, registries ...world.BlockRegistry) Stack
 		if len(registries) == 0 {
 			registries = []world.BlockRegistry{world.BlockRegistryFromNBT(x)}
 		}
-		return ReadNBT(m, registries...)
+		return readNBT(m, NBTDepth(x)+1, registries...)
 	}
 	return Stack{}
 }
@@ -140,8 +163,12 @@ func writeDragonflyData(m map[string]any, s Stack) {
 	if len(s.data) == 0 {
 		return
 	}
+	slice := mapToSlice(s.data)
+	if len(slice) > maxDragonflyDataEntries {
+		return
+	}
 	buf := new(bytes.Buffer)
-	if err := gob.NewEncoder(buf).Encode(mapToSlice(s.data)); err != nil || buf.Len() > maxDragonflyDataBytes {
+	if err := gob.NewEncoder(buf).Encode(slice); err != nil || buf.Len() > maxDragonflyDataBytes {
 		return
 	}
 	m["dragonflyData"] = buf.Bytes()
@@ -338,7 +365,7 @@ func writeItemLock(m map[string]any, s Stack) {
 }
 
 // readItemStack reads a Stack from the NBT in the map passed.
-func readItemStack(m, t map[string]any, registries ...world.BlockRegistry) Stack {
+func readItemStack(m, t map[string]any, depth int, registries ...world.BlockRegistry) Stack {
 	var it world.Item
 	if blockItem, ok := nbtBlock(m, "Block", registries...).(world.Item); ok {
 		it = blockItem
@@ -356,11 +383,18 @@ func readItemStack(m, t map[string]any, registries ...world.BlockRegistry) Stack
 		if len(registries) > 0 && registries[0] != nil {
 			registry = registries[0]
 		}
-		it = b.decodeNBT(t, 0, registry)
+		it = b.decodeNBT(t, depth, registry)
 	} else if n, ok := it.(world.NBTer); ok {
-		// world.DecodeNBT temporarily attaches the registry to its input.
-		if decoded, ok := world.DecodeNBT(n, cloneItemTag(t), registries...).(world.Item); ok {
-			it = decoded
+		if depth+1 < maxItemNBTDepth {
+			// world.DecodeNBT temporarily attaches the registry to its input.
+			childTag := cloneItemTag(t)
+			if childTag == nil {
+				childTag = map[string]any{}
+			}
+			childTag[nbtDepthKey] = depth + 1
+			if decoded, ok := world.DecodeNBT(n, childTag, registries...).(world.Item); ok {
+				it = decoded
+			}
 		}
 	}
 	return NewStack(it, int(nbtUint8(m, "Count")))
@@ -403,7 +437,7 @@ func readEnchantments(m map[string]any, s *Stack) {
 			s.enchantments = enchants
 		}
 		level, _ := canonicalInt(entry["lvl"])
-		enchants[t] = NewEnchantment(t, int(min(max(level, 1), math.MaxInt16)))
+		enchants[t] = NewEnchantment(t, int(min(max(level, 1), maxDecodedEnchantmentLevel)))
 	}
 	forEachCompound(m["ench"], func(entry map[string]any) {
 		id, ok := canonicalInt(entry["id"])
@@ -502,8 +536,8 @@ func readDragonflyData(m map[string]any, s *Stack) {
 		if len(d) == 0 || len(d) > maxDragonflyDataBytes {
 			return
 		}
-		var values []mapValue
-		if err := gob.NewDecoder(bytes.NewBuffer(d)).Decode(&values); err != nil {
+		values, decoded := decodeLegacyGobDragonflyData(d)
+		if !decoded {
 			return
 		}
 		if len(values) == 0 {

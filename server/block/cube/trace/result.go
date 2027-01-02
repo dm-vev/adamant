@@ -34,9 +34,15 @@ func PerformProjectile(start, end mgl64.Vec3, tx *world.Tx, box cube.BBox, filte
 }
 
 func perform(start, end mgl64.Vec3, tx *world.Tx, box cube.BBox, filter EntityFilter, shape Shape, projectile world.Entity) (hit Result, ok bool) {
+	if nonFiniteVec3(start) || nonFiniteVec3(end) || nonFiniteVec3(box.Min()) || nonFiniteVec3(box.Max()) {
+		return nil, false
+	}
 	// Check if there's any blocks that we may collide with.
 	TraverseBlocks(start, end, func(pos cube.Pos) (cont bool) {
-		b := tx.Block(pos)
+		b, loaded := tx.BlockLoaded(pos)
+		if !loaded {
+			return false
+		}
 
 		// Check if we collide with the block's model.
 		var result BlockResult

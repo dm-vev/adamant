@@ -305,6 +305,8 @@ var woodFenceBoxes = func() map[model.Fence][]cube.BBox {
 // model lookup for dynamic shapes and unknown stair states.
 func blockCollisionBoxes(b world.Block, pos cube.Pos, source world.BlockSource) []cube.BBox {
 	switch v := b.(type) {
+	case block.Portal:
+		return nil
 	case block.Slab:
 		return v.Model().BBox(pos, source)
 	case block.Carpet:
@@ -333,18 +335,24 @@ func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, bu
 			fx := float64(x)
 			for z := minZ; z < maxZ; z++ {
 				pos := cube.Pos{x, y, z}
-				if rid, ok := tx.BlockRID(pos); ok {
-					flags := reg.BlockFlags(rid)
-					if flags.EmptyCollision() {
-						continue
-					}
-					if flags.FullCubeCollision() {
-						fz := float64(z)
-						buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
-						continue
-					}
+				rid, ok := tx.BlockRID(pos)
+				if !ok {
+					continue
 				}
-				boxes := blockCollisionBoxes(tx.Block(pos), pos, tx)
+				flags := reg.BlockFlags(rid)
+				if flags.EmptyCollision() {
+					continue
+				}
+				if flags.FullCubeCollision() {
+					fz := float64(z)
+					buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
+					continue
+				}
+				b, loaded := tx.BlockLoaded(pos)
+				if !loaded {
+					continue
+				}
+				boxes := blockCollisionBoxes(b, pos, tx)
 				if len(boxes) == 0 {
 					continue
 				}

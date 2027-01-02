@@ -567,7 +567,7 @@ func (c *mvJavaClient) waitChunkBlockStates(chunkX, chunkZ int32) []v777.LevelCh
 				c.t.Fatalf("decode PlayS2CLevelChunkWithLight(%s): err=%v rem=%d", c.name, r.Err(), r.Len())
 			}
 			if ck.X == chunkX && ck.Z == chunkZ {
-				secs, err := v777.DecodeChunkSections(ck.ChunkData.Data, 24)
+				secs, err := v777.DecodeChunkSectionsWith(ck.ChunkData.Data, 24, c.proto >= 778)
 				if err != nil {
 					c.t.Fatalf("DecodeChunkSections(%s): %v", c.name, err)
 				}

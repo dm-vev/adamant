@@ -48,6 +48,7 @@ func (s *endermanState) registerEndermanGoals(m *Mob) {
 // moves faster.
 func (s *endermanState) targetSet(m *Mob, target world.Entity) {
 	creepy := target != nil
+	staredChanged := false
 	if creepy {
 		s.targetChangeTime = m.AI.tickCount
 		if !s.creepy && s.staredAt && m.AI.tickCount >= s.lastStareSound+400 {
@@ -56,13 +57,14 @@ func (s *endermanState) targetSet(m *Mob, target world.Entity) {
 		}
 	} else {
 		s.targetChangeTime = 0
+		staredChanged = s.staredAt
 		s.staredAt = false
 	}
 	m.AI.MovementSpeed = s.speed
 	if creepy {
 		m.AI.MovementSpeed += endermanSpeedBonus
 	}
-	if creepy != s.creepy {
+	if creepy != s.creepy || staredChanged {
 		s.creepy = creepy
 		m.updateState()
 	}
@@ -322,7 +324,10 @@ func (g *endermanLookForPlayerGoal) CanUse(m *Mob) bool {
 func (g *endermanLookForPlayerGoal) Start(m *Mob) {
 	g.aggroTime = adjustedTickDelay(g, 5)
 	g.teleportTime = 0
-	endermanStateOf(m).staredAt = true
+	if s := endermanStateOf(m); !s.staredAt {
+		s.staredAt = true
+		m.updateState()
+	}
 }
 
 func (g *endermanLookForPlayerGoal) Stop(m *Mob) {

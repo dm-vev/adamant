@@ -38,6 +38,9 @@ func (p *Player) SteerVehicle(strafe, forward float64, jumping bool) (riding boo
 	if controller, ok := ridden.(entity.VehicleController); ok && !controller.ControlsVehicle(p) {
 		return riding
 	}
+	if !finiteFloat(strafe) || !finiteFloat(forward) {
+		return riding
+	}
 	if withRider, ok := ridden.(entity.VehicleInputWithRider); ok {
 		withRider.SetVehicleInputFrom(p, strafe, forward)
 	} else {

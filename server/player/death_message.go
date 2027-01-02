@@ -24,38 +24,106 @@ func deathTranslation(key string, params int, fallback string) chat.Translation 
 
 // Death message translations from the Bedrock en_US.lang death.attack keys.
 var (
-	deathGeneric      = deathTranslation("death.attack.generic", 1, "%s died")
-	deathPlayer       = deathTranslation("death.attack.player", 2, "%s was slain by %s")
-	deathMob          = deathTranslation("death.attack.mob", 2, "%s was slain by %s")
-	deathArrow        = deathTranslation("death.attack.arrow", 2, "%s was shot by %s")
-	deathTrident      = deathTranslation("death.attack.trident", 2, "%s was impaled to death by %s")
-	deathFireball     = deathTranslation("death.attack.fireball", 2, "%s was fireballed by %s")
-	deathThrown       = deathTranslation("death.attack.thrown", 2, "%s was pummeled by %s")
-	deathThorns       = deathTranslation("death.attack.thorns", 2, "%s was killed trying to hurt %s")
-	deathFall         = deathTranslation("death.attack.fall", 1, "%s hit the ground too hard")
-	deathInFire       = deathTranslation("death.attack.inFire", 1, "%s went up in flames")
-	deathOnFire       = deathTranslation("death.attack.onFire", 1, "%s burned to death")
-	deathLava         = deathTranslation("death.attack.lava", 1, "%s tried to swim in lava")
-	deathMagma        = deathTranslation("death.attack.magma", 1, "%s discovered the floor was lava")
-	deathInWall       = deathTranslation("death.attack.inWall", 1, "%s suffocated in a wall")
-	deathDrown        = deathTranslation("death.attack.drown", 1, "%s drowned")
-	deathOutOfWorld   = deathTranslation("death.attack.outOfWorld", 1, "%s fell out of the world")
-	deathExplosion    = deathTranslation("death.attack.explosion", 1, "%s blew up")
-	deathExplosionBy  = deathTranslation("death.attack.explosion.player", 2, "%s was blown up by %s")
-	deathFireworks    = deathTranslation("death.attack.fireworks", 1, "%s went off with a bang")
-	deathMagic        = deathTranslation("death.attack.magic", 1, "%s was killed by magic")
-	deathWither       = deathTranslation("death.attack.wither", 1, "%s withered away")
-	deathLightning    = deathTranslation("death.attack.lightningBolt", 1, "%s was struck by lightning")
-	deathFlyIntoWall  = deathTranslation("death.attack.flyIntoWall", 1, "%s experienced kinetic energy")
-	deathStarve       = deathTranslation("death.attack.starve", 1, "%s starved to death")
-	deathFreeze       = deathTranslation("death.attack.freeze", 1, "%s froze to death")
-	deathCactus       = deathTranslation("death.attack.cactus", 1, "%s was pricked to death")
-	deathSweetBerry   = deathTranslation("death.attack.sweetBerry", 1, "%s was poked to death by a sweet berry bush")
-	deathAnvil        = deathTranslation("death.attack.anvil", 1, "%s was squashed by a falling anvil")
-	deathFallingBlock = deathTranslation("death.attack.fallingBlock", 1, "%s was squashed by a falling block")
-	deathStalactite   = deathTranslation("death.attack.stalactite", 1, "%s was skewered by a falling stalactite")
-	deathStalagmite   = deathTranslation("death.attack.stalagmite", 1, "%s was impaled on a stalagmite")
+	deathGeneric         = deathTranslation("death.attack.generic", 1, "%s died")
+	deathPlayer          = deathTranslation("death.attack.player", 2, "%s was slain by %s")
+	deathMob             = deathTranslation("death.attack.mob", 2, "%s was slain by %s")
+	deathArrow           = deathTranslation("death.attack.arrow", 2, "%s was shot by %s")
+	deathTrident         = deathTranslation("death.attack.trident", 2, "%s was impaled to death by %s")
+	deathFireball        = deathTranslation("death.attack.fireball", 2, "%s was fireballed by %s")
+	deathThrown          = deathTranslation("death.attack.thrown", 2, "%s was pummeled by %s")
+	deathThorns          = deathTranslation("death.attack.thorns", 2, "%s was killed trying to hurt %s")
+	deathFall            = deathTranslation("death.attack.fall", 1, "%s hit the ground too hard")
+	deathInFire          = deathTranslation("death.attack.inFire", 1, "%s went up in flames")
+	deathOnFire          = deathTranslation("death.attack.onFire", 1, "%s burned to death")
+	deathLava            = deathTranslation("death.attack.lava", 1, "%s tried to swim in lava")
+	deathMagma           = deathTranslation("death.attack.magma", 1, "%s discovered the floor was lava")
+	deathInWall          = deathTranslation("death.attack.inWall", 1, "%s suffocated in a wall")
+	deathDrown           = deathTranslation("death.attack.drown", 1, "%s drowned")
+	deathOutOfWorld      = deathTranslation("death.attack.outOfWorld", 1, "%s fell out of the world")
+	deathExplosion       = deathTranslation("death.attack.explosion", 1, "%s blew up")
+	deathExplosionBy     = deathTranslation("death.attack.explosion.player", 2, "%s was blown up by %s")
+	deathFireworks       = deathTranslation("death.attack.fireworks", 1, "%s went off with a bang")
+	deathMagic           = deathTranslation("death.attack.magic", 1, "%s was killed by magic")
+	deathWither          = deathTranslation("death.attack.wither", 1, "%s withered away")
+	deathLightning       = deathTranslation("death.attack.lightningBolt", 1, "%s was struck by lightning")
+	deathFlyIntoWall     = deathTranslation("death.attack.flyIntoWall", 1, "%s experienced kinetic energy")
+	deathStarve          = deathTranslation("death.attack.starve", 1, "%s starved to death")
+	deathFreeze          = deathTranslation("death.attack.freeze", 1, "%s froze to death")
+	deathCactus          = deathTranslation("death.attack.cactus", 1, "%s was pricked to death")
+	deathSweetBerry      = deathTranslation("death.attack.sweetBerry", 1, "%s was poked to death by a sweet berry bush")
+	deathAnvil           = deathTranslation("death.attack.anvil", 1, "%s was squashed by a falling anvil")
+	deathFallingBlock    = deathTranslation("death.attack.fallingBlock", 1, "%s was squashed by a falling block")
+	deathStalactite      = deathTranslation("death.attack.stalactite", 1, "%s was skewered by a falling stalactite")
+	deathStalagmite      = deathTranslation("death.attack.stalagmite", 1, "%s was impaled on a stalagmite")
+	deathBadRespawnPoint = deathTranslation("death.attack.badRespawnPoint.message", 1, "%s was killed by [Intentional Game Design]")
+	deathGenericKill     = deathTranslation("death.attack.genericKill", 1, "%s was killed")
 )
+
+var deathByKey = map[string]chat.Translation{
+	"death.attack.generic":                 deathGeneric,
+	"death.attack.genericKill":             deathGenericKill,
+	"death.attack.fall":                    deathFall,
+	"death.attack.inFire":                  deathInFire,
+	"death.attack.onFire":                  deathOnFire,
+	"death.attack.lava":                    deathLava,
+	"death.attack.magma":                   deathMagma,
+	"death.attack.inWall":                  deathInWall,
+	"death.attack.drown":                   deathDrown,
+	"death.attack.outOfWorld":              deathOutOfWorld,
+	"death.attack.explosion":               deathExplosion,
+	"death.attack.fireworks":               deathFireworks,
+	"death.attack.magic":                   deathMagic,
+	"death.attack.wither":                  deathWither,
+	"death.attack.lightningBolt":           deathLightning,
+	"death.attack.flyIntoWall":             deathFlyIntoWall,
+	"death.attack.starve":                  deathStarve,
+	"death.attack.freeze":                  deathFreeze,
+	"death.attack.cactus":                  deathCactus,
+	"death.attack.sweetBerry":              deathSweetBerry,
+	"death.attack.anvil":                   deathAnvil,
+	"death.attack.fallingBlock":            deathFallingBlock,
+	"death.attack.stalactite":              deathStalactite,
+	"death.attack.stalagmite":              deathStalagmite,
+	"death.attack.badRespawnPoint.message": deathBadRespawnPoint,
+}
+
+var deathByKeyKiller = map[string]chat.Translation{
+	"death.attack.player":           deathPlayer,
+	"death.attack.mob":              deathMob,
+	"death.attack.arrow":            deathArrow,
+	"death.attack.trident":          deathTrident,
+	"death.attack.fireball":         deathFireball,
+	"death.attack.thrown":           deathThrown,
+	"death.attack.thorns":           deathThorns,
+	"death.attack.explosion":        deathExplosionBy,
+	"death.attack.explosion.player": deathExplosionBy,
+}
+
+// keyedDeathMessage resolves custom damage sources that declare a Bedrock
+// death.attack translation key via DeathMessageKey().
+func keyedDeathMessage(victim string, src world.DamageSource) (chat.Translation, []any, bool) {
+	keyed, ok := src.(interface{ DeathMessageKey() string })
+	if !ok {
+		return chat.Translation{}, nil, false
+	}
+	key := keyed.DeathMessageKey()
+	if key == "" {
+		return chat.Translation{}, nil, false
+	}
+	if killer := entity.DamageSourceKiller(src); killer != nil {
+		if t, known := deathByKeyKiller[key]; known {
+			return t, []any{victim, entityDisplayName(killer)}, true
+		}
+		return deathTranslation(key+".player", 2, "%s was killed by %s"), []any{victim, entityDisplayName(killer)}, true
+	}
+	if t, known := deathByKey[key]; known {
+		return t, []any{victim}, true
+	}
+	if key == "death.attack.fireball" {
+		return deathTranslation(key, 1, "%s was fireballed"), []any{victim}, true
+	}
+	return deathTranslation(key, 1, "%s died"), []any{victim}, true
+}
 
 // deathMessage ports DamageSource.getLocalizedDeathMessage onto the Bedrock
 // death.attack keys: attacker-based messages name the killer, others only the
@@ -150,6 +218,9 @@ func deathMessage(victim string, pos cube.Pos, src world.DamageSource, tx *world
 		return one(deathMagic)
 	case StarvationDamageSource:
 		return one(deathStarve)
+	}
+	if t, args, ok := keyedDeathMessage(victim, src); ok {
+		return t, args
 	}
 	return one(deathGeneric)
 }

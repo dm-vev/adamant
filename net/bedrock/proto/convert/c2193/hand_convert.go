@@ -32,15 +32,27 @@ func downRecipeIngredient(in *v2193.RecipeIngredient) v2169.RecipeIngredient {
 func upItemDescriptor(d v2169.ItemDescriptor) v2193.ItemDescriptor {
 	switch d := d.(type) {
 	case *v2169.InvalidItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := upInvalidItemDescriptor(d)
 		return &x
 	case *v2169.DefaultItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := upDefaultItemDescriptor(d)
 		return &x
 	case *v2169.MoLangItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := upMoLangItemDescriptor(d)
 		return &x
 	case *v2169.ItemTagItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := upItemTagItemDescriptor(d)
 		return &x
 	}
@@ -50,15 +62,27 @@ func upItemDescriptor(d v2169.ItemDescriptor) v2193.ItemDescriptor {
 func downItemDescriptor(d v2193.ItemDescriptor) v2169.ItemDescriptor {
 	switch d := d.(type) {
 	case *v2193.InvalidItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := downInvalidItemDescriptor(d)
 		return &x
 	case *v2193.DefaultItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := downDefaultItemDescriptor(d)
 		return &x
 	case *v2193.MoLangItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := downMoLangItemDescriptor(d)
 		return &x
 	case *v2193.ItemTagItemDescriptor:
+		if d == nil {
+			return nil
+		}
 		x := downItemTagItemDescriptor(d)
 		return &x
 	}
@@ -77,35 +101,68 @@ func downPackSetting(in *v2193.PackSetting) v2169.PackSetting {
 }
 
 func upShapeData(in *v2169.ShapeData) v2193.ShapeData {
+	if in == nil || *in == nil {
+		return nil
+	}
 	switch s := (*in).(type) {
 	case *v2169.LastShape:
+		if s == nil {
+			return nil
+		}
 		x := upLastShape(s)
 		return &x
 	case *v2169.ArrowShape:
+		if s == nil {
+			return nil
+		}
 		x := upArrowShape(s)
 		return &x
 	case *v2169.TextShape:
+		if s == nil {
+			return nil
+		}
 		x := upTextShape(s)
 		return &x
 	case *v2169.BoxShape:
+		if s == nil {
+			return nil
+		}
 		x := upBoxShape(s)
 		return &x
 	case *v2169.LineShape:
+		if s == nil {
+			return nil
+		}
 		x := upLineShape(s)
 		return &x
 	case *v2169.SphereShape:
+		if s == nil {
+			return nil
+		}
 		x := upSphereShape(s)
 		return &x
 	case *v2169.CylinderShape:
+		if s == nil {
+			return nil
+		}
 		x := upCylinderShape(s)
 		return &x
 	case *v2169.PyramidShape:
+		if s == nil {
+			return nil
+		}
 		x := upPyramidShape(s)
 		return &x
 	case *v2169.EllipsoidShape:
+		if s == nil {
+			return nil
+		}
 		x := upEllipsoidShape(s)
 		return &x
 	case *v2169.ConeShape:
+		if s == nil {
+			return nil
+		}
 		x := upConeShape(s)
 		return &x
 	}
@@ -113,35 +170,68 @@ func upShapeData(in *v2169.ShapeData) v2193.ShapeData {
 }
 
 func downShapeData(in *v2193.ShapeData) v2169.ShapeData {
+	if in == nil || *in == nil {
+		return nil
+	}
 	switch s := (*in).(type) {
 	case *v2193.LastShape:
+		if s == nil {
+			return nil
+		}
 		x := downLastShape(s)
 		return &x
 	case *v2193.ArrowShape:
+		if s == nil {
+			return nil
+		}
 		x := downArrowShape(s)
 		return &x
 	case *v2193.TextShape:
+		if s == nil {
+			return nil
+		}
 		x := downTextShape(s)
 		return &x
 	case *v2193.BoxShape:
+		if s == nil {
+			return nil
+		}
 		x := downBoxShape(s)
 		return &x
 	case *v2193.LineShape:
+		if s == nil {
+			return nil
+		}
 		x := downLineShape(s)
 		return &x
 	case *v2193.SphereShape:
+		if s == nil {
+			return nil
+		}
 		x := downSphereShape(s)
 		return &x
 	case *v2193.CylinderShape:
+		if s == nil {
+			return nil
+		}
 		x := downCylinderShape(s)
 		return &x
 	case *v2193.PyramidShape:
+		if s == nil {
+			return nil
+		}
 		x := downPyramidShape(s)
 		return &x
 	case *v2193.EllipsoidShape:
+		if s == nil {
+			return nil
+		}
 		x := downEllipsoidShape(s)
 		return &x
 	case *v2193.ConeShape:
+		if s == nil {
+			return nil
+		}
 		x := downConeShape(s)
 		return &x
 	}
@@ -149,59 +239,116 @@ func downShapeData(in *v2193.ShapeData) v2169.ShapeData {
 }
 
 func upStackRequestAction(in *v2169.StackRequestAction) v2193.StackRequestAction {
+	if in == nil || *in == nil {
+		return nil
+	}
 	switch a := (*in).(type) {
 	case *v2169.TakeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upTakeStackRequestAction(a)
 		return &x
 	case *v2169.PlaceStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upPlaceStackRequestAction(a)
 		return &x
 	case *v2169.SwapStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upSwapStackRequestAction(a)
 		return &x
 	case *v2169.DropStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upDropStackRequestAction(a)
 		return &x
 	case *v2169.DestroyStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upDestroyStackRequestAction(a)
 		return &x
 	case *v2169.ConsumeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upConsumeStackRequestAction(a)
 		return &x
 	case *v2169.CreateStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCreateStackRequestAction(a)
 		return &x
 	case *v2169.LabTableCombineStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upLabTableCombineStackRequestAction(a)
 		return &x
 	case *v2169.BeaconPaymentStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upBeaconPaymentStackRequestAction(a)
 		return &x
 	case *v2169.MineBlockStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upMineBlockStackRequestAction(a)
 		return &x
 	case *v2169.CraftRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftRecipeStackRequestAction(a)
 		return &x
 	case *v2169.AutoCraftRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upAutoCraftRecipeStackRequestAction(a)
 		return &x
 	case *v2169.CraftCreativeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftCreativeStackRequestAction(a)
 		return &x
 	case *v2169.CraftRecipeOptionalStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftRecipeOptionalStackRequestAction(a)
 		return &x
 	case *v2169.CraftGrindstoneRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftGrindstoneRecipeStackRequestAction(a)
 		return &x
 	case *v2169.CraftLoomRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftLoomRecipeStackRequestAction(a)
 		return &x
 	case *v2169.CraftNonImplementedStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftNonImplementedStackRequestAction(a)
 		return &x
 	case *v2169.CraftResultsDeprecatedStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := upCraftResultsDeprecatedStackRequestAction(a)
 		return &x
 	}
@@ -209,59 +356,116 @@ func upStackRequestAction(in *v2169.StackRequestAction) v2193.StackRequestAction
 }
 
 func downStackRequestAction(in *v2193.StackRequestAction) v2169.StackRequestAction {
+	if in == nil || *in == nil {
+		return nil
+	}
 	switch a := (*in).(type) {
 	case *v2193.TakeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downTakeStackRequestAction(a)
 		return &x
 	case *v2193.PlaceStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downPlaceStackRequestAction(a)
 		return &x
 	case *v2193.SwapStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downSwapStackRequestAction(a)
 		return &x
 	case *v2193.DropStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downDropStackRequestAction(a)
 		return &x
 	case *v2193.DestroyStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downDestroyStackRequestAction(a)
 		return &x
 	case *v2193.ConsumeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downConsumeStackRequestAction(a)
 		return &x
 	case *v2193.CreateStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCreateStackRequestAction(a)
 		return &x
 	case *v2193.LabTableCombineStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downLabTableCombineStackRequestAction(a)
 		return &x
 	case *v2193.BeaconPaymentStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downBeaconPaymentStackRequestAction(a)
 		return &x
 	case *v2193.MineBlockStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downMineBlockStackRequestAction(a)
 		return &x
 	case *v2193.CraftRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftRecipeStackRequestAction(a)
 		return &x
 	case *v2193.AutoCraftRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downAutoCraftRecipeStackRequestAction(a)
 		return &x
 	case *v2193.CraftCreativeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftCreativeStackRequestAction(a)
 		return &x
 	case *v2193.CraftRecipeOptionalStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftRecipeOptionalStackRequestAction(a)
 		return &x
 	case *v2193.CraftGrindstoneRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftGrindstoneRecipeStackRequestAction(a)
 		return &x
 	case *v2193.CraftLoomRecipeStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftLoomRecipeStackRequestAction(a)
 		return &x
 	case *v2193.CraftNonImplementedStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftNonImplementedStackRequestAction(a)
 		return &x
 	case *v2193.CraftResultsDeprecatedStackRequestAction:
+		if a == nil {
+			return nil
+		}
 		x := downCraftResultsDeprecatedStackRequestAction(a)
 		return &x
 	}

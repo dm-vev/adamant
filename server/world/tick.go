@@ -135,8 +135,10 @@ func (t ticker) tickSimulation(tx *Tx, tick int64, clock tickClock, loaders []*L
 	w := tx.World()
 	defer w.trimTickAreas()
 	if event.HasListeners[WorldTickEvent](w.events) {
-		ev := WorldTickEvent{Tx: tx, Tick: tick}
-		event.Emit(w.events, &ev)
+		w.step(tx, tick, "world tick event", func(tx *Tx) {
+			ev := WorldTickEvent{Tx: tx, Tick: tick}
+			event.Emit(w.events, &ev)
+		})
 	}
 	if clock.thunder {
 		w.step(tx, tick, "lightning", w.tickLightning)

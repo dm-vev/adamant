@@ -86,12 +86,11 @@ func (tx *Tx) LoadArea(min, max cube.Pos) <-chan struct{} {
 	// Use wider counters so stepping past the last int32 chunk terminates.
 	lo, hi := chunkPosFromBlockPos(min), chunkPosFromBlockPos(max)
 	minX, minZ, maxX, maxZ := int64(lo[0]), int64(lo[1]), int64(hi[0]), int64(hi[1])
-	width, length := maxX-minX+1, maxZ-minZ+1
-	if width > math.MaxInt64/length {
+	pending, ok := chunkRectCount64(minX, minZ, maxX, maxZ, maxLoadAreaChunks)
+	if !ok {
 		close(done)
 		return done
 	}
-	pending := width * length
 	var closeOnce sync.Once
 	finish := func() { closeOnce.Do(func() { close(done) }) }
 	ready := func(*Tx, *Column) {

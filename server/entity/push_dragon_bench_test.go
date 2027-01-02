@@ -174,8 +174,8 @@ func TestEnderDragonPartsNBTRoundTrip(t *testing.T) {
 				{"tail1", cube.Box(-1, 1.5, 2.5, 1, 3.5, 4.5)},
 				{"tail2", cube.Box(-1, 1.5, 4.5, 1, 3.5, 6.5)},
 				{"tail3", cube.Box(-1, 1.5, 6.5, 1, 3.5, 8.5)},
-				{"wing1", cube.Box(2.5, 2, -2, 6.5, 4, 2)},
-				{"wing2", cube.Box(-6.5, 2, -2, -2.5, 4, 2)},
+				{"wing1", cube.Box(2.5, 2, -2, 6.5, 5, 2)},
+				{"wing2", cube.Box(-6.5, 2, -2, -2.5, 5, 2)},
 			}
 			for i, part := range d.PartBoxes() {
 				want[i].Box = want[i].Box.Translate(pos)

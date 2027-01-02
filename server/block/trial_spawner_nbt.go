@@ -69,8 +69,9 @@ func (s TrialSpawner) DecodeNBT(m map[string]any) any {
 			break
 		}
 	}
-	d.players = readUniqueIDs(m["registered_players"])
-	d.mobs = readUniqueIDs(m["current_mobs"])
+	const trialMaxTrackedIDs = 128
+	d.players = readUniqueIDs(m["registered_players"], trialMaxTrackedIDs)
+	d.mobs = readUniqueIDs(m["current_mobs"], trialMaxTrackedIDs)
 	if n, ok := trialInteger(m["total_mobs_spawned"]); ok && n > 0 {
 		d.totalMobsSpawned = int(n)
 	}

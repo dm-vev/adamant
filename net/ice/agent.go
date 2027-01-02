@@ -111,6 +111,9 @@ func (a *Agent) Start(now time.Time) {
 		return
 	}
 	for _, c := range a.cfg.RemoteCandidates {
+		if !c.IsValid() || c.Port() == 0 {
+			continue
+		}
 		if p := a.pair(c); p != nil {
 			p.nextCheck = now
 		}
@@ -139,6 +142,9 @@ func (a *Agent) Alive(now time.Time) { a.lastSeen = now }
 
 // pair returns the pair of addr, adding it if there is room.
 func (a *Agent) pair(addr netip.AddrPort) *pair {
+	if !addr.IsValid() || addr.Port() == 0 {
+		return nil
+	}
 	for i := range a.pairs {
 		if a.pairs[i].addr == addr {
 			return &a.pairs[i]
@@ -158,7 +164,7 @@ func (a *Agent) Username() string { return a.expected }
 // HandleSTUN processes a STUN message received from addr. It reports
 // whether the message belonged to this agent and was authentic.
 func (a *Agent) HandleSTUN(raw []byte, from netip.AddrPort, now time.Time) bool {
-	if a.failed || stun.Parse(raw, &a.msg) != nil || !a.msg.CheckFingerprint() {
+	if a.failed || !from.IsValid() || from.Port() == 0 || stun.Parse(raw, &a.msg) != nil || !a.msg.CheckFingerprint() {
 		return false
 	}
 	m := &a.msg

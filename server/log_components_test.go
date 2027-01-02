@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/dm-vev/adamant/server"
@@ -18,10 +19,31 @@ import (
 // closes it: with the level of one component at debug and the rest at error,
 // only the lines of that component show, for the server, the saves of its
 // checkpoints and database, and its worlds.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return bytes.Clone(b.buf.Bytes())
+}
+
+func (b *lockedBuffer) String() string {
+	return string(b.Bytes())
+}
+
 func TestComponentsGetTheirLoggers(t *testing.T) {
 	for _, component := range []string{logging.Server, logging.Save, logging.World} {
 		t.Run(component, func(t *testing.T) {
-			var out bytes.Buffer
+			var out lockedBuffer
 			set := logging.New(logging.Options{Format: logging.JSON, Output: &out, Level: slog.LevelError,
 				Levels: map[string]slog.Level{component: slog.LevelDebug}})
 			log := set.Logger(logging.Server)

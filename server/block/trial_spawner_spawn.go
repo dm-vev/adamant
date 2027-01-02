@@ -181,7 +181,12 @@ func (t *trialSpawnerTick) itemSpawnerPosition() (mgl64.Vec3, bool) {
 	to := from.Add(mgl64.Vec3{0, target.H().Type().BBox(target).Height() + 2 + float64(t.random.NextInt(4))})
 	hit := cube.PosFromVec3(to)
 	trace.TraverseBlocks(from, to, func(p cube.Pos) bool {
-		if _, ok := trace.BlockIntercept(p, t.tx, t.tx.Block(p), from, to, trace.CollisionShape); ok {
+		b, loaded := t.tx.BlockLoaded(p)
+		if !loaded {
+			hit = p
+			return false
+		}
+		if _, ok := trace.BlockIntercept(p, t.tx, b, from, to, trace.CollisionShape); ok {
 			hit = p
 			return false
 		}
@@ -189,7 +194,8 @@ func (t *trialSpawnerTick) itemSpawnerPosition() (mgl64.Vec3, bool) {
 	})
 	below := hit.Vec3Centre().Sub(mgl64.Vec3{0, 1})
 	belowPos := cube.PosFromVec3(below)
-	if len(t.tx.Block(belowPos).Model().BBox(belowPos, t.tx)) != 0 {
+	belowBlock, loaded := t.tx.BlockLoaded(belowPos)
+	if !loaded || len(belowBlock.Model().BBox(belowPos, t.tx)) != 0 {
 		return mgl64.Vec3{}, false
 	}
 	return below, true
@@ -219,15 +225,24 @@ func trialNoBlockCollision(tx *world.Tx, box cube.BBox) bool {
 
 // trialVec3 reads a position saved as a list of three numbers.
 func trialVec3(v any) (mgl64.Vec3, bool) {
+	const maxTrialCoord = 30_000_000.0
 	// The binary decoder specialises lists of ints and longs.
 	switch pos := v.(type) {
 	case []int32:
 		if len(pos) == 3 {
-			return mgl64.Vec3{float64(pos[0]), float64(pos[1]), float64(pos[2])}, true
+			out := mgl64.Vec3{float64(pos[0]), float64(pos[1]), float64(pos[2])}
+			if math.Abs(out[0]) > maxTrialCoord || math.Abs(out[1]) > maxTrialCoord || math.Abs(out[2]) > maxTrialCoord {
+				return mgl64.Vec3{}, false
+			}
+			return out, true
 		}
 	case []int64:
 		if len(pos) == 3 {
-			return mgl64.Vec3{float64(pos[0]), float64(pos[1]), float64(pos[2])}, true
+			out := mgl64.Vec3{float64(pos[0]), float64(pos[1]), float64(pos[2])}
+			if math.Abs(out[0]) > maxTrialCoord || math.Abs(out[1]) > maxTrialCoord || math.Abs(out[2]) > maxTrialCoord {
+				return mgl64.Vec3{}, false
+			}
+			return out, true
 		}
 	}
 	values, ok := v.([]any)
@@ -237,7 +252,7 @@ func trialVec3(v any) (mgl64.Vec3, bool) {
 	var out mgl64.Vec3
 	for i, value := range values {
 		n, ok := trialNumber(value)
-		if !ok {
+		if !ok || math.Abs(n) > maxTrialCoord {
 			return mgl64.Vec3{}, false
 		}
 		out[i] = n

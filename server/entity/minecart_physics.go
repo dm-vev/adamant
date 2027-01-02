@@ -145,11 +145,18 @@ func (b *minecartBehaviour) applyMinecartCollision(e *Ent, other world.Entity, o
 	motiveX *= 0.5
 	motiveZ *= 0.5
 
-	vector := mgl64.Vec3{motiveX, 0, motiveZ}.Normalize()
+	vector := mgl64.Vec3{motiveX, 0, motiveZ}
+	if vector.LenSqr() < 1e-12 {
+		return
+	}
+	vector = vector.Normalize()
 	yaw := e.data.Rot.Yaw() * math.Pi / 180
+	if math.IsNaN(yaw) || math.IsInf(yaw, 0) {
+		return
+	}
 	vec := mgl64.Vec3{math.Cos(yaw), 0, math.Sin(yaw)}.Normalize()
 	densityXZ := math.Abs(vector.Dot(vec))
-	if densityXZ < 0.8 {
+	if math.IsNaN(densityXZ) || densityXZ < 0.8 {
 		return
 	}
 	otherVel := otherCart.Velocity()

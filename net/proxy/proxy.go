@@ -45,10 +45,15 @@ const (
 	tokenLifetime = time.Minute
 	// writeTimeout bounds how long a single frame write may block.
 	writeTimeout = 10 * time.Second
+	// idleReadTimeout bounds how long an authenticated server link may stay
+	// completely silent before being closed.
+	idleReadTimeout = 5 * time.Minute
 	// maxSeenTokens bounds the token-replay cache kept per link.
 	maxSeenTokens = maxPlayers * 4
 	// maxCloseReason bounds the error reason copied from a frameClose payload.
 	maxCloseReason = 256
+	// maxPendingCloses bounds queued asynchronous frameClose notifications.
+	maxPendingCloses = 64
 )
 
 // authTimeout bounds how long an unauthenticated server link may stay idle
@@ -128,8 +133,9 @@ func verifyToken(b, secret []byte, now time.Time) (Token, error) {
 }
 
 type tokenCache struct {
-	mu   sync.Mutex
-	seen map[[sha256.Size]byte]time.Time
+	mu        sync.Mutex
+	seen      map[[sha256.Size]byte]time.Time
+	lastSweep time.Time
 }
 
 func newTokenCache() *tokenCache {
@@ -139,13 +145,19 @@ func newTokenCache() *tokenCache {
 func (c *tokenCache) checkAndRecord(sig [sha256.Size]byte, now time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k, at := range c.seen {
-		if now.Sub(at) > 2*tokenLifetime {
-			delete(c.seen, k)
+	if at, replayed := c.seen[sig]; replayed {
+		if now.Sub(at) <= 2*tokenLifetime {
+			return errTokenReplay
 		}
+		delete(c.seen, sig)
 	}
-	if _, replayed := c.seen[sig]; replayed {
-		return errTokenReplay
+	if len(c.seen) >= maxSeenTokens || now.Sub(c.lastSweep) >= 10*time.Second {
+		for k, at := range c.seen {
+			if now.Sub(at) > 2*tokenLifetime {
+				delete(c.seen, k)
+			}
+		}
+		c.lastSweep = now
 	}
 	if len(c.seen) >= maxSeenTokens {
 		return errFrame
@@ -172,9 +184,16 @@ type Link struct {
 	nextID     uint64
 	err        error
 
-	accept chan *Player
-	done   chan struct{}
-	once   sync.Once
+	accept    chan *Player
+	done      chan struct{}
+	once      sync.Once
+	closeCh   chan closeReq
+	closeOnce sync.Once
+}
+
+type closeReq struct {
+	id     uint64
+	reason string
 }
 
 // Dial connects a proxy to a server at addr, both ends sharing secret.
@@ -194,6 +213,10 @@ func newLinkWithTokens(conn net.Conn, secret []byte, server bool, seen *tokenCac
 	if seen == nil {
 		seen = newTokenCache()
 	}
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(30 * time.Second)
+	}
 	l := &Link{
 		conn:       conn,
 		secret:     secret,
@@ -203,9 +226,41 @@ func newLinkWithTokens(conn net.Conn, secret []byte, server bool, seen *tokenCac
 		seenTokens: seen,
 		accept:     make(chan *Player, 64),
 		done:       make(chan struct{}),
+		closeCh:    make(chan closeReq, maxPendingCloses),
 	}
 	go l.read()
 	return l
+}
+
+func (l *Link) queueClose(id uint64, reason string) {
+	select {
+	case <-l.done:
+		return
+	default:
+	}
+	l.closeOnce.Do(func() { go l.closeLoop() })
+	select {
+	case l.closeCh <- closeReq{id: id, reason: reason}:
+	default:
+	}
+}
+
+func (l *Link) closeLoop() {
+	defer func() {
+		if r := recover(); r != nil {
+			l.end(fmt.Errorf("proxy: close loop panic: %v", r))
+		}
+	}()
+	for {
+		select {
+		case req := <-l.closeCh:
+			if err := l.write(frameClose, req.id, []byte(req.reason)); err != nil {
+				return
+			}
+		case <-l.done:
+			return
+		}
+	}
 }
 
 // Open opens a player on a link a proxy dialed: the server reads the token
@@ -320,11 +375,19 @@ func uvarintLen(v uint64) int {
 // parse, or a token that does not verify, ends the link: its other end is
 // not the proxy or the server it should be.
 func (l *Link) read() {
+	defer func() {
+		if r := recover(); r != nil {
+			l.end(fmt.Errorf("proxy: read panic: %v", r))
+		}
+	}()
 	if l.server {
 		_ = l.conn.SetReadDeadline(time.Now().Add(linkAuthTimeout()))
 	}
 	r := bufio.NewReaderSize(l.conn, 64<<10)
 	for {
+		if l.server && l.isAuthed() {
+			_ = l.conn.SetReadDeadline(time.Now().Add(idleReadTimeout))
+		}
 		size, err := binary.ReadUvarint(r)
 		if err != nil {
 			l.end(err)
@@ -375,14 +438,13 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		}
 		var sig [sha256.Size]byte
 		copy(sig[:], payload[len(payload)-sha256.Size:])
+		if err := l.seenTokens.checkAndRecord(sig, now); err != nil {
+			return err
+		}
 		l.mu.Lock()
 		if _, ok := l.players[id]; ok || len(l.players) >= maxPlayers || l.err != nil {
 			l.mu.Unlock()
 			return errFrame
-		}
-		if err := l.seenTokens.checkAndRecord(sig, now); err != nil {
-			l.mu.Unlock()
-			return err
 		}
 		firstAuth := !l.authed
 		l.authed = true
@@ -390,7 +452,7 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		l.players[id] = p
 		l.mu.Unlock()
 		if firstAuth {
-			_ = l.conn.SetReadDeadline(time.Time{})
+			_ = l.conn.SetReadDeadline(time.Now().Add(idleReadTimeout))
 		}
 		select {
 		case l.accept <- p:
@@ -400,9 +462,7 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		default:
 			l.forget(id)
 			p.end(ErrClosed, true)
-			go func() {
-				_ = l.write(frameClose, id, []byte("server busy"))
-			}()
+			l.queueClose(id, "server busy")
 		}
 	case frameBatch:
 		if p := l.player(id); p != nil {
@@ -420,6 +480,12 @@ func (l *Link) handle(typ byte, id uint64, payload []byte) error {
 		return errFrame
 	}
 	return nil
+}
+
+func (l *Link) isAuthed() bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.authed
 }
 
 func (l *Link) player(id uint64) *Player {

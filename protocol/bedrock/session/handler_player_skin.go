@@ -29,6 +29,7 @@ func (h *PlayerSkinHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, c Co
 		h.mu.Unlock()
 		return nil
 	}
+	h.last = now
 	h.mu.Unlock()
 
 	sk := protocolToSkin(pk.Skin)
@@ -41,13 +42,6 @@ func (h *PlayerSkinHandler) Handle(p proto.Packet, s *Session, _ *world.Tx, c Co
 	if skinDigest(sk) == skinDigest(current) {
 		return nil
 	}
-	h.mu.Lock()
-	if !h.last.IsZero() && now.Sub(h.last) < playerSkinCooldown {
-		h.mu.Unlock()
-		return nil
-	}
-	h.last = now
-	h.mu.Unlock()
 	c.SetSkin(sk)
 	return nil
 }

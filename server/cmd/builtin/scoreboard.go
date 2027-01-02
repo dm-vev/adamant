@@ -31,41 +31,41 @@ type scoreboardObjectiveList struct {
 }
 type scoreboardScoreSet struct {
 	gameMaster
-	Players   cmd.SubCommand `cmd:"players"`
-	Set       cmd.SubCommand `cmd:"set"`
-	Holder    string         `cmd:"targets"`
-	Objective string         `cmd:"objective"`
-	Value     int            `cmd:"score"`
+	Players   cmd.SubCommand    `cmd:"players"`
+	Set       cmd.SubCommand    `cmd:"set"`
+	Holder    string            `cmd:"targets"`
+	Objective objectiveNameEnum `cmd:"objective"`
+	Value     int               `cmd:"score"`
 }
 type scoreboardScoreAdd struct {
 	gameMaster
-	Players   cmd.SubCommand `cmd:"players"`
-	Add       cmd.SubCommand `cmd:"add"`
-	Holder    string         `cmd:"targets"`
-	Objective string         `cmd:"objective"`
-	Value     int            `cmd:"score"`
+	Players   cmd.SubCommand    `cmd:"players"`
+	Add       cmd.SubCommand    `cmd:"add"`
+	Holder    string            `cmd:"targets"`
+	Objective objectiveNameEnum `cmd:"objective"`
+	Value     int               `cmd:"score"`
 }
 type scoreboardScoreRemove struct {
 	gameMaster
-	Players   cmd.SubCommand `cmd:"players"`
-	Remove    cmd.SubCommand `cmd:"remove"`
-	Holder    string         `cmd:"targets"`
-	Objective string         `cmd:"objective"`
-	Value     int            `cmd:"score"`
+	Players   cmd.SubCommand    `cmd:"players"`
+	Remove    cmd.SubCommand    `cmd:"remove"`
+	Holder    string            `cmd:"targets"`
+	Objective objectiveNameEnum `cmd:"objective"`
+	Value     int               `cmd:"score"`
 }
 type scoreboardScoreGet struct {
 	gameMaster
-	Players   cmd.SubCommand `cmd:"players"`
-	Get       cmd.SubCommand `cmd:"get"`
-	Holder    string         `cmd:"target"`
-	Objective string         `cmd:"objective"`
+	Players   cmd.SubCommand    `cmd:"players"`
+	Get       cmd.SubCommand    `cmd:"get"`
+	Holder    string            `cmd:"target"`
+	Objective objectiveNameEnum `cmd:"objective"`
 }
 type scoreboardScoreReset struct {
 	gameMaster
-	Players   cmd.SubCommand       `cmd:"players"`
-	Reset     cmd.SubCommand       `cmd:"reset"`
-	Holder    string               `cmd:"targets"`
-	Objective cmd.Optional[string] `cmd:"objective"`
+	Players   cmd.SubCommand                  `cmd:"players"`
+	Reset     cmd.SubCommand                  `cmd:"reset"`
+	Holder    string                          `cmd:"targets"`
+	Objective cmd.Optional[objectiveNameEnum] `cmd:"objective"`
 }
 type scoreboardScoreList struct {
 	gameMaster
@@ -75,20 +75,20 @@ type scoreboardScoreList struct {
 }
 type scoreboardScoreEnable struct {
 	gameMaster
-	Players   cmd.SubCommand `cmd:"players"`
-	Enable    cmd.SubCommand `cmd:"enable"`
-	Holder    string         `cmd:"targets"`
-	Objective string         `cmd:"objective"`
+	Players   cmd.SubCommand    `cmd:"players"`
+	Enable    cmd.SubCommand    `cmd:"enable"`
+	Holder    string            `cmd:"targets"`
+	Objective objectiveNameEnum `cmd:"objective"`
 }
 type scoreboardScoreOperation struct {
 	gameMaster
 	Players         cmd.SubCommand      `cmd:"players"`
 	Operation       cmd.SubCommand      `cmd:"operation"`
 	Target          string              `cmd:"targets"`
-	TargetObjective string              `cmd:"targetObjective"`
+	TargetObjective objectiveNameEnum   `cmd:"targetObjective"`
 	Operator        scoreboardOperation `cmd:"operator"`
 	Source          string              `cmd:"source"`
-	SourceObjective string              `cmd:"sourceObjective"`
+	SourceObjective objectiveNameEnum   `cmd:"sourceObjective"`
 }
 type scoreboardCriteria string
 
@@ -181,18 +181,21 @@ func resolveScoreHolders(spec string, src cmd.Source, o *cmd.Output, tx *world.T
 }
 
 func (c scoreboardScoreSet) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	updateScores(src, o, tx, c.Holder, c.Objective, func(m *scoreboard.Model, holder string) (int, error) {
-		return c.Value, m.SetScore(c.Objective, holder, c.Value)
+	objective := string(c.Objective)
+	updateScores(src, o, tx, c.Holder, objective, func(m *scoreboard.Model, holder string) (int, error) {
+		return c.Value, m.SetScore(objective, holder, c.Value)
 	})
 }
 func (c scoreboardScoreAdd) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	updateScores(src, o, tx, c.Holder, c.Objective, func(m *scoreboard.Model, holder string) (int, error) {
-		return m.AddScore(c.Objective, holder, c.Value)
+	objective := string(c.Objective)
+	updateScores(src, o, tx, c.Holder, objective, func(m *scoreboard.Model, holder string) (int, error) {
+		return m.AddScore(objective, holder, c.Value)
 	})
 }
 func (c scoreboardScoreRemove) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
-	updateScores(src, o, tx, c.Holder, c.Objective, func(m *scoreboard.Model, holder string) (int, error) {
-		return m.AddScore(c.Objective, holder, -c.Value)
+	objective := string(c.Objective)
+	updateScores(src, o, tx, c.Holder, objective, func(m *scoreboard.Model, holder string) (int, error) {
+		return m.AddScore(objective, holder, -c.Value)
 	})
 }
 
@@ -240,7 +243,7 @@ func (c scoreboardScoreGet) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		o.Error("world unavailable")
 		return
 	}
-	objective := c.Objective
+	objective := string(c.Objective)
 	resolveScoreHolders(c.Holder, src, o, tx, m, func(_ cmd.Source, o *cmd.Output, _ *world.Tx, holders []string, err error) {
 		if err != nil {
 			o.Error(err)
@@ -274,7 +277,7 @@ func (c scoreboardScoreReset) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) {
 		}
 		for _, holder := range holders {
 			if single {
-				m.ResetScore(objective, holder)
+				m.ResetScore(string(objective), holder)
 			} else {
 				m.ResetHolder(holder)
 			}
@@ -325,11 +328,11 @@ func (c scoreboardScoreEnable) Run(src cmd.Source, o *cmd.Output, tx *world.Tx) 
 		o.Error("world unavailable")
 		return
 	}
-	if obj, ok := m.Objective(c.Objective); !ok || obj.Criteria != scoreboard.Trigger {
+	if obj, ok := m.Objective(string(c.Objective)); !ok || obj.Criteria != scoreboard.Trigger {
 		o.Errorf("You can only enable trigger-objectives")
 		return
 	}
-	objective := c.Objective
+	objective := string(c.Objective)
 	resolveScoreHolders(c.Holder, src, o, tx, m, func(_ cmd.Source, o *cmd.Output, _ *world.Tx, holders []string, err error) {
 		if err != nil {
 			o.Error(err)
@@ -348,7 +351,7 @@ func (c scoreboardScoreOperation) Run(src cmd.Source, o *cmd.Output, tx *world.T
 		o.Error("world unavailable")
 		return
 	}
-	targetObj, sourceObj, op, sourceSpec := c.TargetObjective, c.SourceObjective, string(c.Operator), c.Source
+	targetObj, sourceObj, op, sourceSpec := string(c.TargetObjective), string(c.SourceObjective), string(c.Operator), c.Source
 	resolveScoreHolders(c.Target, src, o, tx, m, func(src cmd.Source, o *cmd.Output, tx *world.Tx, targets []string, err error) {
 		if err != nil {
 			o.Error(err)

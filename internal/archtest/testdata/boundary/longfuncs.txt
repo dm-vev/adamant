@@ -46,6 +46,7 @@ server/loot/entity_predicate.go matchEntityKey 111
 server/loot/tags.go loadTags 105
 server/menu/multicraft_result.go deriveMultiCraftResult 140
 server/menu/repair.go Tx.Repair 126
+server/player/player_movement.go Player.Move 103
 server/world/checkpoint.go CaptureAllInto 111
 server/world/game_event.go Tx.EmitGameEvent 101
 server/world/generator/advanced/internal/structure/jigsaw_graph.go JigsawStart.Build 203 port

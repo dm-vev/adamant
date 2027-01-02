@@ -10,6 +10,7 @@
 package netconn
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,9 +80,9 @@ type Conn struct {
 	shieldID     atomic.Int32
 	runtimeID    uint64
 
-	// deferred holds packets read during the login and the spawn that the
-	// session reads first.
-	deferred [][]byte
+	// deferred holds packets read during the spawn that the session reads first.
+	deferred      [][]byte
+	deferredBytes int
 	// converted holds the packets of the model past the first that a
 	// packet ReadPacket read converted to, which it returns next.
 	converted []proto.Packet
@@ -413,32 +415,34 @@ func (c *Conn) Flush() error { return c.b.Flush() }
 // bucket of its kind is dropped.
 func (c *Conn) ReadPacket() (pk proto.Packet, err error) {
 	defer c.recoverRead(&err)
-	if len(c.converted) > 0 {
-		pk, c.converted = c.converted[0], c.converted[1:]
+	for {
+		if len(c.converted) > 0 {
+			pk, c.converted = c.converted[0], c.converted[1:]
+			return pk, nil
+		}
+		raw, err := c.next()
+		for err == nil && c.overLimit(raw) {
+			raw, err = c.next()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if pk, _, err = c.decode(raw); err != nil {
+			undecodable.Inc()
+			_ = c.Close()
+			return nil, err
+		}
+		if c.converts(pk) {
+			if pk = c.convertIn(pk); pk == nil {
+				continue
+			}
+		}
+		if d, ok := pk.(*mc.DisconnectPacket); ok {
+			_ = c.Close()
+			return nil, DisconnectError(d.Message)
+		}
 		return pk, nil
 	}
-	raw, err := c.next()
-	for err == nil && c.overLimit(raw) {
-		raw, err = c.next()
-	}
-	if err != nil {
-		return nil, err
-	}
-	if pk, _, err = c.decode(raw); err != nil {
-		undecodable.Inc()
-		_ = c.Close()
-		return nil, err
-	}
-	if c.converts(pk) {
-		if pk = c.convertIn(pk); pk == nil {
-			return c.ReadPacket()
-		}
-	}
-	if d, ok := pk.(*mc.DisconnectPacket); ok {
-		_ = c.Close()
-		return nil, DisconnectError(d.Message)
-	}
-	return pk, nil
 }
 
 // converts reports whether a packet the client sent, as decode returned
@@ -478,6 +482,7 @@ func (c *Conn) Receive(handle func(pk proto.Packet, cost int), closed func(err e
 	deliver := func(raw []byte) error { return c.deliver(raw, handle, end) }
 	read := c.deferred
 	c.deferred = nil
+	c.deferredBytes = 0
 	read = append(read, c.b.TakePending()...)
 	for _, raw := range read {
 		if err := deliver(raw); err != nil {
@@ -550,6 +555,8 @@ var packetLimits = [...]struct {
 	{[]uint32{mc.IDPlayerSkin}, 1, 5},
 	{[]uint32{mc.IDPositionTrackingDBClientRequest}, 20, 60},
 	{[]uint32{mc.IDInventoryTransaction}, 50, 100},
+	{[]uint32{mc.IDMobEquipment}, 60, 120},
+	{[]uint32{mc.IDItemStackRequest}, 80, 256},
 	{[]uint32{mc.IDMapInfoRequest}, 10, 64},
 	{[]uint32{mc.IDRequestChunkRadius}, 1, 5},
 	{[]uint32{mc.IDSubChunkRequest}, 120, 320},
@@ -607,6 +614,7 @@ func (c *Conn) next() ([]byte, error) {
 	if len(c.deferred) > 0 {
 		raw := c.deferred[0]
 		c.deferred = c.deferred[1:]
+		c.deferredBytes = max(0, c.deferredBytes-len(raw))
 		return raw, nil
 	}
 	return c.b.ReadPacket()
@@ -708,9 +716,20 @@ func (c *Conn) recoverRead(err *error) {
 	}
 }
 
-// read returns the next packet with one of the IDs passed. Other packets
-// are deferred for the session; a Disconnect ends the connection.
-func (c *Conn) read(ids ...uint32) (pk proto.Packet, err error) {
+// read returns the next packet with one of the IDs passed during pre-spawn
+// login stages. Unexpected packets are rejected rather than deferred.
+func (c *Conn) read(ids ...uint32) (proto.Packet, error) {
+	return c.readExpected(false, ids...)
+}
+
+// readDefer returns the next packet with one of the IDs passed during spawn.
+// Other valid client packets are deferred for the session within strict count
+// and byte bounds.
+func (c *Conn) readDefer(ids ...uint32) (proto.Packet, error) {
+	return c.readExpected(true, ids...)
+}
+
+func (c *Conn) readExpected(allowDefer bool, ids ...uint32) (pk proto.Packet, err error) {
 	defer c.recoverRead(&err)
 	for {
 		raw, err := c.b.ReadPacket()
@@ -722,43 +741,70 @@ func (c *Conn) read(ids ...uint32) (pk proto.Packet, err error) {
 			return nil, err
 		}
 		if h.ID == mc.IDDisconnect {
-			pk, _, err := c.decode(raw)
-			if err != nil {
-				return nil, err
-			}
-			if c.converts(pk) {
-				pks := c.proto.In(pk)
-				if len(pks) != 1 {
-					return nil, fmt.Errorf("netconn: disconnect of protocol %d is %d packets of the model", c.proto.Number, len(pks))
-				}
-				pk = pks[0]
-			}
-			return nil, DisconnectError(pk.(*mc.DisconnectPacket).Message)
+			return c.decodeDisconnect(raw)
 		}
-		for _, id := range ids {
-			if h.ID == id {
-				pk, _, err := c.decode(raw)
-				if err == nil && c.converts(pk) {
-					// The packets of the login are of one layout in every
-					// protocol: each is one packet of the model.
-					pks := c.proto.In(pk)
-					if len(pks) != 1 {
-						return nil, fmt.Errorf("netconn: packet %d of protocol %d is %d packets of the model", h.ID, c.proto.Number, len(pks))
-					}
-					pk = pks[0]
-				}
-				return pk, err
-			}
+		if slices.Contains(ids, h.ID) {
+			return c.decodeExpected(h.ID, raw)
 		}
-		if len(c.deferred) == maxDeferred {
-			return nil, errors.New("netconn: client sends too much before it spawned")
+		if !allowDefer {
+			return nil, fmt.Errorf("netconn: unexpected packet %d before spawn", h.ID)
 		}
-		c.deferred = append(c.deferred, raw)
+		if c.overLimit(raw) {
+			continue
+		}
+		if err := c.deferPacket(h.ID, raw); err != nil {
+			return nil, err
+		}
 	}
 }
 
-// maxDeferred bounds the packets kept for the session before the spawn.
-const maxDeferred = 256
+func (c *Conn) decodeDisconnect(raw []byte) (proto.Packet, error) {
+	pk, _, err := c.decode(raw)
+	if err != nil {
+		return nil, err
+	}
+	if c.converts(pk) {
+		pks := c.proto.In(pk)
+		if len(pks) != 1 {
+			return nil, fmt.Errorf("netconn: disconnect of protocol %d is %d packets of the model", c.proto.Number, len(pks))
+		}
+		pk = pks[0]
+	}
+	return nil, DisconnectError(pk.(*mc.DisconnectPacket).Message)
+}
+
+func (c *Conn) decodeExpected(id uint32, raw []byte) (proto.Packet, error) {
+	pk, _, err := c.decode(raw)
+	if err == nil && c.converts(pk) {
+		pks := c.proto.In(pk)
+		if len(pks) != 1 {
+			return nil, fmt.Errorf("netconn: packet %d of protocol %d is %d packets of the model", id, c.proto.Number, len(pks))
+		}
+		pk = pks[0]
+	}
+	return pk, err
+}
+
+func (c *Conn) deferPacket(id uint32, raw []byte) error {
+	if !fromClient(c.protocol(), id) {
+		return errUnknownPacket(id)
+	}
+	if len(c.deferred) >= maxDeferred || len(raw) > maxDeferredBytes-c.deferredBytes {
+		return errors.New("netconn: client sends too much before it spawned")
+	}
+	if cap(raw) > len(raw)*2 {
+		raw = bytes.Clone(raw)
+	}
+	c.deferred = append(c.deferred, raw)
+	c.deferredBytes += len(raw)
+	return nil
+}
+
+// maxDeferred and maxDeferredBytes bound packets kept for the session during spawn.
+const (
+	maxDeferred      = 256
+	maxDeferredBytes = 1 << 20
+)
 
 // StartGameContext starts the game of the client: the world it spawns in,
 // the items of the server, and its spawn once it asked for a chunk radius.
@@ -802,8 +848,9 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 			_ = c.t.SetReadDeadline(time.Time{})
 		}
 	}()
+	radiusRequested := false
 	for {
-		pk, err := c.read(mc.IDRequestChunkRadius, mc.IDSetLocalPlayerAsInitialised)
+		pk, err := c.readDefer(mc.IDRequestChunkRadius, mc.IDSetLocalPlayerAsInitialised)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -812,9 +859,13 @@ func (c *Conn) StartGameContext(ctx context.Context, data GameData) error {
 		}
 		switch pk := pk.(type) {
 		case *mc.RequestChunkRadiusPacket:
+			if radiusRequested {
+				continue
+			}
 			if pk.ChunkRadius < 1 {
 				return fmt.Errorf("netconn: chunk radius %d", pk.ChunkRadius)
 			}
+			radiusRequested = true
 			radius := pk.ChunkRadius
 			if data.ChunkRadius != 0 {
 				radius = data.ChunkRadius

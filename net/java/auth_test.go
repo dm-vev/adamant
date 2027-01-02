@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
@@ -202,5 +203,56 @@ func TestUUIDHelpers(t *testing.T) {
 	steve := OfflineUUID("Steve")
 	if got := FormatUUID(steve); got != "5627dd98-e6be-3c21-b8a8-e92344183641" {
 		t.Fatalf("OfflineUUID(Steve) = %q, want 5627dd98-e6be-3c21-b8a8-e92344183641", got)
+	}
+}
+
+func TestNewSessionClientTransportWarmAndTransientRetry(t *testing.T) {
+	sc := NewSessionClient()
+	tr, ok := sc.HTTPClient.Transport.(*http.Transport)
+	if !ok || tr == nil || tr == http.DefaultTransport || !tr.ForceAttemptHTTP2 {
+		t.Fatalf("NewSessionClient transport = %#v, want dedicated HTTP/2 *http.Transport", sc.HTTPClient.Transport)
+	}
+
+	var calls atomic.Int32
+	var noAuthCalls atomic.Int32
+	wantUUID, _ := ParseUUID("e774f71a-c6c5-496e-aff1-7995bd301a55")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("username") {
+		case "_":
+			w.WriteHeader(http.StatusNoContent)
+		case "Unauthed":
+			noAuthCalls.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		case "FlakyFirst":
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":   "e774f71ac6c5496eaff17995bd301a55",
+				"name": "FlakyFirst",
+			})
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	client := &SessionClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	client.Warm(nil)
+
+	gp, err := client.HasJoined(context.Background(), "FlakyFirst", "digest", "")
+	if err != nil {
+		t.Fatalf("HasJoined(FlakyFirst): %v", err)
+	}
+	if gp.UUID != wantUUID || gp.Name != "FlakyFirst" || calls.Load() != 2 {
+		t.Fatalf("FlakyFirst gp=%+v calls=%d, want 2 calls", gp, calls.Load())
+	}
+
+	if _, err := client.HasJoined(context.Background(), "Unauthed", "digest", ""); !errors.Is(err, ErrNotAuthenticated) {
+		t.Fatalf("Unauthed err = %v, want ErrNotAuthenticated", err)
+	}
+	if noAuthCalls.Load() != 1 {
+		t.Fatalf("204 No Content must not retry, got %d calls", noAuthCalls.Load())
 	}
 }

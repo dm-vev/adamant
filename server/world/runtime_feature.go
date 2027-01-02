@@ -66,7 +66,9 @@ func (tx *Tx) SetFeatureState(pos cube.Pos, state NativeState, actor Block) {
 	if b == nil {
 		b = registry.BlockByRuntimeIDOrAir(state.Block)
 		if prototype, ok := b.(NBTer); ok {
-			b = DecodeNBT(prototype, map[string]any{}, registry).(Block)
+			if decoded, ok := DecodeNBT(prototype, map[string]any{}, registry).(Block); ok {
+				b = decoded
+			}
 		}
 	}
 	tx.setBlock(pos, b, &SetOpts{DisableLiquidDisplacement: true, nativeState: &state})

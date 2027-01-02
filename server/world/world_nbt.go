@@ -222,10 +222,23 @@ func (w *World) columnFrom(c *chunk.Column, pos ChunkPos, ready bool) *Column {
 		col.addEntity(h)
 	}
 	w.decodeBlockEntitiesAt(col, pos, w.dropStaleBlockEntities(col, pos, c.BlockEntities))
-	blockTicks := make([]scheduledTick, 0, len(c.ScheduledTicks))
-	fluidTicks := make([]scheduledTick, 0, len(c.ScheduledTicks))
-	for _, saved := range c.ScheduledTicks {
+	w.loadColumnScheduledTicks(pos, c.ScheduledTicks)
+	if ready {
+		col.markReady()
+	}
+	return col
+}
+
+func (w *World) loadColumnScheduledTicks(pos ChunkPos, savedTicks []chunk.SavedScheduledTick) {
+	blockTicks := make([]scheduledTick, 0, len(savedTicks))
+	fluidTicks := make([]scheduledTick, 0, len(savedTicks))
+	r := w.Range()
+	for _, saved := range savedTicks {
 		update := saved.ScheduledTick
+		if update.Pos.OutOfBounds(r) || chunkPosFromBlockPos(update.Pos) != pos {
+			w.log.Debug("read column: skipping out-of-bounds scheduled tick", "position", update.Pos, "chunk", pos)
+			continue
+		}
 		var b Block
 		var ok bool
 		if update.Type == "" {
@@ -243,6 +256,7 @@ func (w *World) columnFrom(c *chunk.Column, pos ChunkPos, ready bool) *Column {
 				update.Kind = chunk.FluidTick
 				typeName = scheduledFluidTickType(liquid)
 			} else {
+				update.Kind = chunk.BlockTick
 				typeName = scheduledTickType(w.conf.Blocks, b)
 			}
 		}
@@ -268,10 +282,6 @@ func (w *World) columnFrom(c *chunk.Column, pos ChunkPos, ready bool) *Column {
 	}
 	w.scheduledBlockTicks.add(blockTicks)
 	w.scheduledFluidTicks.add(fluidTicks)
-	if ready {
-		col.markReady()
-	}
-	return col
 }
 
 // dropStaleBlockEntities removes saved block entities whose position is out
@@ -307,19 +317,20 @@ func (w *World) dropStaleBlockEntities(col *Column, pos ChunkPos, entities []chu
 // decodeBlockEntities uses the same registry and position tracking for saved
 // and generated block entities.
 func (w *World) decodeBlockEntities(c *Column, entities []chunk.BlockEntity) {
-	if c.dirty != nil {
-		w.decodeBlockEntitiesAt(c, c.pos, entities)
-		return
-	}
-	w.decodeBlockEntitiesFiltered(c, ChunkPos{}, false, entities)
+	w.decodeBlockEntitiesFiltered(c, c.pos, c.dirty != nil, entities, false)
 }
 
 func (w *World) decodeBlockEntitiesAt(c *Column, pos ChunkPos, entities []chunk.BlockEntity) {
-	w.decodeBlockEntitiesFiltered(c, pos, true, entities)
+	w.decodeBlockEntitiesFiltered(c, pos, true, entities, false)
 }
 
-func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bool, entities []chunk.BlockEntity) {
+func (w *World) decodeGeneratedBlockEntities(c *Column, entities []chunk.BlockEntity) {
+	w.decodeBlockEntitiesFiltered(c, c.pos, c.dirty != nil, entities, true)
+}
+
+func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bool, entities []chunk.BlockEntity, notify bool) {
 	r := w.Range()
+	updated := false
 	for _, be := range entities {
 		if be.Pos.OutOfBounds(r) || (checkPos && chunkPosFromBlockPos(be.Pos) != pos) {
 			w.log.Debug("read column: skipping out-of-bounds block entity", "position", be.Pos, "chunk", pos)
@@ -336,11 +347,25 @@ func (w *World) decodeBlockEntitiesFiltered(c *Column, pos ChunkPos, checkPos bo
 			w.log.Error("read column: block with nbt does not implement NBTer", "block", fmt.Sprintf("%#v", b))
 			continue
 		}
-		decoded := DecodeNBT(nb, be.Data, w.conf.Blocks).(Block)
+		decoded, ok := DecodeNBT(nb, be.Data, w.conf.Blocks).(Block)
+		if !ok {
+			w.log.Error("read column: decoded block entity does not implement Block", "block", fmt.Sprintf("%#v", b))
+			continue
+		}
 		decoded = restoreCanonicalBlockActor(c.Chunk, be.Pos, decoded)
 		if tracked, ok := decoded.(PositionTrackingBlock); ok && tracked.TrackingHandle() != 0 {
 			decoded = tracked.WithTrackingHandle(w.TrackPosition(be.Pos, tracked.TrackingHandle()))
 		}
 		c.updateBlockEntity(be.Pos, decoded)
+		if notify {
+			updated = true
+			c.invalidateSubChunk(c.SubIndex(int16(be.Pos.Y())))
+			if len(c.viewers) > 0 {
+				w.viewBlockUpdate(c, be.Pos, decoded, 0)
+			}
+		}
+	}
+	if updated {
+		c.invalidateBlockEntityPayloads()
 	}
 }

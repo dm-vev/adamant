@@ -198,7 +198,7 @@ func paramToCommandNode(data *javadata.Table, p cmd.ParamInfo) (v777.CommandNode
 
 func commandArgumentProps(data *javadata.Table, val any) (v777.CommandArgumentProperties, bool) {
 	is264 := data != nil && data.Protocol() >= 778
-	switch val.(type) {
+	switch v := val.(type) {
 	case bool:
 		name := "brigadier:bool"
 		if is264 {
@@ -240,14 +240,20 @@ func commandArgumentProps(data *javadata.Table, val any) (v777.CommandArgumentPr
 	case mgl64.Vec3:
 		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:vec3")}, false
 	case []cmd.Target, cmd.Entities:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x00}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x00}, false
 	case cmd.OneEntity:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x01}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x01}, false
 	case cmd.Players:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x02}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x02}, false
 	case cmd.OnePlayer:
-		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x03}, true
+		return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:entity"), EntityFlag: 0x03}, false
 	case cmd.Enum:
+		switch v.Type() {
+		case "Item":
+			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:item_stack")}, false
+		case "Block":
+			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:block_state")}, false
+		}
 		if is264 {
 			return v777.CommandArgumentProperties{ParserID: cmdArgParserID(data, "minecraft:word")}, true
 		}
@@ -363,17 +369,37 @@ func completeCommandNames(commands map[string]cmd.Command, src cmd.Source, prefi
 	return out
 }
 
+func paramTokenWidth(v any) int {
+	if _, ok := v.(mgl64.Vec3); ok {
+		return 3
+	}
+	return 1
+}
+
 func (s *Session) completeCommandArg(cm cmd.Command, c Controllable, args []string, argIdx int, prefix string) []string {
+	if argIdx < 0 {
+		return nil
+	}
 	seen := make(map[string]struct{})
 	lowPrefix := strings.ToLower(prefix)
 	for _, overload := range cm.Params(c) {
-		if argIdx < 0 || argIdx >= len(overload) {
+		tokPos := 0
+		paramIdx := -1
+		for i, p := range overload {
+			w := paramTokenWidth(p.Value)
+			if argIdx >= tokPos && argIdx < tokPos+w {
+				paramIdx = i
+				break
+			}
+			tokPos += w
+		}
+		if paramIdx < 0 {
 			continue
 		}
-		if !overloadPrefixMatches(overload[:argIdx], args, c) {
+		if !overloadPrefixMatches(overload[:paramIdx], args, c) {
 			continue
 		}
-		p := overload[argIdx]
+		p := overload[paramIdx]
 		switch v := p.Value.(type) {
 		case cmd.SubCommand:
 			if strings.HasPrefix(strings.ToLower(p.Name), lowPrefix) {
@@ -401,11 +427,13 @@ func (s *Session) completeCommandArg(cm cmd.Command, c Controllable, args []stri
 }
 
 func overloadPrefixMatches(prefixParams []cmd.ParamInfo, typedArgs []string, src cmd.Source) bool {
-	if len(typedArgs) < len(prefixParams) {
-		return false
-	}
-	for i, p := range prefixParams {
-		arg := strings.ToLower(typedArgs[i])
+	tokPos := 0
+	for _, p := range prefixParams {
+		w := paramTokenWidth(p.Value)
+		if tokPos+w > len(typedArgs) {
+			return false
+		}
+		arg := strings.ToLower(typedArgs[tokPos])
 		switch v := p.Value.(type) {
 		case cmd.SubCommand:
 			if arg != strings.ToLower(p.Name) {
@@ -425,6 +453,7 @@ func overloadPrefixMatches(prefixParams []cmd.ParamInfo, typedArgs []string, src
 				return false
 			}
 		}
+		tokPos += w
 	}
 	return true
 }

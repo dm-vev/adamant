@@ -146,6 +146,13 @@ var playHandlers = map[int32]rawPacketHandler{
 
 func (s *Session) handleRawPacket(id int32, body []byte, tx *world.Tx, c Controllable) error {
 	wc := s.codec()
+	canonicalID := wc.CanonicalC2SID(codec.StatePlay, id)
+	if canonicalID == v777.PlayC2SCustomClickAction {
+		return nil
+	}
+	if canonicalID == v777.PlayC2SSetCreativeModeSlot && (c == nil || c.Dead() || !c.GameMode().CreativeInventory()) {
+		return nil
+	}
 	pk, err := wc.DecodePacket(codec.StatePlay, id, body)
 	if err != nil {
 		return err
@@ -329,6 +336,9 @@ func isSubmergedInWater(tx *world.Tx, c Controllable) bool {
 }
 
 func (s *Session) handleClientInformation(pk *v777.PlayC2SClientInformationPacket, tx *world.Tx, c Controllable) error {
+	if !s.clientInfoLimit.allow(time.Now(), 4, 8) {
+		return nil
+	}
 	if tag, err := language.Parse(pk.Language); err == nil && tag != language.Und {
 		s.locale = tag
 	}

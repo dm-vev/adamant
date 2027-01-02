@@ -256,7 +256,12 @@ func (s *Session) ViewLightUpdate(pos world.ChunkPos, dim world.Dimension, col *
 	if !loaded {
 		return
 	}
-	srcSections, targetSections, _, _, hasSky := dimensionChunkLayout(dim)
+	srcSections := len(col.Sub())
+	targetSections := srcSections
+	hasSky := false
+	if dim != nil {
+		srcSections, targetSections, _, _, hasSky = dimensionChunkLayout(dim)
+	}
 	ld := encodeChunkLight(col.Chunk, srcSections, targetSections, hasSky)
 	s.writePacket(&v777.PlayS2CLightUpdatePacket{
 		X:         pos.X(),
@@ -280,6 +285,11 @@ func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, min
 	if hl, ok := dim.(interface{ HasSkyLight() bool }); ok {
 		skyLight = hl.HasSkyLight()
 	}
+	if dim == world.End {
+		// Java 26.x (v775-v779) defines minecraft:the_end with has_skylight: 1,
+		// so empty sky masks trigger a 16x16 checkerboard lighting glitch.
+		skyLight = true
+	}
 	if dim == world.Nether && targetSections < netherJavaSections {
 		// Vanilla minecraft:the_nether expects 16 sections covering Y [0, 256).
 		targetSections = netherJavaSections
@@ -291,7 +301,7 @@ func dimensionChunkLayout(dim world.Dimension) (srcSections, targetSections, min
 func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([]byte, error) {
 	c := col.Chunk
 	srcSections, targetSections, minY, worldHeight, hasSky := dimensionChunkLayout(dim)
-	overrides := collectBlockStateOverrides(bm.meta.data, col.BlockEntities)
+	overrides := collectColumnBlockStateOverrides(bm, col)
 
 	hmWorld := make([]int32, 256)
 	hmMotion := make([]int32, 256)
@@ -308,7 +318,7 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 		sections[i] = encodeChunkSection(c, sub, secBaseY, minY, bm, overrides, hmWorld, hmMotion, hmMotionNoLeaves)
 	}
 
-	sectionBytes, err := v777.EncodeChunkSections(sections)
+	sectionBytes, err := v777.EncodeChunkSectionsWith(sections, bm.meta.data.Protocol() >= 778)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +348,32 @@ func encodeChunkPayload(dim world.Dimension, col *world.Column, bm *blockMap) ([
 	return out, nil
 }
 
+func collectColumnBlockStateOverrides(bm *blockMap, col *world.Column) map[cube.Pos]int32 {
+	if col == nil || len(col.BlockEntities) == 0 {
+		return nil
+	}
+	return collectBlockStateOverridesWithLiquid(bm.meta.data, col.BlockEntities, func(pos cube.Pos) bool {
+		return isColumnPosWaterlogged(bm, col, pos)
+	})
+}
+
+func isColumnPosWaterlogged(bm *blockMap, col *world.Column, pos cube.Pos) bool {
+	if bm == nil || col == nil || col.Chunk == nil {
+		return false
+	}
+	rng := col.Range()
+	if pos[1] < rng.Min() || pos[1] > rng.Max() {
+		return false
+	}
+	liq := col.Block(uint8(pos[0]&15), int16(pos[1]), uint8(pos[2]&15), 1)
+	return liq != bm.airRID && bm.liquidIsWater(liq)
+}
+
 func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Block) map[cube.Pos]int32 {
+	return collectBlockStateOverridesWithLiquid(data, bes, nil)
+}
+
+func collectBlockStateOverridesWithLiquid(data *javadata.Table, bes map[cube.Pos]world.Block, isWaterlogged func(cube.Pos) bool) map[cube.Pos]int32 {
 	var overrides map[cube.Pos]int32
 	for pos, b := range bes {
 		if p, ok := b.(block.Piston); ok {
@@ -346,6 +381,14 @@ func collectBlockStateOverrides(data *javadata.Table, bes map[cube.Pos]world.Blo
 				overrides = make(map[cube.Pos]int32, 4)
 			}
 			overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = mapPistonState(data, p)
+			continue
+		}
+		wet := isWaterlogged != nil && isWaterlogged(pos)
+		if sid, ok := mapChestBlockState(data, pos, b, wet); ok {
+			if overrides == nil {
+				overrides = make(map[cube.Pos]int32, 4)
+			}
+			overrides[cube.Pos{pos[0] & 15, pos[1], pos[2] & 15}] = sid
 			continue
 		}
 		cs, ok := b.(interface{ CanonicalState() world.BlockState })
@@ -536,6 +579,21 @@ func encodeSectionBiomes(meta *protoMeta, c *chunk.Chunk, secBaseY int) v777.Pal
 	r := c.Range()
 	minY, maxY := r.Min(), r.Max()
 
+	sampleBaseY := min(max(secBaseY, minY), maxY)
+	subIdx := int((int16(sampleBaseY) - int16(minY)) >> 4)
+	var st *chunk.PalettedStorage
+	if storages := c.BiomeStorages(); subIdx >= 0 && subIdx < len(storages) {
+		st = storages[subIdx]
+		if st != nil {
+			if _, bpi := st.Indices(); bpi == 0 {
+				return v777.NewSinglePalettedContainer(meta.mapBiomeID(st.At(0, 0, 0)))
+			}
+		}
+	}
+	if meta.data.Protocol() >= 778 {
+		return encodeSectionBiomesPerBlock(meta, c, st, secBaseY, minY, maxY)
+	}
+
 	var cells [biomeSectionCells]int32
 	var palette [8]int32
 	pLen := 0
@@ -588,6 +646,77 @@ func encodeSectionBiomes(meta *protoMeta, c *chunk.Chunk, secBaseY int) v777.Pal
 	return v777.PalettedContainer{
 		BitsPerEntry: uint8(meta.directBiomeBits),
 		Data:         v777.PackPalettedIndices(cells[:], meta.directBiomeBits),
+	}
+}
+
+// encodeSectionBiomesPerBlock encodes a 16x16x16 (4096-entry) biome PalettedContainer
+// matching Java Edition 26.4+ Strategy.createForBiomes (bitsPerAxis=4, maxIndirectBits=8).
+func encodeSectionBiomesPerBlock(meta *protoMeta, c *chunk.Chunk, st *chunk.PalettedStorage, secBaseY, minY, maxY int) v777.PalettedContainer {
+	var cells [chunkSectionCells]int32
+	inBounds := st != nil && secBaseY >= minY && secBaseY+15 <= maxY
+	var lastRaw uint32
+	var lastMapped int32
+	haveLast := false
+
+	for y := range 16 {
+		sampleY := int16(min(max(secBaseY+y, minY), maxY))
+		yOff := y << 8
+		for z := range 16 {
+			yzOff := yOff | (z << 4)
+			for x := range 16 {
+				var raw uint32
+				if inBounds {
+					raw = st.At(byte(x), byte(y), byte(z))
+				} else {
+					raw = c.Biome(uint8(x), sampleY, uint8(z))
+				}
+				if !haveLast || raw != lastRaw {
+					lastRaw = raw
+					lastMapped = meta.mapBiomeID(raw)
+					haveLast = true
+				}
+				cells[yzOff|x] = lastMapped
+			}
+		}
+	}
+	return buildBiomePalettedContainer264(meta.directBiomeBits, &cells)
+}
+
+func buildBiomePalettedContainer264(directBits int, cells *[chunkSectionCells]int32) v777.PalettedContainer {
+	first := cells[0]
+	uniform := true
+	for i := 1; i < chunkSectionCells; i++ {
+		if cells[i] != first {
+			uniform = false
+			break
+		}
+	}
+	if uniform {
+		return v777.NewSinglePalettedContainer(first)
+	}
+
+	var palette [256]int32
+	var indices [chunkSectionCells]int32
+	palette[0] = first
+	pLen := 1
+	var indexByID map[int32]int32
+
+	for i, bid := range cells {
+		idx := findOrAddPalette(&palette, &pLen, &indexByID, bid)
+		if idx < 0 {
+			gb := max(9, directBits)
+			return v777.PalettedContainer{
+				BitsPerEntry: uint8(gb),
+				Data:         v777.PackPalettedIndices(cells[:], gb),
+			}
+		}
+		indices[i] = idx
+	}
+	bpe := max(1, bits.Len(uint(pLen-1)))
+	return v777.PalettedContainer{
+		BitsPerEntry: uint8(bpe),
+		Palette:      append([]int32(nil), palette[:pLen]...),
+		Data:         v777.PackPalettedIndices(indices[:], bpe),
 	}
 }
 
@@ -813,6 +942,10 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		}
 	case "minecraft:campfire":
 		translateCampfireNBT(raw, out)
+	case "minecraft:end_gateway":
+		translateEndGatewayNBT(raw, out)
+	case "minecraft:mob_spawner":
+		translateMobSpawnerNBT(raw, out)
 	case "minecraft:brushable_block":
 		if dirVal, hasDir := raw["brush_direction"]; hasDir {
 			if dir := toIntValue(dirVal); dir >= 0 && dir <= 5 {
@@ -827,6 +960,55 @@ func translateBlockEntityNBT(javaName string, raw map[string]any) map[string]any
 		}
 	}
 	return out
+}
+
+func translateMobSpawnerNBT(raw, out map[string]any) {
+	if entID, ok := raw["EntityIdentifier"].(string); ok && entID != "" {
+		cid := world.CanonicalEntityTypeID(entID)
+		if !strings.ContainsRune(cid, ':') {
+			cid = "minecraft:" + cid
+		}
+		out["SpawnData"] = map[string]any{
+			"entity": map[string]any{
+				"id": cid,
+			},
+		}
+	}
+	for _, key := range []string{
+		"Delay",
+		"MinSpawnDelay",
+		"MaxSpawnDelay",
+		"SpawnCount",
+		"MaxNearbyEntities",
+		"RequiredPlayerRange",
+		"SpawnRange",
+	} {
+		if v, ok := raw[key]; ok {
+			if s16, ok := v.(int16); ok {
+				out[key] = s16
+			} else {
+				out[key] = int16(toIntValue(v))
+			}
+		}
+	}
+}
+
+func translateEndGatewayNBT(raw, out map[string]any) {
+	if age, ok := raw["Age"].(int64); ok {
+		out["Age"] = age
+	} else {
+		out["Age"] = int64(toIntValue(raw["Age"]))
+	}
+	if exact, ok := raw["ExactTeleport"].(uint8); ok && exact != 0 {
+		out["ExactTeleport"] = byte(1)
+	}
+	if ep, ok := raw["ExitPortal"].(map[string]any); ok {
+		out["exit_portal"] = []int32{
+			int32(toIntValue(ep["X"])),
+			int32(toIntValue(ep["Y"])),
+			int32(toIntValue(ep["Z"])),
+		}
+	}
 }
 
 func translateCampfireNBT(raw, out map[string]any) {

@@ -82,7 +82,7 @@ func (b *enderDragonBehaviour) fly(e *Ent, tx *world.Tx, prevRot cube.Rotation) 
 	if horizontal := math.Sqrt(xdd*xdd + zdd*zdd); horizontal > 0 {
 		ydd = mgl64.Clamp(ydd/horizontal, -maxSpeed, maxSpeed)
 	}
-	vel[1] += ydd * .01
+	vel[1] += ydd * .1
 	yaw := wrapDegrees32(float32(e.data.Rot[0]))
 	aim := normalizeVec3(target.pos.Sub(pos))
 	yawRad := yaw * float32(math.Pi/180)
@@ -128,7 +128,7 @@ func (b *enderDragonBehaviour) placeParts(dragon *enderDragon, live bool) {
 	b.parts[dragonPartBody] = pos.Add(mgl64.Vec3{float64(ss1 * .5), 0, float64(-cc1 * .5)})
 	b.parts[dragonPartWing1] = pos.Add(mgl64.Vec3{float64(cc1 * 4.5), 2, float64(ss1 * 4.5)})
 	b.parts[dragonPartWing2] = pos.Add(mgl64.Vec3{float64(cc1 * -4.5), 2, float64(ss1 * -4.5)})
-	if live && b.hurtTime <= 0 {
+	if live && b.hurtTime <= 0 && !dragonSitting(b.phase) {
 		for _, wing := range [2]int{dragonPartWing1, dragonPartWing2} {
 			b.knockBack(dragon, b.partBox(wing).GrowVec3(mgl64.Vec3{4, 2, 4}).Translate(mgl64.Vec3{0, -2, 0}))
 		}
@@ -146,7 +146,7 @@ func (b *enderDragonBehaviour) placeParts(dragon *enderDragon, live bool) {
 	b.parts[dragonPartHead] = pos.Add(mgl64.Vec3{float64(ss2 * 6.5 * ccTilt), float64(yOffset + ssTilt*6.5), float64(-cc2 * 6.5 * ccTilt)})
 	b.parts[dragonPartNeck] = pos.Add(mgl64.Vec3{float64(ss2 * 5.5 * ccTilt), float64(yOffset + ssTilt*5.5), float64(-cc2 * 5.5 * ccTilt)})
 	for i := range 3 {
-		p0 := b.flightSample(12+i*2, e)
+		p0 := b.flightSample(4+i*2, e)
 		r := yaw*float32(math.Pi/180) + wrapDegrees32(p0.yaw-p5.yaw)*float32(math.Pi/180)
 		ss, cc := vanilla.Sin(float64(r)), vanilla.Cos(float64(r))
 		dd := float32(i+1) * 2
@@ -305,16 +305,30 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 			damage = 0
 		}
 	}
-	if part != "head" && part != "neck" {
+	if !bypassesInvulnerability(src) && part != "head" && part != "neck" {
 		damage = damage/4 + min(damage, 1)
 	}
-	if damage < .01 {
+	if _, isVoid := src.(VoidDamageSource); !isVoid && damage < .01 {
 		return 0, false
 	}
 	if !dragonDamageAllowed(src) {
 		return 0, true
 	}
 	before := d.Health()
+	// /kill (and other bypassesInvulnerability lethal hits) kill the dragon
+	// directly instead of clamping to 1 HP for the dying flight (Bedrock
+	// 0x5997148 cause == 0xD, Java EnderDragon.kill()).
+	if bypassesInvulnerability(src) && before-float64(damage) <= 0 {
+		d.viewAction(HurtAction{})
+		b.health.AddHealth(-b.health.Health())
+		b.dead = true
+		if b.fight != nil {
+			b.fight.UpdateDragon(d.tx, d)
+			b.fight.SetDragonKilled(d.tx, d)
+		}
+		_ = d.CloseIn(d.tx)
+		return before, true
+	}
 	if !b.reallyHurt(d, damage) {
 		return 0, true
 	}
@@ -323,10 +337,56 @@ func (d *enderDragon) HurtPart(part string, amount float64, src world.DamageSour
 		b.sittingDamage += float32(dealt)
 		if b.sittingDamage > .25*float32(d.MaxHealth()) {
 			b.sittingDamage = 0
-			b.setPhase(d.tx, dragonTakeoff)
+			b.setPhase(d.tx, d.Ent, dragonTakeoff)
 		}
 	}
 	return dealt, true
+}
+
+// HurtByCommand applies command-originated damage (/damage) directly to the
+// dragon, bypassing combat-only source filtering and part multipliers while
+// preserving the normal invulnerability window and dying-phase transition.
+func (d *enderDragon) HurtByCommand(damage float64, _ world.DamageSource) (float64, bool) {
+	b := d.behaviour()
+	if d.Dead() || b.phase == dragonDying || damage < 0 {
+		return 0, false
+	}
+	before := d.Health()
+	if !b.reallyHurt(d, float32(damage)) {
+		return 0, false
+	}
+	return before - d.Health(), true
+}
+
+// DeflectProjectile bounces arrows, tridents and wind charges off a perched
+// dragon, setting them alight for one second without changing ownership.
+func (d *enderDragon) DeflectProjectile(e *Ent, m *Movement, vel mgl64.Vec3) bool {
+	b := d.behaviour()
+	if d.Dead() || b.phase == dragonHovering || !dragonSitting(b.phase) {
+		return false
+	}
+	switch e.H().Type().EncodeEntity() {
+	case "minecraft:arrow", "minecraft:spectral_arrow", "minecraft:thrown_trident", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge":
+	default:
+		return false
+	}
+	e.SetOnFire(time.Second)
+	rebound := vel.Mul(-0.1)
+	if rebound.LenSqr() < 1e-6 {
+		away := e.Position().Sub(d.Position())
+		if away.LenSqr() < 1e-6 {
+			away = mgl64.Vec3{0, 1, 0}
+		}
+		rebound = away.Normalize().Mul(0.1)
+	}
+	rot := cube.Rotation{e.data.Rot.Yaw() + 180, -e.data.Rot.Pitch()}
+	e.data.Vel = rebound
+	e.data.Rot = rot
+	m.vel = rebound
+	m.dvel = rebound.Sub(vel)
+	m.rot = rot
+	m.rotChanged = true
+	return true
 }
 
 // reallyHurt ports LivingEntity.hurtServer for the dragon: damage within
@@ -347,10 +407,14 @@ func (b *enderDragonBehaviour) reallyHurt(d *enderDragon, damage float32) bool {
 		d.viewAction(HurtAction{})
 	}
 	b.health.AddHealth(-float64(damage))
-	if b.health.Health() <= 0 && !dragonSitting(b.phase) {
-		// EnderDragon.handleKillingBlow.
+	if b.health.Health() <= 0 {
+		// EnderDragon.handleKillingBlow (Bedrock 0x5997318 applies even while sitting).
 		b.health.AddHealth(1 - b.health.Health())
-		b.setPhase(d.tx, dragonDying)
+		wasDying := b.phase == dragonDying
+		b.setPhase(d.tx, d.Ent, dragonDying)
+		if wasDying {
+			world.BroadcastEntityState(d.tx, d)
+		}
 	}
 	return true
 }
@@ -384,12 +448,14 @@ func (d *enderDragon) CrystalDestroyed(tx *world.Tx, crystal world.Entity, pos c
 	b := d.behaviour()
 	player := dragonPlayerAttacker(source)
 	if player == nil && tx.World().Difficulty() != world.DifficultyPeaceful {
-		player = dragonNearestPlayer(tx, d.Ent, pos.Vec3(), 0, false, nil)
+		player = dragonNearestPlayer(tx, d.Ent, pos.Vec3(), 64, false, nil)
 	}
 	if b.nearestCrystal != nil && b.nearestCrystal == crystal.H() {
 		d.HurtPart("head", 10, ExplosionDamageSource{Source: world.NewEntityExplosionSource(crystal, 6)})
 	}
-	b.crystalDestroyed(d.Ent, tx, player)
+	if !dragonSitting(b.phase) {
+		b.crystalDestroyed(d.Ent, tx, player)
+	}
 }
 
 func dragonPlayerAttacker(src world.DamageSource) world.Entity {
@@ -411,7 +477,7 @@ func dragonPlayerAttacker(src world.DamageSource) world.Entity {
 }
 
 func dragonDamageAllowed(src world.DamageSource) bool {
-	if dragonPlayerAttacker(src) != nil {
+	if dragonPlayerAttacker(src) != nil || bypassesInvulnerability(src) {
 		return true
 	}
 	// Java's ALWAYS_HURTS_ENDER_DRAGONS tag expands to is_explosion.

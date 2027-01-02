@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -65,7 +66,7 @@ type dragonPhases struct {
 
 // setPhase ports EnderDragonPhaseManager.setPhase: the old phase ends and the
 // new one begins, unless the dragon is in it already.
-func (b *enderDragonBehaviour) setPhase(tx *world.Tx, p dragonPhase) {
+func (b *enderDragonBehaviour) setPhase(tx *world.Tx, e *Ent, p dragonPhase) {
 	if b.phaseSet && b.phase == p {
 		return
 	}
@@ -98,6 +99,9 @@ func (b *enderDragonBehaviour) setPhase(tx *world.Tx, p dragonPhase) {
 		ph.dyingTarget, ph.dyingTime = dragonTarget{}, 0
 	case dragonHovering:
 		ph.hoverTarget = dragonTarget{}
+	}
+	if tx != nil && e != nil {
+		world.BroadcastEntityState(tx, &enderDragon{Ent: e})
 	}
 }
 
@@ -132,7 +136,7 @@ func (b *enderDragonBehaviour) flySpeed() float32 {
 		return 1.5
 	case dragonChargingPlayer, dragonDying:
 		return 3
-	case dragonHovering:
+	case dragonStrafePlayer, dragonHovering:
 		return 1
 	}
 	return .6
@@ -164,7 +168,7 @@ func (b *enderDragonBehaviour) tickPhase(e *Ent, tx *world.Tx) {
 	case dragonSittingScanning:
 		b.tickSittingScanning(e, tx)
 	case dragonSittingAttacking:
-		b.tickSittingAttacking(tx)
+		b.tickSittingAttacking(e, tx)
 	case dragonSittingFlaming:
 		b.tickSittingFlaming(e, tx)
 	case dragonChargingPlayer:
@@ -216,7 +220,7 @@ func (b *enderDragonBehaviour) circleNode(r *vanilla.Random, current int, clockw
 
 // tickHoldingPattern ports DragonHoldingPatternPhase.doServerTick.
 func (b *enderDragonBehaviour) tickHoldingPattern(e *Ent, tx *world.Tx) {
-	if dist := b.ph.holdTarget.distanceSqr(e.Position()); dist < 100 || dist > 22500 {
+	if dist := b.ph.holdTarget.distanceSqr(e.Position()); dist < 100 || dist > 22500 || b.inWall {
 		b.holdingPatternTarget(e, tx)
 	}
 }
@@ -230,10 +234,10 @@ func (b *enderDragonBehaviour) holdingPatternTarget(e *Ent, tx *world.Tx) {
 			crystals = b.fight.AliveCrystals()
 		}
 		if randInt(tx.RegionRandom(), crystals+3) == 0 {
-			b.setPhase(tx, dragonLandingApproach)
+			b.setPhase(tx, e, dragonLandingApproach)
 			return
 		}
-		player := dragonNearestPlayer(tx, e, egg.Vec3(), 0, false, nil)
+		player := dragonNearestPlayer(tx, e, egg.Vec3(), 64, true, nil)
 		distSqr := 64.0
 		if player != nil {
 			distSqr = distToCenterSqr(egg, player.Position()) / 512
@@ -267,7 +271,7 @@ func (b *enderDragonBehaviour) crystalDestroyed(e *Ent, tx *world.Tx, player wor
 
 // strafePlayer ports DragonHoldingPatternPhase.strafePlayer.
 func (b *enderDragonBehaviour) strafePlayer(e *Ent, tx *world.Tx, player world.Entity) {
-	b.setPhase(tx, dragonStrafePlayer)
+	b.setPhase(tx, e, dragonStrafePlayer)
 	b.setStrafeTarget(e, tx, player)
 }
 
@@ -298,8 +302,12 @@ func (b *enderDragonBehaviour) tickStrafe(e *Ent, tx *world.Tx) {
 	if ph.strafeAttack != nil {
 		attack, _ = ph.strafeAttack.Entity(tx)
 	}
-	if attack == nil {
-		b.setPhase(tx, dragonHoldingPattern)
+	if attack == nil || !canBeSeenAsEnemy(attack) {
+		b.setPhase(tx, e, dragonHoldingPattern)
+		return
+	}
+	if l, ok := attack.(Living); ok && l.Dead() {
+		b.setPhase(tx, e, dragonHoldingPattern)
 		return
 	}
 	pos, tp := e.Position(), attack.Position()
@@ -339,11 +347,12 @@ func (b *enderDragonBehaviour) tickStrafe(e *Ent, tx *world.Tx) {
 	start := mgl64.Vec3{head[0] - view[0], head[1] + .5 + .5, head[2] - view[2]}
 	targetY := tp[1] + attack.H().Type().BBox(attack).Height()*.5
 	spawnDragonFireballFrom(e, start, mgl64.Vec3{tp[0], targetY, tp[2]}, tx)
+	tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.shoot", Volume: 2, Pitch: float64((tx.RegionRandom().NextFloat()-tx.RegionRandom().NextFloat())*.2 + 1)})
 	ph.strafeCharge = 0
 	if ph.strafePath.valid {
 		ph.strafePath.finish()
 	}
-	b.setPhase(tx, dragonHoldingPattern)
+	b.setPhase(tx, e, dragonHoldingPattern)
 }
 
 // tickTakeoff ports DragonTakeoffPhase.doServerTick.
@@ -352,7 +361,7 @@ func (b *enderDragonBehaviour) tickTakeoff(e *Ent, tx *world.Tx) {
 	if !ph.takeoffFirst && ph.takeoffPath.valid {
 		egg := b.podium(tx, true)
 		if distToCenterSqr(egg, e.Position()) >= 100 {
-			b.setPhase(tx, dragonHoldingPattern)
+			b.setPhase(tx, e, dragonHoldingPattern)
 		}
 		return
 	}
@@ -372,7 +381,6 @@ func (b *enderDragonBehaviour) tickTakeoff(e *Ent, tx *world.Tx) {
 	}
 	ph.takeoffPath = b.findPath(tx, current, target, nil)
 	if ph.takeoffPath.valid {
-		ph.takeoffPath.advance()
 		navigate(tx.RegionRandom(), &ph.takeoffPath, &ph.takeoffTarget)
 	}
 }
@@ -382,14 +390,14 @@ func (b *enderDragonBehaviour) tickCharge(e *Ent, tx *world.Tx) {
 	ph := &b.ph
 	switch {
 	case !ph.chargeTarget.set:
-		b.setPhase(tx, dragonHoldingPattern)
+		b.setPhase(tx, e, dragonHoldingPattern)
 	case ph.chargeSince > 0:
 		ph.chargeSince++
 		if ph.chargeSince-1 >= 10 {
-			b.setPhase(tx, dragonHoldingPattern)
+			b.setPhase(tx, e, dragonHoldingPattern)
 		}
 	default:
-		if dist := ph.chargeTarget.distanceSqr(e.Position()); dist < 100 || dist > 22500 {
+		if dist := ph.chargeTarget.distanceSqr(e.Position()); dist < 100 || dist > 22500 || b.inWall {
 			ph.chargeSince++
 		}
 	}

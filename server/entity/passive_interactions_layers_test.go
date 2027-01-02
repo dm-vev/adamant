@@ -81,8 +81,9 @@ func TestS31UniversalAnger(t *testing.T) {
 				opts.Position[0] += 3
 				other := passiveTestMob(t, tx, tc.spawn(opts))
 				var reset *resetUniversalAngerTargetGoal
-				for _, target := range m.AI.Targets.goals {
-					if goal, ok := target.goal.(*resetUniversalAngerTargetGoal); ok {
+				for i := range m.AI.Targets.Len() {
+					target, _ := m.AI.Targets.At(i)
+					if goal, ok := target.(*resetUniversalAngerTargetGoal); ok {
 						reset = goal
 					}
 				}
@@ -116,8 +117,9 @@ func TestS31GolemTargetsAndSnowball(t *testing.T) {
 		for _, m := range []*Mob{iron, snow} {
 			m.Behaviour().(interface{ registerGoals(*Mob) }).registerGoals(m)
 			found := false
-			for _, target := range m.AI.Targets.goals {
-				g, ok := target.goal.(*nearestAttackableTargetGoal)
+			for i := range m.AI.Targets.Len() {
+				target, _ := m.AI.Targets.At(i)
+				g, ok := target.(*nearestAttackableTargetGoal)
 				if !ok || g.IsType == nil || !g.IsType(blaze) {
 					continue
 				}

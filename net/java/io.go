@@ -315,6 +315,16 @@ type Reader struct {
 // NewReader returns a Reader of the fields of a packet.
 func NewReader(b []byte) *Reader { return &Reader{b: b} }
 
+// SetMaxNBTElements caps the total network NBT tags and list elements decoded
+// by r and any readers derived from r via SubReader.
+func (r *Reader) SetMaxNBTElements(limit int) {
+	if limit <= 0 {
+		return
+	}
+	rem := limit
+	r.nbtBudget = &rem
+}
+
 func (r *Reader) ensureNBTBudget() *int {
 	if r.nbtBudget == nil {
 		rem := maxNetworkNBTElements
@@ -816,7 +826,7 @@ func (c *nbtElementCounter) walkList() error {
 	if err != nil {
 		return err
 	}
-	if n < 0 {
+	if n < 0 || (elemTag == tagEnd && n > 0) {
 		return errFrame
 	}
 	if err := c.charge(int(n)); err != nil {

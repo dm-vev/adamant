@@ -437,3 +437,64 @@ func TestConnectRacingClose(t *testing.T) {
 		t.Fatal("closed Host retained non-nil rta conn")
 	}
 }
+
+func TestFriendRequestsCoalescedAndPanicIsolated(t *testing.T) {
+	d := &directory{}
+	srv := httptest.NewServer(d)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var (
+		mu    sync.Mutex
+		calls int
+	)
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+
+	h, err := Publish(ctx, Config{
+		Token:             func(context.Context) (string, string, error) { return "XBL3.0 x=1;token", "2535400000000001", nil },
+		NetherNetID:       77,
+		PlayerMessagingID: "pmid-1",
+		Endpoints:         Endpoints{SessionDirectory: srv.URL, RTA: "ws" + strings.TrimPrefix(srv.URL, "http") + "/connect"},
+		FriendRequests: func() {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			if n == 1 {
+				close(firstStarted)
+				<-releaseFirst
+				panic("friend request callback panic")
+			}
+			if n == 2 {
+				close(secondDone)
+			}
+		},
+	}, Status{HostName: "Adamant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close(ctx)
+
+	d.mu.Lock()
+	ws := d.rta
+	d.mu.Unlock()
+	if err := ws.WriteMessage(true, []byte(`[3,8,{"NotificationType":"IncomingFriendRequestCountChanged"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	<-firstStarted
+	// Burst 20 events while first is running; they must coalesce to a single follow-up call.
+	for range 20 {
+		if err := ws.WriteMessage(true, []byte(`[3,8,{"NotificationType":"IncomingFriendRequestCountChanged"}]`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(releaseFirst)
+	select {
+	case <-secondDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("coalesced follow-up FriendRequests notification did not run after panic")
+	}
+}

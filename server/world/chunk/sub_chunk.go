@@ -87,7 +87,7 @@ func (sub *SubChunk) Empty() bool {
 // Layer returns a certain block storage/layer from a sub chunk. If no storage at the layer exists, the layer
 // is created, as well as all layers between the current highest layer and the new highest layer.
 func (sub *SubChunk) Layer(layer uint8) *PalettedStorage {
-	for uint8(len(sub.storages)) <= layer {
+	for len(sub.storages) <= int(layer) {
 		// Keep appending to storages until the requested layer is achieved. Makes working with new layers
 		// much easier.
 		sub.storages = append(sub.storages, emptyStorage(sub.air))
@@ -103,7 +103,7 @@ func (sub *SubChunk) Layers() []*PalettedStorage {
 // Block returns the runtime ID of the block located at the given X, Y and Z. X, Y and Z must be in a
 // range of 0-15.
 func (sub *SubChunk) Block(x, y, z byte, layer uint8) uint32 {
-	if uint8(len(sub.storages)) <= layer {
+	if len(sub.storages) <= int(layer) {
 		return sub.air
 	}
 	return sub.storages[layer].At(x, y, z)

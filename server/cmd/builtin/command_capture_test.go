@@ -113,6 +113,9 @@ func (c *captureWorlds) seed(tx *world.Tx) world.Entity {
 	tx.SetBlock(cube.Pos{0, 68, 0}, dirt, nil)
 	tx.SetBlock(cube.Pos{1, 68, 0}, stone, nil)
 	tx.SetBlock(cube.Pos{3, 64, 3}, block.NewChest(), nil)
+	<-c.nether.Exec(func(ntx *world.Tx) {
+		_ = ntx.Block(cube.Pos{0, 64, 0})
+	})
 
 	cow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{5.5, 64, 5.5}, Rotation: cube.Rotation{90, 10}}))
 	other := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{-3.5, 64, 2.5}}))

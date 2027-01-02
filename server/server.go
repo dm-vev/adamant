@@ -49,7 +49,8 @@ type Server struct {
 	operators *operatorsList
 	bans      *banList
 	// roles is permissions.json, the roles of players.
-	roles *roleList
+	roles       *roleList
+	roleLimiter roleRequestLimiter
 	// audit is the audit log, nil if the server keeps none.
 	audit *audit.Log
 	// commandLevels are the levels of [Permissions.Commands] by the names
@@ -201,6 +202,7 @@ func (srv *Server) CloseOnProgramEnd() {
 	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		defer signal.Stop(c)
+		defer srv.recoverGoroutine("CloseOnProgramEnd")
 		select {
 		case <-c:
 		case <-srv.idleStop:

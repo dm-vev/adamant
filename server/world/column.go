@@ -66,8 +66,8 @@ type Column struct {
 	// column whose generation panicked, which is not saved either: it
 	// would keep what the generator made of it so far, instead of being
 	// generated again. loadErrLogged is set once that was logged.
-	loadErr       error
-	loadErrLogged bool
+	loadErr        error
+	loadErrLogged  bool
 	InhabitedTime  uint64
 	inhabitedStamp uint64
 	// Native LevelChunk::mSnowRandomValue is independent of the level RNG

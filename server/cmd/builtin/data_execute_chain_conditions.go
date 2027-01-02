@@ -256,6 +256,9 @@ func conditionBiome(t executeTest) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
+	if !t.tx.ChunkLoaded(world.ChunkPosition(pos)) {
+		return 0, 5, fmt.Errorf("that position is not loaded")
+	}
 	want := strings.TrimPrefix(t.words[4], "minecraft:")
 	return boolCount(world.CanonicalBiomeName(t.tx.Biome(pos)) == want), 5, nil
 }
@@ -278,6 +281,10 @@ func conditionBlocks(t executeTest) (int, int, error) {
 	lo, hi := cube.Min(corners[0], corners[1]), cube.Max(corners[0], corners[1])
 	if _, ok := boxVolumeWithin(lo, hi, t.tx.World().GameRuleInt("max_block_modifications")); !ok {
 		return 0, 0, fmt.Errorf("too many blocks in the specified area")
+	}
+	destHi, fits := posAddNoOverflow(corners[2], hi.Sub(lo))
+	if !fits || !chunksLoaded(t.tx, lo, hi) || !chunksLoaded(t.tx, corners[2], destHi) {
+		return 0, 11, fmt.Errorf("that position is not loaded")
 	}
 	return regionMatches(t.tx, lo, hi, corners[2], t.words[10] == "masked"), 11, nil
 }

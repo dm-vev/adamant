@@ -53,11 +53,18 @@ type StructurePlacement struct {
 // origin and the size passed, leaving out structure voids. If entities is
 // true, the entities in the box other than players are copied too.
 func (tx *Tx) CaptureStructure(origin cube.Pos, size [3]int, entities bool) *StructureTemplate {
-	t := NewStructureTemplate(size)
-	t.origin = origin
 	if size[0] < 1 || size[1] < 1 || size[2] < 1 {
+		t := NewStructureTemplate(size)
+		t.origin = origin
 		return t
 	}
+	if _, ok := structureTemplateVolume(size); !ok {
+		t := NewStructureTemplate([3]int{})
+		t.origin = origin
+		return t
+	}
+	t := NewStructureTemplate(size)
+	t.origin = origin
 	w := tx.World()
 	r := tx.Range()
 	for i := range t.blocks {
@@ -178,16 +185,34 @@ func (tx *Tx) PlaceStructure(t *StructureTemplate, pos cube.Pos, p StructurePlac
 	}
 	interval := p.AnimationDuration / time.Duration(len(steps))
 	tx.placeStructureBlocks(steps[0], p.KnownShape)
-	for i, step := range steps[1:] {
-		last := i == len(steps)-2
-		w.DoAfter(interval*time.Duration(i+1), func(tx *Tx) {
-			tx.placeStructureBlocks(step, p.KnownShape)
-			if last {
-				placeEntities(tx)
-			}
-		})
-	}
+	w.scheduleStructureAnimation(steps[1:], interval, p.KnownShape, placeEntities)
 	return true
+}
+
+func (w *World) scheduleStructureAnimation(steps [][]structurePlacement, interval time.Duration, knownShape bool, placeEntities func(*Tx)) {
+	if len(steps) == 0 || w.closed.Load() {
+		return
+	}
+	if interval <= 0 {
+		w.DoAfter(0, func(tx *Tx) {
+			for _, step := range steps {
+				if w.closed.Load() {
+					return
+				}
+				tx.placeStructureBlocks(step, knownShape)
+			}
+			placeEntities(tx)
+		})
+		return
+	}
+	w.DoAfter(interval, func(tx *Tx) {
+		tx.placeStructureBlocks(steps[0], knownShape)
+		if len(steps) == 1 {
+			placeEntities(tx)
+			return
+		}
+		w.scheduleStructureAnimation(steps[1:], interval, knownShape, placeEntities)
+	})
 }
 
 // placeStructureBlocks sets the blocks of a structure, then sends block
@@ -199,7 +224,9 @@ func (tx *Tx) placeStructureBlocks(placements []structurePlacement, knownShape b
 		b := p.b
 		if p.data != nil {
 			if n, ok := b.(NBTer); ok {
-				b = DecodeNBT(n, p.data, reg).(Block)
+				if decoded, ok := DecodeNBT(n, p.data, reg).(Block); ok {
+					b = decoded
+				}
 			}
 		}
 		tx.SetBlock(p.pos, b, opts)

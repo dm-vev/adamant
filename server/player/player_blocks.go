@@ -1,6 +1,7 @@
 package player
 
 import (
+	"math"
 	"math/rand/v2"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,10 @@ type breakingState struct {
 // immediately and the block will not be broken. StartBreaking will stop the breaking of any block that the
 // player might be breaking before this method is called.
 func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
+	if p.tryExtinguishFire(pos, face) {
+		p.AbortBreaking()
+		return
+	}
 	if p.breaking && pos == p.breakingPos {
 		// The client continues breaking the block it breaks, as it says
 		// with ContinueDestroyBlock: the break keeps its start.
@@ -44,20 +49,12 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	if !p.canReachBlock(pos) || !p.Permissions().Allows(client.AbilityMine) {
 		return
 	}
-	if _, air := p.tx.Block(pos).(block.Air); air {
-		// The block was air, so it can't be broken by the player.
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
 		return
 	}
-	if _, ok := p.tx.Block(pos.Side(face)).(block.Fire); ok {
-		ctx := NewEventContext(p.tx, p)
-		if p.Handler().HandleFireExtinguish(ctx, pos); ctx.Cancelled() {
-			// Resend the block because on client side that was extinguished
-			p.resendNearbyBlocks(pos, face)
-			return
-		}
-
-		p.tx.SetBlock(pos.Side(face), nil, nil)
-		p.tx.PlaySound(pos.Vec3(), sound.FireExtinguish{})
+	if _, air := b.(block.Air); air {
+		// The block was air, so it can't be broken by the player.
 		return
 	}
 
@@ -74,8 +71,10 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	if p.Handler().HandleStartBreak(ctx, pos); ctx.Cancelled() {
 		return
 	}
-	if punchable, ok := p.tx.Block(pos).(block.Punchable); ok {
-		punchable.Punch(pos, face, p.tx, p)
+	if cur, ok := p.tx.BlockLoaded(pos); ok {
+		if punchable, ok := cur.(block.Punchable); ok {
+			punchable.Punch(pos, face, p.tx, p)
+		}
 	}
 
 	p.breaking, p.breakingFace = true, face
@@ -93,6 +92,44 @@ func (p *Player) StartBreaking(pos cube.Pos, face cube.Face) {
 	releaseBorrowedViewers(p.tx, viewers, release)
 }
 
+// extinguishFire fires HandleFireExtinguish for firePos and removes the fire
+// with the extinguish sound and arm swing unless cancelled.
+func (p *Player) extinguishFire(firePos cube.Pos) {
+	ctx := NewEventContext(p.tx, p)
+	if p.Handler().HandleFireExtinguish(ctx, firePos); ctx.Cancelled() {
+		p.resendNearbyBlocks(firePos)
+		return
+	}
+	p.tx.SetBlock(firePos, nil, nil)
+	p.tx.PlaySound(firePos.Vec3Centre(), sound.FireExtinguish{})
+	p.SwingArm()
+}
+
+// tryExtinguishFire extinguishes fire at pos or on the clicked face if the
+// player may reach and edit it, returning true when fire was handled.
+func (p *Player) tryExtinguishFire(pos cube.Pos, face cube.Face) bool {
+	if !p.canReachBlock(pos) || !p.GameMode().AllowsEditing() || !p.Permissions().Allows(client.AbilityMine) {
+		return false
+	}
+	firePos := pos
+	b, loaded := p.tx.BlockLoaded(firePos)
+	if !loaded {
+		return false
+	}
+	if _, ok := b.(block.Fire); !ok {
+		firePos = pos.Side(face)
+		b, loaded = p.tx.BlockLoaded(firePos)
+		if !loaded {
+			return false
+		}
+		if _, ok := b.(block.Fire); !ok {
+			return false
+		}
+	}
+	p.extinguishFire(firePos)
+	return true
+}
+
 // cannotBreakInCreative reports whether i prevents breaking blocks in creative mode,
 // matching vanilla Java (sword, mace, trident).
 func cannotBreakInCreative(i world.Item) bool {
@@ -107,8 +144,12 @@ func cannotBreakInCreative(i world.Item) bool {
 // breakTime returns the time needed to break a block at the position passed, taking into account the item
 // held, if the player is on the ground/underwater and if the player has any effects.
 func (p *Player) breakTime(pos cube.Pos) time.Duration {
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return math.MaxInt64
+	}
 	held, _ := p.HeldItems()
-	return block.BreakDuration(p.tx.Block(pos), held, p.breakContext())
+	return block.BreakDuration(b, held, p.breakContext())
 }
 
 // breakContext returns the block.BreakContext describing the status effects and environment currently
@@ -178,7 +219,10 @@ func (p *Player) ContinueBreaking(face cube.Face) {
 		return
 	}
 	pos := p.breakingPos
-	b := p.tx.Block(pos)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
 	p.tx.AddParticle(pos.Vec3(), particle.PunchBlock{Block: b, Face: face})
 
 	if p.breakCounter++; p.breakCounter%5 == 0 {
@@ -279,7 +323,14 @@ func (p *Player) BreakBlock(pos cube.Pos) {
 		p.resendNearbyBlocks(pos)
 		return
 	}
-	b := p.tx.Block(pos)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
+	if _, isFire := b.(block.Fire); isFire {
+		p.extinguishFire(pos)
+		return
+	}
 	if _, air := b.(block.Air); air {
 		// Don't do anything if the position broken is already air.
 		return
@@ -392,7 +443,10 @@ func (p *Player) PickBlock(pos cube.Pos) {
 		return
 	}
 
-	b := p.tx.Block(pos)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return
+	}
 
 	var pickedItem item.Stack
 	if pi, ok := b.(block.Pickable); ok {
@@ -481,6 +535,9 @@ func (p *Player) resendNearbyBlock(pos cube.Pos) {
 		// This is a safety check. Without it, clients could request block resends for arbitrary world positions
 		// (including unloaded chunks). A malicious client could repeatedly trigger such requests and force the server
 		// to allocate memory for chunks, potentially exhausting RAM.
+		return
+	}
+	if !p.tx.ChunkLoaded(world.ChunkPosition(pos)) {
 		return
 	}
 	b := p.tx.Block(pos)

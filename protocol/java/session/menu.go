@@ -64,8 +64,8 @@ func (s *Session) OpenMenu(m *menu.Menu, tx *world.Tx) {
 			return
 		}
 		cols := int32(0)
-		if m.Inventory() != nil && m.Inventory().Size() > 2 {
-			cols = int32((m.Inventory().Size() - 2) / 3)
+		if isChestedMountMenu(m) {
+			cols = int32(m.Inventory().Size() / 3)
 		}
 		s.writePacket(&v777.PlayS2CMountScreenOpenPacket{
 			ContainerID:      cid,
@@ -129,13 +129,14 @@ func (s *Session) sendInitialMenuProperties(m *menu.Menu, tx *world.Tx, cid int3
 				Durations() (remaining, max, cook time.Duration)
 			}); ok {
 				rem, maxDur, cook := sm.Durations()
-				remT := int(rem.Milliseconds() / 50)
-				maxT := int(maxDur.Milliseconds() / 50)
+				remT := rem.Milliseconds() / 50
+				maxT := maxDur.Milliseconds() / 50
 				if remT > 0 && maxT > 0 {
-					litTicks = int16((remT*int(total) + maxT - 1) / maxT)
+					scaled := (remT*int64(total) + maxT - 1) / maxT
+					litTicks = int16(max(0, min(scaled, int64(total))))
 					litMaxTicks = total
 				}
-				cookTicks = int16(cook.Milliseconds() / 50)
+				cookTicks = int16(max(0, min(cook.Milliseconds()/50, int64(total))))
 			}
 		}
 		s.writePacket(&v777.PlayS2CContainerSetDataPacket{ContainerID: cid, IDField: 0, Value: litTicks})
@@ -181,6 +182,7 @@ func (s *Session) CloseMenu(_ *menu.Menu, clientRequested bool) {
 	ex.anvilNameSet = false
 	ex.anvilNameUsed = false
 	ex.lecternBook = item.Stack{}
+	ex.merchantOffers = nil
 	ex.selectedTrade = 0
 	ex.merchantOffers = nil
 	ex.selectedStonecutter = 0
@@ -385,6 +387,10 @@ func (s *Session) ViewTrades(_ *menu.Menu, merchant entity.Merchant, offers []en
 			showProgress, canRestock = false, false
 		}
 	}
+	ex = s.extras()
+	ex.mu.Lock()
+	ex.merchantOffers = slices.Clone(offers)
+	ex.mu.Unlock()
 	s.writePacket(&v777.PlayS2CMerchantOffersPacket{
 		ContainerID:   cid,
 		Offers:        wireOffers,
@@ -532,6 +538,9 @@ func resolveJavaMenuSpec(m *menu.Menu, tx *world.Tx) (typeName string, slots int
 		if m.ContainerKind() == entity.ContainerMinecartHopper {
 			return "minecraft:hopper", 5, orTitle(title, "Minecart with Hopper")
 		}
+		if isChestedMountMenu(m) {
+			return "minecraft:generic_9x3", 2 + m.Inventory().Size(), orTitle(title, "Chest")
+		}
 		sz := 27
 		if m.Inventory() != nil {
 			sz = m.Inventory().Size()
@@ -609,9 +618,19 @@ func orTitle(title, fallback string) string {
 	return fallback
 }
 
+func isChestedMountMenu(m *menu.Menu) bool {
+	if m == nil || m.Kind() != menu.Entity || m.ContainerKind() != entity.ContainerMount || m.Inventory() == nil {
+		return false
+	}
+	return m.Inventory().Size() != 2
+}
+
 func menuSlotCountOf(m *menu.Menu) int {
 	switch m.Kind() {
 	case menu.Generic, menu.EnderChest, menu.Virtual, menu.Entity:
+		if isChestedMountMenu(m) {
+			return 2 + m.Inventory().Size()
+		}
 		if m.Inventory() != nil {
 			return m.Inventory().Size()
 		}
@@ -656,6 +675,13 @@ func (s *Session) openMenuSlotToGameSlot(m *menu.Menu, slot int) (menu.Slot, boo
 		return menu.Slot{}, false
 	}
 	if m.Inventory() != nil && isInventoryBackedMenu(m.Kind()) {
+		if isChestedMountMenu(m) {
+			if slot < 2 {
+				return menu.Slot{}, false
+			}
+			idx := slot - 2
+			return menu.Slot{Inv: m.Inventory(), Index: idx}, idx >= 0 && idx < m.Inventory().Size()
+		}
 		idx := slot
 		if m.Kind() == menu.BrewingStand {
 			idx = javaToServerBrewingSlot(slot)

@@ -70,7 +70,7 @@ protocol/bedrock/netconn	method	Shared.Encode	func(w *github.com/dm-vev/adamant/
 protocol/bedrock/netconn	method	Shared.ID	func() uint32
 protocol/bedrock/netconn	method	Shared.Unwrap	func() github.com/dm-vev/adamant/net/bedrock/proto.Packet
 protocol/bedrock/netconn	type	Config	struct{Log *log/slog.Logger; MaximumPlayers int; BypassesPlayerLimit func(identity github.com/dm-vev/adamant/net/bedrock/login.Identity, xboxLive bool) bool; MaxLogins int; MaxPerAddress int; StatusProvider protocol/bedrock/netconn.StatusProvider; AuthenticationDisabled bool; ResourcePacks []*github.com/dm-vev/adamant/net/bedrock/resource.Pack; TexturePacksRequired bool; Validate func(identity github.com/dm-vev/adamant/net/bedrock/login.Identity, client github.com/dm-vev/adamant/net/bedrock/login.ClientData) error; Allow func(addr net.Addr, identity github.com/dm-vev/adamant/net/bedrock/login.Identity, client github.com/dm-vev/adamant/net/bedrock/login.ClientData, xboxLive bool) (string, bool); Batches github.com/dm-vev/adamant/net/bedrock.Config; Compression github.com/dm-vev/adamant/net/bedrock.Compression; Protocols []*protocol/bedrock/internal/versions.Protocol; Primary *protocol/bedrock/internal/versions.Protocol}
-protocol/bedrock/netconn	type	Conn	struct{l *protocol/bedrock/netconn.Listener; t protocol/bedrock/netconn.transport; nn *github.com/dm-vev/adamant/net/nethernet.Conn; b *github.com/dm-vev/adamant/net/bedrock.Conn; comp github.com/dm-vev/adamant/net/bedrock.Compression; proto *protocol/bedrock/internal/versions.Protocol; identity github.com/dm-vev/adamant/net/bedrock/login.Identity; xboxLive bool; client github.com/dm-vev/adamant/net/bedrock/login.ClientData; cacheEnabled sync/atomic.Bool; chunkRadius sync/atomic.Int32; shieldID sync/atomic.Int32; runtimeID uint64; deferred [][]byte; converted []github.com/dm-vev/adamant/net/bedrock/proto.Packet; limits [8]protocol/bedrock/netconn.limitBucket; writeMu sync.Mutex; w github.com/dm-vev/adamant/net/bedrock/wire.Writer; bw *github.com/dm-vev/adamant/net/bedrock.BatchWriter; batchFn func(*github.com/dm-vev/adamant/net/bedrock.BatchWriter) error; writeBatchFn func(github.com/dm-vev/adamant/net/bedrock/proto.Packet) error; pendingBatch []github.com/dm-vev/adamant/net/bedrock/proto.Packet; pendingPanic func(github.com/dm-vev/adamant/net/bedrock/proto.Packet, any); closeOnce sync.Once; connected time.Time; source net/netip.Prefix; slot bool}
+protocol/bedrock/netconn	type	Conn	struct{l *protocol/bedrock/netconn.Listener; t protocol/bedrock/netconn.transport; nn *github.com/dm-vev/adamant/net/nethernet.Conn; b *github.com/dm-vev/adamant/net/bedrock.Conn; comp github.com/dm-vev/adamant/net/bedrock.Compression; proto *protocol/bedrock/internal/versions.Protocol; identity github.com/dm-vev/adamant/net/bedrock/login.Identity; xboxLive bool; client github.com/dm-vev/adamant/net/bedrock/login.ClientData; cacheEnabled sync/atomic.Bool; chunkRadius sync/atomic.Int32; shieldID sync/atomic.Int32; runtimeID uint64; deferred [][]byte; deferredBytes int; converted []github.com/dm-vev/adamant/net/bedrock/proto.Packet; limits [10]protocol/bedrock/netconn.limitBucket; writeMu sync.Mutex; w github.com/dm-vev/adamant/net/bedrock/wire.Writer; bw *github.com/dm-vev/adamant/net/bedrock.BatchWriter; batchFn func(*github.com/dm-vev/adamant/net/bedrock.BatchWriter) error; writeBatchFn func(github.com/dm-vev/adamant/net/bedrock/proto.Packet) error; pendingBatch []github.com/dm-vev/adamant/net/bedrock/proto.Packet; pendingPanic func(github.com/dm-vev/adamant/net/bedrock/proto.Packet, any); closeOnce sync.Once; connected time.Time; source net/netip.Prefix; slot bool}
 protocol/bedrock/netconn	type	DisconnectError	string
 protocol/bedrock/netconn	type	GameData	struct{WorldName string; WorldSeed int64; Difficulty int32; EntityUniqueID int64; EntityRuntimeID uint64; PlayerGameMode int32; PersonaDisabled bool; CustomSkinsDisabled bool; EmoteChatMuted bool; BaseGameVersion string; PlayerPosition [3]float32; Pitch float32; Yaw float32; Dimension int32; WorldSpawn [3]int32; EditorWorldType int32; CreatedInEditor bool; ExportedFromEditor bool; WorldGameMode int32; Hardcore bool; XBLBroadcastMode int32; GameRules []github.com/dm-vev/adamant/net/bedrock/proto/v2259.GameRule; Time int64; DayCycleLockTime int32; Blocks []github.com/dm-vev/adamant/net/bedrock/proto/v2259.BlockEntry; Items []github.com/dm-vev/adamant/net/bedrock/proto/v2259.ItemEntry; PlayerMovementSettings github.com/dm-vev/adamant/net/bedrock/proto/v2259.PlayerMovementSettings; ServerAuthoritativeInventory bool; Experiments []github.com/dm-vev/adamant/net/bedrock/proto/v2259.ExperimentData; PlayerPermissions uint8; ChunkRadius int32; ClientSideGeneration bool; ChatRestrictionLevel uint8; DisablePlayerInteractions bool; UseBlockNetworkIDHashes bool; PropertyData map[string]any; Dimensions []github.com/dm-vev/adamant/net/bedrock/proto/v2259.DimensionDefinition}
 protocol/bedrock/netconn	type	Listener	struct{cfg protocol/bedrock/netconn.Config; batches github.com/dm-vev/adamant/net/bedrock.Config; protocols []*protocol/bedrock/internal/versions.Protocol; nn *github.com/dm-vev/adamant/net/nethernet.Listener; keys *github.com/dm-vev/adamant/net/bedrock/login.Keys; incoming chan *protocol/bedrock/netconn.Conn; players sync/atomic.Int32; done chan struct{}; admitMu sync.Mutex; logins int; addresses map[net/netip.Prefix]int; once sync.Once; wg sync.WaitGroup; staticMu sync.Mutex; statics map[protocol/bedrock/netconn.staticKey][]byte; key *crypto/ecdsa.PrivateKey}
@@ -310,7 +310,7 @@ protocol/bedrock/session	type	Diagnostics	struct{AverageFramesPerSecond float64;
 protocol/bedrock/session	type	EmoteHandler	struct{LastEmote time.Time}
 protocol/bedrock/session	type	InteractHandler	struct{}
 protocol/bedrock/session	type	InventoryTransactionHandler	struct{}
-protocol/bedrock/session	type	ItemStackRequestHandler	struct{currentRequest int32; changes map[byte]map[byte]protocol/bedrock/session.changeInfo; responseChanges map[int32]map[*server/item/inventory.Inventory]map[byte]protocol/bedrock/session.responseChange; recordedResp []protocol/bedrock/session.respUndo; batch *server/menu.Tx; multiCraft *protocol/bedrock/session.multiCraft; autoCraft *protocol/bedrock/session.autoCraft; current time.Time; ignoreDestroy bool}
+protocol/bedrock/session	type	ItemStackRequestHandler	struct{currentRequest int32; changes map[byte]map[byte]protocol/bedrock/session.changeInfo; responseChanges map[int32]map[*server/item/inventory.Inventory]map[byte]protocol/bedrock/session.responseChange; pendingSlotReqs map[protocol/bedrock/session.invSlotKey]map[int32]struct{}; recordedResp []protocol/bedrock/session.respUndo; batch *server/menu.Tx; multiCraft *protocol/bedrock/session.multiCraft; autoCraft *protocol/bedrock/session.autoCraft; current time.Time; lastPrune time.Time; ignoreDestroy bool}
 protocol/bedrock/session	type	LecternUpdateHandler	struct{}
 protocol/bedrock/session	type	ListenConfig	struct{Log *log/slog.Logger; EmoteChatMuted bool; Blocks server/world.BlockRegistry; Primary *protocol/bedrock/internal/versions.Protocol; Allowed []*protocol/bedrock/internal/versions.Protocol; Interceptors []protocol/bedrock/session.PacketInterceptor}
 protocol/bedrock/session	type	Listener	struct{l protocol/bedrock/session.ConnListener; conf protocol/bedrock/session.ListenConfig; contentMu sync.Mutex; content map[*protocol/bedrock/internal/versions.Protocol]*protocol/bedrock/session.startContent}
@@ -496,7 +496,7 @@ protocol/java/session	type	Controllable	interface{Absorption() float64; Effects(
 protocol/java/session	type	ListenConfig	struct{Log *log/slog.Logger; AuthEnabled bool; CompressionThreshold int; MaxPlayers int; MaxChunkRadius int; Allower server.Allower; StatusProvider func() github.com/dm-vev/adamant/net/java.Status; Blocks server/world.BlockRegistry; SessionServerURL string; SessionHTTPClient *net/http.Client; Primary *protocol/java/internal/versions.Protocol; Allowed []*protocol/java/internal/versions.Protocol}
 protocol/java/session	type	Listener	struct{jl *github.com/dm-vev/adamant/net/java.Listener; conf protocol/java/session.ListenConfig; key *github.com/dm-vev/adamant/net/java.ServerKey; x25519Key *github.com/dm-vev/adamant/net/java.X25519ServerKey; sessions *github.com/dm-vev/adamant/net/java.SessionClient; ctx context.Context; cancel context.CancelFunc; ready chan server/client.Join; done chan struct{}; once sync.Once; wg sync.WaitGroup; slotsMu sync.Mutex; activeSlots int; handshakeSem chan struct{}; loginIPMu sync.Mutex; loginByIP map[string]int; hasJoinedMu sync.Mutex; hasJoinedGlob protocol/java/session.tokenBucket; hasJoinedIP map[string]*protocol/java/session.ipRateBucket; hasJoinedLastSweep time.Time}
 protocol/java/session	type	Options	struct{Identity server/client.Identity; Profile server/client.Profile; Properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; Skin server/player/skin.Skin; Locale golang.org/x/text/language.Tag; ViewDistance int32; MainHand int32; SkinParts uint8; HasClientInfo bool; Protocol *protocol/java/internal/versions.Protocol}
-protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockUpdatesLayer0 map[server/block/cube.Pos]struct{}; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn int32; titleStay int32; titleFadeOut int32; breaking sync/atomic.Pointer[protocol/java/session.breakingState]; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
+protocol/java/session	type	Session	struct{conf protocol/java/session.Config; conn *github.com/dm-vev/adamant/net/java.Conn; proto *protocol/java/internal/versions.Protocol; wireCodec *github.com/dm-vev/adamant/net/java/proto/codec.Codec; data *protocol/java/internal/javadata.Table; slotKey *server/world.SlotKey; identity server/client.Identity; profile server/client.Profile; properties []github.com/dm-vev/adamant/net/java/proto/v777.ProfileProperty; skin server/player/skin.Skin; locale golang.org/x/text/language.Tag; viewDistance sync/atomic.Int32; mainHand sync/atomic.Int32; skinParts sync/atomic.Uint32; skinPartsSet sync/atomic.Bool; cachedGameMode sync/atomic.Int32; teardownStarted sync/atomic.Bool; connOnce sync.Once; closing sync/atomic.Bool; ent *server/world.EntityHandle; control sync/atomic.Pointer[protocol/java/session.Controllable]; viewLayer *server/world.ViewLayer; viewLayerActive sync/atomic.Bool; packetsMu sync.Mutex; pendingPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; holdPackets int; heldPackets []github.com/dm-vev/adamant/net/java/proto/v777.Packet; flushCh chan struct{}; connWriteMu sync.Mutex; inboxMu sync.Mutex; inbox []protocol/java/session.receivedPacket; inboxSpare []protocol/java/session.receivedPacket; inboxBytes int; inboxClosed bool; inboxOverflow bool; lastActivity sync/atomic.Int64; blockReg server/world.BlockRegistry; chunkLoader *server/world.Loader; chunkRadius sync/atomic.Int32; maxChunkRadius int32; chunksEvictDirty sync/atomic.Bool; dimMu sync.RWMutex; lastChunkPos server/world.ChunkPos; lastChunkRadius int32; dim server/world.Dimension; spawnPos server/block/cube.Pos; spawnDim server/world.Dimension; loadedChunksMu sync.Mutex; loadedChunks map[server/world.ChunkPos]struct{}; chunksPerTick sync/atomic.Int32; chunkBatchPending sync/atomic.Bool; blockUpdatesMu sync.Mutex; blockUpdates map[server/block/cube.Pos]int32; blockUpdatesLayer0 map[server/block/cube.Pos]struct{}; blockEntityUpdates map[server/block/cube.Pos]server/world.Block; blockAckSeq sync/atomic.Int32; keepAliveMu sync.Mutex; keepAliveID int64; keepAliveSent time.Time; keepAlivePending bool; latency sync/atomic.Int64; respawnedChunkReset sync/atomic.Bool; lastWorldSeed int64; hasWorldSeed bool; worldAge sync/atomic.Int64; dayTime sync/atomic.Int64; timePaused sync/atomic.Bool; knownWeatherRain sync/atomic.Bool; knownWeatherThunder sync/atomic.Bool; blockStatesCachedOnce sync.Once; chunkBatch sync/atomic.Pointer[protocol/java/session.chunkBatchState]; entityMu sync.RWMutex; entityRuntimeIDs map[*server/world.EntityHandle]int32; entities map[int32]*server/world.EntityHandle; entityUUIDs map[*server/world.EntityHandle]github.com/google/uuid.UUID; nextEntityID sync/atomic.Int32; hiddenEntities map[github.com/google/uuid.UUID]struct{}; hidesEntities sync/atomic.Bool; trackedPosMu sync.Mutex; trackedPos map[int32]protocol/java/session.trackedEntityState; extrasOnce sync.Once; extrasState protocol/java/session.sessionExtras; inv *server/item/inventory.Inventory; offHand *server/item/inventory.Inventory; enderChest *server/item/inventory.Inventory; ui *server/item/inventory.Inventory; armour *server/item/inventory.Armour; heldSlot sync/atomic.Pointer[uint32]; menu sync/atomic.Pointer[server/menu.Menu]; menuMu sync.Mutex; menuContainerID int32; menuStateID sync/atomic.Int32; menuTypeID int32; cursorItem server/item.Stack; teleportMu sync.Mutex; teleportID int32; teleportPos github.com/go-gl/mathgl/mgl64.Vec3; teleportRot server/block/cube.Rotation; hasTeleportRot bool; awaitingTeleport bool; moving sync/atomic.Bool; handlingInput sync/atomic.Bool; inDrain sync/atomic.Bool; resyncDirty sync/atomic.Bool; handlingArrived time.Time; commandsDirty sync/atomic.Bool; chatLimit protocol/java/session.tokenBucket; cmdLimit protocol/java/session.tokenBucket; suggestLimit protocol/java/session.tokenBucket; pingLimit protocol/java/session.tokenBucket; clientInfoLimit protocol/java/session.tokenBucket; bookEditLimit protocol/java/session.tokenBucket; creativeDropLimit protocol/java/session.tokenBucket; bossBarMu sync.Mutex; bossBars map[string]github.com/google/uuid.UUID; scoreboardMu sync.Mutex; scoreboardName string; scoreboardLines []string; titleFadeIn sync/atomic.Int32; titleStay sync/atomic.Int32; titleFadeOut sync/atomic.Int32; breaking sync/atomic.Pointer[protocol/java/session.breakingState]; lastPos github.com/go-gl/mathgl/mgl64.Vec3; lastRot server/block/cube.Rotation; onGround bool}
 protocol/java/text	func	AppendJSON	func(dst []byte, t server/text.Text) []byte
 protocol/java/text	func	JSON	func(t server/text.Text) string
 protocol/java/text	func	MarshalNBT	func(t server/text.Text) ([]byte, error)
@@ -668,7 +668,7 @@ server	type	PermissionConfig	struct{DefaultLevel server/cmd.Level; OperatorLevel
 server	type	PlayerLimitBypasser	interface{BypassesPlayerLimit(id server/client.Identity) bool}
 server	type	ReconnectPolicy	uint8
 server	type	SaveHold	struct{Held bool; Ready bool; Err error; Folder string; Files []server.HoldFile; Checkpoint server/world/mcdb.CheckpointRecord}
-server	type	Server	struct{conf server.Config; once sync.Once; doneOnce sync.Once; done chan struct{}; closeErr error; started sync/atomic.Pointer[time.Time]; closing sync/atomic.Bool; clock func() time.Time; world *server/world.World; dimensions map[server/world.Dimension]*server/world.World; defaultDimension server/world.Dimension; whitelist *server.Whitelist; operators *server.operatorsList; bans *server.banList; roles *server.roleList; audit *server/audit.Log; commandLevels sync/atomic.Pointer[map[string]server/cmd.Level]; known *server.knownPlayers; idleTimeout sync/atomic.Int64; idleStop chan struct{}; listeners []server.Listener; listenersPending sync/atomic.Bool; services []server.Service; listening []sync/atomic.Bool; incoming chan server.incoming; metrics *github.com/dm-vev/adamant/net/metrics.Registry; stats server.serverStats; events server/event.Bus; players server.players; playersSkipped sync/atomic.Bool; playersInWorld bool; checkpoints server.checkpointer; playerSaves server.playerSaves; backups server.backups; pwg sync.WaitGroup; wg sync.WaitGroup}
+server	type	Server	struct{conf server.Config; once sync.Once; doneOnce sync.Once; done chan struct{}; closeErr error; started sync/atomic.Pointer[time.Time]; closing sync/atomic.Bool; clock func() time.Time; world *server/world.World; dimensions map[server/world.Dimension]*server/world.World; defaultDimension server/world.Dimension; whitelist *server.Whitelist; operators *server.operatorsList; bans *server.banList; roles *server.roleList; roleLimiter server.roleRequestLimiter; audit *server/audit.Log; commandLevels sync/atomic.Pointer[map[string]server/cmd.Level]; known *server.knownPlayers; idleTimeout sync/atomic.Int64; idleStop chan struct{}; listeners []server.Listener; listenersPending sync/atomic.Bool; services []server.Service; listening []sync/atomic.Bool; incoming chan server.incoming; metrics *github.com/dm-vev/adamant/net/metrics.Registry; stats server.serverStats; events server/event.Bus; players server.players; playersSkipped sync/atomic.Bool; playersInWorld bool; checkpoints server.checkpointer; playerSaves server.playerSaves; backups server.backups; pwg sync.WaitGroup; wg sync.WaitGroup}
 server	type	Service	interface{Close() error; Start(srv *server.Server) error}
 server	type	Status	struct{Name string; SubName string; PlayerCount int; MaxPlayers int}
 server	type	StatusProvider	interface{ServerStatus(playerCount int, maxPlayers int) server.Status}
@@ -1153,7 +1153,6 @@ server/block	method	Azalea.Hash	func() (uint64, uint64)
 server/block	method	Azalea.LightDiffusionLevel	func() uint8
 server/block	method	Azalea.Model	func() server/world.BlockModel
 server/block	method	Azalea.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	Azalea.ReplaceableBy	func(server/world.Block) bool
 server/block	method	Azalea.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	Bamboo.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	Bamboo.BreakInfo	func() server/block.BreakInfo
@@ -1580,7 +1579,6 @@ server/block	method	CactusFlower.Hash	func() (uint64, uint64)
 server/block	method	CactusFlower.LightDiffusionLevel	func() uint8
 server/block	method	CactusFlower.Model	func() server/world.BlockModel
 server/block	method	CactusFlower.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	CactusFlower.ReplaceableBy	func(server/world.Block) bool
 server/block	method	CactusFlower.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	Cake.Activate	func(pos server/block/cube.Pos, _ server/block/cube.Face, tx *server/world.Tx, u server/item.User, _ *server/item.UseContext) bool
 server/block	method	Cake.BreakInfo	func() server/block.BreakInfo
@@ -2673,6 +2671,7 @@ server/block	method	EndGateway.LightDiffusionLevel	func() uint8
 server/block	method	EndGateway.LightEmissionLevel	func() uint8
 server/block	method	EndGateway.Model	func() server/world.BlockModel
 server/block	method	EndGateway.Tick	func(_ int64, pos server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	EndGatewayCooldownAction.BlockAction	func()
 server/block	method	EndPortal.DecodeNBT	func(map[string]any) any
 server/block	method	EndPortal.EncodeBlock	func() (string, map[string]any)
 server/block	method	EndPortal.EncodeNBT	func() map[string]any
@@ -2682,6 +2681,7 @@ server/block	method	EndPortal.Hash	func() (uint64, uint64)
 server/block	method	EndPortal.LightDiffusionLevel	func() uint8
 server/block	method	EndPortal.LightEmissionLevel	func() uint8
 server/block	method	EndPortal.Model	func() server/world.BlockModel
+server/block	method	EndPortal.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	EndPortal.Portal	func() server/world.Dimension
 server/block	method	EndPortalFrame.ComparatorOutput	func(*server/world.Tx, server/block/cube.Pos) uint8
 server/block	method	EndPortalFrame.EncodeBlock	func() (string, map[string]any)
@@ -2800,7 +2800,6 @@ server/block	method	FireflyBush.Hash	func() (uint64, uint64)
 server/block	method	FireflyBush.LightDiffusionLevel	func() uint8
 server/block	method	FireflyBush.Model	func() server/world.BlockModel
 server/block	method	FireflyBush.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	FireflyBush.ReplaceableBy	func(server/world.Block) bool
 server/block	method	FireflyBush.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	FletchingTable.BreakInfo	func() server/block.BreakInfo
 server/block	method	FletchingTable.EncodeBlock	func() (string, map[string]any)
@@ -2843,7 +2842,6 @@ server/block	method	FloweringAzalea.Hash	func() (uint64, uint64)
 server/block	method	FloweringAzalea.LightDiffusionLevel	func() uint8
 server/block	method	FloweringAzalea.Model	func() server/world.BlockModel
 server/block	method	FloweringAzalea.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	FloweringAzalea.ReplaceableBy	func(server/world.Block) bool
 server/block	method	FloweringAzalea.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	FrogSpawn.BreakInfo	func() server/block.BreakInfo
 server/block	method	FrogSpawn.EncodeBlock	func() (string, map[string]any)
@@ -3433,6 +3431,7 @@ server/block	method	LeafLitter.Hash	func() (uint64, uint64)
 server/block	method	LeafLitter.LightDiffusionLevel	func() uint8
 server/block	method	LeafLitter.Model	func() server/world.BlockModel
 server/block	method	LeafLitter.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	LeafLitter.ReplaceableBy	func(server/world.Block) bool
 server/block	method	LeafLitter.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	LeafLitter.WithFacing	func(facing server/block/cube.Direction) server/world.Block
 server/block	method	Leaves.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
@@ -3886,7 +3885,6 @@ server/block	method	PaleHangingMoss.Hash	func() (uint64, uint64)
 server/block	method	PaleHangingMoss.LightDiffusionLevel	func() uint8
 server/block	method	PaleHangingMoss.Model	func() server/world.BlockModel
 server/block	method	PaleHangingMoss.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
-server/block	method	PaleHangingMoss.ReplaceableBy	func(server/world.Block) bool
 server/block	method	PaleHangingMoss.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	PaleMossBlock.BoneMeal	func(pos server/block/cube.Pos, tx *server/world.Tx) server/item.BoneMealResult
 server/block	method	PaleMossBlock.BreakInfo	func() server/block.BreakInfo
@@ -4049,6 +4047,7 @@ server/block	method	Portal.Model	func() server/world.BlockModel
 server/block	method	Portal.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
 server/block	method	Portal.PillarAxis	func() server/block/cube.Axis
 server/block	method	Portal.Portal	func() server/world.Dimension
+server/block	method	Portal.ProjectileBBox	func(server/block/cube.Pos, server/world.BlockSource, server/world.Entity) []server/block/cube.BBox
 server/block	method	Portal.RandomTick	func(pos server/block/cube.Pos, tx *server/world.Tx, r *math/rand/v2.Rand)
 server/block	method	Portal.WithAxis	func(axis server/block/cube.Axis) server/world.Block
 server/block	method	Potato.AlwaysConsumable	func() bool
@@ -4524,6 +4523,7 @@ server/block	method	SeaGrass.Hash	func() (uint64, uint64)
 server/block	method	SeaGrass.LightDiffusionLevel	func() uint8
 server/block	method	SeaGrass.Model	func() server/world.BlockModel
 server/block	method	SeaGrass.NeighbourUpdateTick	func(pos server/block/cube.Pos, _ server/block/cube.Pos, tx *server/world.Tx)
+server/block	method	SeaGrass.ReplaceableBy	func(b server/world.Block) bool
 server/block	method	SeaGrass.SideClosed	func(server/block/cube.Pos, server/block/cube.Pos, *server/world.Tx) bool
 server/block	method	SeaGrass.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	SeaGrassType.String	func() string
@@ -5180,7 +5180,6 @@ server/block	method	Tripwire.Placed	func(pos server/block/cube.Pos, tx *server/w
 server/block	method	Tripwire.PlayerWillDestroy	func(pos server/block/cube.Pos, tx *server/world.Tx, source server/world.DamageSource)
 server/block	method	Tripwire.ReconstructMissingState	func(pos server/block/cube.Pos, missing []string, bs server/world.BlockSource) server/world.Block
 server/block	method	Tripwire.ReconstructionOrder	func() int
-server/block	method	Tripwire.ReplaceableBy	func(server/world.Block) bool
 server/block	method	Tripwire.ScheduledTick	func(pos server/block/cube.Pos, tx *server/world.Tx, _ *math/rand/v2.Rand)
 server/block	method	Tripwire.UseOnBlock	func(pos server/block/cube.Pos, face server/block/cube.Face, _ github.com/go-gl/mathgl/mgl64.Vec3, tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool
 server/block	method	TripwireHook.BreakInfo	func() server/block.BreakInfo
@@ -5483,7 +5482,7 @@ server/block	type	Andesite	struct{server/block.solid; server/block.bassDrum; Pol
 server/block	type	Anvil	struct{server/block.gravityAffected; server/block.transparent; Type server/block.AnvilType; Facing server/block/cube.Direction}
 server/block	type	AnvilType	struct{server/block.anvil}
 server/block	type	Attachment	struct{hanging bool; facing server/block/cube.Direction; o server/block/cube.Orientation}
-server/block	type	Azalea	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	Azalea	struct{server/block.transparent; server/block.empty}
 server/block	type	Bamboo	struct{server/block.transparent; server/block.bass; Ready bool; Thick bool; LeafSize server/block.BambooLeafSize}
 server/block	type	BambooBlock	struct{server/block.solid; server/block.bass; Axis server/block/cube.Axis; Stripped bool}
 server/block	type	BambooLeafSize	struct{server/block.bamboo}
@@ -5527,7 +5526,7 @@ server/block	type	Bush	struct{server/block.transparent; server/block.replaceable
 server/block	type	Button	struct{server/block.transparent; server/block.empty; Type server/block.ButtonType; Facing server/block/cube.Face; Pressed bool}
 server/block	type	ButtonType	struct{button server/block.buttonType}
 server/block	type	Cactus	struct{server/block.transparent; Age int}
-server/block	type	CactusFlower	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	CactusFlower	struct{server/block.transparent; server/block.empty}
 server/block	type	Cake	struct{server/block.transparent; server/block.sourceWaterDisplacer; Bites int}
 server/block	type	Calcite	struct{server/block.solid; server/block.bassDrum}
 server/block	type	CalcitePillar	struct{server/block.solid; server/block.bassDrum; Axis server/block/cube.Axis}
@@ -5639,6 +5638,7 @@ server/block	type	EmeraldOre	struct{server/block.solid; server/block.bassDrum; T
 server/block	type	EnchantingTable	struct{server/block.transparent; server/block.bassDrum; server/block.sourceWaterDisplacer}
 server/block	type	EndBricks	struct{server/block.solid; server/block.bassDrum}
 server/block	type	EndGateway	struct{server/block.transparent; server/block.empty; age *sync/atomic.Int64; teleportCooldown *sync/atomic.Int32; exitPortal server/block/cube.Pos; hasExitPortal bool; exactTeleport bool}
+server/block	type	EndGatewayCooldownAction	struct{server/block.action}
 server/block	type	EndPortal	struct{server/block.transparent}
 server/block	type	EndPortalFrame	struct{server/block.bassDrum; Eye bool; Facing server/block/cube.Direction}
 server/block	type	EndRod	struct{server/block.transparent; server/block.flowingWaterDisplacer; Facing server/block/cube.Face}
@@ -5657,14 +5657,14 @@ server/block	type	Fern	struct{server/block.replaceable; server/block.transparent
 server/block	type	Fire	struct{server/block.replaceable; server/block.transparent; server/block.empty; Type server/block.FireType; Age int; North bool; East bool; South bool; West bool; Up bool}
 server/block	type	FireDamageSource	struct{}
 server/block	type	FireType	struct{server/block.fire}
-server/block	type	FireflyBush	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	FireflyBush	struct{server/block.transparent; server/block.empty}
 server/block	type	FlammabilityInfo	struct{Encouragement int; Flammability int; LavaFlammable bool}
 server/block	type	Flammable	interface{FlammabilityInfo() server/block.FlammabilityInfo}
 server/block	type	FletchingTable	struct{server/block.solid; server/block.bass}
 server/block	type	Flower	struct{server/block.empty; server/block.transparent; Type server/block.FlowerType}
 server/block	type	FlowerPot	struct{server/block.transparent; Plant server/world.Block}
 server/block	type	FlowerType	struct{server/block.flower}
-server/block	type	FloweringAzalea	struct{server/block.transparent; server/block.replaceable; server/block.empty}
+server/block	type	FloweringAzalea	struct{server/block.transparent; server/block.empty}
 server/block	type	Frictional	interface{Friction() float64}
 server/block	type	FrogSpawn	struct{server/block.transparent; server/block.empty}
 server/block	type	Froglight	struct{server/block.solid; Type server/block.FroglightType; Axis server/block/cube.Axis}
@@ -5731,7 +5731,7 @@ server/block	type	Lapis	struct{server/block.solid}
 server/block	type	LapisOre	struct{server/block.solid; server/block.bassDrum; Type server/block.OreType}
 server/block	type	Lava	struct{server/block.empty; Still bool; Depth int; Falling bool}
 server/block	type	LavaDamageSource	struct{}
-server/block	type	LeafLitter	struct{server/block.empty; server/block.transparent; AdditionalCount int; Facing server/block/cube.Direction}
+server/block	type	LeafLitter	struct{server/block.empty; server/block.transparent; server/block.replaceable; AdditionalCount int; Facing server/block/cube.Direction}
 server/block	type	LeashAttachable	interface{LeashAttachable() bool}
 server/block	type	Leaves	struct{server/block.leaves; server/block.sourceWaterDisplacer; Type server/block.LeavesType; Persistent bool; ShouldUpdate bool}
 server/block	type	LeavesType	struct{server/block.leavesType}
@@ -5788,7 +5788,7 @@ server/block	type	Oxidisable	interface{CanOxidate() bool; OxidationLevel() serve
 server/block	type	PackedIce	struct{server/block.solid}
 server/block	type	PackedIceBricks	struct{server/block.solid}
 server/block	type	PackedMud	struct{server/block.solid}
-server/block	type	PaleHangingMoss	struct{server/block.transparent; server/block.replaceable; server/block.empty; Tip bool}
+server/block	type	PaleHangingMoss	struct{server/block.transparent; server/block.empty; Tip bool}
 server/block	type	PaleMossBlock	struct{server/block.solid}
 server/block	type	PaleMossCarpet	struct{server/block.carpet; server/block.transparent; server/block.sourceWaterDisplacer; NorthConnection server/block.WallConnectionType; EastConnection server/block.WallConnectionType; SouthConnection server/block.WallConnectionType; WestConnection server/block.WallConnectionType; Upper bool}
 server/block	type	Permutable	interface{Permutations() []server/block/customblock.Permutation; States() map[string][]any}
@@ -5933,7 +5933,7 @@ server/block	type	TrappedChest	struct{server/block.Chest}
 server/block	type	TreeSapling	struct{server/block.empty; server/block.transparent; server/block.replaceable; server/block.bass; Type string; Stage int; Age int; Hanging bool}
 server/block	type	TrialSpawner	struct{server/block.solid; server/block.transparent; State server/block.TrialSpawnerState; Ominous bool; data *server/block.trialSpawnerData}
 server/block	type	TrialSpawnerState	uint8
-server/block	type	Tripwire	struct{server/block.empty; server/block.transparent; server/block.replaceable; server/block.sourceWaterDisplacer; Attached bool; Disarmed bool; Powered bool; Suspended bool; NorthConnection bool; EastConnection bool; SouthConnection bool; WestConnection bool}
+server/block	type	Tripwire	struct{server/block.empty; server/block.transparent; server/block.sourceWaterDisplacer; Attached bool; Disarmed bool; Powered bool; Suspended bool; NorthConnection bool; EastConnection bool; SouthConnection bool; WestConnection bool}
 server/block	type	TripwireHook	struct{server/block.empty; server/block.transparent; Facing server/block/cube.Direction; Attached bool; Powered bool}
 server/block	type	Tuff	struct{server/block.solid; server/block.bassDrum; Chiseled bool}
 server/block	type	TuffBricks	struct{server/block.solid; server/block.bassDrum; Chiseled bool}
@@ -6787,6 +6787,8 @@ server/ecs	method	Key.Name	func() string
 server/ecs	type	Bag	struct{slots []any}
 server/ecs	type	Key	struct{id uint16; name string; codec *server/ecs.codec[T]}
 server/ecs	type	Option	func(*server/ecs.keyConfig[T])
+server/entity	alias	GoalFlag	= server/entity.GoalFlag
+server/entity	alias	GoalSelector	= server/entity.GoalSelector
 server/entity	const	CloudParticleDragonBreath	server/entity.CloudParticle = 47
 server/entity	const	CloudParticlePotion	server/entity.CloudParticle = 0
 server/entity	const	ContainerChestBoat	server/entity.ContainerKind = 1
@@ -6798,10 +6800,10 @@ server/entity	const	CopperGolemDroppingNoItem	server/entity.CopperGolemState = 4
 server/entity	const	CopperGolemGettingItem	server/entity.CopperGolemState = 1
 server/entity	const	CopperGolemGettingNoItem	server/entity.CopperGolemState = 2
 server/entity	const	CopperGolemIdle	server/entity.CopperGolemState = 0
-server/entity	const	GoalJump	server/entity.GoalFlag = 4
-server/entity	const	GoalLook	server/entity.GoalFlag = 2
-server/entity	const	GoalMove	server/entity.GoalFlag = 1
-server/entity	const	GoalTarget	server/entity.GoalFlag = 8
+server/entity	const	GoalJump	server/entity/ai.GoalFlag = 4
+server/entity	const	GoalLook	server/entity/ai.GoalFlag = 2
+server/entity	const	GoalMove	server/entity/ai.GoalFlag = 1
+server/entity	const	GoalTarget	server/entity/ai.GoalFlag = 8
 server/entity	const	LinkPassenger	server/entity.LinkType = 2
 server/entity	const	LinkRemove	server/entity.LinkType = 0
 server/entity	const	LinkRider	server/entity.LinkType = 1
@@ -8599,6 +8601,7 @@ server/entity	method	Enderman.SetSpeed	func(v float64)
 server/entity	method	Enderman.SetVelocity	func(v github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.SpeciesType	func() server/world.EntityType
 server/entity	method	Enderman.Speed	func() float64
+server/entity	method	Enderman.StaredAt	func() bool
 server/entity	method	Enderman.Teleport	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.TeleportThroughGateway	func(pos github.com/go-gl/mathgl/mgl64.Vec3)
 server/entity	method	Enderman.Tick	func(tx *server/world.Tx, n int64)
@@ -8907,12 +8910,6 @@ server/entity	method	GlideDamageSource.Fire	func() bool
 server/entity	method	GlideDamageSource.IgnoreTotem	func() bool
 server/entity	method	GlideDamageSource.ReducedByArmour	func() bool
 server/entity	method	GlideDamageSource.ReducedByResistance	func() bool
-server/entity	method	GoalSelector.Add	func(priority int, g server/entity.Goal)
-server/entity	method	GoalSelector.Remove	func(m *server/entity.Mob, f func(server/entity.Goal) bool)
-server/entity	method	GoalSelector.Running	func(f func(server/entity.Goal) bool) bool
-server/entity	method	GoalSelector.SetControlFlag	func(flag server/entity.GoalFlag, enabled bool)
-server/entity	method	GoalSelector.Tick	func(m *server/entity.Mob)
-server/entity	method	GoalSelector.TickRunning	func(m *server/entity.Mob, all bool)
 server/entity	method	Goat.AcceptItem	func(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool
 server/entity	method	Goat.AddEffect	func(e server/entity/effect.Effect)
 server/entity	method	Goat.AddGoal	func(priority int, g server/entity.Goal)
@@ -12503,7 +12500,7 @@ server/entity	type	GenericDamageSource	struct{}
 server/entity	type	GlideDamageSource	struct{}
 server/entity	type	Goal	interface{CanUse(m *server/entity.Mob) bool; Flags() server/entity.GoalFlag}
 server/entity	type	GoalFlag	uint8
-server/entity	type	GoalSelector	struct{goals []*server/entity.wrappedGoal; runningIndices []uint16; locked [4]*server/entity.wrappedGoal; runningFlags server/entity.GoalFlag; disabled server/entity.GoalFlag}
+server/entity	type	GoalSelector	struct{goals []*server/entity/ai.wrappedGoal[*server/entity.Mob, server/entity.Goal]; runningIndices []uint16; locked [4]*server/entity/ai.wrappedGoal[*server/entity.Mob, server/entity.Goal]; runningFlags server/entity/ai.GoalFlag; disabled server/entity/ai.GoalFlag}
 server/entity	type	Goat	struct{*server/entity.Ent}
 server/entity	type	HappyGhast	struct{*server/entity.Ent}
 server/entity	type	Harnessable	interface{CanEquipHarness(user server/world.Entity) bool; EquipHarness(tx *server/world.Tx, user server/world.Entity, harness server/world.Item) bool; ShearHarness(tx *server/world.Tx, user server/world.Entity) bool}
@@ -12621,6 +12618,22 @@ server/entity	var	LingeringPotionType	server/entity.lingeringPotionType
 server/entity	var	PigType	server/entity.pigType
 server/entity	var	SulfurCubeType	server/entity.sulfurCubeType
 server/entity	var	TextType	server/entity.textType
+server/entity/ai	const	GoalJump	server/entity/ai.GoalFlag = 4
+server/entity/ai	const	GoalLook	server/entity/ai.GoalFlag = 2
+server/entity/ai	const	GoalMove	server/entity/ai.GoalFlag = 1
+server/entity/ai	const	GoalTarget	server/entity/ai.GoalFlag = 8
+server/entity/ai	method	GoalSelector.Add	func(priority int, g G)
+server/entity/ai	method	GoalSelector.At	func(i int) (G, bool)
+server/entity/ai	method	GoalSelector.CanStart	func(i int) bool
+server/entity/ai	method	GoalSelector.Len	func() int
+server/entity/ai	method	GoalSelector.Remove	func(m M, f func(G) bool)
+server/entity/ai	method	GoalSelector.Running	func(f func(G) bool) bool
+server/entity/ai	method	GoalSelector.SetControlFlag	func(flag server/entity/ai.GoalFlag, enabled bool)
+server/entity/ai	method	GoalSelector.Tick	func(m M)
+server/entity/ai	method	GoalSelector.TickRunning	func(m M, all bool)
+server/entity/ai	type	Goal	interface{CanUse(m M) bool; Flags() server/entity/ai.GoalFlag}
+server/entity/ai	type	GoalFlag	uint8
+server/entity/ai	type	GoalSelector	struct{goals []*server/entity/ai.wrappedGoal[M, G]; runningIndices []uint16; locked [4]*server/entity/ai.wrappedGoal[M, G]; runningFlags server/entity/ai.GoalFlag; disabled server/entity/ai.GoalFlag}
 server/entity/effect	const	RaidOmenDuration	time.Duration = 30000000000
 server/entity/effect	func	ByID	func(id int) (server/entity/effect.Type, bool)
 server/entity/effect	func	ByName	func(name string) (server/entity/effect.Type, bool)
@@ -12869,6 +12882,7 @@ server/item	func	LookAt	func(tx *server/world.Tx, user server/item.User, sourceF
 server/item	func	MapNBT	func(x map[string]any, k string, registries ...server/world.BlockRegistry) server/item.Stack
 server/item	func	MilkBucketContent	func() server/item.BucketContent
 server/item	func	MojangBannerPattern	func() server/item.BannerPatternType
+server/item	func	NBTDepth	func(m map[string]any) int
 server/item	func	NauseaStew	func() server/item.StewType
 server/item	func	NewEnchantment	func(t server/item.EnchantmentType, lvl int) server/item.Enchantment
 server/item	func	NewStack	func(t server/world.Item, count int) server/item.Stack
@@ -12880,6 +12894,7 @@ server/item	func	ParseLockMode	func(mode string) (server/item.LockMode, bool)
 server/item	func	PiglinBannerPattern	func() server/item.BannerPatternType
 server/item	func	PoisonStew	func() server/item.StewType
 server/item	func	ReadNBT	func(data map[string]any, registries ...server/world.BlockRegistry) server/item.Stack
+server/item	func	ReadNBTDepth	func(data map[string]any, depth int, registries ...server/world.BlockRegistry) server/item.Stack
 server/item	func	ReadTag	func(tag map[string]any, s server/item.Stack) server/item.Stack
 server/item	func	RegenerationStew	func() server/item.StewType
 server/item	func	RegisterCookingFuel	func(it server/world.Item, burnTicks int)
@@ -16817,7 +16832,7 @@ server/world	type	Prefetcher	interface{Prefetch(self server/world.Entity, v *ser
 server/world	type	ProjectileCollider	interface{ProjectileBBox(pos server/block/cube.Pos, src server/world.BlockSource, projectile server/world.Entity) []server/block/cube.BBox}
 server/world	type	ProjectileHitEvent	struct{server/event.Cancellable; Tx *server/world.Tx; Projectile server/world.Entity; Owner server/world.Entity; Pos github.com/go-gl/mathgl/mgl64.Vec3; BlockPos server/block/cube.Pos; HasBlock bool; HitEntity server/world.Entity}
 server/world	type	Provider	interface{LoadColumn(pos server/world.ChunkPos, dim server/world.Dimension) (*server/world/chunk.Column, error); LoadPlayerSpawnPosition(uuid github.com/google/uuid.UUID) (pos server/block/cube.Pos, exists bool, err error); SavePlayerSpawnPosition(uuid github.com/google/uuid.UUID, pos server/block/cube.Pos) error; SaveSettings(*server/world.Settings); Settings() *server/world.Settings; StoreColumn(pos server/world.ChunkPos, dim server/world.Dimension, col *server/world/chunk.Column) error; io.Closer}
-server/world	type	Raid	struct{id int64; center server/block/cube.Pos; status server/world.RaidStatus; active bool; started bool; ticksActive int64; omenLevel int; groupsSpawned int; groupCount int; cooldown int; postRaidTicks int; celebrationTicks int; spawnFailures int; totalHealth float64; members map[github.com/google/uuid.UUID]struct{}; heroes map[github.com/google/uuid.UUID]struct{}; leaders map[int]github.com/google/uuid.UUID; barViewers map[github.com/google/uuid.UUID]*server/world.EntityHandle; barText string; barPercent float64; barShown bool}
+server/world	type	Raid	struct{mu sync.RWMutex; id int64; center server/block/cube.Pos; status server/world.RaidStatus; active bool; started bool; ticksActive int64; omenLevel int; groupsSpawned int; groupCount int; cooldown int; postRaidTicks int; celebrationTicks int; spawnFailures int; totalHealth float64; members map[github.com/google/uuid.UUID]struct{}; heroes map[github.com/google/uuid.UUID]struct{}; leaders map[int]github.com/google/uuid.UUID; barViewers map[github.com/google/uuid.UUID]*server/world.EntityHandle; barText string; barPercent float64; barShown bool}
 server/world	type	RaidStatus	uint8
 server/world	type	RaidTransaction	struct{tx *server/world.Tx}
 server/world	type	RainObstructor	interface{ObstructsRain() bool}
@@ -18201,6 +18216,7 @@ server/world/particle	type	WindBurst	struct{server/world/particle.particle}
 server/world/portal	func	ActivateEndPortal	func(tx *server/world.Tx, framePos server/block/cube.Pos) bool
 server/world/portal	func	ActivateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	CreateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) (server/world/portal.Nether, bool)
+server/world/portal	func	DeactivateEndPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	DeactivateNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos) bool
 server/world/portal	func	EndSpawnPosition	func(player bool) github.com/go-gl/mathgl/mgl64.Vec3
 server/world/portal	func	FindNetherPortal	func(tx *server/world.Tx, pos server/block/cube.Pos, radius int) (server/world/portal.Nether, bool)

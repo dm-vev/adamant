@@ -5,6 +5,7 @@ import (
 
 	"github.com/dm-vev/adamant/net/java"
 	"github.com/dm-vev/adamant/net/java/proto/v777"
+	"github.com/dm-vev/adamant/protocol/java/internal/javadata"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
@@ -36,6 +37,27 @@ func TestRecipeBookPacketAndRoundTrip(t *testing.T) {
 	}
 	if len(dec.Entries) != len(pk.Entries) {
 		t.Fatalf("decoded %d recipe entries, want %d", len(dec.Entries), len(pk.Entries))
+	}
+	data := javadata.Latest()
+	var checkSlotDisplay func(sd v777.SlotDisplay)
+	checkSlotDisplay = func(sd v777.SlotDisplay) {
+		switch sd.TypeID {
+		case v777.SlotDisplayTag:
+			if !data.HasTag("item", sd.Tag) {
+				t.Fatalf("recipe book references unknown item tag %q", sd.Tag)
+			}
+		case v777.SlotDisplayComposite:
+			for _, child := range sd.Contents {
+				checkSlotDisplay(child)
+			}
+		}
+	}
+	for _, e := range dec.Entries {
+		for _, sd := range e.Contents.Display.Ingredients {
+			checkSlotDisplay(sd)
+		}
+		checkSlotDisplay(e.Contents.Display.Result)
+		checkSlotDisplay(e.Contents.Display.CraftingStation)
 	}
 }
 

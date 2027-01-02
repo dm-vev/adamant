@@ -24,7 +24,11 @@ func (p *Player) SetCrafterSlotDisabled(pos cube.Pos, slot int, disabled bool) e
 	if slot < 0 || slot >= 9 || !p.CanReach(pos.Vec3Middle()) {
 		return fmt.Errorf("invalid or unreachable Crafter slot request")
 	}
-	crafter, ok := p.tx.Block(pos).(block.Crafter)
+	b, loaded := p.tx.BlockLoaded(pos)
+	if !loaded {
+		return fmt.Errorf("crafter block no longer exists")
+	}
+	crafter, ok := b.(block.Crafter)
 	if !ok {
 		return fmt.Errorf("crafter block no longer exists")
 	}

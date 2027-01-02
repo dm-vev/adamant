@@ -78,11 +78,17 @@ func TestS30WanderingTraderReturnHome(t *testing.T) {
 		m.AI.start(m)
 		m.AI.onGround = true
 		trader.b().registerGoals(m)
-		var goal *wrappedGoal
-		for _, g := range m.AI.Goals.goals {
-			if g.priority == 4 && g.flags == GoalMove {
-				goal = g
+		var goal Goal
+		for i := range m.AI.Goals.Len() {
+			g, _ := m.AI.Goals.At(i)
+			if g.Flags() != GoalMove {
+				continue
 			}
+			switch g.(type) {
+			case *panicGoal, *wanderToPositionGoal, *randomStrollGoal, *avoidEntityGoal:
+				continue
+			}
+			goal = g
 		}
 		if goal == nil {
 			t.Error("missing priority 4 return home goal")
@@ -92,7 +98,7 @@ func TestS30WanderingTraderReturnHome(t *testing.T) {
 		r := vanilla.NewLegacyRandom(71)
 		m.AI.random = &r
 		before := r.State()
-		if goal.goal.CanUse(m) || r.State() != before {
+		if goal.CanUse(m) || r.State() != before {
 			t.Error("trader at home tried to pick a destination")
 		}
 		m.SetHome(cube.Pos{12, 64, 0}, 10)
@@ -104,26 +110,30 @@ func TestS30WanderingTraderReturnHome(t *testing.T) {
 			want := reference.CanUse(m)
 			end := r.State()
 			r = start
-			if goal.goal.CanUse(m) != want || r.State() != end {
+			if goal.CanUse(m) != want || r.State() != end {
 				t.Error("trader return path selection diverged from MoveTowardsRestrictionGoal")
 				return
 			}
 			if !want {
 				continue
 			}
-			goal.start(m)
+			if starter, ok := goal.(goalStarter); ok {
+				starter.Start(m)
+			}
 			if pos, ok := m.AI.nav.TargetPos(); !ok || pos != cube.PosFromVec3(reference.wanted) {
 				t.Errorf("trader targeted %v, want %v", pos, reference.wanted)
 			}
-			if !goal.canContinue(m) || m.AI.nav.speedModifier != .35 {
+			if !goalCanContinue(goal, m) || m.AI.nav.speedModifier != .35 {
 				t.Error("trader did not follow its home path at speed 0.35")
 			}
-			goal.stop(m)
+			if stopper, ok := goal.(goalStopper); ok {
+				stopper.Stop(m)
+			}
 			if m.AI.nav.IsDone() {
 				t.Error("interrupting return home cancelled the path")
 			}
 			m.AI.nav.Stop()
-			if goal.canContinue(m) {
+			if goalCanContinue(goal, m) {
 				t.Error("trader kept returning after its path ended")
 			}
 			return

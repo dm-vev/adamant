@@ -310,7 +310,7 @@ func (b Bundle) encodeNBT(depth int) map[string]any {
 
 // DecodeNBT restores nested stacks from bundle item data.
 func (b Bundle) DecodeNBT(data map[string]any) any {
-	return b.decodeNBT(data, 0, world.BlockRegistryFromNBT(data))
+	return b.decodeNBT(data, NBTDepth(data), world.BlockRegistryFromNBT(data))
 }
 
 func (b Bundle) decodeNBT(data map[string]any, depth int, registry world.BlockRegistry) Bundle {
@@ -325,7 +325,7 @@ func (b Bundle) decodeNBT(data map[string]any, depth int, registry world.BlockRe
 			return false
 		}
 		encoded, ok := raw.(map[string]any)
-		if !ok {
+		if !ok || isShulkerBoxNBT(encoded) {
 			return true
 		}
 		stack := decodeBundleStack(encoded, registry, depth)
@@ -382,5 +382,17 @@ func decodeBundleStack(data map[string]any, registry world.BlockRegistry, depth 
 			}
 		}
 	}
-	return ReadNBT(data, registry)
+	return readNBT(data, depth+1, registry)
+}
+
+func isShulkerBoxNBT(m map[string]any) bool {
+	if name, _ := m["Name"].(string); strings.HasSuffix(name, "shulker_box") {
+		return true
+	}
+	if blk, ok := m["Block"].(map[string]any); ok {
+		if name, _ := blk["name"].(string); strings.HasSuffix(name, "shulker_box") {
+			return true
+		}
+	}
+	return false
 }

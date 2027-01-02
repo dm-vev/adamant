@@ -155,6 +155,8 @@ func (e *Ent) movesShown(pos mgl64.Vec3, rot cube.Rotation, headYaw float64) {
 func (e *Ent) Teleport(pos mgl64.Vec3) {
 	viewers := e.tx.Viewers(e.data.Pos)
 	e.data.Pos = pos
+	e.data.Vel = mgl64.Vec3{}
+	e.data.OnGround = false
 	if motion := e.mobMotion(); motion != nil {
 		motion.teleported(pos)
 	}

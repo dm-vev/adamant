@@ -49,8 +49,9 @@ func TestPistonContactShapesMatchExecutedClient(t *testing.T) {
 			if c.Parent {
 				piston = &Piston{Facing: c.Face, LastProgress: c.LastProgress, Progress: c.Progress}
 			}
-			source := pistonShapeNativeSource{piston: piston}
-			mb := MovingBlock{Moving: moving, PistonPos: cube.Pos{1, 65, 1}, Expanding: c.Expanding}
+			pistonPos := c.Position.Side(c.Face.Opposite())
+			source := pistonShapeNativeSource{piston: piston, pos: pistonPos}
+			mb := MovingBlock{Moving: moving, PistonPos: pistonPos, Expanding: c.Expanding}
 			boxes := movingBlockContactBoxes(mb, c.Position, piston, source)
 			if !slices.Equal(cells, c.Cells) {
 				t.Errorf("queried cells=%v, original=%v", cells, c.Cells)
@@ -99,10 +100,13 @@ func (pistonShapeNativeModel) StaticCollisionKind() world.CollisionKind {
 	return world.CollisionDynamic
 }
 
-type pistonShapeNativeSource struct{ piston *Piston }
+type pistonShapeNativeSource struct {
+	piston *Piston
+	pos    cube.Pos
+}
 
 func (s pistonShapeNativeSource) Block(pos cube.Pos) world.Block {
-	if s.piston != nil && pos == (cube.Pos{1, 65, 1}) {
+	if s.piston != nil && pos == s.pos {
 		return *s.piston
 	}
 	return Air{}

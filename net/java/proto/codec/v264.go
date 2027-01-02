@@ -533,6 +533,7 @@ func decode779(state State, wireID int32, body []byte) (v777.Packet, error) {
 
 func decode264(proto int32, state State, wireID int32, body []byte) (v777.Packet, error) {
 	r := java.NewReader(body)
+	r.SetMaxNBTElements(maxC2SNetworkNBTElements)
 	switch state {
 	case StateLogin:
 		switch wireID {

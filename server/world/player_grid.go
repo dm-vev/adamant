@@ -40,9 +40,23 @@ type playerGrid struct {
 	nCells  int
 }
 
+func playerGridCellCoord(v float64) int32 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	f := math.Floor(v / playerGridCell)
+	if f >= math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if f <= math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(f)
+}
+
 // playerGridCellOf returns the cell of a playerGrid holding x and z.
 func playerGridCellOf(x, z float64) [2]int32 {
-	return [2]int32{int32(math.Floor(x / playerGridCell)), int32(math.Floor(z / playerGridCell))}
+	return [2]int32{playerGridCellCoord(x), playerGridCellCoord(z)}
 }
 
 // PlayerMoved tells the world of tx that a player in it moved, so that
@@ -133,8 +147,16 @@ func (w *World) yieldAllPlayers(tx *Tx, yield func(Entity) bool) {
 	}
 }
 
+func (tx *Tx) regionOwnsEntity(reg *region, w *World, handle *EntityHandle) bool {
+	tx.lockShared()
+	defer tx.unlockShared()
+	return reg.ownsEntity(w, handle)
+}
+
 func (tx *Tx) playersNear(pos mgl64.Vec3, r float64, yield func(Entity) bool) {
-	if r < 0 {
+	if r < 0 || math.IsNaN(r) || math.IsInf(r, 0) ||
+		math.IsNaN(pos[0]) || math.IsNaN(pos[1]) || math.IsNaN(pos[2]) ||
+		math.IsInf(pos[0], 0) || math.IsInf(pos[1], 0) || math.IsInf(pos[2], 0) {
 		return
 	}
 	w := tx.World()
@@ -154,9 +176,10 @@ func (tx *Tx) playersNear(pos mgl64.Vec3, r float64, yield func(Entity) bool) {
 	gPos := g.pos
 	list := g.list
 	lo, hi := playerGridCellOf(pos[0]-r, pos[2]-r), playerGridCellOf(pos[0]+r, pos[2]+r)
-	span := (int64(hi[0]) - int64(lo[0]) + 1) * (int64(hi[1]) - int64(lo[1]) + 1)
+	dx := int64(hi[0]) - int64(lo[0]) + 1
+	dz := int64(hi[1]) - int64(lo[1]) + 1
 	nonEmptyCells := 0
-	if span > int64(g.nCells) {
+	if dx <= 0 || dz <= 0 || dx > int64(g.nCells) || dz > int64(g.nCells)/dx {
 		for k := range g.nCells {
 			e := &g.entries[k]
 			if e.cell[0] < lo[0] || e.cell[0] > hi[0] || e.cell[1] < lo[1] || e.cell[1] > hi[1] {
@@ -168,9 +191,9 @@ func (tx *Tx) playersNear(pos mgl64.Vec3, r float64, yield func(Entity) bool) {
 			}
 		}
 	} else {
-		for x := lo[0]; x <= hi[0]; x++ {
-			for z := lo[1]; z <= hi[1]; z++ {
-				idx, ok := g.cells[[2]int32{x, z}]
+		for x := int64(lo[0]); x <= int64(hi[0]); x++ {
+			for z := int64(lo[1]); z <= int64(hi[1]); z++ {
+				idx, ok := g.cells[[2]int32{int32(x), int32(z)}]
 				if !ok {
 					continue
 				}
@@ -189,13 +212,8 @@ func (tx *Tx) playersNear(pos mgl64.Vec3, r float64, yield func(Entity) bool) {
 	}
 	for _, i := range near {
 		handle := list[i]
-		if reg := tx.region; reg != nil {
-			tx.lockShared()
-			owned := reg.ownsEntity(w, handle)
-			tx.unlockShared()
-			if !owned {
-				continue
-			}
+		if reg := tx.region; reg != nil && !tx.regionOwnsEntity(reg, w, handle) {
+			continue
 		}
 		state := handle.state
 		if state == nil || handle.w != w {

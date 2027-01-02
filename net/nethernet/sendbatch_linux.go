@@ -159,6 +159,9 @@ func (sb *sockBatch) sendEach(i int) {
 // to it.
 func sockaddr(sa *syscall.RawSockaddrInet6, family uint16, m batchMsg) uint32 {
 	addr, port := m.to.Addr(), m.to.Port()
+	if !addr.IsValid() {
+		return 0
+	}
 	if family == syscall.AF_INET {
 		if addr = addr.Unmap(); !addr.Is4() {
 			return 0

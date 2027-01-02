@@ -98,6 +98,10 @@ func (w *World) retainedByForcedChunk(pos ChunkPos) bool {
 
 // ClearForcedChunks removes all forced chunk tickets. It must run on the world owner.
 func (tx *Tx) ClearForcedChunks() error {
+	if tx != nil && tx.region != nil {
+		tx.deferToOwner(func(tx *Tx) { _ = tx.ClearForcedChunks() })
+		return nil
+	}
 	w := tx.World()
 	w.forcedChunksMu.Lock()
 	clear(w.forcedChunks)

@@ -51,11 +51,11 @@ func DiskDecode(br BlockRegistry, data SerialisedData, r cube.Range) (*Chunk, er
 			continue
 		}
 		if len(sub) == 3 && sub[0] == 9 && sub[1] == 0 {
-			index := uint8(int8(sub[2]) - int8(c.r[0]>>4))
-			if int(index) >= len(c.sub) {
-				return nil, fmt.Errorf("invalid sub-chunk index %d: chunk range has %d sub-chunks", index, len(c.sub))
+			idx := int(int8(sub[2])) - (c.r[0] >> 4)
+			if idx < 0 || idx >= len(c.sub) {
+				return nil, fmt.Errorf("invalid sub-chunk index %d: chunk range has %d sub-chunks", idx, len(c.sub))
 			}
-			c.sub[index].storages = nil
+			c.sub[idx].storages = nil
 			continue
 		}
 		if i >= len(c.sub) || i > 255 {
@@ -135,7 +135,11 @@ func decodeSubChunkIntoWithCache(buf *bytes.Buffer, c *Chunk, index *byte, e Enc
 			}
 			// The index as written here isn't the actual index of the sub-chunk within the chunk. Rather, it is the Y
 			// value of the sub-chunk. This means that we need to translate it to an index.
-			*index = uint8(int8(uIndex) - int8(c.r[0]>>4))
+			idx := int(int8(uIndex)) - (c.r[0] >> 4)
+			if idx < 0 || idx >= len(c.sub) {
+				return fmt.Errorf("invalid sub-chunk index %d: chunk range has %d sub-chunks", idx, len(c.sub))
+			}
+			*index = uint8(idx)
 		}
 		if int(*index) >= len(c.sub) {
 			return fmt.Errorf("invalid sub-chunk index %d: chunk range has %d sub-chunks", *index, len(c.sub))

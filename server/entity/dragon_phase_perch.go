@@ -2,11 +2,15 @@ package entity
 
 import (
 	"math"
+	"time"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
+	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -71,14 +75,14 @@ func (b *enderDragonBehaviour) headLookVector(e *Ent, tx *world.Tx) mgl64.Vec3 {
 // tickLandingApproach ports DragonLandingApproachPhase.doServerTick.
 func (b *enderDragonBehaviour) tickLandingApproach(e *Ent, tx *world.Tx) {
 	ph := &b.ph
-	if dist := ph.approachTarget.distanceSqr(e.Position()); dist >= 100 && dist <= 22500 {
+	if dist := ph.approachTarget.distanceSqr(e.Position()); dist >= 100 && dist <= 22500 && !b.inWall {
 		return
 	}
 	if ph.approachPath.missingOrDone() {
 		current := b.closestNode(tx, e)
 		egg := b.podium(tx, true)
 		var targetNode int
-		if player := dragonNearestPlayer(tx, e, egg.Vec3(), 0, false, nil); player != nil {
+		if player := dragonNearestPlayer(tx, e, egg.Vec3(), 128, false, nil); player != nil {
 			aim := normalizeVec3(mgl64.Vec3{player.Position()[0], 0, player.Position()[2]})
 			targetNode = b.closestNodeTo(tx, -aim[0]*40, 105, -aim[2]*40)
 		} else {
@@ -91,7 +95,7 @@ func (b *enderDragonBehaviour) tickLandingApproach(e *Ent, tx *world.Tx) {
 	}
 	navigate(tx.RegionRandom(), &ph.approachPath, &ph.approachTarget)
 	if ph.approachPath.finished() {
-		b.setPhase(tx, dragonLanding)
+		b.setPhase(tx, e, dragonLanding)
 	}
 }
 
@@ -100,11 +104,11 @@ func (b *enderDragonBehaviour) tickLanding(e *Ent, tx *world.Tx) {
 	ph := &b.ph
 	if !ph.landingTarget.set {
 		egg := b.podium(tx, true)
-		ph.landingTarget = dragonTarget{mgl64.Vec3{float64(egg[0]) + .5, float64(egg[1]), float64(egg[2]) + .5}, true}
+		ph.landingTarget = dragonTarget{mgl64.Vec3{float64(egg[0]), float64(egg[1]), float64(egg[2])}, true}
 	}
 	if ph.landingTarget.distanceSqr(e.Position()) < 1 {
 		ph.flameCount = 0
-		b.setPhase(tx, dragonSittingScanning)
+		b.setPhase(tx, e, dragonSittingScanning)
 	}
 }
 
@@ -115,12 +119,10 @@ func (b *enderDragonBehaviour) tickSittingScanning(e *Ent, tx *world.Tx) {
 	ph := &b.ph
 	ph.scanTime++
 	pos := e.Position()
-	target := dragonNearestPlayer(tx, e, pos, 20, true, func(t world.Entity) bool {
-		return math.Abs(t.Position()[1]-pos[1]) <= 10
-	})
+	target := dragonNearestPlayer(tx, e, pos, 20, true, nil)
 	if target != nil {
 		if ph.scanTime > 25 {
-			b.setPhase(tx, dragonSittingAttacking)
+			b.setPhase(tx, e, dragonSittingAttacking)
 			return
 		}
 		tp := target.Position()
@@ -140,26 +142,30 @@ func (b *enderDragonBehaviour) tickSittingScanning(e *Ent, tx *world.Tx) {
 			if dist > 40 {
 				dist = 40
 			}
-			b.yRotA += float32(delta) * (.7 / dist / rotSpeed)
+			b.yRotA += float32(delta) * (1.0 / dist / rotSpeed)
 			e.data.Rot[0] = float64(yaw + b.yRotA)
 		}
 		return
 	}
 	if ph.scanTime >= 100 {
 		target = dragonNearestPlayer(tx, e, pos, 150, true, nil)
-		b.setPhase(tx, dragonTakeoff)
+		b.setPhase(tx, e, dragonTakeoff)
 		if target != nil {
-			b.setPhase(tx, dragonChargingPlayer)
+			b.setPhase(tx, e, dragonChargingPlayer)
 			b.ph.chargeTarget = dragonTarget{target.Position(), true}
 		}
 	}
 }
 
 // tickSittingAttacking ports DragonSittingAttackingPhase.doServerTick.
-func (b *enderDragonBehaviour) tickSittingAttacking(tx *world.Tx) {
+func (b *enderDragonBehaviour) tickSittingAttacking(e *Ent, tx *world.Tx) {
 	b.ph.attackTicks++
+	if b.ph.attackTicks == 1 {
+		r := tx.RegionRandom()
+		tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ender_dragon.growl", Volume: 2.5, Pitch: float64(0.8 + r.NextFloat()*0.3)})
+	}
 	if b.ph.attackTicks-1 >= 40 {
-		b.setPhase(tx, dragonSittingFlaming)
+		b.setPhase(tx, e, dragonSittingFlaming)
 	}
 }
 
@@ -170,9 +176,9 @@ func (b *enderDragonBehaviour) tickSittingFlaming(e *Ent, tx *world.Tx) {
 	ph.flameTicks++
 	if ph.flameTicks >= 200 {
 		if ph.flameCount >= 4 {
-			b.setPhase(tx, dragonTakeoff)
+			b.setPhase(tx, e, dragonTakeoff)
 		} else {
-			b.setPhase(tx, dragonSittingScanning)
+			b.setPhase(tx, e, dragonSittingScanning)
 		}
 		return
 	}
@@ -184,6 +190,7 @@ func (b *enderDragonBehaviour) tickSittingFlaming(e *Ent, tx *world.Tx) {
 	x, z := head[0]+look[0]*5/2, head[2]+look[2]*5/2
 	initialY := head[1] + .5
 	y := initialY
+	minY := tx.Range().Min()
 	for {
 		bl, loaded := tx.BlockLoaded(cube.Pos{int(math.Floor(x)), int(math.Floor(y)), int(math.Floor(z))})
 		if !loaded {
@@ -193,13 +200,24 @@ func (b *enderDragonBehaviour) tickSittingFlaming(e *Ent, tx *world.Tx) {
 		if _, air := bl.(block.Air); !air {
 			break
 		}
-		if y--; y < 0 {
+		if y--; int(math.Floor(y)) < minY {
 			y = initialY
 			break
 		}
 	}
 	y = math.Floor(y) + 1
-	ph.flame = tx.AddEntity(newDragonBreathCloud(mgl64.Vec3{x, y, z}, e.H(), 5, 200, 0, 0)).H()
+	cloud := newCloud(world.EntitySpawnOpts{Position: mgl64.Vec3{x, y, z}}, AreaEffectCloudBehaviourConfig{
+		Potion:             potion.Harming(),
+		Radius:             5,
+		RadiusUseGrowth:    -0.5,
+		Duration:           200 * time.Second / 20,
+		ReapplicationDelay: time.Second,
+		WaitTime:           time.Second,
+		DurationScale:      0.25,
+		Owner:              e.H(),
+		Particle:           CloudParticleDragonBreath,
+	})
+	ph.flame = tx.AddEntity(cloud).H()
 }
 
 // tickDying ports DragonDeathPhase.doServerTick: the dragon flies to the
@@ -207,14 +225,20 @@ func (b *enderDragonBehaviour) tickSittingFlaming(e *Ent, tx *world.Tx) {
 func (b *enderDragonBehaviour) tickDying(e *Ent, tx *world.Tx) {
 	ph := &b.ph
 	ph.dyingTime++
+	if ph.dyingTime%10 == 0 {
+		r := tx.RegionRandom()
+		offset := mgl64.Vec3{float64((r.NextFloat() - .5) * 8), 2 + float64((r.NextFloat()-.5)*4), float64((r.NextFloat() - .5) * 8)}
+		tx.AddParticle(e.Position().Add(offset), particle.HugeExplosion{})
+	}
 	if !ph.dyingTarget.set {
 		egg := b.podium(tx, false)
-		ph.dyingTarget = dragonTarget{mgl64.Vec3{float64(egg[0]) + .5, float64(egg[1]), float64(egg[2]) + .5}, true}
+		ph.dyingTarget = dragonTarget{mgl64.Vec3{float64(egg[0]), float64(egg[1]), float64(egg[2])}, true}
 	}
-	if dist := ph.dyingTarget.distanceSqr(e.Position()); dist >= 100 && dist <= 22500 {
+	if dist := ph.dyingTarget.distanceSqr(e.Position()); dist >= 100 && dist <= 22500 && !b.inWall {
 		b.health.AddHealth(1 - b.health.Health())
 	} else {
 		b.health.AddHealth(-b.health.Health())
+		world.BroadcastEntityState(tx, &enderDragon{Ent: e})
 	}
 }
 
@@ -238,7 +262,7 @@ func dragonNearestPlayer(tx *world.Tx, dragon *Ent, pos mgl64.Vec3, maxRange flo
 		if maxRange > 0 {
 			// Visibility can only shorten the range, with a two-block floor.
 			// Skip the armour snapshot for invisible players beyond it.
-			dist := p.Position().Sub(dragon.Position()).LenSqr()
+			dist := p.Position().Sub(pos).LenSqr()
 			if limit := max(maxRange, 2); dist > limit*limit {
 				continue
 			}

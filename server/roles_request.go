@@ -3,6 +3,8 @@ package server
 import (
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/dm-vev/adamant/server/audit"
 	"github.com/dm-vev/adamant/server/client"
@@ -11,6 +13,72 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/google/uuid"
 )
+
+const (
+	roleRequestRatePerSec    = 2.0
+	roleRequestBurst         = 4.0
+	roleRequestMaxRequesters = 4096
+	roleDeniedAuditInterval  = 10 * time.Second
+)
+
+type roleLimitBucket struct {
+	tokens          float64
+	last            time.Time
+	lastDeniedAudit time.Time
+}
+
+type roleRequestLimiter struct {
+	mu      sync.Mutex
+	buckets map[uuid.UUID]*roleLimitBucket
+}
+
+func (l *roleRequestLimiter) bucket(id uuid.UUID, now time.Time) *roleLimitBucket {
+	if l.buckets == nil {
+		l.buckets = make(map[uuid.UUID]*roleLimitBucket)
+	}
+	b, ok := l.buckets[id]
+	if ok {
+		return b
+	}
+	if len(l.buckets) >= roleRequestMaxRequesters {
+		var oldest uuid.UUID
+		var at time.Time
+		for k, v := range l.buckets {
+			if at.IsZero() || v.last.Before(at) {
+				oldest, at = k, v.last
+			}
+		}
+		delete(l.buckets, oldest)
+	}
+	b = &roleLimitBucket{tokens: roleRequestBurst, last: now}
+	l.buckets[id] = b
+	return b
+}
+
+func (l *roleRequestLimiter) allow(id uuid.UUID, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(id, now)
+	elapsed := max(0.0, now.Sub(b.last).Seconds())
+	b.tokens = min(roleRequestBurst, b.tokens+elapsed*roleRequestRatePerSec)
+	b.last = now
+	if b.tokens < 1.0 {
+		return false
+	}
+	b.tokens -= 1.0
+	return true
+}
+
+func (l *roleRequestLimiter) allowDeniedAudit(id uuid.UUID, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(id, now)
+	if !b.lastDeniedAudit.IsZero() && now.Sub(b.lastDeniedAudit) < roleDeniedAuditInterval {
+		return false
+	}
+	b.lastDeniedAudit = now
+	return true
+}
 
 // errRoleDenied and errRoleRefused are why a role asked for from the list
 // of players of a client is not given: the player who asks is below
@@ -25,7 +93,44 @@ var (
 // from the list of players of its client, off the goroutine of the client,
 // whose world never waits for the lists.
 func (srv *Server) requestRole(from, target uuid.UUID, r client.RoleRequest) {
-	go srv.applyRoleRequest(from, target, r)
+	by, ok := srv.players.player(from)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	if !srv.roleLimiter.allow(from, now) {
+		return
+	}
+	if srv.levelOf(by.id) < srv.permissionConfig().RoleLevel {
+		if srv.roleLimiter.allowDeniedAudit(from, now) {
+			if to, ok := srv.players.player(target); ok {
+				srv.recordDeniedRoleRequest(by, to, r)
+			}
+		}
+		return
+	}
+	go func() {
+		defer srv.recoverGoroutine("applyRoleRequest")
+		srv.applyRoleRequest(from, target, r)
+	}()
+}
+
+func (srv *Server) recordDeniedRoleRequest(by, to *onlinePlayer, r client.RoleRequest) {
+	actor := audit.Actor{Kind: audit.KindPlayer, Name: by.id.Name, Key: srv.identityKeyOf(by.id), Level: int(srv.levelOf(by.id))}
+	if by.addr != nil {
+		actor.Address = hostOf(by.addr)
+	}
+	shown := r.Role.String()
+	if r.Role == client.RoleCustom {
+		shown += fmt.Sprintf(" %v", r.Abilities.Names())
+	}
+	srv.Audit(audit.Record{
+		Actor:   actor,
+		Action:  "role",
+		Target:  to.id.Name,
+		Result:  audit.ResultDenied,
+		Command: "player list: " + shown,
+	})
 }
 
 // applyRoleRequest gives the role, if the player who asks may give it, and
@@ -113,5 +218,8 @@ func (srv *Server) changeRoleOf(by, to client.Identity, r client.RoleRequest) er
 // refreshPlayerOnline refreshes the permissions the player online p and
 // the clients that see it are shown.
 func (srv *Server) refreshPlayerOnline(p *onlinePlayer) {
-	go player.Do(p.handle, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+	go func() {
+		defer srv.recoverGoroutine("refreshPlayerOnline")
+		player.Do(p.handle, func(_ *world.Tx, p *player.Player) { p.RefreshPermissions() })
+	}()
 }

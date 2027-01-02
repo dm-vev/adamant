@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -279,6 +280,20 @@ func (l *Log) Close() error {
 // while it wrote, until Close.
 func (l *Log) run() {
 	defer close(l.done)
+	defer func() {
+		if r := recover(); r != nil {
+			if l.conf.Log != nil {
+				l.conf.Log.Error("audit log goroutine panicked", "panic", r, "stack", string(debug.Stack()))
+			} else {
+				slog.Error("audit log goroutine panicked", "panic", r, "stack", string(debug.Stack()))
+			}
+			if l.file != nil {
+				_ = l.file.Sync()
+				_ = l.file.Close()
+				l.file = nil
+			}
+		}
+	}()
 	sync := time.NewTicker(time.Second)
 	defer sync.Stop()
 	dirty := false

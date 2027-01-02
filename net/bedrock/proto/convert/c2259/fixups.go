@@ -130,6 +130,23 @@ func fixDownDataStoreRemoval(in *v2259.DataStoreRemoval, out *v2225.DataStoreRem
 	out.DataStoreName = in.VariableName
 }
 
+// fixDownClientMovementPredictionSyncPacket clones ActorFlags and truncates it
+// to the 131-bit width expected by v2225..v2168 so bits 131..132 of v2259 do
+// not panic writeBitset during down-conversion.
+func fixDownClientMovementPredictionSyncPacket(in *v2259.ClientMovementPredictionSyncPacket, out *v2225.ClientMovementPredictionSyncPacket) {
+	if len(in.ActorFlags) == 0 {
+		out.ActorFlags = nil
+		return
+	}
+	n := min(len(in.ActorFlags), 3)
+	b := make(v2225.Bitset, n)
+	copy(b, in.ActorFlags[:n])
+	if len(b) == 3 {
+		b[2] &= (1 << (131 - 128)) - 1
+	}
+	out.ActorFlags = b
+}
+
 // downValues returns false for a packet of 2259 that holds a value of an
 // enum 2225 has not, which it leaves out.
 func downValues(pk proto.Packet) bool {

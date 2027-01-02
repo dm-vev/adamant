@@ -88,8 +88,23 @@ func (m movingBlockModel) BBox(pos cube.Pos, source world.BlockSource) []cube.BB
 		return nil
 	}
 	var piston *Piston
-	if p, ok := source.Block(m.moving.PistonPos).(Piston); ok {
-		piston = &p
+	if d := m.moving.PistonPos.Sub(pos); d[0] >= -16 && d[0] <= 16 && d[1] >= -16 && d[1] <= 16 && d[2] >= -16 && d[2] <= 16 {
+		var (
+			b      world.Block
+			loaded = true
+		)
+		if loader, ok := source.(interface {
+			BlockLoaded(cube.Pos) (world.Block, bool)
+		}); ok {
+			b, loaded = loader.BlockLoaded(m.moving.PistonPos)
+		} else {
+			b = source.Block(m.moving.PistonPos)
+		}
+		if loaded {
+			if p, ok := b.(Piston); ok {
+				piston = &p
+			}
+		}
 	}
 	boxes := movingBlockContactBoxes(m.moving, pos, piston, source)
 	for i := range boxes {

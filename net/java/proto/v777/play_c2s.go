@@ -679,7 +679,7 @@ type PlayC2SRenameItemPacket struct{ Name string }
 
 func (p *PlayC2SRenameItemPacket) ID() int32             { return PlayC2SRenameItem }
 func (p *PlayC2SRenameItemPacket) Encode(w *java.Writer) { w.String(p.Name) }
-func (p *PlayC2SRenameItemPacket) Decode(r *java.Reader) { p.Name = r.String() }
+func (p *PlayC2SRenameItemPacket) Decode(r *java.Reader) { p.Name = r.StringMax(256) }
 
 // PlayC2SResourcePackPacket is Play C2S 0x32.
 type PlayC2SResourcePackPacket struct {

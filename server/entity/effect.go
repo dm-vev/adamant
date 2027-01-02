@@ -105,15 +105,19 @@ func (m *EffectManager) Effects() []effect.Effect {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if len(m.effects) == 0 {
-		return append([]effect.Effect(nil), m.initialEffects...)
-	}
 	effects := make([]effect.Effect, 0, len(m.effects)+len(m.initialEffects))
 	for _, eff := range m.effects {
 		effects = append(effects, eff)
 	}
-	sortEffects(effects)
-	return append(effects, m.initialEffects...)
+	if len(effects) > 1 {
+		sortEffects(effects)
+	}
+	for _, eff := range m.initialEffects {
+		if _, lasting := eff.Type().(effect.LastingType); lasting {
+			effects = append(effects, eff)
+		}
+	}
+	return effects
 }
 
 const smallEffectCount = 4

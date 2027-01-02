@@ -177,11 +177,13 @@ func (tx *Tx) lockedPOIs(seq iter.Seq2[cube.Pos, POI]) iter.Seq2[cube.Pos, POI] 
 			poi POI
 		}
 		var entries []entry
-		tx.lockShared()
-		for pos, poi := range seq {
-			entries = append(entries, entry{pos, poi})
-		}
-		tx.unlockShared()
+		func() {
+			tx.lockShared()
+			defer tx.unlockShared()
+			for pos, poi := range seq {
+				entries = append(entries, entry{pos, poi})
+			}
+		}()
 		for _, e := range entries {
 			if !yield(e.pos, e.poi) {
 				return
@@ -250,7 +252,10 @@ func (h POITransaction) Claim(pos cube.Pos, owner uuid.UUID) bool {
 	if !p.Vacant() {
 		return false
 	}
-	p.Owners = append(p.Owners, owner)
+	owners := make([]uuid.UUID, len(p.Owners)+1)
+	copy(owners, p.Owners)
+	owners[len(p.Owners)] = owner
+	p.Owners = owners
 	normalizePOIOwners(&p)
 	w.updateExistingPOI(pos, p)
 	return true
@@ -276,7 +281,10 @@ func (h POITransaction) Release(pos cube.Pos, owner uuid.UUID) bool {
 	if index < 0 {
 		return false
 	}
-	p.Owners = append(p.Owners[:index], p.Owners[index+1:]...)
+	owners := make([]uuid.UUID, 0, len(p.Owners)-1)
+	owners = append(owners, p.Owners[:index]...)
+	owners = append(owners, p.Owners[index+1:]...)
+	p.Owners = owners
 	normalizePOIOwners(&p)
 	w.updateExistingPOI(pos, p)
 	return true

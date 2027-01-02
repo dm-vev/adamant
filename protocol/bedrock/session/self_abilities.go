@@ -3,7 +3,6 @@ package session
 import (
 	"fmt"
 	"math"
-	"time"
 
 	mc "github.com/dm-vev/adamant/net/bedrock/proto/v2259"
 	"github.com/dm-vev/adamant/server/client"
@@ -202,18 +201,29 @@ func (s *Session) SendEffectModification(e effect.Effect) {
 }
 
 func (s *Session) sendEffect(e effect.Effect, op byte) {
-	id, _ := effect.ID(e.Type())
-	dur := e.Duration() / (time.Second / 20)
+	if _, lasting := e.Type().(effect.LastingType); !lasting {
+		return
+	}
+	var dur int32
 	if e.Infinite() {
 		dur = -1
+	} else {
+		if e.Duration() <= 0 {
+			return
+		}
+		dur = int32(e.Duration().Milliseconds() / 50)
+		if dur < 1 {
+			dur = 1
+		}
 	}
+	id, _ := effect.ID(e.Type())
 	s.writePacket(&mc.MobEffectPacket{
 		EntityRuntimeID: selfEntityRuntimeID,
 		Operation:       op,
 		EffectType:      int32(id),
 		Amplifier:       int32(e.Level() - 1),
 		Particles:       !e.ParticlesHidden(),
-		Duration:        int32(dur),
+		Duration:        dur,
 		Ambient:         e.Ambient(),
 	})
 }

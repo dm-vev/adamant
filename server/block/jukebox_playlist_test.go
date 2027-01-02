@@ -511,8 +511,8 @@ func TestJukeboxMultiDiscClampStoppedAndFindNextSlot(t *testing.T) {
 	// DecodeNBT clamps RecordItem count to 1 and derives stopped at endTicks.
 	endTicks := int64(71*20 + jukeboxSongEndPaddingTicks)
 	raw := map[string]any{
-		"id": "Jukebox",
-		"RecordItem": item.WriteNBT(item.NewStack(item.MusicDisc{DiscType: sound.Disc11()}, 5)),
+		"id":                       "Jukebox",
+		"RecordItem":               item.WriteNBT(item.NewStack(item.MusicDisc{DiscType: sound.Disc11()}, 5)),
 		"ticks_since_song_started": endTicks,
 	}
 	j := Jukebox{}.DecodeNBT(raw).(Jukebox)

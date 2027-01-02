@@ -1949,6 +1949,7 @@ func downClientMovementPredictionSyncPacket(in *v2259.ClientMovementPredictionSy
 	out.AirDragModifier = in.AirDragModifier
 	out.EntityUniqueID = in.EntityUniqueID
 	out.Flying = in.Flying
+	fixDownClientMovementPredictionSyncPacket(in, out)
 	return out
 }
 

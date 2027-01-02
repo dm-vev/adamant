@@ -68,6 +68,7 @@ func (srv *Server) initSaves() {
 // none.
 func (c *checkpointer) run(interval time.Duration) {
 	defer close(c.done)
+	defer c.srv.recoverGoroutine("checkpoints.run")
 	if interval <= 0 {
 		<-c.stop
 		return

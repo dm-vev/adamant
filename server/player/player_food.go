@@ -45,13 +45,14 @@ func (p *Player) sendFood() {
 // if the effects' levels are equal and the new effect has a longer duration.
 func (p *Player) AddEffect(e effect.Effect) {
 	_, had := p.effects.Effect(e.Type())
-	switch res := p.effects.Add(e, p); {
-	case res.Type() == nil:
-		// The player is immune to the effect.
-	case had:
-		p.client().SendEffectModification(res)
-	default:
-		p.client().SendEffect(res)
+	res := p.effects.Add(e, p)
+	_, lasting := res.Type().(effect.LastingType)
+	if res.Type() != nil && lasting && (res.Infinite() || res.Duration() > 0) {
+		if had {
+			p.client().SendEffectModification(res)
+		} else {
+			p.client().SendEffect(res)
+		}
 	}
 	p.updateState()
 }

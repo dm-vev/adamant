@@ -60,8 +60,10 @@ func (c *MovementComputer) TickMovement(e world.Entity, pos, vel mgl64.Vec3, rot
 			// including the initial on-ground state of an airborne actor.
 			feet := e.H().Type().BBox(e).Translate(pos).Min()[1]
 			below := cube.PosFromVec3(mgl64.Vec3{pos[0], float64(float32(feet) - float32(.1)), pos[2]})
-			if f, ok := tx.Block(below).(interface{ Friction() float64 }); ok {
-				friction = float32(f.Friction())
+			if b, loaded := tx.BlockLoaded(below); loaded {
+				if f, ok := b.(interface{ Friction() float64 }); ok {
+					friction = float32(f.Friction())
+				}
 			}
 			mobFriction *= friction
 		}
@@ -142,13 +144,19 @@ func (c *MovementComputer) applyHorizontalForces(tx *world.Tx, pos, vel mgl64.Ve
 	// collision whose resulting Y velocity is nonpositive. This includes a
 	// ceiling hit with zero Y velocity while the actor is not on the ground.
 	if c.onGround || c.nativeItemMovement && c.collidedVertically && vel[1] <= 0 {
-		if f, ok := tx.Block(cube.PosFromVec3(pos).Side(cube.FaceDown)).(interface {
-			Friction() float64
-		}); ok {
+		var blockFriction float64
+		hasBlockFriction := false
+		if b, loaded := tx.BlockLoaded(cube.PosFromVec3(pos).Side(cube.FaceDown)); loaded {
+			if f, ok := b.(interface{ Friction() float64 }); ok {
+				blockFriction = f.Friction()
+				hasBlockFriction = true
+			}
+		}
+		if hasBlockFriction {
 			if c.nativeCollisions {
-				friction = float64(float32(friction) * float32(f.Friction()))
+				friction = float64(float32(friction) * float32(blockFriction))
 			} else {
-				friction *= f.Friction()
+				friction *= blockFriction
 			}
 		} else {
 			if c.nativeCollisions {

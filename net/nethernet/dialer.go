@@ -61,6 +61,13 @@ func (d Dialer) DialContext(ctx context.Context, address string) (*Conn, error) 
 	return d.dial(ctx, signal, routedAddr(ctx, target), fallback)
 }
 
+// contextSignaling is an optional extension of Signaling that allows waiting
+// for signals to stop immediately when ctx is canceled without leaking a
+// reader goroutine.
+type contextSignaling interface {
+	ReadSignalContext(context.Context) (Signal, error)
+}
+
 // DialSignaling connects to the server of a network over a signaling
 // service: it sends its offer there and reads the signals of s until the
 // answer arrives, so s serves one dial at a time. It returns once the
@@ -73,6 +80,20 @@ func (d Dialer) DialSignaling(ctx context.Context, s Signaling, networkID string
 		if err := s.WriteSignal(Signal{Type: SignalOffer, ConnectionID: id, Data: offer, NetworkID: networkID}); err != nil {
 			return "", err
 		}
+		if cs, ok := s.(contextSignaling); ok {
+			for {
+				sig, err := cs.ReadSignalContext(ctx)
+				switch {
+				case err != nil:
+					return "", err
+				case sig.ConnectionID != id || sig.NetworkID != networkID:
+				case sig.Type == SignalAnswer:
+					return sig.Data, nil
+				case sig.Type == SignalError:
+					return "", fmt.Errorf("nethernet: offer refused with error %s", sig.Data)
+				}
+			}
+		}
 		type result struct {
 			answer string
 			err    error
@@ -81,6 +102,14 @@ func (d Dialer) DialSignaling(ctx context.Context, s Signaling, networkID string
 		canceled := make(chan struct{})
 		defer close(canceled)
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					select {
+					case done <- result{err: fmt.Errorf("nethernet: signaling panic: %v", r)}:
+					case <-canceled:
+					}
+				}
+			}()
 			for {
 				select {
 				case <-canceled:

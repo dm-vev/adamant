@@ -470,20 +470,22 @@ const (
 
 // Key DataComponentType registry IDs in 26.3.
 const (
-	ComponentMaxDamage          int32 = 2
-	ComponentDamage             int32 = 3
-	ComponentUnbreakable        int32 = 4
-	ComponentCustomName         int32 = 6
-	ComponentItemName           int32 = 9
-	ComponentLore               int32 = 11
-	ComponentEnchantments       int32 = 13
-	ComponentTooltipDisplay     int32 = 18
-	ComponentStoredEnchantments int32 = 45
-	ComponentDyedColor          int32 = 47
-	ComponentMapID              int32 = 48
-	ComponentChargedProjectiles int32 = 51
-	ComponentBundleContents     int32 = 52
-	ComponentPotionContents     int32 = 53
+	ComponentMaxDamage           int32 = 2
+	ComponentDamage              int32 = 3
+	ComponentUnbreakable         int32 = 4
+	ComponentCustomName          int32 = 6
+	ComponentItemName            int32 = 9
+	ComponentLore                int32 = 11
+	ComponentEnchantments        int32 = 13
+	ComponentTooltipDisplay      int32 = 18
+	ComponentStoredEnchantments  int32 = 45
+	ComponentDyedColor           int32 = 47
+	ComponentMapID               int32 = 48
+	ComponentChargedProjectiles  int32 = 51
+	ComponentBundleContents      int32 = 52
+	ComponentPotionContents      int32 = 53
+	ComponentWritableBookContent int32 = 56
+	ComponentWrittenBookContent  int32 = 57
 )
 
 // SlotDisplay registry IDs (minecraft:slot_display, identical in 26.1–26.4.1).

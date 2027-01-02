@@ -232,3 +232,45 @@ func TestRememberEvictsStalePerIPSenders(t *testing.T) {
 		t.Fatalf("oldPresent=%v newCount=%d, want false and %d", oldPresent, newCount, maxSendersPerIP)
 	}
 }
+
+func TestAllowIPEvictsExpiredAndNeverLocksOut(t *testing.T) {
+	l := listen(t, nil)
+	now := time.Now()
+	l.mu.Lock()
+	for i := range maxTrackedIPs {
+		addr := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+		l.ipLimits[addr] = ipRate{window: now.Add(-2 * time.Second), count: maxPacketsPerIP}
+	}
+	l.mu.Unlock()
+
+	legit := netip.MustParseAddr("192.168.1.50")
+	if !l.allowIP(legit) {
+		t.Fatal("legitimate peer blocked when all ipLimits entries had expired 1s windows")
+	}
+
+	// Even when all entries are fresh (<1s old), a new peer evicts the oldest entry
+	// instead of locking out legitimate peers.
+	l.mu.Lock()
+	clear(l.ipLimits)
+	for i := range maxTrackedIPs {
+		addr := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+		l.ipLimits[addr] = ipRate{window: now.Add(-time.Duration(i) * time.Microsecond), count: 1}
+	}
+	l.mu.Unlock()
+	if !l.allowIP(netip.MustParseAddr("192.168.1.51")) {
+		t.Fatal("legitimate peer locked out when ipLimits reached maxTrackedIPs")
+	}
+	l.mu.Lock()
+	n := len(l.ipLimits)
+	l.mu.Unlock()
+	if n > maxTrackedIPs {
+		t.Fatalf("ipLimits size = %d > %d", n, maxTrackedIPs)
+	}
+
+	// ReadSignalContext returns immediately on context cancellation without leaking.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := l.ReadSignalContext(ctx); err != context.Canceled {
+		t.Fatalf("ReadSignalContext(canceled) = %v, want context.Canceled", err)
+	}
+}

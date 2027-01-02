@@ -102,8 +102,11 @@ func decode776(state State, wireID int32, body []byte) (v777.Packet, error) {
 	return decodeProto(776, state, wireID, body)
 }
 
+const maxC2SNetworkNBTElements = 4096
+
 func decodeProto(proto int32, state State, wireID int32, body []byte) (v777.Packet, error) {
 	r := java.NewReader(body)
+	r.SetMaxNBTElements(maxC2SNetworkNBTElements)
 	switch state {
 	case StateLogin:
 		return decodeFromTable(proto, "login", wireID, loginC2SFactories, r)

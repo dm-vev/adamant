@@ -128,8 +128,14 @@ func executeChainDepth(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float
 }
 
 func executeChainStep(src cmd.Source, ctx cmd.ExecutionContext, eyeHeight float64, stores []*storeScope, words []string, out *cmd.Output, tx *world.Tx, forks *executeForks, depth int, outcome *executeOutcome) {
+	if forks.isExceeded() {
+		return
+	}
 	s := &executeStep{src: src, ctx: ctx, eyeHeight: eyeHeight, stores: stores, words: words, out: out, tx: tx, forks: forks, outcome: outcome, depth: depth}
 	for len(s.words) > 0 {
+		if forks.isExceeded() {
+			return
+		}
 		modifier, ok := executeModifiers[s.words[0]]
 		if !ok {
 			s.errorf("Unknown execute subcommand '%s'", s.words[0])

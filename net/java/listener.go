@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -170,9 +171,19 @@ func remoteIP(addr net.Addr) string {
 	}
 	s := addr.String()
 	if host, _, err := net.SplitHostPort(s); err == nil {
-		return host
+		s = host
 	}
-	return s
+	ip, err := netip.ParseAddr(s)
+	if err != nil {
+		return s
+	}
+	ip = ip.Unmap()
+	if ip.Is4() {
+		p, _ := ip.Prefix(32)
+		return p.String()
+	}
+	p, _ := ip.WithZone("").Prefix(64)
+	return p.String()
 }
 
 func (l *Listener) acquireIP(ip string) bool {
@@ -196,6 +207,11 @@ func (l *Listener) releaseIP(ip string) {
 }
 
 func (l *Listener) serve() {
+	defer func() {
+		if r := recover(); r != nil {
+			_ = l.Close()
+		}
+	}()
 	var delay time.Duration
 	for {
 		c, err := l.ln.Accept()

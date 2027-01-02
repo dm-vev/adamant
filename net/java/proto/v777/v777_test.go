@@ -310,6 +310,38 @@ func TestChunksAndPalettedContainers(t *testing.T) {
 		t.Fatalf("DecodeChunkSections(linear) err=%v", err)
 	}
 
+	// Verify 26.4+ (v778/v779) 4096-entry per-block biome section container (1-bit linear and 6-bit hashmap).
+	biomeIndices := make([]int32, chunkSectionEntries)
+	biomePalette := make([]int32, 40)
+	for i := range biomePalette {
+		biomePalette[i] = int32(i + 3)
+	}
+	for i := range biomeIndices {
+		biomeIndices[i] = int32(i % len(biomePalette))
+	}
+	sec264 := LevelChunkSection{
+		BlockCount: 12,
+		FluidCount: 1,
+		States:     NewSinglePalettedContainer(0),
+		Biomes: PalettedContainer{
+			BitsPerEntry: 6,
+			Palette:      biomePalette,
+			Data:         PackPalettedIndices(biomeIndices, 6),
+		},
+	}
+	sec264Bytes, err := EncodeChunkSectionsWith([]LevelChunkSection{sec264}, true)
+	if err != nil {
+		t.Fatalf("EncodeChunkSectionsWith(26.4): %v", err)
+	}
+	dec264, err := DecodeChunkSectionsWith(sec264Bytes, 1, true)
+	if err != nil || !reflect.DeepEqual(dec264, []LevelChunkSection{sec264}) {
+		t.Fatalf("DecodeChunkSectionsWith(26.4) err=%v got=%#v", err, dec264)
+	}
+	// Decoding 26.4 4096-entry multi-biome data with 26.3 64-entry layout must reject trailing bytes.
+	if _, err := DecodeChunkSectionsWith(sec264Bytes, 1, false); err == nil {
+		t.Fatal("expected 26.3 decoder to reject 26.4 4096-entry multi-biome section")
+	}
+
 	heights := make([]int32, 256)
 	heights[0], heights[255] = 64, 384
 	hmWords := PackHeightmapValues(heights, 384)
@@ -1067,6 +1099,55 @@ func TestUpdateRecipesPacketRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRecipeBookAddSlotDisplayTagHolderSet(t *testing.T) {
+	pk := &PlayS2CRecipeBookAddPacket{
+		Entries: []RecipeBookEntry{
+			{
+				Contents: RecipeDisplayEntry{
+					ID: 1,
+					Display: RecipeDisplay{
+						TypeID: RecipeDisplayCraftingShapeless,
+						Ingredients: []SlotDisplay{
+							{TypeID: SlotDisplayTag, Tag: "minecraft:planks"},
+							{TypeID: SlotDisplayComposite, Contents: []SlotDisplay{
+								{TypeID: SlotDisplayItem, ItemID: 12},
+								{TypeID: SlotDisplayTag, Tag: "minecraft:logs"},
+							}},
+						},
+						Result:          SlotDisplay{TypeID: SlotDisplayItem, ItemID: 20},
+						CraftingStation: SlotDisplay{TypeID: SlotDisplayItem, ItemID: 30},
+					},
+					Category:             RecipeBookCatCraftingBuildingBlocks,
+					CraftingRequirements: java.Some([]RecipeIngredient{{Items: []int32{1, 2}}}),
+				},
+			},
+		},
+		Replace: true,
+	}
+	assertPacketRT(t, pk)
+
+	// Verify SlotDisplayTag encodes ByteBufCodecs.holderSet named-tag prefix (0) before Identifier.
+	var w java.Writer
+	(SlotDisplay{TypeID: SlotDisplayTag, Tag: "minecraft:planks"}).encodeWith(&w, nil)
+	if w.Err() != nil {
+		t.Fatalf("encode SlotDisplayTag: %v", w.Err())
+	}
+	if len(w.B) < 3 || w.B[0] != byte(SlotDisplayTag) || w.B[1] != 0 {
+		t.Fatalf("SlotDisplayTag wire prefix = %x, want [%02x 00 ...]", w.B, SlotDisplayTag)
+	}
+
+	// Non-zero holderSet prefix must fail cleanly on decode.
+	var bad java.Writer
+	bad.VarInt(SlotDisplayTag)
+	bad.VarInt(2)
+	bad.VarInt(10)
+	r := java.NewReader(bad.B)
+	_ = decodeSlotDisplayWith(r, nil)
+	if r.Err() == nil {
+		t.Fatal("expected error decoding SlotDisplayTag with non-zero holder set prefix")
+	}
+}
+
 func TestEntityPositionSyncV777OmitsYHeadRot(t *testing.T) {
 	pk := &PlayS2CEntityPositionSyncPacket{
 		EntityID: 77,
@@ -1239,5 +1320,63 @@ func TestChargedProjectilesRoundTripAndLimits(t *testing.T) {
 	_ = DecodeItemStackWith(or, false, nil)
 	if or.Err() == nil {
 		t.Fatalf("expected list len %d in charged_projectiles to fail decode", maxBundleItems+1)
+	}
+}
+
+func TestChunkSectionsPerBlockBiomes264(t *testing.T) {
+	// 2-biome linear palette (bpe=1, 4096 entries -> 64 uint64 words).
+	linIdx := make([]int32, chunkSectionEntries)
+	for i := range linIdx {
+		linIdx[i] = int32(i & 1)
+	}
+	// 40-biome hashmap palette (bpe=6, 4096 entries -> 410 uint64 words, maxIndirectBits=8).
+	hashPal := make([]int32, 40)
+	for i := range hashPal {
+		hashPal[i] = int32(i + 5)
+	}
+	hashIdx := make([]int32, chunkSectionEntries)
+	for i := range hashIdx {
+		hashIdx[i] = int32(i % len(hashPal))
+	}
+	secs := []LevelChunkSection{
+		{
+			BlockCount: 0,
+			States:     NewSinglePalettedContainer(0),
+			Biomes:     NewSinglePalettedContainer(12),
+		},
+		{
+			BlockCount: 16,
+			States:     NewSinglePalettedContainer(1),
+			Biomes: PalettedContainer{
+				BitsPerEntry: 1,
+				Palette:      []int32{3, 7},
+				Data:         PackPalettedIndices(linIdx, 1),
+			},
+		},
+		{
+			BlockCount: 32,
+			States:     NewSinglePalettedContainer(2),
+			Biomes: PalettedContainer{
+				BitsPerEntry: 6,
+				Palette:      hashPal,
+				Data:         PackPalettedIndices(hashIdx, 6),
+			},
+		},
+	}
+
+	raw, err := EncodeChunkSectionsWith(secs, true)
+	if err != nil {
+		t.Fatalf("EncodeChunkSectionsWith(perBlockBiomes=true): %v", err)
+	}
+	// 26.3 64-entry decoder must fail on multi-biome 4096-entry sections.
+	if _, err := DecodeChunkSectionsWith(raw, len(secs), false); err == nil {
+		t.Fatal("expected 64-entry biome decoder to reject 4096-entry 26.4 biome payload")
+	}
+	got, err := DecodeChunkSectionsWith(raw, len(secs), true)
+	if err != nil {
+		t.Fatalf("DecodeChunkSectionsWith(perBlockBiomes=true): %v", err)
+	}
+	if !reflect.DeepEqual(got, secs) {
+		t.Fatalf("26.4 per-block biome round-trip mismatch:\n got=%#v\nwant=%#v", got, secs)
 	}
 }

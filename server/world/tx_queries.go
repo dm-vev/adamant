@@ -91,18 +91,24 @@ func (tx *Tx) temperature(pos cube.Pos) float64 {
 // RandomUint32 draws from the world's simulation RNG, shared with block-actor
 // scheduling. Use it when a block's native algorithm consumes raw random words.
 func (tx *Tx) RandomUint32() uint32 {
+	tx.lockShared()
+	defer tx.unlockShared()
 	return tx.World().randomUint32()
 }
 
 // RandomFloat32 consumes one raw simulation word using Core::Random's
 // binary32 conversion. It may round a word near uint32's maximum to one.
 func (tx *Tx) RandomFloat32() float32 {
+	tx.lockShared()
+	defer tx.unlockShared()
 	return nativeRandomFloat32(tx.World().randomUint32())
 }
 
 // RandomGaussianFloat32 draws from the native cached binary32 Gaussian stream.
 // It shares raw simulation words with RandomUint32 and RandomFloat32.
 func (tx *Tx) RandomGaussianFloat32() float32 {
+	tx.lockShared()
+	defer tx.unlockShared()
 	w := tx.World()
 	return w.nativeGaussianFloat.next(w.randomUint32)
 }

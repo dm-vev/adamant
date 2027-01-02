@@ -1,6 +1,9 @@
 package text
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestColourf(t *testing.T) {
 	for in, want := range map[string]string{
@@ -16,6 +19,14 @@ func TestColourf(t *testing.T) {
 	}
 	if got := Colourf("<red>%v</red>", 3); got != "§r§c3§r" {
 		t.Errorf("formatted %q", got)
+	}
+}
+
+func TestColourfDepthCap(t *testing.T) {
+	in := strings.Repeat("<red>", 500) + "x"
+	got := Colourf("%s", in)
+	if count := strings.Count(got, Red); count != maxFormatDepth {
+		t.Fatalf("nested <red> emitted %d codes, want %d", count, maxFormatDepth)
 	}
 }
 

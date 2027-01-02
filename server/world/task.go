@@ -392,6 +392,8 @@ func (w *World) scheduleTask(task *Task, f func(tx *Tx) error) *Task {
 	}
 	if w.conf.Synchronous {
 		w.scheduleMu.Unlock()
+		w.lockSync()
+		defer w.unlockSync()
 		st.Run(w)
 		return task
 	}

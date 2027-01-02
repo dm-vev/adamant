@@ -89,12 +89,12 @@ func (db *DB) encodeDragonFight(s store, d world.DragonFightData) (map[string]an
 		root = map[string]any{}
 	}
 	dataRoot, ok := root["data"].(map[string]any)
-	if !ok {
+	if !ok || dataRoot == nil {
 		dataRoot = map[string]any{}
 		root["data"] = dataRoot
 	}
 	dragon, ok := dataRoot["DragonFight"].(map[string]any)
-	if !ok {
+	if !ok || dragon == nil {
 		dragon = map[string]any{}
 		dataRoot["DragonFight"] = dragon
 	}

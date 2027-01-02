@@ -78,15 +78,18 @@ func statePropertyFlag(v any) bool {
 
 // Displace moves the player by a server-authoritative relative delta, clipped against block collision boxes.
 func (p *Player) Displace(deltaPos mgl64.Vec3) {
-	if p.Dead() || deltaPos.ApproxEqual(mgl64.Vec3{}) {
+	if !finiteVec3(deltaPos) || p.Dead() || deltaPos.ApproxEqual(mgl64.Vec3{}) {
 		return
 	}
 	pos := p.Position()
 	deltaPos, velocity := p.mc.CheckCollision(p.tx, p, pos, deltaPos)
-	if deltaPos.ApproxEqual(mgl64.Vec3{}) {
+	if !finiteVec3(deltaPos) || deltaPos.ApproxEqual(mgl64.Vec3{}) {
 		return
 	}
 	res := pos.Add(deltaPos)
+	if !withinPlayerWorldBounds(res) {
+		return
+	}
 	viewers, release := p.viewers()
 	for _, v := range viewers {
 		v.ViewEntityTeleport(p, res)
@@ -176,7 +179,11 @@ func (p *Player) clipMoveAgainstSource(source world.BlockSource, pos, delta mgl6
 				if p.tx != nil && !p.movementChunkReady(bp) {
 					continue
 				}
-				boxes := source.Block(bp).Model().BBox(bp, source)
+				blk := source.Block(bp)
+				if _, isPortal := blk.(block.Portal); isPortal {
+					continue
+				}
+				boxes := blk.Model().BBox(bp, source)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -274,6 +281,9 @@ func (p *Player) checkBlockCollisions(vel mgl64.Vec3) {
 					continue
 				}
 				if b, ok := p.blockAtRID(pos, rid, flags, reg); ok {
+					if _, isPortal := b.(block.Portal); isPortal {
+						continue
+					}
 					for _, box := range b.Model().BBox(pos, p.tx) {
 						blocks = append(blocks, box.Translate(pos.Vec3()))
 					}
@@ -446,6 +456,9 @@ func (p *Player) checkOnGround(deltaPos mgl64.Vec3) bool {
 					continue
 				}
 				if blk, ok := p.blockAtRID(pos, rid, flags, reg); ok {
+					if _, isPortal := blk.(block.Portal); isPortal {
+						continue
+					}
 					for _, bb := range blk.Model().BBox(pos, p.tx) {
 						if bb.Translate(pos.Vec3()).IntersectsWith(box) {
 							return true

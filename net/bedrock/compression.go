@@ -141,6 +141,9 @@ func (f Flate) Compress(dst, src []byte) ([]byte, error) {
 
 // Decompress appends src decompressed to dst.
 func (Flate) Decompress(dst, src []byte, limit int) ([]byte, error) {
+	if limit < 0 {
+		return nil, ErrTooLarge
+	}
 	fr, _ := flateReaders.Get().(*flateReader)
 	if fr == nil {
 		fr = &flateReader{}
@@ -160,13 +163,13 @@ func (Flate) Decompress(dst, src []byte, limit int) ([]byte, error) {
 	}()
 
 	start := len(dst)
-	if limit >= 0 && cap(dst)-start < 64 {
+	if cap(dst)-start < 64 {
 		est := len(src) * 2
 		if len(src) >= 2048 {
 			est = len(src) * 3
 		}
 		est = min(max(est, 256), 64<<10)
-		if limit < est {
+		if est > limit {
 			est = limit + 1
 		}
 		dst = slices.Grow(dst, est)
@@ -178,8 +181,8 @@ func (Flate) Decompress(dst, src []byte, limit int) ([]byte, error) {
 				return nil, ErrTooLarge
 			}
 			grow := max(cur, 512)
-			if rem := limit - cur + 1; rem > 0 && grow > rem {
-				grow = rem
+			if rem := limit - cur; grow > rem {
+				grow = rem + 1
 			}
 			dst = slices.Grow(dst, grow)
 		}
