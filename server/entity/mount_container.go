@@ -31,7 +31,7 @@ func (m *Mount) interactHorse(tx *world.Tx, user item.User, ctx *item.UseContext
 	b := m.b()
 	baby := b.ageTicks < 0
 	// Horse, AbstractChestedHorse and ZombieHorse.mobInteract.
-	if !b.vehicle() && !(!baby && b.tamed && sneaking) && (!baby || !itemNamed(held, "minecraft:golden_dandelion")) && !held.Empty() {
+	if !b.vehicle() && (baby || !b.tamed || !sneaking) && (!baby || !itemNamed(held, "minecraft:golden_dandelion")) && !held.Empty() {
 		if m.breedingFood(held) {
 			return m.fedFood(user, held, ctx)
 		}

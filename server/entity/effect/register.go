@@ -15,6 +15,8 @@ type effectRegistrySnapshot struct {
 
 const maxDirectEffectID = 256
 
+func typeSelfEqual(a, b Type) bool { return a == b }
+
 // Register registers an Effect with a specific ID, Bedrock's numbering of
 // effects, which the world format saves effects by and Bedrock clients are
 // sent. An Effect instance may be created by creating a struct instance in
@@ -22,7 +24,7 @@ const maxDirectEffectID = 256
 // Nil and non-comparable values cannot be registry keys and are ignored.
 func Register(id int, e Type) {
 	v := reflect.ValueOf(e)
-	if !v.Comparable() || (v.Kind() == reflect.Pointer && v.IsNil()) || e != e {
+	if !v.Comparable() || (v.Kind() == reflect.Pointer && v.IsNil()) || !typeSelfEqual(e, e) {
 		return
 	}
 	effectMu.Lock()

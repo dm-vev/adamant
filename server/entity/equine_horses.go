@@ -336,7 +336,7 @@ func (b *equineBehaviour) springSkeletonTrap(m *Mob) {
 		}
 		horse.b().tamed, horse.b().ageTicks = true, 0
 		horse.SetPersistenceRequired(true)
-		if ai, _ := horse.Ent.mobAI(); ai != nil {
+		if ai, _ := horse.mobAI(); ai != nil {
 			ai.setInvulnerableTime(tx, 60)
 		}
 		rider := trapSkeleton(tx, difficulty, pos)
@@ -362,7 +362,7 @@ func trapSkeleton(tx *world.Tx, difficulty world.LocalDifficulty, pos mgl64.Vec3
 	if !ok {
 		return nil
 	}
-	m.Ent.SetPersistenceRequired(true)
+	m.SetPersistenceRequired(true)
 	m.AI.setInvulnerableTime(tx, 60)
 	main, head := gear.equipment(slotMainhand), gear.equipment(slotHead)
 	if head.Empty() {

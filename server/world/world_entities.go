@@ -359,19 +359,20 @@ func (w *World) forEachEntityColumnInRange(tx *Tx, minPos, maxPos ChunkPos, visi
 		}
 		return
 	}
-	for _, ref := range w.snapshotEntityColumnsInRange(tx, minPos, maxPos) {
+	var stackBuf [16]columnRef
+	for _, ref := range w.snapshotEntityColumnsInRange(tx, minPos, maxPos, stackBuf[:0]) {
 		if !visit(ref.col) {
 			return
 		}
 	}
 }
 
-func (w *World) snapshotEntityColumnsInRange(tx *Tx, minPos, maxPos ChunkPos) []columnRef {
+func (w *World) snapshotEntityColumnsInRange(tx *Tx, minPos, maxPos ChunkPos, dst []columnRef) []columnRef {
 	if tx.region != nil {
 		tx.lockShared()
 		defer tx.unlockShared()
 	}
-	var matched []columnRef
+	matched := dst[:0]
 	r := tx.region
 	for _, ref := range w.entityColumns {
 		if ref.col == nil || ref.pos[0] < minPos[0] || ref.pos[0] > maxPos[0] || ref.pos[1] < minPos[1] || ref.pos[1] > maxPos[1] {
@@ -385,21 +386,23 @@ func (w *World) snapshotEntityColumnsInRange(tx *Tx, minPos, maxPos ChunkPos) []
 		}
 		matched = append(matched, ref)
 	}
-	slices.SortFunc(matched, func(a, b columnRef) int {
-		if a.pos[0] != b.pos[0] {
-			if a.pos[0] < b.pos[0] {
+	if len(matched) > 1 {
+		slices.SortFunc(matched, func(a, b columnRef) int {
+			if a.pos[0] != b.pos[0] {
+				if a.pos[0] < b.pos[0] {
+					return -1
+				}
+				return 1
+			}
+			if a.pos[1] < b.pos[1] {
 				return -1
 			}
-			return 1
-		}
-		if a.pos[1] < b.pos[1] {
-			return -1
-		}
-		if a.pos[1] > b.pos[1] {
-			return 1
-		}
-		return 0
-	})
+			if a.pos[1] > b.pos[1] {
+				return 1
+			}
+			return 0
+		})
+	}
 	return matched
 }
 

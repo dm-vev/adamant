@@ -99,7 +99,8 @@ func (g *mineGraph) child(x, y, z int32, dir string, depth int) {
 	selection := g.r.NextInt(100)
 	p := minePiece{wood: g.wood, facing: dir, depth: depth}
 	var box structure.Box
-	if selection >= 80 {
+	switch {
+	case selection >= 80:
 		height := int32(2)
 		if g.r.NextInt(4) == 0 {
 			height = 6
@@ -118,7 +119,7 @@ func (g *mineGraph) child(x, y, z int32, dir string, depth int) {
 		if !g.canAdd(box) {
 			return
 		}
-	} else if selection >= 70 {
+	case selection >= 70:
 		p.kind = "stairs"
 		switch dir {
 		case "north":
@@ -133,7 +134,7 @@ func (g *mineGraph) child(x, y, z int32, dir string, depth int) {
 		if !g.canAdd(box) {
 			return
 		}
-	} else {
+	default:
 		p.kind = "corridor"
 		length := g.r.NextInt(3) + 2
 		for ; length > 0; length-- {

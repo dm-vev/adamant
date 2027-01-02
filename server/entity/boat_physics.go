@@ -253,13 +253,14 @@ func (b *boatBehaviour) applyInput(e *Ent, vel *mgl64.Vec3, friction float64) {
 	animationSpeed := float32(math.Max(0.01, math.Min(0.08, speed*0.05)))
 	b.paddleLeft = inputUp || inputDown || inputRight
 	b.paddleRight = inputUp || inputDown || inputLeft
-	if inputUp {
+	switch {
+	case inputUp:
 		b.rowTimeLeft += animationSpeed
 		b.rowTimeRight += animationSpeed
-	} else if inputDown {
+	case inputDown:
 		b.rowTimeLeft -= animationSpeed
 		b.rowTimeRight -= animationSpeed
-	} else {
+	default:
 		if !inputLeft {
 			b.rowTimeLeft = 0
 		}
@@ -305,11 +306,12 @@ func (b *boatBehaviour) applyVerticalMotion(vel *mgl64.Vec3, waterDiff float64) 
 	}
 
 	if waterDiff > boatSinkingDepth || b.sinking {
-		if waterDiff > 0.5 {
+		switch {
+		case waterDiff > 0.5:
 			vel[1] -= boatGravity
-		} else if vel[1] < -0.005 {
+		case vel[1] < -0.005:
 			vel[1] = math.Min(-0.005, vel[1]+0.02)
-		} else if vel[1]-boatSinkingSpeed >= -0.005 {
+		case vel[1]-boatSinkingSpeed >= -0.005:
 			vel[1] -= boatSinkingSpeed
 		}
 	}

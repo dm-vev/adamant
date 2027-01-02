@@ -217,16 +217,17 @@ func encodeNativeMobAttributes(existing, updates []nativeMobAttr) []any {
 				out = append(out, nil)
 			}
 			var m map[string]any
-			if found && pass == 1 {
+			switch {
+			case found && pass == 1:
 				// This compound already belongs to out. Most updates only
 				// change the typed fields, so no further copy is necessary.
 				m = out[pos].(map[string]any)
 				if len(a.Raw) != 0 {
 					m = world.MergeNativeEntityNBT(m, a.Raw)
 				}
-			} else if a.Raw != nil {
+			case a.Raw != nil:
 				m = cloneNativeMobNBT(a.Raw)
-			} else {
+			default:
 				m = make(map[string]any, 7)
 			}
 			if m["Name"] != a.Name {

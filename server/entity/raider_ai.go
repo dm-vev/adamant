@@ -398,7 +398,7 @@ func (m *hostileLiving) IsRaidLeader() bool {
 // IsCaptain reports whether a raid or patrol leader wears the ominous banner.
 func (m *hostileLiving) IsCaptain() bool {
 	b, ok := m.Behaviour().(raiderBehaviour)
-	if !ok || !(b.raider().raidLeader || b.raider().patrolLeader) {
+	if !ok || (!b.raider().raidLeader && !b.raider().patrolLeader) {
 		return false
 	}
 	head, _, _, _ := m.EquipmentArmour()

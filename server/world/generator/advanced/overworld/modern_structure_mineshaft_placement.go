@@ -73,9 +73,10 @@ func mineTransformState(pieceDirection string, state world.BlockState) world.Blo
 			continue
 		}
 		if shape, ok := value.(string); ok && key == "shape" && state.Name == "minecraft:rail" && (pieceDirection == "east" || pieceDirection == "west") {
-			if shape == "north_south" {
+			switch shape {
+			case "north_south":
 				value = "east_west"
-			} else if shape == "east_west" {
+			case "east_west":
 				value = "north_south"
 			}
 		}

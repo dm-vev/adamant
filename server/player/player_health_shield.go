@@ -133,7 +133,8 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 		held, other := p.HeldItems()
 		_, heldShield := held.Item().(item.Shield)
 		_, otherShield := other.Item().(item.Shield)
-		if p.usingItem && p.usingOffHand && otherShield {
+		switch {
+		case p.usingItem && p.usingOffHand && otherShield:
 			damaged := p.damageItem(other, damage)
 			p.SetHeldItems(held, damaged)
 			if damaged.Empty() {
@@ -141,7 +142,7 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 			} else {
 				p.usingStack = damaged
 			}
-		} else if heldShield {
+		case heldShield:
 			damaged := p.damageItem(held, damage)
 			p.SetHeldItems(damaged, other)
 			if p.usingItem && !p.usingOffHand {
@@ -151,7 +152,7 @@ func (p *Player) tryShieldBlock(dmg float64, totalDamage float64, src world.Dama
 					p.usingStack = damaged
 				}
 			}
-		} else {
+		default:
 			damaged := p.damageItem(other, damage)
 			p.SetHeldItems(held, damaged)
 			if p.usingItem && p.usingOffHand {

@@ -180,7 +180,7 @@ func treePoplarReplaceLogs(region *featureRegion, placer map[string]any, foliage
 				cut++
 			}
 			a, b := abs32(dx), abs32(dz)
-			if a+b > radius*2-(cut+2) || !((b == 0 && radius-a >= 4) || (a == 0 && radius-b >= 4)) {
+			if a+b > radius*2-(cut+2) || ((b != 0 || radius-a < 4) && (a != 0 || radius-b < 4)) {
 				continue
 			}
 			expected, _, ok := sampleTreeState(region, foliageProvider, treePos(center, dx, y, dz), r)

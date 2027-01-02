@@ -77,7 +77,7 @@ func newPiglinBrain(s *piglinState) *brain {
 	br.register(memSpearEngageTime)
 	adult := func(*Mob) bool { return !s.baby }
 	startAttacking := func() behaviorControl {
-		return newStartAttacking(adult, func(m *Mob) world.Entity { return piglinNearestValidAttackTarget(m) })
+		return newStartAttacking(adult, piglinNearestValidAttackTarget)
 	}
 	lookAtLovedItem := func(d float64) behaviorControl { return newSetEntityLookTarget(piglinPlayerHoldingLovedItem, d) }
 	avoidRepellent := func() behaviorControl {
@@ -436,7 +436,7 @@ func newPiglinBruteBrain(s *piglinState) *brain {
 		newStopBeingAngryIfTargetDead(),
 	)
 	br.addActivity(activityIdle, 10,
-		newStartAttacking(nil, func(m *Mob) world.Entity { return piglinBruteNearestValidAttackTarget(m) }),
+		newStartAttacking(nil, piglinBruteNearestValidAttackTarget),
 		newRunOne(nil,
 			weightedBehavior{newSetEntityLookTarget(isPlayerType, 8), 1},
 			weightedBehavior{newSetEntityLookTarget(isPiglinType, 8), 1},

@@ -193,13 +193,13 @@ func (m *minecartContainer) generateLoot(tx *world.Tx, user item.User) {
 // A retained payload may still be owned by the caller. Drop consumed loot
 // from both locations on a private copy so it cannot be rolled a second time.
 func (m *minecartContainer) clearLootNBT() {
-	native := world.CloneNativeEntityNBT(m.Ent.data.NativeNBT)
+	native := world.CloneNativeEntityNBT(m.data.NativeNBT)
 	for _, tags := range []map[string]any{native, vehicleExtraState(native)} {
 		delete(tags, "LootTable")
 		delete(tags, "LootTableSeed")
 		delete(tags, "Items")
 	}
-	m.Ent.data.NativeNBT = native
+	m.data.NativeNBT = native
 }
 
 func fillMinecartInventory(log *slog.Logger, inv *inventory.Inventory, stacks []item.Stack, random *vanilla.Random) {

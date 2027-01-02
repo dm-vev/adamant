@@ -117,7 +117,7 @@ func (tx *Tx) updateNeighbour(pos, changedNeighbour cube.Pos) {
 // by FillRID and BuildStructure. A full chunk update supersedes queued
 // individual updates inside the box.
 func (c *Column) finishBlockBatch(lo, hi cube.Pos) {
-	c.Chunk.InvalidateHeightMap()
+	c.InvalidateHeightMap()
 	c.surface = nil
 	c.blockVersion = blockVersionClock.Add(1)
 	c.invalidateRandomTickSubChunks()

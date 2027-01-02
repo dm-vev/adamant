@@ -452,7 +452,7 @@ func newJumpOnBed(speed float64) *behavior {
 				return false
 			}
 			over := onOrOver(m)
-			return !(!over && timeToReach <= 0) && !(over && jumps <= 0)
+			return (over || timeToReach > 0) && (!over || jumps > 0)
 		},
 		tick: func(m *Mob, _ int64) {
 			switch {

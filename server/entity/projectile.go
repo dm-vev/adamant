@@ -214,6 +214,8 @@ func (lt *ProjectileBehaviour) PortalTravel() bool {
 func (lt *ProjectileBehaviour) sweepProjectilePortals(tx *world.Tx, e *Ent, start, end mgl64.Vec3) bool {
 	dist := end.Sub(start).Len()
 	steps := max(1, int(math.Ceil(dist/0.25)))
+	reg := tx.World().BlockRegistry()
+	airRID := reg.AirRuntimeID()
 	var lastPos cube.Pos
 	hasLast := false
 	for i := 0; i <= steps; i++ {
@@ -224,6 +226,10 @@ func (lt *ProjectileBehaviour) sweepProjectilePortals(tx *world.Tx, e *Ent, star
 			continue
 		}
 		lastPos, hasLast = bp, true
+		rid, loaded := tx.BlockRID(bp)
+		if !loaded || rid == airRID || reg.BlockFlags(rid).FullCubeCollision() {
+			continue
+		}
 		b, loaded := tx.BlockLoaded(bp)
 		if !loaded || !isPortalOrGatewayBlock(b) {
 			continue

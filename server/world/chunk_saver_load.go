@@ -24,7 +24,7 @@ func (s *chunkSaver) writeNow(pos ChunkPos) (*chunk.Column, bool, Commit, error)
 		return nil, false, nil, ErrWorldClosed
 	}
 	p := s.waiting[pos]
-	if _, failed := s.failed[pos]; p == nil && !failed && !(s.busy && s.writing == pos) {
+	if _, failed := s.failed[pos]; p == nil && !failed && (!s.busy || s.writing != pos) {
 		commit := s.inCommit[pos]
 		s.mu.Unlock()
 		return nil, false, commit, nil

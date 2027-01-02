@@ -209,7 +209,7 @@ func (ai *MobAI) collide(m *Mob, movement mgl64.Vec3) mgl64.Vec3 {
 	}
 	xCollision, yCollision, zCollision := movement[0] != result[0], movement[1] != result[1], movement[2] != result[2]
 	groundAfter := yCollision && movement[1] < 0
-	if step <= 0 || !(groundAfter || ai.onGround) || !(xCollision || zCollision) {
+	if step <= 0 || (!groundAfter && !ai.onGround) || (!xCollision && !zCollision) {
 		return result
 	}
 	grounded := box
