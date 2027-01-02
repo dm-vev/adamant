@@ -83,8 +83,15 @@ func (foxType) DecodeNBT(n map[string]any, d *world.EntityData) {
 		s = n
 	}
 	c := foxConfig{Age: int(nbtconv.Int32(s, "Age")), Variant: int(nbtconv.Int32(s, "Type")), Sleeping: nbtconv.Bool(s, "Sleeping"), Crouching: nbtconv.Bool(s, "Crouching"), Sitting: nbtconv.Bool(s, "Sitting")}
-	if t, ok := s["Trusted"].([]string); ok {
-		c.Trusted = append([]string(nil), t...)
+	switch trusted := s["Trusted"].(type) {
+	case []string:
+		c.Trusted = trusted
+	case []any: // Binary NBT decodes string lists into []any.
+		for _, entry := range trusted {
+			if id, ok := entry.(string); ok {
+				c.Trusted = append(c.Trusted, id)
+			}
+		}
 	}
 	if a, ok := nativeMobAttribute(n, "minecraft:health"); ok {
 		c.Health, c.MaxHealth = a.Current, a.Base

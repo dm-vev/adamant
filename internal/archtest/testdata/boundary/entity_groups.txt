@@ -26,6 +26,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_blocks.go ai
@@ -58,6 +59,7 @@ ai_transport_items.go ai
 ai_walk_evaluator.go ai
 ai_walk_neighbors.go ai
 allay.go passive
+allay_ai.go passive
 animal_ai.go ai
 animal_goals.go ai
 aquatic_living.go aquatic
@@ -75,6 +77,7 @@ base_behaviour.go object
 bat.go passive
 bee.go passive
 bee_ai.go passive
+bee_pollination.go passive
 blaze.go nether
 boat.go vehicle
 boat_chest.go vehicle
@@ -109,6 +112,7 @@ direction.go core
 dispense_equip.go object
 dispense_shear.go object
 dolphin_ai.go aquatic
+dolphin_treasure.go aquatic
 dragon.go dragon
 dragon_fight.go dragon
 dragon_fight_geometry.go dragon
@@ -150,6 +154,7 @@ fluid_current.go core
 forgive.go core
 fox.go passive
 fox_ai.go passive
+fox_hunting.go passive
 freeze.go core
 frog.go aquatic
 frog_ai.go aquatic
@@ -327,6 +332,7 @@ wither_ai.go hostile
 wither_skull.go projectile
 wolf.go passive
 wolf_ai.go passive
+wolf_nbt.go passive
 zoglin.go nether
 zombie_villager.go hostile
 zombified_piglin.go nether
