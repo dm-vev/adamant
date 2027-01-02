@@ -2,6 +2,7 @@ package entity
 
 import (
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -26,9 +27,19 @@ func (h mobHome) contains(pos cube.Pos) bool {
 	return float64(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]) < float64(h.radius*h.radius)
 }
 
+// readMobPosNBT accepts only a three-element NBT int array. A missing or
+// malformed position must be distinguishable from the origin.
+func readMobPosNBT(raw any) (cube.Pos, bool) {
+	coordinates, ok := raw.([]int32)
+	if !ok || len(coordinates) != 3 {
+		return cube.Pos{}, false
+	}
+	return cube.Pos{int(coordinates[0]), int(coordinates[1]), int(coordinates[2])}, true
+}
+
 // readMobHome decodes Mob's home_pos and home_radius.
 func readMobHome(m map[string]any) mobHome {
-	pos, ok := villagerReadPos(m["home_pos"])
+	pos, ok := readMobPosNBT(m["home_pos"])
 	radius, hasRadius := m["home_radius"].(int32)
 	if !ok || !hasRadius {
 		return noHome
@@ -39,7 +50,7 @@ func readMobHome(m map[string]any) mobHome {
 // writeMobHome encodes Mob's home_pos and home_radius into m.
 func (h mobHome) write(m map[string]any) {
 	if h.set() {
-		m["home_pos"], m["home_radius"] = villagerPosNBT(h.pos), int32(h.radius)
+		m["home_pos"], m["home_radius"] = nbtconv.PosToInt32Slice(h.pos), int32(h.radius)
 	}
 }
 

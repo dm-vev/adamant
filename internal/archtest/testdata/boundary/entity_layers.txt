@@ -28,7 +28,6 @@
 #	ai         from nether        2
 #	ai         from object        2
 #	ai         from passive      60
-#	ai         from villager      2
 #	aquatic    from ai          183
 #	aquatic    from core         61
 #	aquatic    from hostile      13
@@ -100,7 +99,7 @@
 #	vehicle    from ai           20
 #	vehicle    from core         13
 #	vehicle    from object        1
-#	villager   from ai          201
+#	villager   from ai          204
 #	villager   from core         53
 #	villager   from hostile      36
 #	villager   from passive       5

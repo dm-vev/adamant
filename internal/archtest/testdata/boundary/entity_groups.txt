@@ -16,6 +16,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -262,9 +263,13 @@ turtle_ai.go aquatic
 undead_skeletons.go hostile
 undead_zombies.go hostile
 villager.go villager
-villager_ai.go villager
+villager_brain.go villager
+villager_farming.go villager
+villager_nbt.go villager
 villager_panic.go villager
+villager_social.go villager
 villager_trades.go villager
+villager_work.go villager
 wandering_trader.go villager
 wandering_trader_spawner.go spawn
 warden.go hostile
