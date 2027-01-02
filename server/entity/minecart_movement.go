@@ -11,6 +11,19 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+var minecartMatrix = [10][2][3]int{
+	{{0, 0, -1}, {0, 0, 1}},
+	{{-1, 0, 0}, {1, 0, 0}},
+	{{-1, -1, 0}, {1, 0, 0}},
+	{{-1, 0, 0}, {1, -1, 0}},
+	{{0, 0, -1}, {0, -1, 1}},
+	{{0, -1, -1}, {0, 0, 1}},
+	{{0, 0, 1}, {1, 0, 0}},
+	{{0, 0, 1}, {-1, 0, 0}},
+	{{0, 0, -1}, {-1, 0, 0}},
+	{{0, 0, -1}, {1, 0, 0}},
+}
+
 func minecartVec32(v mgl64.Vec3) mgl64.Vec3 {
 	return mgl64.Vec3{float64(float32(v[0])), float64(float32(v[1])), float64(float32(v[2]))}
 }
@@ -65,21 +78,30 @@ func (b *minecartBehaviour) applyNaturalSlowdown(e *Ent, vel *mgl64.Vec3) {
 		inv = behaviour.inv
 	}
 	if inv != nil && inv.Size() != 0 {
-		var fraction float32
-		nonempty := false
-		for _, stack := range inv.Slots() {
-			if !stack.Empty() {
-				nonempty = true
-				fraction += float32(stack.Count()) / float32(max(1, stack.MaxCount()))
-			}
-		}
-		signal := 0
-		if nonempty {
-			signal = int(math.Floor(float64(float32(fraction/float32(inv.Size()))*14))) + 1
-		}
+		signal := minecartInventorySignal(inv)
 		factor = float32(.98) + float32(15-min(15, signal))*float32(.001)
 	}
 	*vel = mgl64.Vec3{float64(float32((*vel)[0]) * factor), 0, float64(float32((*vel)[2]) * factor)}
+}
+
+func minecartInventorySignal(inv *inventory.Inventory) int {
+	// Empty carts have zero signal. Avoid cloning the slots on every rail tick.
+	if inv.Empty() {
+		return 0
+	}
+	var fraction float32
+	nonempty := false
+	for _, stack := range inv.Slots() {
+		if !stack.Empty() {
+			nonempty = true
+			fraction += float32(stack.Count()) / float32(max(1, stack.MaxCount()))
+		}
+	}
+	// The inventory may have been emptied before Slots took its snapshot.
+	if !nonempty {
+		return 0
+	}
+	return int(math.Floor(float64(float32(fraction/float32(inv.Size()))*14))) + 1
 }
 
 // moveOnRails follows the native ECS pre-move, move and post-move stages

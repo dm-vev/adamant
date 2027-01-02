@@ -17,6 +17,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -58,6 +59,8 @@ bee.go passive
 bee_ai.go passive
 blaze.go nether
 boat.go vehicle
+boat_chest.go vehicle
+boat_physics.go vehicle
 boss_nbt.go hostile
 bottle_of_enchanting.go projectile
 breeding.go passive
@@ -168,7 +171,10 @@ minecart.go vehicle
 minecart_activator.go vehicle
 minecart_command_block.go vehicle
 minecart_container.go vehicle
+minecart_display.go vehicle
+minecart_hopper.go vehicle
 minecart_movement.go vehicle
+minecart_physics.go vehicle
 minecart_tnt.go vehicle
 mob_breath.go core
 mob_category.go core

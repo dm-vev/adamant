@@ -11,6 +11,27 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+func TestBoatTickPreservesPendingMovement(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+
+	<-w.Exec(func(tx *world.Tx) {
+		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{8, 64, 8}}
+		boat := tx.AddEntity(NewBoat(opts, 0)).(*Boat)
+		first := boat.base().Tick(boat.Ent, tx)
+		defer first.Send()
+		pos, vel := first.Position(), first.Velocity()
+
+		// A second tick before Send must not overwrite the first tick's result.
+		second := boat.base().Tick(boat.Ent, tx)
+		defer second.Send()
+		if first == second || first.Position() != pos || first.Velocity() != vel {
+			t.Error("second tick overwrote a pending movement")
+		}
+	})
+}
+
 func TestBoatGroundFrictionAveragesFootprint(t *testing.T) {
 	t.Parallel()
 	w := world.Config{Synchronous: true}.New()
