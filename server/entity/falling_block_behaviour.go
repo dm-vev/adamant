@@ -127,8 +127,10 @@ func (f *FallingBlockBehaviour) damageEntities(e *Ent, pos mgl64.Vec3, tx *world
 	dmg := math.Min(math.Floor(dist*damagePerBlock), maxDamage)
 	src := block.DamageSource{Block: f.block}
 
-	for e := range filterLiving(tx.EntitiesWithin(e.H().Type().BBox(e).Translate(pos).Grow(0.05))) {
-		e.(Living).Hurt(dmg, src)
+	for target := range tx.EntitiesWithin(e.H().Type().BBox(e).Translate(pos).Grow(0.05)) {
+		if living, ok := target.(Living); ok {
+			living.Hurt(dmg, src)
+		}
 	}
 	if b, ok := f.block.(breakable); ok && dmg > 0.0 && tx.RegionRandom().NextDouble() < (dist+1)*0.05 {
 		f.block = b.Break()

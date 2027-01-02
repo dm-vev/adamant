@@ -93,16 +93,14 @@ func (itemType) BBox(e world.Entity) cube.BBox {
 func (itemType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	conf := itemConf
 	conf.Item = item.MapNBT(m, "Item")
-	ticks := nbtconv.Int64(m, "PickupDelay")
-	const maxPickupDelayTicks = int64(math.MaxInt64 / (time.Second / 20))
-	if ticks < 0 {
-		ticks = 0
-	} else if ticks > maxPickupDelayTicks {
-		ticks = maxPickupDelayTicks
+	b := conf.New(world.BlockRegistryFromNBT(m))
+	// A saved zero has expired. Missing or negative delays keep the
+	// spawn default, including legacy saves that store a short.
+	if ticks, ok := nbtconv.Integer(m, "PickupDelay"); ok && ticks >= 0 {
+		const tick = time.Second / 20
+		b.pickupDelay = time.Duration(min(ticks, int64(math.MaxInt64/tick))) * tick
 	}
-	conf.PickupDelay = time.Duration(ticks) * (time.Second / 20)
-
-	data.Data = conf.New(world.BlockRegistryFromNBT(m))
+	data.Data = b
 }
 
 func (itemType) EncodeNBT(data *world.EntityData) map[string]any {

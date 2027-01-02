@@ -135,8 +135,9 @@ func (t tntType) DecodeNBT(m map[string]any, data *world.EntityData) {
 		extra, ok = m["adamant:java"].(map[string]any)
 	}
 	if ok {
-		if _, ok := extra["fuse"].(int16); ok {
-			remaining = nbtconv.TickDuration[int16](extra, "fuse")
+		const tick = time.Second / 20
+		if ticks, ok := nbtconv.Integer(extra, "fuse"); ok && ticks >= int64(math.MinInt64/tick) && ticks <= int64(math.MaxInt64/tick) {
+			remaining = time.Duration(ticks) * tick
 		}
 		if words, ok := extra["owner"].([]int32); ok && len(words) == 4 {
 			for i, word := range words {
@@ -151,6 +152,12 @@ func (t tntType) DecodeNBT(m map[string]any, data *world.EntityData) {
 func (tntType) EncodeNBT(data *world.EntityData) map[string]any {
 	behaviour := data.Data.(*tntBehaviour)
 	ticks := behaviour.Fuse() / (time.Second / 20)
+	// Preserve the usual short tag, but never wrap a long fuse into a
+	// negative countdown. The native Fuse byte remains capped at 255.
+	var fuse any = int16(ticks)
+	if ticks < math.MinInt16 || ticks > math.MaxInt16 {
+		fuse = int64(ticks)
+	}
 	ownerID := behaviour.nativeOwnerID
 	words := make([]int32, 4)
 	if id := behaviour.owner; id != uuid.Nil {
@@ -163,7 +170,7 @@ func (tntType) EncodeNBT(data *world.EntityData) map[string]any {
 		"IsFuseLit":     uint8(1),
 		"OwnerNew":      ownerID,
 		"definitions":   []any{"+minecraft:tnt"},
-		"adamant:state": map[string]any{"owner": words, "fuse": int16(ticks)},
+		"adamant:state": map[string]any{"owner": words, "fuse": fuse},
 	}
 	return result
 }

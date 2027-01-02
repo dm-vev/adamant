@@ -26,6 +26,43 @@ func equipWithDispenser(tx *world.Tx, e world.Entity, v any) bool {
 		if b, ok := e.Behaviour().(*armourStandBehaviour); ok {
 			return b.dispenserEquip(e, tx, stack)
 		}
+	case interface {
+		world.Entity
+		Behaviour() Behaviour
+		Age() int
+		Dead() bool
+		Saddled() bool
+	}:
+		// Striders and both nautilus variants expose their equipment
+		// checks, but only their behaviours can set the saddle flag.
+		switch b := e.Behaviour().(type) {
+		case *striderState:
+			if _, saddle := stack.Item().(item.Saddle); !saddle || e.Saddled() || e.Age() < 0 || e.Dead() {
+				return false
+			}
+			b.saddled = true
+			playSaddleEquip(tx, e, "entity.strider.saddle")
+			return true
+		case *nautilusBehaviour:
+			if !b.tamed || e.Age() < 0 || e.Dead() {
+				return false
+			}
+			switch it := stack.Item().(type) {
+			case item.Saddle:
+				if e.Saddled() {
+					return false
+				}
+				b.saddle = true
+				tx.PlaySound(e.Position(), sound.Custom{Name: "item.nautilus_saddle_equip", Volume: 1, Pitch: 1})
+				return true
+			case item.NautilusArmor:
+				// Both nautilus variants only require a non-nil user.
+				// The dispenser handles stack consumption.
+				wearer, ok := e.(BodyArmorable)
+				return ok && wearer.EquipBodyArmor(tx, e, it)
+			}
+			return false
+		}
 	}
 	return dispenserEquipGear(tx, e, stack)
 }
@@ -138,55 +175,6 @@ func (p *Pig) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
 	}
 	playSaddleEquip(tx, p, "entity.pig.saddle")
 	return true
-}
-
-// dispenserEquip ports LivingEntity.canEquipWithDispenser and
-// Strider.canDispenserEquipIntoSlot: an adult strider takes a saddle, which it
-// does not wear yet.
-func (s *strider) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
-	b := s.b()
-	if _, saddle := stack.Item().(item.Saddle); !saddle || b.saddled || b.age < 0 || s.Dead() {
-		return false
-	}
-	b.saddled = true
-	playSaddleEquip(tx, s, "entity.strider.saddle")
-	return true
-}
-
-// dispenserEquip ports LivingEntity.canEquipWithDispenser and
-// AbstractNautilus.canDispenserEquipIntoSlot: a tamed adult nautilus takes a
-// saddle and nautilus armour in the slots that are free. The other ocean mobs
-// take armour like any mob that picks up loot.
-func (m *nautilus) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
-	return m.dispenseNautilusEquipment(tx, stack)
-}
-
-func (m *ZombieNautilus) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
-	return m.dispenseNautilusEquipment(tx, stack)
-}
-
-func (m *oceanMob) dispenseNautilusEquipment(tx *world.Tx, stack item.Stack) bool {
-	b := m.nautilusState()
-	if !b.tamed || b.age < 0 || m.Dead() {
-		return false
-	}
-	switch it := stack.Item().(type) {
-	case item.Saddle:
-		if b.saddle {
-			return false
-		}
-		b.saddle = true
-		tx.PlaySound(m.Position(), sound.Custom{Name: "item.nautilus_saddle_equip", Volume: 1, Pitch: 1})
-		return true
-	case item.NautilusArmor:
-		if b.bodyArmorMaterial >= 0 {
-			return false
-		}
-		b.bodyArmorMaterial = int(it.Material)
-		tx.PlaySound(m.Position(), sound.Custom{Name: "item.armor.equip_nautilus", Volume: 1, Pitch: 1})
-		return true
-	}
-	return false
 }
 
 // playSaddleEquip plays the sound a mob makes when it is saddled, as

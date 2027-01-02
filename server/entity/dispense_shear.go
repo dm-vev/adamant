@@ -126,7 +126,7 @@ func (c *CopperGolem) ShearIfReady(tx *world.Tx) bool {
 // ShearIfReady ports SulfurCube.readyForShearing and shear: a sulfur cube
 // that holds a block spits it out.
 func (s *SulfurCube) ShearIfReady(tx *world.Tx) bool {
-	if s.Dead() || s.b().bodyItem.Empty() {
+	if s.Dead() || s.BodyItem().Empty() {
 		return false
 	}
 	spat := s.Shear()

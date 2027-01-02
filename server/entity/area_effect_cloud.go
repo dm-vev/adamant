@@ -86,7 +86,7 @@ func (areaEffectCloudType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	}
 	var effects []effect.Effect
 	for _, raw := range nbtconv.Slice(m, "mobEffects") {
-		if e, ok := decodeEffectEntry(raw); ok {
+		if e, ok := decodeCloudEffect(raw); ok {
 			effects = append(effects, e)
 		}
 	}
@@ -105,6 +105,29 @@ func (areaEffectCloudType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	}.New()
 }
 
+// Clouds can apply instant effects as well as the lasting effects saved
+// on living entities. Only the latter have a duration to restore.
+func decodeCloudEffect(raw any) (effect.Effect, bool) {
+	if e, ok := decodeEffectEntry(raw); ok {
+		return e, true
+	}
+	entry, _ := raw.(map[string]any)
+	id, ok := nbtconv.Integer(entry, "Id")
+	amplifier, _ := nbtconv.Integer(entry, "Amplifier")
+	if !ok || id < 0 || id > math.MaxUint8 || amplifier < 0 || amplifier > math.MaxUint8 {
+		return effect.Effect{}, false
+	}
+	typ, ok := effect.ByID(int(id))
+	if _, lasting := typ.(effect.LastingType); !ok || lasting {
+		return effect.Effect{}, false
+	}
+	e := effect.NewInstant(typ, int(amplifier)+1)
+	if _, shown := entry["ShowParticles"]; shown && !effectEntryFlag(entry, "ShowParticles") {
+		e = e.WithoutParticles()
+	}
+	return e, true
+}
+
 func (areaEffectCloudType) EncodeNBT(data *world.EntityData) map[string]any {
 	a := data.Data.(*AreaEffectCloudBehaviour)
 	m := map[string]any{
@@ -112,7 +135,7 @@ func (areaEffectCloudType) EncodeNBT(data *world.EntityData) map[string]any {
 		"ReapplicationDelay":  durationToTicks(a.conf.ReapplicationDelay),
 		"RadiusPerTick":       float32(a.conf.RadiusTickGrowth),
 		"RadiusOnUse":         float32(a.conf.RadiusUseGrowth),
-		"DurationOnUse":       durationToTicks(a.conf.DurationUseGrowth),
+		"DurationOnUse":       signedDurationTicks(a.conf.DurationUseGrowth),
 		"Radius":              float32(a.radius),
 		"Duration":            durationToTicks(a.duration),
 		"WaitTime":            durationToTicks(a.conf.WaitTime),
@@ -135,14 +158,12 @@ func (areaEffectCloudType) EncodeNBT(data *world.EntityData) map[string]any {
 
 // durationToTicks converts a duration to the tick units used in NBT payloads.
 func durationToTicks(d time.Duration) int32 {
-	if d <= 0 {
-		return 0
-	}
-	ticks := d / (time.Second / 20)
-	if ticks > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(ticks)
+	return signedDurationTicks(max(0, d))
+}
+
+// A cloud may lose duration on each use.
+func signedDurationTicks(d time.Duration) int32 {
+	return int32(min(max(d/(time.Second/20), math.MinInt32), math.MaxInt32))
 }
 
 // BottleDragonBreath lets a glass bottle take a half block of the radius of
@@ -153,8 +174,7 @@ func (e *Ent) BottleDragonBreath(tx *world.Tx) bool {
 	if !ok || a.stationary.close || a.conf.Owner == nil {
 		return false
 	}
-	owner, ok := a.conf.Owner.Entity(tx)
-	if _, dragon := owner.(*enderDragon); !ok || !dragon {
+	if _, ok := a.conf.Owner.Entity(tx); !ok || a.conf.Owner.Type().EncodeEntity() != "minecraft:ender_dragon" {
 		return false
 	}
 	a.SetRadius(a.radius - .5)

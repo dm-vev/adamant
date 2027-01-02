@@ -59,10 +59,7 @@ func (b *evokerFangsBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 			if attacker != nil && target.H() == attacker.H() {
 				continue
 			}
-			if isRaiderEntity(target) || entityTypeInTag(target, "minecraft:illager_friends") {
-				continue
-			}
-			if vx, ok := target.(*vex); ok && attacker != nil && vx.state().vexOwner == attacker.H() {
+			if fangAlly(attacker, target) {
 				continue
 			}
 			living.Hurt(6, AttackDamageSource{Attacker: attacker})
@@ -72,6 +69,21 @@ func (b *evokerFangsBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		_ = e.CloseIn(tx)
 	}
 	return nil
+}
+
+// An evoker's allies include its own summoned vexes. Fangs without a
+// caster (including reloaded fangs) still spare raiders and their friends.
+func fangAlly(attacker, target world.Entity) bool {
+	if attacker != nil && attacker.H().Type().EncodeEntity() == "minecraft:evoker" {
+		if caster, ok := mobOf(attacker); ok {
+			return alliedTo(caster, target)
+		}
+	}
+	switch target.H().Type().EncodeEntity() {
+	case "minecraft:evoker", "minecraft:vindicator", "minecraft:pillager", "minecraft:ravager", "minecraft:witch":
+		return true
+	}
+	return entityTypeInTag(target, "minecraft:illager_friends")
 }
 
 // NewEvokerFangs creates a spell fang at the supplied position and warmup delay.
