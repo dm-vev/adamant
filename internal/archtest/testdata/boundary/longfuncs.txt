@@ -37,7 +37,7 @@ server/block/vine.go Vines.RandomTick 116
 server/entity/ai_behaviors.go newMoveToTargetSink 112
 server/entity/ai_behaviors_jump.go newLongJumpToPreferredBlock 111
 server/entity/goat.go newPrepareRamNearestTarget 110
-server/entity/piglin_ai.go newPiglinBrain 104
+server/entity/piglin_brain.go newPiglinBrain 104
 server/entity/register.go init 132
 server/entity/template_spawn_zombie.go prepareZombieVillagerTemplateSpawn 125
 server/item/canonical_nbt.go StackFromStructureNBT 113

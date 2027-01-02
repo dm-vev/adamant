@@ -5,15 +5,79 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-// This file ports the goals of Java's IronGolem and SnowGolem.
+// golemBase holds the living attributes and AI shared by iron and snow golems.
+type golemBase struct {
+	health  *HealthManager
+	effects *EffectManager
+	speed   float64
+	dead    bool
+	ai      MobAI
+}
 
-func (b *golemState) mobAI() *MobAI { return &b.ai }
+func (b *golemBase) mobAI() *MobAI                 { return &b.ai }
+func (b *golemBase) effectManager() *EffectManager { return b.effects }
+
+func (b *golemBase) living(e *Ent) golemLiving {
+	return golemLiving{e, b}
+}
+
+type golemLiving struct {
+	*Ent
+	b *golemBase
+}
+
+func (m golemLiving) Health() float64        { return m.b.health.Health() }
+func (m golemLiving) MaxHealth() float64     { return m.b.health.MaxHealth() }
+func (m golemLiving) SetMaxHealth(h float64) { m.b.health.SetMaxHealth(h) }
+func (m golemLiving) Dead() bool             { return m.b.dead || m.Health() <= 0 }
+func (m golemLiving) Hurt(d float64, s world.DamageSource) (float64, bool) {
+	if m.Dead() || d < 0 {
+		return 0, false
+	}
+	d, ok := m.b.ai.DamageCooldown(m.tx, d)
+	if !ok {
+		return 0, false
+	}
+	if r, ok := m.b.effects.Effect(effect.Resistance); ok {
+		d *= effect.Resistance.Multiplier(s, r.Level())
+	}
+	m.b.health.AddHealth(-d)
+	m.b.ai.Hurt(s)
+	m.viewAction(HurtAction{})
+	onMobHurt(m.tx, m)
+	if m.Dead() {
+		m.b.dead = true
+		m.viewAction(DeathAction{})
+		dropAllDeathLoot(m.tx, m.Ent, s)
+		_ = m.CloseIn(m.tx)
+	}
+	return d, true
+}
+func (m golemLiving) Heal(h float64, _ world.HealingSource) float64 {
+	if h <= 0 || m.Dead() {
+		return 0
+	}
+	old := m.Health()
+	m.b.health.AddHealth(h)
+	return m.Health() - old
+}
+func (m golemLiving) KnockBack(src mgl64.Vec3, f, h float64) {
+	knockBack(m, src, f, h)
+}
+func (m golemLiving) AddEffect(e effect.Effect)  { m.b.effects.Add(e, &m) }
+func (m golemLiving) RemoveEffect(t effect.Type) { m.b.effects.Remove(t, &m) }
+func (m golemLiving) Effects() []effect.Effect   { return m.b.effects.Effects() }
+func (m golemLiving) Speed() float64             { return m.b.speed }
+func (m golemLiving) SetSpeed(s float64)         { m.b.speed = s }
+func (m golemLiving) viewAction(a world.EntityAction) {
+	world.BroadcastEntityAction(m.tx, m, a)
+}
 
 // isEnemy reports if an entity implements Java's Enemy: every Monster, and
 // slimes, magma cubes, ghasts, phantoms, shulkers, hoglins and the ender
@@ -26,179 +90,6 @@ func isEnemy(e world.Entity) bool {
 		return true
 	}
 	return monsterClass[id]
-}
-
-func (b *golemState) registerGoals(m *Mob) {
-	if b.kind == snowKind {
-		b.registerSnowGolemGoals(m)
-		return
-	}
-	b.registerIronGolemGoals(m)
-}
-
-// registerIronGolemGoals ports IronGolem.registerGoals.
-func (b *golemState) registerIronGolemGoals(m *Mob) {
-	ai := m.AI
-	ai.Goals.Add(1, newMeleeAttackGoal(1, true))
-	ai.Goals.Add(2, &moveTowardsTargetGoal{goalFlags: goalFlags{GoalMove}, speed: .9, within: 32})
-	back := newRandomStrollGoal(.6)
-	back.Interval, back.CheckNoActionTime = 10, false
-	back.Position = moveBackToVillagePosition
-	ai.Goals.Add(2, moveBackToVillageGoal{back})
-	stroll := newRandomStrollGoal(.6)
-	stroll.Interval, stroll.CheckNoActionTime = 240, false
-	stroll.Position = golemStrollInVillagePosition
-	ai.Goals.Add(4, stroll)
-	ai.Goals.Add(5, &offerFlowerGoal{goalFlags: goalFlags{GoalMove | GoalLook}, golem: b})
-	ai.Goals.Add(7, newLookAtPlayerGoal(6))
-	ai.Goals.Add(8, newRandomLookAroundGoal())
-	ai.Targets.Add(1, &defendVillageTargetGoal{targetGoal: newTargetGoal(false, true)})
-	ai.Targets.Add(2, newHurtByTargetGoal())
-	angry := newNearestAttackableTargetGoal(nil, true)
-	angry.Selector = func(m *Mob, target world.Entity) bool { return b.angryAt(m, target) }
-	ai.Targets.Add(3, angry)
-	enemies := newNearestAttackableTargetGoal(func(e world.Entity) bool {
-		return isEnemy(e) && e.H().Type().EncodeEntity() != "minecraft:creeper"
-	}, false)
-	enemies.RandomInterval = reducedTickDelay(5)
-	ai.Targets.Add(3, enemies)
-	ai.Targets.Add(4, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1})
-}
-
-// registerSnowGolemGoals ports SnowGolem.registerGoals.
-func (b *golemState) registerSnowGolemGoals(m *Mob) {
-	ai := m.AI
-	ai.Goals.Add(1, newRangedAttackGoal(1.25, 20, 10, snowGolemThrow))
-	stroll := newWaterAvoidingRandomStrollGoal(1)
-	stroll.Probability = 1.0000001e-5
-	ai.Goals.Add(2, stroll)
-	ai.Goals.Add(3, newLookAtPlayerGoal(6))
-	ai.Goals.Add(4, newRandomLookAroundGoal())
-	ai.Targets.Add(1, newNearestAttackableTargetGoal(isEnemy, true))
-}
-
-// canAttackEntity ports IronGolem.canAttack: a golem a player built never
-// attacks players, and no iron golem attacks creepers.
-func (b *golemState) canAttackEntity(_ *Mob, target world.Entity) bool {
-	if b.kind != ironKind {
-		return true
-	}
-	if b.playerCreated && isPlayerEntity(target) {
-		return false
-	}
-	return target.H().Type().EncodeEntity() != "minecraft:creeper"
-}
-
-// doHurtTarget ports IronGolem.doHurtTarget: an iron golem hits for 7.5 to
-// 21.5 damage and flings its target up.
-func (b *golemState) doHurtTarget(m *Mob, target world.Entity) bool {
-	l, ok := target.(Living)
-	if !ok {
-		return false
-	}
-	golemLiving{m.Ent, b}.viewAction(SwingArmAction{})
-	damage := 7.5 + float64(m.Random().NextInt(15))
-	if _, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self}); !hurt {
-		return false
-	}
-	if isPlayerEntity(target) {
-		// Vanilla IronGolem.doHurtTarget combines melee knockback (0.4) with
-		// the extra +0.4 upward fling in a single impulse scaled by resistance.
-		l.KnockBack(m.data.Pos, 0.4, 0.8)
-	} else {
-		l.KnockBack(m.data.Pos, 0.4, 0.4)
-		if v, ok := target.(interface {
-			Velocity() mgl64.Vec3
-			SetVelocity(mgl64.Vec3)
-		}); ok {
-			fling := 0.4 * max(0, 1-entityKnockbackResistance(target))
-			v.SetVelocity(v.Velocity().Add(mgl64.Vec3{0, fling}))
-		}
-	}
-	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.iron_golem.attack", Volume: 1, Pitch: 1})
-	return true
-}
-
-// afterAiStep runs what IronGolem.aiStep and SnowGolem.aiStep do after the
-// AI: an iron golem's anger runs out and it turns on enemies pushing it,
-// and a snow golem melts where it is hot and leaves snow where it walks.
-func (b *golemState) afterAiStep(m *Mob) {
-	if b.kind == ironKind {
-		if b.offerFlowerTick > 0 {
-			b.offerFlowerTick--
-		}
-		b.updatePersistentAnger(m, true)
-		// IronGolem.doPush: an enemy the golem pushes away one time in 20
-		// becomes its target.
-		box := m.BBox()
-		for e := range m.tx.EntitiesWithin(box) {
-			if e.H() == m.H() || !isEnemy(e) || e.H().Type().EncodeEntity() == "minecraft:creeper" || !pushable(e) {
-				continue
-			}
-			if e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) && m.Random().NextInt(20) == 0 {
-				m.SetTarget(e)
-			}
-		}
-		return
-	}
-	pos := m.BlockPos()
-	if m.tx.Temperature(pos) > 1 {
-		golemLiving{m.Ent, b}.Hurt(1, golemFireDamage{})
-	}
-	// LivingEntity.baseTick: water and rain hurt a snow golem.
-	top := cube.PosFromVec3(m.data.Pos.Add(mgl64.Vec3{0, m.BBox().Height()}))
-	if m.InWater() || m.tx.RainingAt(pos) || m.tx.RainingAt(top) {
-		golemLiving{m.Ent, b}.Hurt(1, DrowningDamageSource{})
-	}
-	if mobGriefingDisabled(m.tx) {
-		return
-	}
-	for i := range 4 {
-		x := int(math.Floor(m.data.Pos[0] + float64(i%2*2-1)*.25))
-		z := int(math.Floor(m.data.Pos[2] + float64(i/2%2*2-1)*.25))
-		p := cube.Pos{x, int(math.Floor(m.data.Pos[1])), z}
-		if _, air := m.tx.Block(p).(block.Air); air && snowLayerSurvives(m.tx, p) {
-			m.tx.SetBlock(p, block.SnowLayer{Layers: 1}, nil)
-			m.tx.EmitGameEvent(world.GameEventBlockPlace, p.Vec3Centre(), world.GameEventContext{Source: m.Self})
-		}
-	}
-}
-
-// snowLayerSurvives ports SnowLayerBlock.canSurvive: snow lies on the full
-// top face of a block, or on honey and soul sand, but never on ice.
-func snowLayerSurvives(tx *world.Tx, pos cube.Pos) bool {
-	below := pos.Side(cube.FaceDown)
-	b := tx.Block(below)
-	switch b := b.(type) {
-	case block.Ice, block.PackedIce, block.Barrier:
-		return false
-	case block.HoneyBlock, block.SoulSand:
-		return true
-	case block.SnowLayer:
-		return b.Layers == 8
-	}
-	for _, bb := range b.Model().BBox(below, tx) {
-		if bb.Min()[0] <= 0 && bb.Min()[2] <= 0 && bb.Max()[0] >= 1 && bb.Max()[2] >= 1 && bb.Max()[1] >= 1 {
-			return true
-		}
-	}
-	return false
-}
-
-// snowGolemThrow ports SnowGolem.performRangedAttack: a snow golem throws a
-// snowball at the eyes of its target, aimed a little higher with distance.
-func snowGolemThrow(m *Mob, target world.Entity, _ float64) {
-	tp := target.Position()
-	xd := tp[0] - m.data.Pos[0]
-	zd := tp[2] - m.data.Pos[2]
-	pos := mgl64.Vec3{m.data.Pos[0], m.EyeY() - .1, m.data.Pos[2]}
-	yd := entityEyeY(target) - 1.1 - pos[1]
-	yo := math.Sqrt(xd*xd+zd*zd) * float64(float32(.2))
-	// SnowGolem.rangedAttackUncertainty is 12.
-	velocity := shootDirection(m, mgl64.Vec3{xd, yd + yo, zd}, 1.6, 12)
-	m.tx.AddEntity(newGolemSnowball(world.EntitySpawnOpts{Position: pos, Velocity: velocity}, m.Self))
-	r := m.Random()
-	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.snow_golem.shoot", Volume: 1, Pitch: float64(.4 / (r.NextFloat()*.4 + .8))})
 }
 
 // moveTowardsTargetGoal ports MoveTowardsTargetGoal: a golem walks towards a
@@ -330,7 +221,7 @@ func golemTowardsPOI(m *Mob) (mgl64.Vec3, bool) {
 // seconds, and a copper golem without one takes it.
 type offerFlowerGoal struct {
 	goalFlags
-	golem  *golemState
+	golem  *ironGolemState
 	entity *world.EntityHandle
 	tick   int
 }

@@ -18,6 +18,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -138,7 +139,6 @@ ghast.go nether
 goat.go passive
 golem_ai.go passive
 golem_creation.go passive
-golems.go passive
 guardian.go hostile
 guardian_ai.go hostile
 happy_ghast.go nether
@@ -153,6 +153,7 @@ ice_ball.go projectile
 illager_mobs.go hostile
 insider.go core
 interaction.go object
+iron_golem.go passive
 item.go object
 item_behaviour.go object
 item_escape.go object
@@ -212,8 +213,10 @@ phantom.go hostile
 phantom_ai.go hostile
 pig.go passive
 piglin.go nether
-piglin_ai.go nether
+piglin_barter.go nether
+piglin_brain.go nether
 piglin_brute.go nether
+piglin_combat.go nether
 piston_movement.go object
 polar_bear.go passive
 polar_bear_ai.go passive
@@ -237,6 +240,7 @@ shulker.go hostile
 slime.go hostile
 small_fireball.go projectile
 sniffer.go passive
+snow_golem.go passive
 snowball.go projectile
 spawn.go spawn
 spawn_egg_offspring.go spawn
