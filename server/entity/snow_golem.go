@@ -201,13 +201,21 @@ func snowGolemThrow(m *Mob, target world.Entity, _ float64) {
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.snow_golem.shoot", Volume: 1, Pitch: float64(.4 / (r.NextFloat()*.4 + .8))})
 }
 
+type snowballConfigProvider interface {
+	snowballConfig(world.Entity) ProjectileBehaviourConfig
+}
+
 func newGolemSnowball(opts world.EntitySpawnOpts, owner world.Entity) *world.EntityHandle {
 	// Keep the normal snowball's target damage as well as the golem's
 	// additional hit callback.
-	conf := snowballConf
-	if owner != nil {
-		conf.Owner = owner.H()
+	snowball, _ := DefaultRegistry.Lookup("minecraft:snowball")
+	provider, ok := snowball.(snowballConfigProvider)
+	if !ok {
+		// A replacement registry may supply its own entity type. Keep using
+		// the built-in throw settings even when that type has no defaults.
+		provider = NewSnowball(world.EntitySpawnOpts{}, nil).Type().(snowballConfigProvider)
 	}
+	conf := provider.snowballConfig(owner)
 	conf.Hit = func(projectile *Ent, tx *world.Tx, result trace.Result) {
 		hit, ok := result.(trace.EntityResult)
 		if !ok || hit.Entity().H().Type().EncodeEntity() != "minecraft:blaze" {
@@ -218,7 +226,6 @@ func newGolemSnowball(opts world.EntitySpawnOpts, owner world.Entity) *world.Ent
 			living.Hurt(3, ProjectileDamageSource{Projectile: projectile, Owner: attacker})
 		}
 	}
-	snowball, _ := DefaultRegistry.Lookup("minecraft:snowball")
 	return opts.New(snowball, conf)
 }
 

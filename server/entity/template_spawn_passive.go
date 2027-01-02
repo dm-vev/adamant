@@ -101,25 +101,5 @@ func spawnBiome(e *Ent) string {
 }
 
 func templateSheepColour(random *vanilla.Random, biome string) int {
-	var rare [4]int
-	common := 0
-	switch templateFarmTemperature(biome) {
-	case "warm":
-		rare, common = [4]int{7, 8, 0, 15}, 12
-	case "cold":
-		rare, common = [4]int{8, 7, 0, 12}, 15
-	default:
-		rare = [4]int{15, 7, 8, 12}
-	}
-	choice := random.NextInt(100)
-	for i, weight := range [...]int32{5, 5, 5, 3} {
-		choice -= weight
-		if choice < 0 {
-			return rare[i]
-		}
-	}
-	if random.NextInt(500) == 499 {
-		return 6
-	}
-	return common
+	return sheepColourForClimate(random, templateFarmTemperature(biome))
 }

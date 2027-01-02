@@ -248,7 +248,7 @@ var _ interface{ Shear(*world.Tx) item.Stack } = (*Sheep)(nil)
 // the common and rare fleece colours.
 func (s *Sheep) FinalizeSpawn(_ string, r *vanilla.Random) {
 	if r != nil {
-		s.behaviour().color = templateSheepColour(r, spawnBiome(s.Ent))
+		s.behaviour().color = sheepColourForClimate(r, farmClimate(animalSpawnBiome(s.Ent)))
 	}
 }
 func sheepColor(s string) int {

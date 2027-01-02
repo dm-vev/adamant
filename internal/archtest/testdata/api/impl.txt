@@ -4762,6 +4762,7 @@ server/entity.Fox	server/entity.Rider	value
 server/entity.Fox	server/entity.Traveller	value
 server/entity.Fox	server/entity.ageable	*
 server/entity.Fox	server/entity.breeder	*
+server/entity.Fox	server/entity.eggOffspringListener	*
 server/entity.Fox	server/entity.knockBackable	value
 server/entity.Fox	server/entity.mobPersistenceRequired	value
 server/entity.Fox	server/entity.moveTracked	value
@@ -5557,6 +5558,7 @@ server/entity.ProjectileBehaviour	protocol/bedrock/session.arrow	*
 server/entity.ProjectileBehaviour	protocol/bedrock/session.owned	*
 server/entity.ProjectileBehaviour	protocol/bedrock/session.splash	*
 server/entity.ProjectileBehaviour	server/entity.Behaviour	*
+server/entity.ProjectileBehaviour	server/entity.deflectableProjectile	*
 server/entity.ProjectileBehaviour	server/entity.portalTravelComputerProvider	*
 server/entity.ProjectileBehaviour	server/entity.portalTravelHandler	*
 server/entity.ProjectileBehaviourConfig	server/world.EntityConfig	value
@@ -7770,6 +7772,7 @@ server/entity.ghastFireballBehaviour	protocol/bedrock/session.arrow	value
 server/entity.ghastFireballBehaviour	protocol/bedrock/session.owned	value
 server/entity.ghastFireballBehaviour	protocol/bedrock/session.splash	value
 server/entity.ghastFireballBehaviour	server/entity.Behaviour	value
+server/entity.ghastFireballBehaviour	server/entity.deflectableProjectile	value
 server/entity.ghastFireballBehaviour	server/entity.portalTravelComputerProvider	value
 server/entity.ghastFireballBehaviour	server/entity.portalTravelHandler	value
 server/entity.ghastFireballBehaviour	server/world.EntityConfig	*
@@ -8732,6 +8735,7 @@ server/entity.nautilus	server/entity.RiderSeater	value
 server/entity.nautilus	server/entity.Traveller	value
 server/entity.nautilus	server/entity.VehicleController	value
 server/entity.nautilus	server/entity.VehicleInput	value
+server/entity.nautilus	server/entity.eggOffspringParent	*
 server/entity.nautilus	server/entity.knockBackable	value
 server/entity.nautilus	server/entity.mobPersistenceRequired	value
 server/entity.nautilus	server/entity.moveTracked	value
@@ -9703,6 +9707,7 @@ server/entity.snowGolemState	server/entity.effectHolder	*
 server/entity.snowGolemState	server/entity.mobAIBehaviour	*
 server/entity.snowGolemState	server/entity.mobAfterAiStep	*
 server/entity.snowGolemType	server/world.EntityType	value
+server/entity.snowballType	server/entity.snowballConfigProvider	value
 server/entity.snowballType	server/world.EntityType	value
 server/entity.spearUseGoal	server/entity.Goal	*
 server/entity.spearUseGoal	server/entity.goalContinuer	*
@@ -10083,6 +10088,7 @@ server/entity.tridentBehaviour	protocol/bedrock/session.arrow	value
 server/entity.tridentBehaviour	protocol/bedrock/session.owned	value
 server/entity.tridentBehaviour	protocol/bedrock/session.splash	value
 server/entity.tridentBehaviour	server/entity.Behaviour	*
+server/entity.tridentBehaviour	server/entity.deflectableProjectile	value
 server/entity.tridentBehaviour	server/entity.portalTravelComputerProvider	value
 server/entity.tridentBehaviour	server/entity.portalTravelHandler	value
 server/entity.tridentConfig	server/world.EntityConfig	value

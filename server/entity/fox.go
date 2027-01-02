@@ -302,6 +302,15 @@ func (f *Fox) breedOffspring(_ *world.Tx, partner breeder) *world.EntityHandle {
 	}
 	return babyAt(f).New(entityFoxType, foxConfig{Age: babyStartAge, Variant: randomParent(randomOf(f.tx, f), f.b().variant, mate.b().variant), Trusted: trusted})
 }
+
+// A kit spawned from an egg also trusts the player who used it.
+func (f *Fox) onOffspringSpawnedFromEgg(spawner world.Entity) {
+	s, trusted := f.b(), spawner.H().UUID().String()
+	if len(s.trusted) == 0 || s.trusted[0] != trusted {
+		s.trusted = append(s.trusted, trusted)
+	}
+}
+
 func (f *Fox) FinalizeSpawn(_ string, r *vanilla.Random) {
 	if r == nil {
 		return

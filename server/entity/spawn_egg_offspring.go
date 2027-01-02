@@ -7,6 +7,16 @@ import (
 	"github.com/dm-vev/adamant/server/world"
 )
 
+// eggOffspringListener lets a newborn react to the entity that used the egg.
+type eggOffspringListener interface {
+	onOffspringSpawnedFromEgg(spawner world.Entity)
+}
+
+// eggOffspringParent supplies species-specific tags for a non-breeder's baby.
+type eggOffspringParent interface {
+	writeEggOffspringNBT(map[string]any)
+}
+
 // spawnEggOffspring ports SpawnEggItem.spawnOffspringFromSpawnEgg: an
 // ageable mob makes its breeding offspring, any other mob a fresh one made a
 // baby, and a mob that can't be a baby gives none. The zombie and fox
@@ -30,11 +40,8 @@ func spawnEggOffspring(tx *world.Tx, parent, spawner world.Entity) *world.Entity
 			return nil
 		}
 	}
-	if fox, ok := tx.AddEntity(h).(*Fox); ok && spawner != nil {
-		s, trusted := fox.b(), spawner.H().UUID().String()
-		if len(s.trusted) == 0 || s.trusted[0] != trusted {
-			s.trusted = append(s.trusted, trusted)
-		}
+	if baby, ok := tx.AddEntity(h).(eggOffspringListener); ok && spawner != nil {
+		baby.onOffspringSpawnedFromEgg(spawner)
 	}
 	return h
 }
@@ -49,15 +56,15 @@ var spawnEggNoOffspring = map[string]bool{
 // breeder, or nil if the mob has none: AgeableMob.setBaby sets Age to
 // -24000, and zombies, piglins and zoglins keep an IsBaby flag.
 func spawnEggBabyNBT(tx *world.Tx, parent world.Entity, id string) map[string]any {
-	data := map[string]any{"Age": int32(babyStartAge), "IsBaby": byte(1)}
+	data := map[string]any{"Age": int32(newbornAge), "IsBaby": byte(1)}
 	switch id {
 	case "minecraft:dolphin", "minecraft:squid", "minecraft:glow_squid", "minecraft:polar_bear", "minecraft:frog",
 		"minecraft:turtle", "minecraft:piglin", "minecraft:zoglin":
 	case "minecraft:sulfur_cube":
 		data["Size"] = int32(0)
 	case "minecraft:nautilus":
-		if n, ok := parent.(*nautilus); ok && n.b().tamed {
-			data["Tame"] = byte(1)
+		if n, ok := parent.(eggOffspringParent); ok {
+			n.writeEggOffspringNBT(data)
 		}
 	case "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:zombie_villager", "minecraft:zombified_piglin", "minecraft:frostbite":
 		// Zombie.onOffspringSpawnedFromEgg.
@@ -77,6 +84,6 @@ func (v *Villager) eggOffspring(tx *world.Tx) *world.EntityHandle {
 	if tx.RegionRandom().NextDouble() >= 0.5 {
 		variant = v.Variant()
 	}
-	conf := villagerBehaviourConfig{Profession: "minecraft:none", Type: variant, Level: 1, Age: babyStartAge, Finalized: true}
+	conf := villagerBehaviourConfig{Profession: "minecraft:none", Type: variant, Level: 1, Age: newbornAge, Finalized: true}
 	return world.EntitySpawnOpts{Position: v.Position()}.New(v.H().Type(), conf)
 }

@@ -248,6 +248,7 @@ func NewPiglin(o world.EntitySpawnOpts) *world.EntityHandle {
 	return o.New(piglinType{}, piglinConfig{})
 }
 func (p *Piglin) p() *piglinState               { return p.Behaviour().(*piglinState) }
+func (p *Piglin) Baby() bool                    { return p.p().baby }
 func (p *Piglin) SpeciesType() world.EntityType { return piglinType{} }
 func (p *Piglin) viewAction(a world.EntityAction) {
 	world.BroadcastEntityAction(p.tx, p, a)

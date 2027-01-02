@@ -3,22 +3,11 @@ package entity
 import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/dm-vev/adamant/server/world/sound"
-	"github.com/go-gl/mathgl/mgl64"
 )
 
 // This file ports Mob.attemptToShearEquipment for the mounts: shears take
 // the shearable equipment off a mob nobody rides, its body armour or carpet
 // before its saddle, as EquipmentSlot.VALUES orders them.
-
-// shearOff ports Mob.shearItem: the item drops at the seat of the mob, which
-// plays its shearing sound and emits a shear game event.
-func shearOff(tx *world.Tx, e world.Entity, user world.Entity, stack item.Stack, seatHeight float64, soundType string) {
-	pos := e.Position().Add(mgl64.Vec3{0, seatHeight, 0})
-	tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: pos}, stack))
-	tx.PlaySound(e.Position(), sound.Event{Name: soundType, Entity: e.H().Type().EncodeEntity()})
-	tx.EmitGameEvent(world.GameEventShear, e.Position(), world.GameEventContext{Source: user})
-}
 
 // ShearEquipment shears the carpet or horse armour, and otherwise the saddle,
 // off a mount nobody rides.
@@ -53,16 +42,5 @@ func (p *Pig) ShearEquipment(tx *world.Tx, user world.Entity) bool {
 	b.saddled = false
 	p.updateState()
 	shearOff(tx, p, user, item.NewStack(item.Saddle{}, 1), .86875, "unsaddle")
-	return true
-}
-
-// ShearEquipment shears the saddle off a strider nobody rides.
-func (s *strider) ShearEquipment(tx *world.Tx, user world.Entity) bool {
-	if !s.Saddled() || isVehicle(s) {
-		return false
-	}
-	s.b().saddled = false
-	s.updateState()
-	shearOff(tx, s, user, item.NewStack(item.Saddle{}, 1), 1.6, "unsaddle")
 	return true
 }

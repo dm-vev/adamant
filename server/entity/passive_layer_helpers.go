@@ -1,6 +1,13 @@
 package entity
 
-import "github.com/dm-vev/adamant/server/block/cube"
+import (
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
+)
 
 // anyBlockPosition checks the block positions covered by a box, including
 // the blocks containing its minimum and maximum corners.
@@ -95,4 +102,39 @@ func (v *blockVisit) tick(m *Mob, speed, distance float64, repath int) {
 	}
 	v.reached = true
 	v.travel--
+}
+
+// shearOff ports Mob.shearItem: the item drops at the seat of the mob, which
+// plays its shearing sound and emits a shear game event.
+func shearOff(tx *world.Tx, e world.Entity, user world.Entity, stack item.Stack, seatHeight float64, soundType string) {
+	pos := e.Position().Add(mgl64.Vec3{0, seatHeight, 0})
+	tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: pos}, stack))
+	tx.PlaySound(e.Position(), sound.Event{Name: soundType, Entity: e.H().Type().EncodeEntity()})
+	tx.EmitGameEvent(world.GameEventShear, e.Position(), world.GameEventContext{Source: user})
+}
+
+// sheepColourForClimate draws the fleece colour for natural and template
+// spawns. Only a common roll consumes the second draw for pink.
+func sheepColourForClimate(random *vanilla.Random, climate string) int {
+	var rare [4]int
+	common := 0
+	switch climate {
+	case "warm":
+		rare, common = [4]int{7, 8, 0, 15}, 12
+	case "cold":
+		rare, common = [4]int{8, 7, 0, 12}, 15
+	default:
+		rare = [4]int{15, 7, 8, 12}
+	}
+	choice := random.NextInt(100)
+	for i, weight := range [...]int32{5, 5, 5, 3} {
+		choice -= weight
+		if choice < 0 {
+			return rare[i]
+		}
+	}
+	if random.NextInt(500) == 499 {
+		return 6
+	}
+	return common
 }

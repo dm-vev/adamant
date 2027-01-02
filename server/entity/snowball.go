@@ -8,11 +8,16 @@ import (
 
 // NewSnowball creates a snowball entity at a position with an owner entity.
 func NewSnowball(opts world.EntitySpawnOpts, owner world.Entity) *world.EntityHandle {
+	return opts.New(entitySnowballType, entitySnowballType.snowballConfig(owner))
+}
+
+// Each throw gets a copy so the thrower can add a hit callback independently.
+func (snowballType) snowballConfig(owner world.Entity) ProjectileBehaviourConfig {
 	conf := snowballConf
 	if owner != nil {
 		conf.Owner = owner.H()
 	}
-	return opts.New(entitySnowballType, conf)
+	return conf
 }
 
 var snowballConf = ProjectileBehaviourConfig{

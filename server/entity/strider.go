@@ -185,6 +185,7 @@ func (s *strider) MaxHealth() float64     { return s.b().health.MaxHealth() }
 func (s *strider) SetMaxHealth(v float64) { s.b().health.SetMaxHealth(v) }
 func (s *strider) Dead() bool             { return s.b().dead || s.Health() <= 0 }
 func (s *strider) Age() int               { return s.b().age }
+func (s *strider) Baby() bool             { return s.Age() < 0 }
 func (s *strider) Saddled() bool          { return s.b().saddled }
 
 // Suffocating reports if the strider is out of lava and shivers.
@@ -321,6 +322,17 @@ func (b *striderState) startBoost(r *vanilla.Random) bool {
 	b.steering.boosting = true
 	b.steering.boostTime = 0
 	b.steering.boostTimeTotal = 140 + int(r.NextInt(841))
+	return true
+}
+
+// ShearEquipment shears the saddle off a strider nobody rides.
+func (s *strider) ShearEquipment(tx *world.Tx, user world.Entity) bool {
+	if !s.Saddled() || isVehicle(s) {
+		return false
+	}
+	s.b().saddled = false
+	s.updateState()
+	shearOff(tx, s, user, item.NewStack(item.Saddle{}, 1), 1.6, "unsaddle")
 	return true
 }
 

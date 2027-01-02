@@ -101,6 +101,14 @@ func (b *ghastFireballBehaviour) Attack(e *Ent, attacker world.Entity, tx *world
 	if attacker == nil || attacker.H().Type().EncodeEntity() != "minecraft:player" {
 		return
 	}
+	deflectGhastFireball(b, e, attacker, tx)
+}
+
+type deflectableProjectile interface {
+	resetProjectileOwner(*world.EntityHandle)
+}
+
+func deflectGhastFireball(b deflectableProjectile, e *Ent, attacker world.Entity, tx *world.Tx) {
 	direction := attacker.Rotation().Vec3()
 	if direction.LenSqr() == 0 {
 		direction = e.Position().Sub(EyePosition(attacker))
@@ -108,8 +116,7 @@ func (b *ghastFireballBehaviour) Attack(e *Ent, attacker world.Entity, tx *world
 			return
 		}
 	}
-	b.conf.Owner = attacker.H()
-	b.leftOwner = false
+	b.resetProjectileOwner(attacker.H())
 	e.SetVelocity(direction.Normalize().Mul(1.5))
 	tx.PlaySound(e.Position(), sound.Custom{Name: "entity.ghast.shoot", Volume: 1, Pitch: 1})
 }

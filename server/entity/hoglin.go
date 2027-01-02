@@ -133,6 +133,7 @@ func (t hoglinEntityType) EncodeNBT(d *world.EntityData) map[string]any {
 
 func (h *hoglin) Tick(tx *world.Tx, n int64)           { h.beast().effects.Tick(h, tx); h.Ent.Tick(tx, n) }
 func (h *hoglin) Age() int                             { return h.beast().age }
+func (h *hoglin) Baby() bool                           { return h.Age() < 0 }
 func (h *hoglin) Health() float64                      { return h.beast().health.Health() }
 func (h *hoglin) MaxHealth() float64                   { return h.beast().health.MaxHealth() }
 func (h *hoglin) SetMaxHealth(v float64)               { h.beast().health.SetMaxHealth(v) }

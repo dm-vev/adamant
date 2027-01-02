@@ -114,6 +114,7 @@ func (t zoglinEntityType) EncodeNBT(d *world.EntityData) map[string]any {
 
 func (z *zoglin) Tick(tx *world.Tx, n int64)           { z.beast().effects.Tick(z, tx); z.Ent.Tick(tx, n) }
 func (z *zoglin) Age() int                             { return z.beast().age }
+func (z *zoglin) Baby() bool                           { return z.Age() < 0 }
 func (z *zoglin) Health() float64                      { return z.beast().health.Health() }
 func (z *zoglin) MaxHealth() float64                   { return z.beast().health.MaxHealth() }
 func (z *zoglin) SetMaxHealth(v float64)               { z.beast().health.SetMaxHealth(v) }

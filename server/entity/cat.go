@@ -7,6 +7,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -342,6 +343,34 @@ func catFish(i world.Item) bool {
 }
 func (c *Cat) Interact(tx *world.Tx, u item.User, ctx *item.UseContext) bool {
 	return c.AcceptItem(u, tx, ctx)
+}
+
+// FinalizeSpawn ports Cat.finalizeSpawn: a cat in a swamp hut is all black,
+// and otherwise picks any variant, all black too under a full moon, and a
+// random sound variant.
+func (c *Cat) FinalizeSpawn(_ string, r *vanilla.Random) {
+	if r == nil || c.tx == nil {
+		return
+	}
+	b := c.b()
+	pos := cube.PosFromVec3(c.Position())
+	inHut := false
+	for _, a := range c.tx.World().SpawnStructures(world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}) {
+		if a.ID == "minecraft:swamp_hut" && a.Contains(pos, true) {
+			inHut = true
+		}
+	}
+	allBlack := len(catVariantNames) - 1
+	switch {
+	case inHut:
+		// The structure selector of all_black has priority 1.
+		b.variant = allBlack
+	case c.tx.World().MoonBrightness() >= .9:
+		b.variant = int(r.NextInt(int32(len(catVariantNames))))
+	default:
+		b.variant = int(r.NextInt(int32(allBlack)))
+	}
+	b.soundVariant = [...]string{"classic", "royal"}[r.NextInt(2)]
 }
 
 // InLove reports whether the cat is in love.

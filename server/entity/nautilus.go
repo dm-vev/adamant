@@ -104,6 +104,12 @@ type ZombieNautilus struct{ *oceanMob }
 
 func (m *nautilus) b() *nautilusBehaviour { return m.nautilusState() }
 
+func (m *nautilus) writeEggOffspringNBT(data map[string]any) {
+	if m.b().tamed {
+		data["Tame"] = byte(1)
+	}
+}
+
 // The public wrappers share their original method set. Only nautili have
 // mount state, so the other mobs cannot be mounted, steered or equipped.
 func (m *oceanMob) nautilusState() *nautilusBehaviour {

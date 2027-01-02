@@ -165,6 +165,12 @@ func (lt *ProjectileBehaviour) Owner() *world.EntityHandle {
 	return lt.conf.Owner
 }
 
+// resetProjectileOwner restarts the collision grace period for the new owner.
+func (lt *ProjectileBehaviour) resetProjectileOwner(owner *world.EntityHandle) {
+	lt.conf.Owner = owner
+	lt.leftOwner = false
+}
+
 func (lt *ProjectileBehaviour) projectileBehaviour() *ProjectileBehaviour {
 	return lt
 }

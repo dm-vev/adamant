@@ -102,6 +102,7 @@ func newZombifiedPiglinConfig() zombifiedPiglinConfig {
 	return c
 }
 func (z *ZombifiedPiglin) z() *zombifiedPiglinState      { return z.Behaviour().(*zombifiedPiglinState) }
+func (z *ZombifiedPiglin) Baby() bool                    { return z.z().baby }
 func (z *ZombifiedPiglin) SpeciesType() world.EntityType { return zombifiedPiglinType{} }
 func (z *ZombifiedPiglin) Tick(tx *world.Tx, n int64)    { z.z().effects.Tick(z, tx); z.Ent.Tick(tx, n) }
 
