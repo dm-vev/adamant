@@ -68,7 +68,7 @@ server/world/generator/advanced/overworld/modern_feature_region.go placeModernOr
 server/world/generator/advanced/overworld/modern_feature_template.go placeModernTemplateFeature 158 port
 server/world/generator/advanced/overworld/modern_feature_template_fluids.go applyTemplateFluidsForStructureWrites 170 port
 server/world/generator/advanced/overworld/modern_feature_tree.go placeModernHugeFungus 121 port
-server/world/generator/advanced/overworld/modern_feature_tree.go placeModernTreeRegion 408 port
+server/world/generator/advanced/overworld/modern_feature_tree.go placeModernTreeRegion 152 port
 server/world/generator/advanced/overworld/modern_feature_tree.go treeCreateFoliage 123 port
 server/world/generator/advanced/overworld/modern_feature_tree.go updateModernLeafDistance 101 port
 server/world/generator/advanced/overworld/modern_structure_jungle_temple.go modernJungleTemple.Place 203 port
