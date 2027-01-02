@@ -3,16 +3,12 @@ package entity
 import (
 	"math"
 	"strings"
-	"time"
 
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/block/cube/trace"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -221,75 +217,6 @@ func (s *Shulker) Tick(tx *world.Tx, current int64) {
 	}
 }
 
-func (b *shulkerBehaviour) mobAI() *MobAI { return &b.ai }
-
-// Tick runs the MobAI of the shulker, which never moves on its own.
-func (b *shulkerBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	s := &Shulker{Ent: e}
-	// Shulker.getMaxHeadXRot and getMaxHeadYRot.
-	b.ai.MaxHeadYaw, b.ai.MaxHeadPitch, b.ai.EyeHeight = 180, 180, .5
-	return b.ai.Tick(e, s, func(m *Mob) {
-		ai := m.AI
-		ai.lookOverride, ai.bodyOverride = shulkerLookControl{b}, shulkerBodyControl{}
-		look := newLookAtPlayerGoal(8)
-		look.OnlyHorizontal = true
-		ai.Goals.Add(1, look)
-		ai.Goals.Add(4, &shulkerAttackGoal{goalFlags: goalFlags{GoalMove | GoalLook}, b: b})
-		ai.Goals.Add(7, &shulkerPeekGoal{b: b})
-		ai.Goals.Add(8, newRandomLookAroundGoal())
-		hurt := newHurtByTargetGoal()
-		hurt.IgnoreDamageFrom = func(e world.Entity) bool { _, shulker := e.(*Shulker); return shulker }
-		hurt.AlertOthers = true
-		ai.Targets.Add(1, hurt)
-		nearest := newNearestAttackableTargetGoal(nil, true)
-		nearest.Selector = func(m *Mob, _ world.Entity) bool { return m.tx.World().Difficulty() != world.DifficultyPeaceful }
-		ai.Targets.Add(2, nearest)
-	})
-}
-
-// travel ports Shulker.getDeltaMovement and setDeltaMovement: a shulker has
-// no movement.
-func (b *shulkerBehaviour) travel(m *Mob, _ mgl64.Vec3) bool {
-	m.data.Vel = mgl64.Vec3{}
-	return true
-}
-
-// shulkerLookControl ports Shulker.ShulkerLookControl: a shulker turns its
-// head around the axis of the face it is attached to, and never up or down.
-type shulkerLookControl struct{ b *shulkerBehaviour }
-
-func (c shulkerLookControl) tick(m *Mob) {
-	look := &m.AI.look
-	m.SetPitch(0)
-	if look.cooldown <= 0 {
-		m.AI.headYaw = rotateTowards(m.AI.headYaw, m.AI.bodyYaw, 10)
-		return
-	}
-	look.cooldown--
-	up := cube.Pos{}.Side(c.b.attachFace.Opposite()).Vec3()
-	var forward mgl64.Vec3
-	switch c.b.attachFace.Opposite() {
-	case cube.FaceUp:
-		forward = mgl64.Vec3{0, 0, 1}
-	case cube.FaceDown:
-		forward = mgl64.Vec3{0, 0, -1}
-	default:
-		forward = mgl64.Vec3{0, -1, 0}
-	}
-	right := up.Cross(forward)
-	out := mgl64.Vec3{look.wanted[0] - m.data.Pos[0], look.wanted[1] - m.EyeY(), look.wanted[2] - m.data.Pos[2]}
-	dr, df := right.Dot(out), forward.Dot(out)
-	if math.Abs(dr) > 1e-5 || math.Abs(df) > 1e-5 {
-		m.AI.headYaw = rotateTowards(m.AI.headYaw, math.Atan2(-dr, df)*180/math.Pi, look.yMaxRotSpeed)
-	}
-}
-
-// shulkerBodyControl ports Shulker.ShulkerBodyRotationControl: the body of a
-// shulker never turns.
-type shulkerBodyControl struct{}
-
-func (shulkerBodyControl) tick(*Mob) {}
-
 // setRawPeek ports Shulker.setRawPeekAmount: a closed shell protects the
 // shulker with 20 armour.
 func (b *shulkerBehaviour) setRawPeek(m *Mob, amount uint8) {
@@ -344,80 +271,6 @@ func (b *shulkerBehaviour) onPeekAmountChange(e *Ent, tx *world.Tx) {
 		}
 	}
 }
-
-// shulkerAttackGoal ports Shulker.ShulkerAttackGoal: a shulker with a target
-// within twenty blocks opens its shell and shoots a bullet every one to five
-// and a half seconds.
-type shulkerAttackGoal struct {
-	goalFlags
-	b          *shulkerBehaviour
-	attackTime int
-}
-
-func (g *shulkerAttackGoal) CanUse(m *Mob) bool {
-	target := m.Target()
-	return target != nil && entityAlive(target) && m.tx.World().Difficulty() != world.DifficultyPeaceful
-}
-
-func (g *shulkerAttackGoal) Start(m *Mob) {
-	g.attackTime = 20
-	g.b.setRawPeek(m, 100)
-}
-
-func (g *shulkerAttackGoal) Stop(m *Mob) { g.b.setRawPeek(m, 0) }
-
-func (g *shulkerAttackGoal) RequiresUpdateEveryTick() bool { return true }
-
-func (g *shulkerAttackGoal) Tick(m *Mob) {
-	if m.tx.World().Difficulty() == world.DifficultyPeaceful {
-		return
-	}
-	g.attackTime--
-	target := m.Target()
-	if target == nil {
-		return
-	}
-	m.AI.look.SetLookAtEntityWith(target, 180, 180)
-	if m.DistanceToSqr(target) >= 400 {
-		m.SetTarget(nil)
-		return
-	}
-	if g.attackTime > 0 {
-		return
-	}
-	r := m.Random()
-	g.attackTime = 20 + int(r.NextInt(10))*20/2
-	m.tx.AddEntity(newShulkerBulletFrom(m, target, cube.Pos{}.Side(g.b.attachFace)))
-	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.shulker.shoot", Volume: 2, Pitch: float64((r.NextFloat()-r.NextFloat())*.2 + 1)})
-}
-
-// shulkerPeekGoal ports Shulker.ShulkerPeekGoal: an idle shulker peeks out of
-// its shell now and then for one to three seconds.
-type shulkerPeekGoal struct {
-	goalFlags
-	b        *shulkerBehaviour
-	peekTime int
-}
-
-func (g *shulkerPeekGoal) CanUse(m *Mob) bool {
-	return m.Target() == nil && m.Random().NextInt(int32(reducedTickDelay(40))) == 0 &&
-		g.b.canStayAt(m.tx, m.H(), m.BlockPos(), g.b.attachFace)
-}
-
-func (g *shulkerPeekGoal) CanContinueToUse(m *Mob) bool { return m.Target() == nil && g.peekTime > 0 }
-
-func (g *shulkerPeekGoal) Start(m *Mob) {
-	g.peekTime = adjustedTickDelay(g, 20*(1+int(m.Random().NextInt(3))))
-	g.b.setRawPeek(m, 30)
-}
-
-func (g *shulkerPeekGoal) Stop(m *Mob) {
-	if m.Target() == nil {
-		g.b.setRawPeek(m, 0)
-	}
-}
-
-func (g *shulkerPeekGoal) Tick(*Mob) { g.peekTime-- }
 
 func (s *Shulker) Health() float64 { return s.behaviour().health.Health() }
 
@@ -528,276 +381,17 @@ func (s *Shulker) die(src world.DamageSource) {
 	_ = s.CloseIn(s.tx)
 }
 
-// findNewAttachment ports Shulker.findNewAttachment.
-func (b *shulkerBehaviour) findNewAttachment(e *Ent, tx *world.Tx) {
-	if face, ok := b.attachableSurface(tx, e.H(), cube.PosFromVec3(e.Position())); ok {
-		b.attachFace = face
-		return
-	}
-	if b.ai.started {
-		b.teleportSomewhere(b.ai.Mob(e, &Shulker{Ent: e}))
-	}
-}
-
-// attachableSurface ports Shulker.findAttachableSurface.
-func (b *shulkerBehaviour) attachableSurface(tx *world.Tx, self *world.EntityHandle, pos cube.Pos) (cube.Face, bool) {
-	for face := cube.FaceDown; face <= cube.FaceEast; face++ {
-		if b.canStayAt(tx, self, pos, face) {
-			return face, true
-		}
-	}
-	return 0, false
-}
-
-// canStayAt ports Shulker.canStayAt: a shulker stays in air on the sturdy
-// face of a block, with room to open its shell fully.
-func (b *shulkerBehaviour) canStayAt(tx *world.Tx, self *world.EntityHandle, pos cube.Pos, face cube.Face) bool {
-	if face > cube.FaceEast {
-		return false
-	}
-	if _, air := tx.Block(pos).(block.Air); !air {
-		return false
-	}
-	support := pos.Side(face)
-	if !tx.Block(support).Model().FaceSolid(support, face.Opposite(), tx) {
-		return false
-	}
-	open := shulkerProgressBox(face.Opposite(), -1, 1).Translate(pos.Vec3Middle()).Grow(-1e-6)
-	if !boxFree(tx, open) {
-		return false
-	}
-	for e := range tx.EntitiesWithin(open.Grow(1)) {
-		if e.H() != self {
-			if _, ok := e.(*Shulker); ok && e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(open) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// teleportSomewhere ports Shulker.teleportSomewhere: a shulker tries five
-// times to teleport to a spot within eight blocks it may stay at.
-func (b *shulkerBehaviour) teleportSomewhere(m *Mob) bool {
-	if m.AI.NoAI || !m.Alive() {
-		return false
-	}
-	old := m.BlockPos()
-	r := m.Random()
-	for range 5 {
-		target := old.Add(cube.Pos{int(r.NextInt(17)) - 8, int(r.NextInt(17)) - 8, int(r.NextInt(17)) - 8})
-		if target[1] <= m.tx.Range().Min() || !m.tx.World().WithinBorder(target) {
-			continue
-		}
-		if _, air := m.tx.Block(target).(block.Air); !air || !boxFree(m.tx, cube.Box(0, 0, 0, 1, 1, 1).Translate(target.Vec3()).Grow(-1e-6)) {
-			continue
-		}
-		face, ok := b.attachableSurface(m.tx, m.H(), target)
-		if !ok || blockInTag(m.tx.Block(target.Side(face)), "shulker_does_not_teleport_to") {
-			continue
-		}
-		if m.data.Riding != nil {
-			DismountRider(m.Self, m.tx)
-		}
-		b.attachFace = face
-		m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.shulker.teleport", Volume: 1, Pitch: 1})
-		m.Self.(*Shulker).Teleport(target.Vec3Middle())
-		m.tx.EmitGameEvent(world.GameEventTeleport, old.Vec3Centre(), world.GameEventContext{Source: m.Self})
-		b.peek = 0
-		m.SetTarget(nil)
-		return true
-	}
-	return false
-}
-
 // FinalizeSpawn applies the shulker's zero-yaw spawn pose.
 func (s *Shulker) FinalizeSpawn(_ string, _ *vanilla.Random) {
 	s.data.Rot = cube.Rotation{}
 }
 
+func (b *shulkerBehaviour) effectManager() *EffectManager { return b.effects }
+
 // NewShulkerBullet creates a shulker bullet flying with the velocity of the
 // spawn options at a target.
 func NewShulkerBullet(opts world.EntitySpawnOpts, owner, target *world.EntityHandle) *world.EntityHandle {
 	return opts.New(entityShulkerBulletType, shulkerBulletConf{owner: owner, target: target})
-}
-
-// newShulkerBulletFrom ports the ShulkerBullet constructor: a bullet leaves
-// the middle of the shulker for its target along any axis but that of the
-// face the shulker is attached to.
-func newShulkerBulletFrom(m *Mob, target world.Entity, avoidAxis cube.Pos) *world.EntityHandle {
-	box := m.BBox()
-	centre := box.Min().Add(box.Max()).Mul(.5)
-	return world.EntitySpawnOpts{Position: centre}.New(entityShulkerBulletType, shulkerBulletConf{owner: m.H(), target: target.H(), avoid: &avoidAxis})
-}
-
-type shulkerBulletConf struct {
-	owner, target *world.EntityHandle
-	avoid         *cube.Pos
-}
-
-func (c shulkerBulletConf) Apply(data *world.EntityData) {
-	projectile := ProjectileBehaviourConfig{
-		Owner: c.owner, Gravity: 0, Drag: 0, Damage: 4,
-		damageCalculator: func(float64, float64, bool, int) float64 { return 4 },
-		Hit: func(e *Ent, tx *world.Tx, hit trace.Result) {
-			if result, ok := hit.(trace.EntityResult); ok {
-				if living, ok := result.Entity().(Living); ok {
-					living.AddEffect(effect.New(effect.Levitation, 1, 10*time.Second))
-				}
-				return
-			}
-			// ShulkerBullet.onHitBlock.
-			tx.AddParticle(e.Position(), particle.HugeExplosion{})
-			tx.PlaySound(e.Position(), sound.Custom{Name: "entity.shulker_bullet.hit", Volume: 1, Pitch: 1})
-		},
-	}.New()
-	data.Data = &shulkerBulletBehaviour{owner: c.owner, target: c.target, avoid: c.avoid, projectile: projectile, steps: -1}
-}
-
-type shulkerBulletBehaviour struct {
-	owner, target *world.EntityHandle
-	avoid         *cube.Pos
-	projectile    *ProjectileBehaviour
-	// dir is ShulkerBullet.currentMoveDirection, nil while it has none.
-	dir         *cube.Face
-	steps       int
-	targetDelta mgl64.Vec3
-}
-
-// selectNextMoveDirection ports ShulkerBullet.selectNextMoveDirection: a
-// bullet turns along an axis towards its target every half second to two and
-// a half seconds, avoiding the axis it flew along.
-func (b *shulkerBulletBehaviour) selectNextMoveDirection(e *Ent, tx *world.Tx, avoid int, target world.Entity) {
-	yOffset := .5
-	var targetPos cube.Pos
-	pos := e.Position()
-	if target == nil {
-		targetPos = cube.PosFromVec3(pos).Side(cube.FaceDown)
-	} else {
-		yOffset = target.H().Type().BBox(target).Height() * .5
-		tp := target.Position()
-		targetPos = cube.PosFromVec3(mgl64.Vec3{tp[0], tp[1] + yOffset, tp[2]})
-	}
-	goal := mgl64.Vec3{float64(targetPos[0]) + .5, float64(targetPos[1]) + yOffset, float64(targetPos[2]) + .5}
-	var selection *cube.Face
-	r := tx.RegionRandom()
-	if targetPos.Vec3Centre().Sub(pos).LenSqr() >= 4 {
-		current := cube.PosFromVec3(pos)
-		empty := func(p cube.Pos) bool { _, air := tx.Block(p).(block.Air); return air }
-		var options []cube.Face
-		for axis, pair := range [3][2]cube.Face{{cube.FaceEast, cube.FaceWest}, {cube.FaceUp, cube.FaceDown}, {cube.FaceSouth, cube.FaceNorth}} {
-			if axis == avoid {
-				continue
-			}
-			switch {
-			case current[axis] < targetPos[axis] && empty(current.Side(pair[0])):
-				options = append(options, pair[0])
-			case current[axis] > targetPos[axis] && empty(current.Side(pair[1])):
-				options = append(options, pair[1])
-			}
-		}
-		face := cube.Face(r.NextInt(6))
-		if len(options) == 0 {
-			for attempts := 5; !empty(current.Side(face)) && attempts > 0; attempts-- {
-				face = cube.Face(r.NextInt(6))
-			}
-		} else {
-			face = options[r.NextInt(int32(len(options)))]
-		}
-		selection = &face
-		goal = pos.Add(cube.Pos{}.Side(face).Vec3())
-	}
-	b.dir = selection
-	d := goal.Sub(pos)
-	if l := d.Len(); l == 0 {
-		b.targetDelta = mgl64.Vec3{}
-	} else {
-		b.targetDelta = d.Mul(.15 / l)
-	}
-	b.steps = 10 + int(r.NextInt(5))*10
-}
-
-// faceAxis returns the axis of a face, 0 for x, 1 for y and 2 for z.
-func faceAxis(f cube.Face) int {
-	switch f {
-	case cube.FaceWest, cube.FaceEast:
-		return 0
-	case cube.FaceDown, cube.FaceUp:
-		return 1
-	}
-	return 2
-}
-
-// Tick ports ShulkerBullet.tick: a bullet without a target falls, and one
-// with a target accelerates towards it along its current axis.
-func (b *shulkerBulletBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	if tx.World().Difficulty() == world.DifficultyPeaceful {
-		_ = e.CloseIn(tx)
-		return nil
-	}
-	var target world.Entity
-	if b.target != nil {
-		if t, ok := b.target.Entity(tx); ok {
-			target = t
-		} else {
-			b.target = nil
-		}
-	}
-	if b.steps < 0 {
-		// The constructor of ShulkerBullet: the bullet starts upwards.
-		up := cube.FaceUp
-		b.dir = &up
-		avoid := -1
-		if b.avoid != nil {
-			avoid = faceAxis(posFace(*b.avoid))
-		}
-		if b.avoid != nil || target != nil {
-			b.selectNextMoveDirection(e, tx, avoid, target)
-		} else {
-			b.steps = 0
-		}
-	}
-	if target == nil || !entityAlive(target) || spectator(target) {
-		e.data.Vel[1] -= .04
-	} else {
-		for i := range 3 {
-			b.targetDelta[i] = max(-1, min(1, b.targetDelta[i]*1.025))
-		}
-		e.data.Vel = e.data.Vel.Add(b.targetDelta.Sub(e.data.Vel).Mul(.2))
-	}
-	mov := b.projectile.Tick(e, tx)
-	if _, alive := e.H().Entity(tx); target == nil || !alive {
-		return mov
-	}
-	if b.steps > 0 {
-		if b.steps--; b.steps == 0 {
-			avoid := -1
-			if b.dir != nil {
-				avoid = faceAxis(*b.dir)
-			}
-			b.selectNextMoveDirection(e, tx, avoid, target)
-		}
-	}
-	if b.dir != nil {
-		current := cube.PosFromVec3(e.Position())
-		axis := faceAxis(*b.dir)
-		next := current.Side(*b.dir)
-		tp := cube.PosFromVec3(target.Position())
-		if tx.Block(next).Model().FaceSolid(next, cube.FaceUp, tx) || current[axis] == tp[axis] {
-			b.selectNextMoveDirection(e, tx, axis, target)
-		}
-	}
-	return mov
-}
-
-// posFace returns the face a unit offset points towards.
-func posFace(p cube.Pos) cube.Face {
-	for f := cube.FaceDown; f <= cube.FaceEast; f++ {
-		if (cube.Pos{}).Side(f) == p {
-			return f
-		}
-	}
-	return cube.FaceUp
 }
 
 // ShulkerBullet is the homing bullet of a shulker, which players may
@@ -830,5 +424,3 @@ func (shulkerBulletType) DecodeNBT(_ map[string]any, data *world.EntityData) {
 	shulkerBulletConf{}.Apply(data)
 }
 func (shulkerBulletType) EncodeNBT(*world.EntityData) map[string]any { return nil }
-
-func (b *shulkerBehaviour) effectManager() *EffectManager { return b.effects }

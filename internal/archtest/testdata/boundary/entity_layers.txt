@@ -39,7 +39,7 @@
 #	dragon     from core         10
 #	dragon     from object        1
 #	dragon     from passive       3
-#	hostile    from ai          229
+#	hostile    from ai          230
 #	hostile    from aquatic      17
 #	hostile    from core        121
 #	hostile    from dragon        1

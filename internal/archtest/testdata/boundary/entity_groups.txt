@@ -19,6 +19,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -80,6 +81,7 @@ conversion.go core
 copper_golem.go passive
 cow.go passive
 creaking.go hostile
+creaking_ai.go hostile
 creeper.go hostile
 cube_mob_ai.go ai
 cushion.go core
@@ -142,6 +144,7 @@ golem_creation.go passive
 guardian.go hostile
 guardian_ai.go hostile
 happy_ghast.go nether
+happy_ghast_ai.go nether
 healing.go core
 health.go core
 hoglin.go nether
@@ -237,6 +240,7 @@ school_fish.go aquatic
 shear_equipment.go passive
 sheep.go passive
 shulker.go hostile
+shulker_ai.go hostile
 slime.go hostile
 small_fireball.go projectile
 sniffer.go passive
@@ -283,6 +287,8 @@ villager_work.go villager
 wandering_trader.go villager
 wandering_trader_spawner.go spawn
 warden.go hostile
+warden_anger.go hostile
+warden_combat.go hostile
 wind_charge.go projectile
 wind_gust.go core
 witch.go villager
