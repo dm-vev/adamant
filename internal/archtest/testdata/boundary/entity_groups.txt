@@ -13,6 +13,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -135,8 +136,10 @@ health.go core
 hoglin.go nether
 horse_ai.go passive
 hostile_ai.go ai
-hostile_mobs.go hostile
+hostile_living.go hostile
+hostile_nbt.go hostile
 ice_ball.go projectile
+illager_mobs.go hostile
 insider.go core
 interaction.go object
 item.go object
@@ -248,6 +251,8 @@ travel.go core
 trial_spawn_equipment.go spawn
 trident.go projectile
 turtle_ai.go aquatic
+undead_skeletons.go hostile
+undead_zombies.go hostile
 villager.go villager
 villager_ai.go villager
 villager_panic.go villager

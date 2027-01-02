@@ -36,7 +36,11 @@ func TestZombiesStabWithSpears(t *testing.T) {
 	used := false
 	<-w.Exec(func(tx *world.Tx) {
 		z := tx.AddEntity(NewZombie(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}}))
-		z.(interface{ state() *hostileState }).state().main = item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+		gear, ok := equipmentHolderOf(z)
+		if !ok {
+			t.Fatal("zombie has no equipment")
+		}
+		*gear.equipment(slotMainhand) = item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
 		g := tx.AddEntity(NewIronGolem(world.EntitySpawnOpts{Position: mgl64.Vec3{12.5, 64, .5}}))
 		golem = g.H()
 		// A golem that fights back would kill the zombie first.

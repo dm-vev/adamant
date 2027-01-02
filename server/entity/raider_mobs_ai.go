@@ -29,12 +29,12 @@ const (
 var spellColours = [...][3]float64{{0, 0, 0}, {.7, .7, .8}, {.4, .3, .35}, {.7, .5, .2}}
 
 // Casting reports if the evoker casts a spell.
-func (m *hostileMob) Casting() bool { return m.state().spell != spellNone }
+func (m *illagerMob) Casting() bool { return m.state().spell != spellNone }
 
 // SpellColour returns the colour of the spell the evoker casts.
-func (m *hostileMob) SpellColour() [3]float64 { return spellColours[m.state().spell] }
+func (m *illagerMob) SpellColour() [3]float64 { return spellColours[m.state().spell] }
 
-func (b *hostileState) setSpell(m *Mob, spell illagerSpell) {
+func (b *illagerState) setSpell(m *Mob, spell illagerSpell) {
 	if b.spell != spell {
 		b.spell = spell
 		m.updateState()
@@ -42,7 +42,7 @@ func (b *hostileState) setSpell(m *Mob, spell illagerSpell) {
 }
 
 // registerEvokerGoals ports Evoker.registerGoals.
-func registerEvokerGoals(m *Mob, b *hostileState) {
+func registerEvokerGoals(m *Mob, b *illagerState) {
 	ai := m.AI
 	registerRaiderGoals(m)
 	ai.Goals.Add(0, newFloatGoal(m))
@@ -73,14 +73,14 @@ func registerEvokerGoals(m *Mob, b *hostileState) {
 // stands still facing its target while it casts.
 type evokerCastingSpellGoal struct{ goalFlags }
 
-func (g *evokerCastingSpellGoal) CanUse(m *Mob) bool { return hostileOf(m).spellTicks > 0 }
+func (g *evokerCastingSpellGoal) CanUse(m *Mob) bool { return illagerOf(m).spellTicks > 0 }
 
 func (g *evokerCastingSpellGoal) Start(m *Mob) { m.AI.nav.Stop() }
 
-func (g *evokerCastingSpellGoal) Stop(m *Mob) { hostileOf(m).setSpell(m, spellNone) }
+func (g *evokerCastingSpellGoal) Stop(m *Mob) { illagerOf(m).setSpell(m, spellNone) }
 
 func (g *evokerCastingSpellGoal) Tick(m *Mob) {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if target := m.Target(); target != nil {
 		m.AI.look.SetLookAtEntity(m, target)
 	} else if b.wololoTarget != nil {
@@ -106,7 +106,7 @@ type spellUseGoal struct {
 
 func (g *spellUseGoal) CanUse(m *Mob) bool {
 	target := m.Target()
-	return target != nil && entityAlive(target) && hostileOf(m).spellTicks <= 0 && m.AI.tickCount >= g.nextAttackTick
+	return target != nil && entityAlive(target) && illagerOf(m).spellTicks <= 0 && m.AI.tickCount >= g.nextAttackTick
 }
 
 func (g *spellUseGoal) CanContinueToUse(m *Mob) bool {
@@ -115,7 +115,7 @@ func (g *spellUseGoal) CanContinueToUse(m *Mob) bool {
 }
 
 func (g *spellUseGoal) Start(m *Mob) {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	g.warmupDelay = reducedTickDelay(g.castWarmup)
 	b.spellTicks = g.castingTime
 	g.nextAttackTick = m.AI.tickCount + g.castingInterval
@@ -254,7 +254,7 @@ func evokerSummonVexes(m *Mob) {
 type evokerWololoSpellGoal struct{ spellUseGoal }
 
 func (g *evokerWololoSpellGoal) CanUse(m *Mob) bool {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if m.Target() != nil || b.spellTicks > 0 || m.AI.tickCount < g.nextAttackTick || mobGriefingDisabled(m.tx) {
 		return false
 	}
@@ -274,16 +274,16 @@ func (g *evokerWololoSpellGoal) CanUse(m *Mob) bool {
 }
 
 func (g *evokerWololoSpellGoal) CanContinueToUse(m *Mob) bool {
-	return hostileOf(m).wololoTarget != nil && g.warmupDelay > 0
+	return illagerOf(m).wololoTarget != nil && g.warmupDelay > 0
 }
 
-func (g *evokerWololoSpellGoal) Stop(m *Mob) { hostileOf(m).wololoTarget = nil }
+func (g *evokerWololoSpellGoal) Stop(m *Mob) { illagerOf(m).wololoTarget = nil }
 
 func (g *evokerWololoSpellGoal) Tick(m *Mob) {
 	if g.warmupDelay--; g.warmupDelay != 0 {
 		return
 	}
-	if target := hostileOf(m).wololoTarget; target != nil {
+	if target := illagerOf(m).wololoTarget; target != nil {
 		if s, ok := target.Entity(m.tx); ok && entityAlive(s) {
 			sheep := s.(*Sheep)
 			sheep.behaviour().color = sheepColor("red")
@@ -294,7 +294,7 @@ func (g *evokerWololoSpellGoal) Tick(m *Mob) {
 }
 
 // registerVexGoals ports Vex.registerGoals.
-func registerVexGoals(m *Mob, b *hostileState) {
+func registerVexGoals(m *Mob, b *illagerState) {
 	ai := m.AI
 	ai.moveOverride = &b.vexMove
 	ai.Goals.Add(0, newFloatGoal(m))
@@ -313,7 +313,7 @@ func registerVexGoals(m *Mob, b *hostileState) {
 
 // tickVexLife ports the limited life of Vex.tick: once its life runs out, a
 // vex starves a point a second.
-func (b *hostileState) tickVexLife(m *Mob) {
+func (b *illagerState) tickVexLife(m *Mob) {
 	if !b.vexLimitedLife {
 		return
 	}
@@ -327,18 +327,18 @@ func (b *hostileState) tickVexLife(m *Mob) {
 
 // Charging reports if the vex charges at its target or the pillager loads
 // its crossbow.
-func (m *hostileMob) Charging() bool {
+func (m *illagerMob) Charging() bool {
 	s := m.state()
 	return s.vexCharging || s.chargingCrossbow
 }
 
 // CrossbowCharged reports if the pillager holds its crossbow loaded.
-func (m *hostileMob) CrossbowCharged() bool { return m.state().crossbowCharged }
+func (m *illagerMob) CrossbowCharged() bool { return m.state().crossbowCharged }
 
 // Celebrating reports if the raider celebrates a won raid.
-func (m *hostileMob) Celebrating() bool { return m.state().celebrating }
+func (m *illagerMob) Celebrating() bool { return m.state().celebrating }
 
-func (b *hostileState) setVexCharging(m *Mob, charging bool) {
+func (b *illagerState) setVexCharging(m *Mob, charging bool) {
 	if b.vexCharging != charging {
 		b.vexCharging = charging
 		m.updateState()
@@ -385,20 +385,20 @@ type vexChargeAttackGoal struct{ goalFlags }
 
 func (g *vexChargeAttackGoal) CanUse(m *Mob) bool {
 	target := m.Target()
-	if target == nil || !entityAlive(target) || hostileOf(m).vexMove.moveTo || m.Random().NextInt(int32(reducedTickDelay(7))) != 0 {
+	if target == nil || !entityAlive(target) || illagerOf(m).vexMove.moveTo || m.Random().NextInt(int32(reducedTickDelay(7))) != 0 {
 		return false
 	}
 	return m.DistanceToSqr(target) > 4
 }
 
 func (g *vexChargeAttackGoal) CanContinueToUse(m *Mob) bool {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	target := m.Target()
 	return b.vexMove.moveTo && b.vexCharging && target != nil && entityAlive(target)
 }
 
 func (g *vexChargeAttackGoal) Start(m *Mob) {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if target := m.Target(); target != nil {
 		b.vexMove.setWantedPosition(mgl64.Vec3{target.Position()[0], entityEyeY(target), target.Position()[2]}, 1)
 	}
@@ -406,7 +406,7 @@ func (g *vexChargeAttackGoal) Start(m *Mob) {
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.vex.charge", Volume: 1, Pitch: 1})
 }
 
-func (g *vexChargeAttackGoal) Stop(m *Mob) { hostileOf(m).setVexCharging(m, false) }
+func (g *vexChargeAttackGoal) Stop(m *Mob) { illagerOf(m).setVexCharging(m, false) }
 
 func (g *vexChargeAttackGoal) RequiresUpdateEveryTick() bool { return true }
 
@@ -415,7 +415,7 @@ func (g *vexChargeAttackGoal) Tick(m *Mob) {
 	if target == nil {
 		return
 	}
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if m.BBox().IntersectsWith(target.H().Type().BBox(target).Translate(target.Position())) {
 		m.doHurtTarget(target)
 		b.setVexCharging(m, false)
@@ -429,7 +429,7 @@ func (g *vexChargeAttackGoal) Tick(m *Mob) {
 type vexCopyOwnerTargetGoal struct{ targetGoal }
 
 func (g *vexCopyOwnerTargetGoal) ownerTarget(m *Mob) world.Entity {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if b.vexOwner == nil {
 		return nil
 	}
@@ -463,13 +463,13 @@ func (g *vexCopyOwnerTargetGoal) Stop(m *Mob) { g.stop(m) }
 type vexRandomMoveGoal struct{ goalFlags }
 
 func (g *vexRandomMoveGoal) CanUse(m *Mob) bool {
-	return !hostileOf(m).vexMove.moveTo && m.Random().NextInt(int32(reducedTickDelay(7))) == 0
+	return !illagerOf(m).vexMove.moveTo && m.Random().NextInt(int32(reducedTickDelay(7))) == 0
 }
 
 func (g *vexRandomMoveGoal) CanContinueToUse(*Mob) bool { return false }
 
 func (g *vexRandomMoveGoal) Tick(m *Mob) {
-	b := hostileOf(m)
+	b := illagerOf(m)
 	origin := m.BlockPos()
 	if b.vexHasBound {
 		origin = b.vexBound
@@ -490,7 +490,7 @@ func (g *vexRandomMoveGoal) Tick(m *Mob) {
 }
 
 // registerRavagerGoals ports Ravager.registerGoals.
-func registerRavagerGoals(m *Mob, b *hostileState) {
+func registerRavagerGoals(m *Mob, b *illagerState) {
 	ai := m.AI
 	registerRaiderGoals(m)
 	ai.SetPathfindingMalus(PathLeaves, 0)
@@ -511,26 +511,26 @@ func registerRavagerGoals(m *Mob, b *hostileState) {
 
 // immobile ports Ravager.isImmobile: a ravager stands still while it bites,
 // is stunned or roars.
-func (b *hostileState) immobile() bool {
+func (b *illagerState) immobile() bool {
 	return b.kind == "minecraft:ravager" && (b.ravagerAttack > 0 || b.ravagerStun > 0 || b.ravagerRoar > 0)
 }
 
 // blind ports Ravager.hasLineOfSight: a stunned or roaring ravager sees
 // nothing.
-func (b *hostileState) blind() bool {
+func (b *illagerState) blind() bool {
 	return b.kind == "minecraft:ravager" && (b.ravagerStun > 0 || b.ravagerRoar > 0)
 }
 
 // Stunned reports if the ravager is stunned.
-func (m *hostileMob) Stunned() bool { return m.state().ravagerStun > 0 }
+func (m *illagerMob) Stunned() bool { return m.state().ravagerStun > 0 }
 
 // Roaring reports if the ravager roars.
-func (m *hostileMob) Roaring() bool { return m.state().ravagerRoar > 0 }
+func (m *illagerMob) Roaring() bool { return m.state().ravagerRoar > 0 }
 
 // tickRavager ports what Ravager.aiStep does after the AI: a ravager speeds
 // up when hunting, tramples leaves it runs into, and counts down its bite,
 // stun and roar.
-func (b *hostileState) tickRavager(m *Mob) {
+func (b *illagerState) tickRavager(m *Mob) {
 	if !m.Alive() {
 		return
 	}
@@ -585,7 +585,7 @@ func (b *hostileState) tickRavager(m *Mob) {
 
 // ravagerRoarAttack ports Ravager.roar: everything around a ravager is
 // knocked away, and all but illagers take damage.
-func (b *hostileState) ravagerRoarAttack(m *Mob) {
+func (b *illagerState) ravagerRoarAttack(m *Mob) {
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(4)) {
 		l, ok := e.(Living)
 		if !ok || e.H().Type() == ravagerType || !entityAlive(e) || (mobGriefingDisabled(m.tx) && e.H().Type().EncodeEntity() == "minecraft:armor_stand") {

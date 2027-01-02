@@ -54,7 +54,7 @@ func (witchType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	c.drinking = nbtconv.Bool(source, "DrinkingPotion")
 	c.PotionUseTime = int(nbtconv.Int32(source, "PotionUseTime"))
 	c.DrinkPotion = potion.From(nbtconv.Int32(source, "DrinkPotionId"))
-	c.RaidID, c.RaidWave, c.RaidLeader = nbtconv.Int64(source, "RaidID"), int(nbtconv.Int32(source, "RaidWave")), nbtconv.Bool(source, "RaidLeader")
+	c.RaidID, c.RaidWave, c.RaidLeader = nbtconv.Int64(source, "RaidID"), int(nbtconv.Int32(source, "RaidWave")), nbtBool(source, "RaidLeader")
 	c.Apply(d)
 }
 func (witchType) EncodeNBT(d *world.EntityData) map[string]any {
@@ -91,7 +91,7 @@ func (c witchConfig) Apply(d *world.EntityData) {
 	d.Data = &witchBehaviour{
 		health: NewHealthManager(health, 26), effects: NewEffectManager(), mc: &MovementComputer{Gravity: .08, Drag: .02, DragBeforeGravity: true},
 		speed: .25, drinking: c.drinking, potionUseTime: c.PotionUseTime, drinkPotion: c.DrinkPotion, random: vanilla.NewLegacyRandom(0),
-		raidID: c.RaidID, raidWave: c.RaidWave, raidLeader: c.RaidLeader,
+		raiderState: raiderState{raidID: c.RaidID, raidWave: c.RaidWave, raidLeader: c.RaidLeader},
 	}
 }
 
@@ -107,9 +107,6 @@ type witchBehaviour struct {
 	drinking      bool
 	dead          bool
 	drinkPotion   potion.Potion
-	raidID        int64
-	raidWave      int
-	raidLeader    bool
 
 	raiderState
 	ai          MobAI

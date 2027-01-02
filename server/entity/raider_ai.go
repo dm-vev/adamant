@@ -19,16 +19,23 @@ import (
 // raiderState is the state Java's PatrollingMonster and Raider keep: the
 // patrol of the raider and whether it celebrates a won raid.
 type raiderState struct {
+	raidID                                    int64
+	raidWave                                  int
+	raidLeader                                bool
 	patrolLeader, patrolling, hasPatrolTarget bool
-	patrolTarget                              cube.Pos
 	celebrating                               bool
+	patrolTarget                              cube.Pos
+}
+
+type raiderBehaviour interface {
+	raider() *raiderState
 }
 
 func (r *raiderState) raider() *raiderState { return r }
 
 // raiderOf returns the raider state of a mob.
 func raiderOf(m *Mob) *raiderState {
-	return m.Behaviour().(interface{ raider() *raiderState }).raider()
+	return m.Behaviour().(raiderBehaviour).raider()
 }
 
 // isRaiderEntity reports if an entity is one of Java's Raider.
@@ -58,7 +65,7 @@ func (r *raiderState) activeRaid(m *Mob) *world.Raid {
 
 // alliedTo ports AbstractIllager.considersEntityAsAlly: raiders and the
 // illager_friends stick together.
-func (b *hostileState) alliedTo(m *Mob, other world.Entity) bool {
+func (b *illagerState) alliedTo(m *Mob, other world.Entity) bool {
 	if !hostileRaidMob(b.kind) {
 		return false
 	}
@@ -77,7 +84,7 @@ func (b *hostileState) alliedTo(m *Mob, other world.Entity) bool {
 
 // canAttackEntity ports AbstractIllager.canAttack: illagers spare baby
 // villagers.
-func (b *hostileState) canAttackEntity(m *Mob, target world.Entity) bool {
+func (b *illagerState) canAttackEntity(m *Mob, target world.Entity) bool {
 	if hostileIllager(b.kind) && isVillagerEntity(target) && mobIsBaby(target) {
 		return false
 	}
@@ -94,7 +101,7 @@ func isVillagerEntity(e world.Entity) bool {
 
 // raiderTick runs what Raider.aiStep does before the AI of a raider: one
 // fighting a player or iron golem in a raid never idles.
-func (b *hostileState) raiderTick(m *Mob) {
+func (b *illagerState) raiderTick(m *Mob) {
 	// Raider.updateNoActionTime counts twice as fast.
 	m.AI.noActionTime++
 	if b.activeRaid(m) == nil {
@@ -205,7 +212,7 @@ func raiderPatrolCompanions(m *Mob) []*raiderState {
 			continue
 		}
 		if b, ok := e.(interface{ Behaviour() Behaviour }); ok {
-			if r, ok := b.Behaviour().(interface{ raider() *raiderState }); ok {
+			if r, ok := b.Behaviour().(raiderBehaviour); ok {
 				out = append(out, r.raider())
 			}
 		}
@@ -447,13 +454,13 @@ func (g *openDoorGoal) Start(m *Mob) {
 func (g *openDoorGoal) Tick(m *Mob) { g.door.tick(m) }
 
 // pillager returns the hostile state of a pillager holding a crossbow.
-func (b *hostileState) holdingCrossbow() bool {
+func (b *illagerState) holdingCrossbow() bool {
 	_, ok := b.main.Item().(item.Crossbow)
 	return ok
 }
 
 // registerPillagerGoals ports Pillager.registerGoals.
-func registerPillagerGoals(m *Mob, b *hostileState) {
+func registerPillagerGoals(m *Mob, b *illagerState) {
 	ai := m.AI
 	registerRaiderGoals(m)
 	ai.Goals.Add(0, newFloatGoal(m))
@@ -515,18 +522,18 @@ func (g *rangedCrossbowAttackGoal) validTarget(m *Mob) bool {
 }
 
 func (g *rangedCrossbowAttackGoal) CanUse(m *Mob) bool {
-	return g.validTarget(m) && hostileOf(m).holdingCrossbow()
+	return g.validTarget(m) && illagerOf(m).holdingCrossbow()
 }
 
 func (g *rangedCrossbowAttackGoal) CanContinueToUse(m *Mob) bool {
-	return g.validTarget(m) && (g.CanUse(m) || !m.AI.nav.IsDone()) && hostileOf(m).holdingCrossbow()
+	return g.validTarget(m) && (g.CanUse(m) || !m.AI.nav.IsDone()) && illagerOf(m).holdingCrossbow()
 }
 
 func (g *rangedCrossbowAttackGoal) Stop(m *Mob) {
 	m.SetAggressive(false)
 	m.SetTarget(nil)
 	g.seeTime = 0
-	b := hostileOf(m)
+	b := illagerOf(m)
 	if b.chargingCrossbow || b.crossbowCharged {
 		b.setCrossbow(m, false, false)
 	}
@@ -550,7 +557,7 @@ func (g *rangedCrossbowAttackGoal) Tick(m *Mob) {
 	if target == nil {
 		return
 	}
-	b := hostileOf(m)
+	b := illagerOf(m)
 	sight := m.HasLineOfSight(target)
 	if sight != (g.seeTime > 0) {
 		g.seeTime = 0
@@ -586,10 +593,10 @@ func (g *rangedCrossbowAttackGoal) Tick(m *Mob) {
 	case crossbowCharging:
 		g.chargeTicks++
 		duration := crossbowChargeDuration(b.main)
-		switch {
-		case g.chargeTicks == duration/5+1:
+		switch g.chargeTicks {
+		case duration/5 + 1:
 			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "item.crossbow.loading_start", Volume: .5, Pitch: 1})
-		case g.chargeTicks == duration/2+1:
+		case duration/2 + 1:
 			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "item.crossbow.loading_middle", Volume: .5, Pitch: 1})
 		}
 		if g.chargeTicks >= duration {
@@ -614,7 +621,7 @@ func (g *rangedCrossbowAttackGoal) Tick(m *Mob) {
 
 // setCrossbow sets whether the pillager loads its crossbow and whether it
 // holds it loaded.
-func (b *hostileState) setCrossbow(m *Mob, charging, charged bool) {
+func (b *illagerState) setCrossbow(m *Mob, charging, charged bool) {
 	if b.chargingCrossbow != charging || b.crossbowCharged != charged {
 		b.chargingCrossbow, b.crossbowCharged = charging, charged
 		m.updateState()
@@ -623,7 +630,7 @@ func (b *hostileState) setCrossbow(m *Mob, charging, charged bool) {
 
 // performCrossbowAttack ports CrossbowAttackMob.performCrossbowAttack for a
 // pillager: an arrow aimed a little above the target, at a power of 1.6.
-func (b *hostileState) performCrossbowAttack(m *Mob, target world.Entity) {
+func (b *illagerState) performCrossbowAttack(m *Mob, target world.Entity) {
 	pos := mgl64.Vec3{m.data.Pos[0], m.EyeY() - .1, m.data.Pos[2]}
 	tp := target.Position()
 	xd, zd := tp[0]-m.data.Pos[0], tp[2]-m.data.Pos[2]
@@ -635,7 +642,7 @@ func (b *hostileState) performCrossbowAttack(m *Mob, target world.Entity) {
 }
 
 // registerVindicatorGoals ports Vindicator.registerGoals.
-func registerVindicatorGoals(m *Mob, b *hostileState) {
+func registerVindicatorGoals(m *Mob, b *illagerState) {
 	ai := m.AI
 	registerRaiderGoals(m)
 	ai.Goals.Add(0, newFloatGoal(m))
@@ -688,7 +695,7 @@ func (g *vindicatorBreakDoorGoal) Start(m *Mob) {
 type vindicatorJohnnyAttackGoal struct{ *nearestAttackableTargetGoal }
 
 func (g *vindicatorJohnnyAttackGoal) CanUse(m *Mob) bool {
-	return hostileOf(m).isJohnny(m) && g.nearestAttackableTargetGoal.CanUse(m)
+	return illagerOf(m).isJohnny(m) && g.nearestAttackableTargetGoal.CanUse(m)
 }
 
 func (g *vindicatorJohnnyAttackGoal) Start(m *Mob) {
@@ -698,12 +705,12 @@ func (g *vindicatorJohnnyAttackGoal) Start(m *Mob) {
 
 // isJohnny reports if the vindicator is Johnny, by its name or the Johnny
 // tag Java saves.
-func (b *hostileState) isJohnny(m *Mob) bool { return b.johnny || m.data.Name == "Johnny" }
+func (b *illagerState) isJohnny(m *Mob) bool { return b.johnny || m.data.Name == "Johnny" }
 
 // customServerAiStep runs the custom AI steps of hostile mobs: vindicators
 // open doors only where a raid goes on, and spellcasters count their spell
 // down.
-func (b *hostileState) customServerAiStep(m *Mob) {
+func (b *illagerState) customServerAiStep(m *Mob) {
 	switch b.kind {
 	case "minecraft:vindicator":
 		m.AI.nav.SetCanOpenDoors(m.tx.Raids().At(m.BlockPos()) != nil)
@@ -714,7 +721,7 @@ func (b *hostileState) customServerAiStep(m *Mob) {
 	}
 }
 
-func hostileOf(m *Mob) *hostileState { return m.Behaviour().(*hostileState) }
+func illagerOf(m *Mob) *illagerState { return m.Behaviour().(*illagerState) }
 
 // raiderRemoveWhenFarAway ports Raider.removeWhenFarAway and
 // PatrollingMonster's: a raider in a raid stays, and a patrol unless it is
@@ -724,4 +731,31 @@ func raiderRemoveWhenFarAway(m *Mob, r *raiderState, distSqr float64) bool {
 		return false
 	}
 	return !r.patrolling || distSqr > 16384
+}
+
+// Raid membership is also queried on the living wrapper during death
+// drops. Only raider behaviours carry the membership data.
+func (m *hostileLiving) RaidID() int64 {
+	if b, ok := m.Behaviour().(raiderBehaviour); ok {
+		return b.raider().raidID
+	}
+	return 0
+}
+
+func (m *hostileLiving) RaidWave() int {
+	if b, ok := m.Behaviour().(raiderBehaviour); ok {
+		return b.raider().raidWave
+	}
+	return 0
+}
+
+func (m *hostileLiving) IsRaidLeader() bool {
+	b, ok := m.Behaviour().(raiderBehaviour)
+	return ok && b.raider().raidLeader
+}
+
+// IsCaptain reports whether a raid or patrol leader wears the ominous banner.
+func (m *hostileLiving) IsCaptain() bool {
+	b, ok := m.Behaviour().(raiderBehaviour)
+	return ok && (b.raider().raidLeader || b.raider().patrolLeader) && ominousBanner(m.base().head)
 }

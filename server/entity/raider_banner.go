@@ -84,7 +84,7 @@ func raiderCanBeLeader(m *Mob) bool {
 
 // raiderCannotPickUpBanner ports ObtainRaidLeaderBannerGoal.cannotPickUpBanner.
 func raiderCannotPickUpBanner(m *Mob) bool {
-	r, ok := m.Behaviour().(interface{ raider() *raiderState })
+	r, ok := m.Behaviour().(raiderBehaviour)
 	if !ok || !raiderCanBeLeader(m) {
 		return true
 	}
@@ -95,19 +95,14 @@ func raiderCannotPickUpBanner(m *Mob) bool {
 	if h, ok := equipmentHolderOf(m.Self); ok && ominousBanner(*h.equipment(slotHead)) {
 		return true
 	}
-	leader, ok := m.tx.Raids().Leader(raid, raiderWave(m))
+	leader, ok := m.tx.Raids().Leader(raid, r.raider().raidWave)
 	return ok && entityAlive(leader)
 }
 
-// raiderWave returns the wave of the raid a raider joined.
-func raiderWave(m *Mob) int {
-	if b, ok := m.Behaviour().(*hostileState); ok {
-		return b.raidWave
-	}
-	if b, ok := m.Behaviour().(*witchBehaviour); ok {
-		return b.raidWave
-	}
-	return 0
+type bannerRaider interface {
+	raiderBehaviour
+	equipmentHolder
+	equipBanner()
 }
 
 // raiderPickUpItem ports Raider.pickUpItem for the ominous banner: a raider
@@ -115,18 +110,19 @@ func raiderWave(m *Mob) int {
 // dropping what it wore.
 func raiderPickUpItem(m *Mob, e world.Entity) {
 	stack, ok := pickableItem(e)
-	b, isHostile := m.Behaviour().(*hostileState)
-	if !ok || !isHostile {
+	b, canEquip := m.Behaviour().(bannerRaider)
+	if !ok || !canEquip {
 		return
 	}
-	raid := b.activeRaid(m)
+	r := b.raider()
+	raid := r.activeRaid(m)
 	if raid == nil || !ominousBanner(stack) {
 		return
 	}
-	if _, hasLeader := m.tx.Raids().Leader(raid, b.raidWave); hasLeader {
+	if _, hasLeader := m.tx.Raids().Leader(raid, r.raidWave); hasLeader {
 		return
 	}
-	if current := b.head; !current.Empty() && float32(math.Max(float64(m.Random().NextFloat())-.1, 0)) < b.dropChance(slotHead) {
+	if current := *b.equipment(slotHead); !current.Empty() && float32(math.Max(float64(m.Random().NextFloat())-.1, 0)) < b.dropChance(slotHead) {
 		m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.data.Pos}, current))
 	}
 	if c, ok := m.Self.(Collector); ok {
@@ -134,8 +130,8 @@ func raiderPickUpItem(m *Mob, e world.Entity) {
 	}
 	takeItemEntity(m, e, stack.Count())
 	// Raid.setLeader puts the banner on, sure to drop.
-	m.tx.Raids().SetLeader(raid, b.raidWave, m.Self)
-	b.head, b.headDropGuaranteed = ominousBannerStack(), true
-	b.patrolLeader = true
+	m.tx.Raids().SetLeader(raid, r.raidWave, m.Self)
+	b.equipBanner()
+	r.patrolLeader = true
 	viewEquipment(m.tx, m.Self)
 }

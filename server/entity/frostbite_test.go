@@ -424,12 +424,12 @@ func TestFrostbiteLootPickerNBTAttributesAndVillagerConversion(t *testing.T) {
 		}
 
 		opts := world.EntitySpawnOpts{Position: fbReal.Position(), Rotation: fbReal.Rotation(), SpawnReason: "conversion", SpawnFinalized: true}
-		converted := convertMob(tx, fbReal, opts.New(zombieType, hostileConfig{kind: zombieType.id}), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
+		converted := convertMob(tx, fbReal, NewZombie(opts), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
 		z, ok := converted.(*Zombie)
 		if !ok {
 			t.Fatalf("expected converted *Zombie, got %T", converted)
 		}
-		if !z.Behaviour().(*hostileState).canPickUpLoot() {
+		if picker, ok := lootPickerOf(z); !ok || !picker.canPickUpLoot() {
 			t.Fatalf("drowning conversion lost canPickUpLoot")
 		}
 

@@ -575,7 +575,7 @@ func (b *frostbiteState) tickDrowning(e *Ent, tx *world.Tx, self world.Entity) b
 		return false
 	}
 	opts := world.EntitySpawnOpts{Position: e.Position(), Rotation: e.Rotation(), SpawnReason: "conversion", SpawnFinalized: true}
-	convertMob(tx, self, opts.New(zombieType, hostileConfig{kind: zombieType.id, baby: b.baby}), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
+	convertMob(tx, self, convertedZombie(opts, b.baby), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
 	tx.PlaySound(e.Position(), sound.Custom{Name: "entity.frostbite.converted_to_zombie", Volume: 1, Pitch: 1})
 	return true
 }
@@ -606,25 +606,7 @@ func (b *frostbiteState) doHurtTarget(m *Mob, target world.Entity) bool {
 // convertVillager ports Zombie.convertVillagerToZombieVillager for a Frostbite
 // that killed a villager.
 func (b *frostbiteState) convertVillager(tx *world.Tx, target world.Entity) {
-	if target.H().Type().EncodeEntity() != "minecraft:villager" {
-		return
-	}
-	difficulty := tx.LocalDifficulty(cube.PosFromVec3(target.Position())).Base
-	if difficulty != world.DifficultyNormal && difficulty != world.DifficultyHard {
-		return
-	}
-	if difficulty == world.DifficultyNormal && !b.random.NextBoolean() {
-		return
-	}
-	villager, ok := target.(*Villager)
-	if !ok {
-		return
-	}
-	v := villager.behaviour()
-	opts := world.EntitySpawnOpts{Position: target.Position(), Rotation: target.Rotation(), SpawnReason: "conversion",
-		SpawnGroup: &world.EntitySpawnGroup{Data: &zombieSpawnGroupData{canSpawnJockey: true}}}
-	config := hostileConfig{kind: zombieVillagerType.id, baby: v.age < 0, profession: v.profession, villagerType: v.villagerType, villagerLevel: v.level, villagerXP: v.xp, villagerAge: v.age, offers: append([]MerchantOffer(nil), v.offers...)}
-	convertMob(tx, target, opts.New(zombieVillagerType, config), conversion{keepEquipment: true, preserveCanPickUpLoot: true})
+	zombifyVillager(tx, target, &b.random)
 }
 
 func (b *frostbiteState) shouldDoRangedAttack(m *Mob) bool {

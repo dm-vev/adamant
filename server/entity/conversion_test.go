@@ -84,14 +84,13 @@ func TestZombieVillagersAreCured(t *testing.T) {
 	w.SetTime(18000)
 	w.StopTime()
 	w.SetSpawnMobs(false)
-	var h *world.EntityHandle
-	var curer world.Entity
+	var h, curer *world.EntityHandle
 	<-w.Exec(func(tx *world.Tx) {
 		zv := tx.AddEntity(entity.NewZombieVillager(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}})).(*entity.ZombieVillager)
 		h = zv.H()
 		zv.AddEffect(effect.New(effect.Weakness, 1, time.Minute))
 		p := addSurvivalPlayer(tx, mgl64.Vec3{2.5, 64, .5})
-		curer = p
+		curer = p.H()
 		p.SetHeldItems(item.NewStack(item.GoldenApple{}, 1), item.Stack{})
 		if !zv.Interact(tx, p, &item.UseContext{}) {
 			t.Fatal("weakened zombie villager refused a golden apple")
@@ -99,6 +98,9 @@ func TestZombieVillagersAreCured(t *testing.T) {
 		if !zv.Shaking() {
 			t.Fatal("zombie villager being cured does not shake")
 		}
+		// The zombie can still attack during the cure. A dead test player
+		// is removed on a wall-clock timer, but the cure runs on game ticks.
+		p.SetGameMode(world.GameModeCreative)
 	})
 	for range 6100 {
 		w.AdvanceTick()
@@ -110,9 +112,10 @@ func TestZombieVillagersAreCured(t *testing.T) {
 			for e := range tx.Entities() {
 				if v, ok := e.(*entity.Villager); ok {
 					cured = true
-					p, _ := curer.H().Entity(tx)
-					if v.Reputation(p) <= 0 {
-						t.Fatal("cured villager does not favour the player who cured it")
+					if p, ok := curer.Entity(tx); !ok || p.(entity.Living).Dead() {
+						t.Error("player did not survive until the cure finished")
+					} else if v.Reputation(p) <= 0 {
+						t.Error("cured villager does not favour the player who cured it")
 					}
 				}
 			}

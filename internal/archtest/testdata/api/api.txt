@@ -12447,7 +12447,7 @@ server/entity	type	Behaviour	interface{Tick(e *server/entity.Ent, tx *server/wor
 server/entity	type	Boat	struct{*server/entity.Ent}
 server/entity	type	BoatPaddler	interface{SetPaddleState(tx *server/world.Tx, left bool, right bool)}
 server/entity	type	BodyArmorable	interface{CanEquipBodyArmor(user server/world.Entity) bool; EquipBodyArmor(tx *server/world.Tx, user server/world.Entity, armour server/world.Item) bool}
-server/entity	type	Bogged	struct{*server/entity.hostileMob}
+server/entity	type	Bogged	struct{*server/entity.skeletonMob}
 server/entity	type	Bucketable	interface{BucketItem() server/item.Stack; BucketPickupSound() server/world.Sound; CanBePickedUpWithBucket(bucket server/item.Bucket) bool; FromBucket() bool; LoadFromBucket(bucket server/item.Stack); SaveToBucket(bucket server/item.Stack) server/item.Stack; SetFromBucket(bool)}
 server/entity	type	Camel	struct{*server/entity.Mount}
 server/entity	type	CamelHusk	struct{*server/entity.Mount}
@@ -12509,7 +12509,7 @@ server/entity	type	HappyGhast	struct{*server/entity.Ent}
 server/entity	type	Harnessable	interface{CanEquipHarness(user server/world.Entity) bool; EquipHarness(tx *server/world.Tx, user server/world.Entity, harness server/world.Item) bool; ShearHarness(tx *server/world.Tx, user server/world.Entity) bool}
 server/entity	type	HealthManager	struct{health float64; max float64}
 server/entity	type	HurtAction	struct{server/entity.action}
-server/entity	type	Husk	struct{*server/entity.hostileMob}
+server/entity	type	Husk	struct{*server/entity.zombieMob}
 server/entity	type	IndirectMagicDamageSource	struct{Projectile server/world.Entity; Owner server/world.Entity}
 server/entity	type	Interactable	interface{Interact(tx *server/world.Tx, user server/item.User, ctx *server/item.UseContext) bool}
 server/entity	type	ItemAcceptor	interface{AcceptItem(from server/world.Entity, tx *server/world.Tx, ctx *server/item.UseContext) bool}
@@ -12540,7 +12540,7 @@ server/entity	type	OnFireDamageSource	struct{}
 server/entity	type	Painting	struct{*server/entity.Ent}
 server/entity	type	PaintingMotive	struct{Name string; Width int; Height int}
 server/entity	type	Panda	struct{*server/entity.Ent}
-server/entity	type	Parched	struct{*server/entity.hostileMob}
+server/entity	type	Parched	struct{*server/entity.skeletonMob}
 server/entity	type	Parrot	struct{*server/entity.Ent}
 server/entity	type	PassengerDismounter	interface{Dismount(tx *server/world.Tx, passenger server/world.Entity)}
 server/entity	type	PathNavigation	struct{eval server/entity.walkNodeEvaluator; path *server/entity.mobPath; speedModifier float64; tick int; lastStuckCheck int; lastStuckCheckPos github.com/go-gl/mathgl/mgl64.Vec3; timeoutCachedNode server/block/cube.Pos; timeoutTimer int64; lastTimeoutCheck int64; timeoutLimit float64; maxDistanceToWaypoint float64; hasDelayedRecomputation bool; timeLastRecompute int64; targetPos *server/block/cube.Pos; reachRange int; maxVisitedNodesMultiplier float64; stuck bool; requiredPathLength float64; maxVisitedNodes int; AvoidSun bool; CanPathToTargetsBelowSurface bool; StableDestination func(tx *server/world.Tx, pos server/block/cube.Pos) bool; Paused func() bool; wallClimber bool; pathToPosition *server/block/cube.Pos; amphibious bool; frog bool; swim *server/entity.swimNodeEvaluator; flyThroughLiquids bool; vehicle *server/entity.Mob; failTarget server/block/cube.Pos; failFrom server/block/cube.Pos; failReach int; failMaxLen float64; failTick int64; failUntil int64; failStreak int; failFromVer uint64; failTargetVer uint64; failConfig server/entity.walkNodeConfig; failPath *server/entity.mobPath}
@@ -12550,7 +12550,7 @@ server/entity	type	PiercingWeaponTarget	interface{CanBeHitByPiercingWeapon(attac
 server/entity	type	Pig	struct{*server/entity.Ent}
 server/entity	type	Piglin	struct{*server/entity.Ent}
 server/entity	type	PiglinBrute	struct{*server/entity.Piglin}
-server/entity	type	Pillager	struct{*server/entity.hostileMob}
+server/entity	type	Pillager	struct{*server/entity.illagerMob}
 server/entity	type	PolarBear	struct{*server/entity.Ent}
 server/entity	type	PortalTravelComputer	struct{Delay func(tx *server/world.Tx, target server/world.Dimension) time.Duration; Teleport func(e server/entity.Traveller, pos github.com/go-gl/mathgl/mgl64.Vec3, rotation server/block/cube.Rotation, velocity github.com/go-gl/mathgl/mgl64.Vec3); SpawnPoint func(tx *server/world.Tx) github.com/go-gl/mathgl/mgl64.Vec3; TeleportAllowed func(e server/entity.Traveller, pos github.com/go-gl/mathgl/mgl64.Vec3) bool; DestinationWorld func(tx *server/world.Tx, target server/world.Dimension) *server/world.World; SpawnRotation func(tx *server/world.Tx) (server/block/cube.Rotation, bool); Player bool; CreatePortal bool; Cooldown time.Duration; mu sync.Mutex; start time.Time; cooldownUntil time.Time; inside bool; awaitingTravel bool; travelling bool; timedOut bool; pending *server/world.World; deniedDim server/world.Dimension; deniedActive bool; deferred bool}
 server/entity	type	ProjectileBehaviour	struct{server/entity.baseBehaviour; conf server/entity.ProjectileBehaviourConfig; mc *server/entity.MovementComputer; ageCollided int; close bool; leftOwner bool; collisionPos server/block/cube.Pos; collided bool; oldPos github.com/go-gl/mathgl/mgl64.Vec3; collidedEntities []*server/world.EntityHandle; portalTravel bool; ownerID int64; ownerIDSet bool; ownerUUID github.com/google/uuid.UUID}
@@ -12574,7 +12574,7 @@ server/entity	type	SquidInkAction	struct{server/entity.action}
 server/entity	type	StarvationDamageSource	struct{}
 server/entity	type	StationaryBehaviour	struct{server/entity.baseBehaviour; conf server/entity.StationaryBehaviourConfig; close bool}
 server/entity	type	StationaryBehaviourConfig	struct{ExistenceDuration time.Duration; SpawnSounds []server/world.Sound; Tick func(e *server/entity.Ent, tx *server/world.Tx)}
-server/entity	type	Stray	struct{*server/entity.hostileMob}
+server/entity	type	Stray	struct{*server/entity.skeletonMob}
 server/entity	type	SuffocationDamageSource	struct{}
 server/entity	type	SulfurCube	struct{*server/entity.Ent}
 server/entity	type	SulfurCubeBehaviourConfig	struct{Health float64; MaxHealth float64; Age int; Size int; PickupTimer int; Fuse int; FromBucket bool; BodyItem server/item.Stack; healthSet bool}
@@ -12594,17 +12594,17 @@ server/entity	type	VehicleJumpInput	interface{SetVehicleJumping(jumping bool)}
 server/entity	type	VehicleMover	interface{ClientMoveVehicle(tx *server/world.Tx, pos github.com/go-gl/mathgl/mgl64.Vec3, rot server/block/cube.Rotation, onGround bool) (github.com/go-gl/mathgl/mgl64.Vec3, server/block/cube.Rotation, bool)}
 server/entity	type	VibrationDetectedAction	struct{server/entity.action}
 server/entity	type	Villager	struct{*server/entity.Ent}
-server/entity	type	Vindicator	struct{*server/entity.hostileMob}
+server/entity	type	Vindicator	struct{*server/entity.illagerMob}
 server/entity	type	VoidDamageSource	struct{}
 server/entity	type	WindChargeDamageSource	struct{Projectile server/world.Entity; Owner server/world.Entity}
 server/entity	type	WitchMagicAction	struct{server/entity.action}
-server/entity	type	WitherSkeleton	struct{*server/entity.hostileMob}
+server/entity	type	WitherSkeleton	struct{*server/entity.skeletonMob}
 server/entity	type	Wolf	struct{*server/entity.Ent}
 server/entity	type	WolfBehaviourConfig	struct{Health float64; MaxHealth float64; Tamed bool; Angry bool; Sitting bool; OwnerUUID string; SoundVariant string; CollarColor uint8; Variant int; AgeTicks int; ArmorDamage int; BodyArmor server/item.WolfArmor; bodyArmorStack server/item.Stack; healthSet bool; collarSet bool}
 server/entity	type	WolfShakeAction	struct{server/entity.action}
 server/entity	type	WolfTameable	interface{TameWithBone(tx *server/world.Tx, user server/world.Entity) bool}
 server/entity	type	ZombieNautilus	struct{*server/entity.oceanMob}
-server/entity	type	ZombieVillager	struct{*server/entity.hostileMob}
+server/entity	type	ZombieVillager	struct{*server/entity.zombieMob}
 server/entity	type	ZombifiedPiglin	struct{*server/entity.Ent}
 server/entity	var	ArrowType	server/entity.arrowType
 server/entity	var	CowType	server/entity.cowType

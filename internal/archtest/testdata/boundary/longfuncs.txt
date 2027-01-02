@@ -37,7 +37,6 @@ server/block/vine.go Vines.RandomTick 116
 server/entity/ai_behaviors.go newMoveToTargetSink 112
 server/entity/ai_behaviors_jump.go newLongJumpToPreferredBlock 111
 server/entity/goat.go newPrepareRamNearestTarget 110
-server/entity/hostile_mobs.go hostileMobType.DecodeNBT 113
 server/entity/piglin_ai.go newPiglinBrain 104
 server/entity/register.go init 132
 server/entity/template_spawn_zombie.go prepareZombieVillagerTemplateSpawn 125
@@ -50,12 +49,12 @@ server/menu/repair.go Tx.Repair 126
 server/world/checkpoint.go CaptureAllInto 111
 server/world/game_event.go Tx.EmitGameEvent 101
 server/world/generator/advanced/internal/structure/jigsaw_graph.go JigsawStart.Build 203 port
-server/world/generator/advanced/internal/structure/nbt_adapter.go BlockEntityPayload 225 port
+server/world/generator/advanced/internal/structure/nbt_adapter.go BlockEntityPayload 214 port
 server/world/generator/advanced/internal/structure/nbt_adapter_structure.go convertStructureBlock 110 port
 server/world/generator/advanced/internal/structure/nbt_decode.go nbtReader.readPayload 109 port
 server/world/generator/advanced/nether/material.go Nether.applyNetherMaterial 121 port
 server/world/generator/advanced/nether/structures_fortress_pieces.go netherBridgeNetherStalkRoom.addComponentParts 113 port
-server/world/generator/advanced/nether/structures_portal.go netherPortalStart.place 110 port
+server/world/generator/advanced/nether/structures_portal.go netherPortalStart.place 109 port
 server/world/generator/advanced/overworld/modern_carver.go sampleInt 122 port
 server/world/generator/advanced/overworld/modern_feature.go sampleBlockState 121 port
 server/world/generator/advanced/overworld/modern_feature_cave_fossil.go placeModernFossil 116 port

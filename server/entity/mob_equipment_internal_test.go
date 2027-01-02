@@ -24,7 +24,7 @@ func TestMobEquipmentSurvivesSaving(t *testing.T) {
 		"drop_chances": map[string]any{"chest": float32(2), "head": float32(0)},
 	}, &data)
 	huskType.DecodeNBT(huskType.EncodeNBT(&data), &restored)
-	b := restored.Data.(*hostileState)
+	b := restored.Data.(equipmentHolder)
 	want := map[int]world.Item{
 		slotMainhand: item.Sword{Tier: item.ToolTierIron}, slotOffhand: item.Shield{},
 		slotFeet: item.Boots{Tier: item.ArmourTierGold{}}, slotLegs: item.Leggings{Tier: item.ArmourTierChain{}},

@@ -2,7 +2,11 @@ package entity
 
 // Baby reports whether the mob is a baby (Java AgeableMob.isBaby or the baby
 // flag of zombies and piglins). Loot predicates and the death drops use it.
-func (m *hostileMob) Baby() bool      { return m.state().baby }
+func (m *hostileLiving) Baby() bool {
+	b, ok := m.Behaviour().(interface{ Baby() bool })
+	return ok && b.Baby()
+}
+
 func (p *Piglin) Baby() bool          { return p.p().baby }
 func (z *ZombifiedPiglin) Baby() bool { return z.z().baby }
 func (h *hoglin) Baby() bool          { return h.beast().age < 0 }

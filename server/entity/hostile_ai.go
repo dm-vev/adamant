@@ -1,330 +1,131 @@
 package entity
 
 import (
-	"math"
 	"time"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
-	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-// This file holds the goals of the hostile mobs driven by a MobAI, ported
-// from the registerGoals methods of their Java classes.
-
-func (b *hostileState) mobAI() *MobAI { return &b.ai }
-
-// hostileSkeleton reports if a kind is a skeleton, Java's AbstractSkeleton.
-func hostileSkeleton(kind string) bool {
-	switch kind {
-	case "minecraft:skeleton", "minecraft:stray", "minecraft:bogged", "minecraft:parched", "minecraft:wither_skeleton":
-		return true
-	}
-	return false
-}
+func (b *hostileBase) mobAI() *MobAI { return &b.ai }
 
 // hostileSelf returns the entity of a hostile mob for the species of kind.
 func hostileSelf(e *Ent, kind string) world.Entity {
 	if w := e.living(); w != e {
 		return w
 	}
-	return hostileSpecies(&hostileMob{Ent: e}, kind)
+	return hostileTypeFor(kind).wrap(e)
 }
 
-// aiTick runs the MobAI of a hostile mob.
-func (b *hostileState) aiTick(e *Ent) *Movement {
+func (b *hostileBase) prepareAI(eyeHeight, followRange float64) {
 	ai := &b.ai
-	ai.MovementSpeed = b.speed
-	ai.FollowRange = 16
-	ai.EyeHeight = 1.74
-	switch {
-	case b.kind == "minecraft:wither_skeleton":
-		ai.EyeHeight = 2.1
-	case hostileSkeleton(b.kind):
-	case b.kind == "minecraft:vex":
-		ai.EyeHeight, ai.NoGravity, ai.NoPhysics = .51875, true, true
-	case b.kind == "minecraft:ravager":
-		ai.EyeHeight, ai.FollowRange, ai.StepHeight, ai.MaxHeadYaw = 1.87, 32, 1, 45
-	case b.kind == "minecraft:pillager":
-		ai.EyeHeight, ai.FollowRange = 1.6575, 32
-	case hostileIllager(b.kind):
-		ai.EyeHeight, ai.FollowRange = 1.6575, 12
-	default:
-		ai.FollowRange = 35
-		if b.baby {
-			ai.EyeHeight = .93
-		}
-	}
+	ai.MovementSpeed, ai.EyeHeight, ai.FollowRange = b.speed, eyeHeight, followRange
 	if a, ok := b.attrs["minecraft:follow_range"]; ok {
 		// The follow range of the kind, raised by the bonus it spawned with.
 		a.Base = ai.FollowRange
 		ai.FollowRange = a.value(0, 2048)
 	}
-	self := hostileSelf(e, b.kind)
-	if hostileRaidMob(b.kind) {
-		b.raiderTick(ai.Mob(e, self))
-	}
-	if b.drawingBow {
-		b.useTicks++
-	}
-	if hostileSkeleton(b.kind) && ai.started && (!b.weaponSet || b.weaponBow != b.holdingBow()) {
-		b.reassessWeaponGoal(ai.Mob(e, self))
-	}
-	var register func(m *Mob)
-	if !ai.started {
-		register = b.registerGoals
-	}
-	mov := ai.Tick(e, self, register)
-	if !b.dead {
-		switch b.kind {
-		case "minecraft:ravager":
-			b.tickRavager(ai.Mob(e, self))
-		case "minecraft:vex":
-			b.tickVexLife(ai.Mob(e, self))
-		}
-	}
-	return mov
-}
-
-// registerGoals adds the goals of the mob, as the registerGoals of its Java
-// class.
-func (b *hostileState) registerGoals(m *Mob) {
-	switch b.kind {
-	case "minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager":
-		registerZombieGoals(m, b)
-	case "minecraft:pillager":
-		registerPillagerGoals(m, b)
-	case "minecraft:vindicator":
-		registerVindicatorGoals(m, b)
-	case "minecraft:evoker":
-		registerEvokerGoals(m, b)
-	case "minecraft:vex":
-		registerVexGoals(m, b)
-	case "minecraft:ravager":
-		registerRavagerGoals(m, b)
-	default:
-		if hostileSkeleton(b.kind) {
-			registerSkeletonGoals(m, b)
-		}
-	}
-}
-
-// registerSkeletonGoals ports AbstractSkeleton.registerGoals and the
-// override of WitherSkeleton, which also targets piglins.
-func registerSkeletonGoals(m *Mob, b *hostileState) {
-	ai := m.AI
-	if b.kind != "minecraft:wither_skeleton" && b.kind != "minecraft:parched" {
-		ai.Goals.Add(2, &restrictSunGoal{})
-		ai.Goals.Add(3, newFleeSunGoal(1))
-	}
-	ai.Goals.Add(3, newAvoidEntityTypesGoal(entityTypes{"minecraft:wolf"}, 6, 1, 1.2))
-	ai.Goals.Add(5, newWaterAvoidingRandomStrollGoal(1))
-	ai.Goals.Add(6, newLookAtPlayerGoal(8))
-	ai.Goals.Add(6, newRandomLookAroundGoal())
-	if b.kind == "minecraft:wither_skeleton" {
-		ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:piglin", "minecraft:piglin_brute"}, true))
-	}
-	ai.Targets.Add(1, newHurtByTargetGoal())
-	ai.Targets.Add(2, newNearestAttackableTargetGoal(nil, true))
-	ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:iron_golem"}, true))
-	turtles := newNearestAttackableTypesGoal(entityTypes{"minecraft:turtle"}, true)
-	turtles.Selector = func(m *Mob, target world.Entity) bool {
-		baby, ok := target.(interface{ Baby() bool })
-		return ok && baby.Baby() && !pathWater(m.tx, cube.PosFromVec3(target.Position()))
-	}
-	ai.Targets.Add(3, turtles)
-	b.reassessWeaponGoal(m)
-}
-
-// reassessWeaponGoal ports AbstractSkeleton.reassessWeaponGoal: a skeleton
-// with a bow shoots, one without fights in melee.
-func (b *hostileState) reassessWeaponGoal(m *Mob) {
-	ai := m.AI
-	if b.weaponGoal != nil {
-		old := b.weaponGoal
-		ai.Goals.Remove(m, func(g Goal) bool { return g == old })
-	}
-	b.weaponSet, b.weaponBow = true, b.holdingBow()
-	if b.weaponBow {
-		hard, normal := 20, 40
-		if b.kind == "minecraft:bogged" || b.kind == "minecraft:parched" {
-			hard, normal = 50, 70
-		}
-		interval := normal
-		if m.tx.World().Difficulty() == world.DifficultyHard {
-			interval = hard
-		}
-		b.weaponGoal = newRangedBowAttackGoal(1, interval, 15)
-	} else {
-		b.weaponGoal = newMeleeAttackGoal(1.2, false)
-	}
-	ai.Goals.Add(4, b.weaponGoal)
-}
-
-func (b *hostileState) holdingBow() bool {
-	_, ok := b.main.Item().(item.Bow)
-	return ok && !b.main.Empty()
-}
-
-func (b *hostileState) usingItem() bool { return b.drawingBow }
-
-func (b *hostileState) ticksUsingItem() int { return b.useTicks }
-
-func (b *hostileState) startUsingItem(m *Mob) {
-	if !b.drawingBow {
-		b.drawingBow, b.useTicks = true, 0
-		m.updateState()
-	}
-}
-
-func (b *hostileState) stopUsingItem(m *Mob) {
-	if b.drawingBow {
-		b.drawingBow, b.useTicks = false, 0
-		m.updateState()
-	}
-}
-
-func (b *hostileState) headEmpty() bool { return b.head.Empty() }
-
-// performRangedAttack ports AbstractSkeleton.performRangedAttack with the
-// arrows of its kinds: strays slow, bogged poison and parched weaken.
-func (b *hostileState) performRangedAttack(m *Mob, target world.Entity, power float64) {
-	pos := mgl64.Vec3{m.data.Pos[0], m.EyeY() - .1, m.data.Pos[2]}
-	targetY := target.Position()[1] + target.H().Type().BBox(target).Height()/3
-	d := mgl64.Vec3{target.Position()[0] - pos[0], targetY - pos[1], target.Position()[2] - pos[2]}
-	d[1] += math.Hypot(d[0], d[2]) * .2
-	vel := shootDirection(m, d, 1.6, rangedAttackUncertainty(m))
-	id, _ := world.DifficultyID(m.tx.World().Difficulty())
-	r := m.Random()
-	damage := power*2 + float64(id)*.11 + .57425*(r.NextDouble()-r.NextDouble())
-	opts := world.EntitySpawnOpts{Position: pos, Velocity: vel}
-	var arrow *world.EntityHandle
-	switch b.kind {
-	case "minecraft:stray":
-		arrow = NewTippedArrowWithDamage(opts, damage, m.Self, potion.Slowness())
-	case "minecraft:bogged":
-		arrow = NewTippedArrowWithDamage(opts, damage, m.Self, potion.Poison())
-	case "minecraft:parched":
-		arrow = NewTippedArrowWithDamage(opts, damage, m.Self, potion.LongWeakness())
-	default:
-		arrow = NewArrowWithDamage(opts, damage, m.Self)
-	}
-	e := m.tx.AddEntity(arrow)
-	if b.kind == "minecraft:wither_skeleton" {
-		if f, ok := e.(interface{ SetOnFire(time.Duration) }); ok {
-			f.SetOnFire(100 * time.Second)
-		}
-	}
-	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.skeleton.shoot", Volume: 1, Pitch: 1 / (float64(r.NextFloat())*.4 + .8)})
-}
-
-// registerZombieGoals ports Zombie.registerGoals and addBehaviourGoals.
-func registerZombieGoals(m *Mob, b *hostileState) {
-	ai := m.AI
-	ai.Goals.Add(8, newLookAtPlayerGoal(8))
-	ai.Goals.Add(8, newRandomLookAroundGoal())
-	attack := newMeleeAttackGoal(1, false)
-	raiseArmTicks := 0
-	attack.OnTick = func(m *Mob, g *meleeAttackGoal) {
-		raiseArmTicks++
-		m.SetAggressive(raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
-	}
-	ai.Goals.Add(2, newSpearUseGoal(1, 1, 10, 2))
-	ai.Goals.Add(3, &zombieAttackGoal{meleeAttackGoal: attack, raiseArmTicks: &raiseArmTicks})
-	ai.Goals.Add(7, newWaterAvoidingRandomStrollGoal(1))
-	if b.canBreakDoors {
-		ai.nav.SetCanOpenDoors(true)
-		ai.Goals.Add(1, newBreakDoorGoal(func(d world.Difficulty) bool { return d == world.DifficultyHard }))
-	}
-	hurt := newHurtByTargetGoal()
-	hurt.AlertOthers, hurt.AlertIgnore = true, entityIs("minecraft:zombified_piglin")
-	ai.Targets.Add(1, hurt)
-	ai.Targets.Add(2, newNearestAttackableTargetGoal(nil, true))
-	ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:villager", "minecraft:wandering_trader"}, false))
-	ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:iron_golem"}, true))
-	turtles := newNearestAttackableTypesGoal(entityTypes{"minecraft:turtle"}, true)
-	turtles.Selector = func(m *Mob, target world.Entity) bool {
-		baby, ok := target.(interface{ Baby() bool })
-		return ok && baby.Baby() && !pathWater(m.tx, cube.PosFromVec3(target.Position()))
-	}
-	ai.Targets.Add(5, turtles)
-}
-
-// zombieAttackGoal is Java's ZombieAttackGoal: a melee attack that lowers
-// the arms of the zombie when it stops.
-type zombieAttackGoal struct {
-	*meleeAttackGoal
-	raiseArmTicks *int
-}
-
-func (g *zombieAttackGoal) Start(m *Mob) {
-	g.meleeAttackGoal.Start(m)
-	*g.raiseArmTicks = 0
-}
-
-func (g *zombieAttackGoal) Stop(m *Mob) {
-	g.meleeAttackGoal.Stop(m)
-	m.SetAggressive(false)
 }
 
 // walkTargetValue ports Monster.getWalkTargetValue.
-func (b *hostileState) walkTargetValue(m *Mob, pos cube.Pos) float64 {
+func (b *hostileBase) walkTargetValue(m *Mob, pos cube.Pos) float64 {
 	return monsterWalkTarget(m, pos)
 }
 
-// doHurtTarget ports Mob.doHurtTarget with the overrides of Zombie and Husk:
-// a burning zombie with empty hands may set its target alight and a husk
-// makes it hungry.
-func (b *hostileState) doHurtTarget(m *Mob, target world.Entity) bool {
-	l, ok := target.(Living)
-	if !ok {
-		return false
-	}
+func (b *hostileBase) meleeHit(m *Mob, l Living, knockback float64) (float64, bool) {
 	damage := b.attack
 	if w, ok := b.main.Item().(item.Weapon); ok {
 		// The attack damage of a weapon counts the point a bare hand deals,
 		// which the attribute of a mob replaces.
 		damage += w.AttackDamage() - 1
 	}
-	if b.kind == "minecraft:ravager" {
-		b.ravagerAttack = 10
-		m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.ravager.attack", Volume: 1, Pitch: 1})
-	}
 	dealt, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self})
-	if !hurt {
+
+	if hurt {
+		l.KnockBack(m.data.Pos, knockback, .4)
+	}
+	return dealt, hurt
+}
+
+func (b *hostileBase) attackDamageBase() float64 { return b.attack }
+
+// The husk and parched riders of a camel husk broadcast their links
+// after both riders and the vehicle have been added to the world.
+type undeadState struct {
+	hostileBase
+	ridingLinkPending bool
+}
+
+func (b *undeadState) tickRidingLink(m *Ent, tx *world.Tx) {
+	if !b.ridingLinkPending || m.Riding() == nil {
+		return
+	}
+	if vehicle, ok := m.Riding().Entity(tx); ok {
+		if camel, ok := vehicle.(*CamelHusk); ok {
+			camel.broadcastLink(tx, m.H(), true)
+			b.ridingLinkPending = false
+		}
+	}
+}
+
+// burnUndead ports Mob.burnUndead: in a sun burn tick a helmet takes the heat
+// and wears down, otherwise the mob catches fire for eight seconds.
+func (b *undeadState) burnUndead(e *Ent, tx *world.Tx) {
+	if !sunBurnTick(e, tx) {
+		return
+	}
+	if b.head.Empty() {
+		if e.OnFireDuration() < 8*time.Second {
+			e.SetOnFire(8 * time.Second)
+		}
+		return
+	}
+	if _, durable := b.head.Item().(item.Durable); durable {
+		b.head = b.head.Damage(randInt(entRandom(tx, e), 2))
+		if b.head.Empty() {
+			viewEquipment(tx, e.living())
+		}
+	}
+}
+
+// sunBurnTick ports Mob.isSunBurnTick: in daylight a mob that sees the sky and
+// is not in water, rain or powder snow burns with a chance growing with the
+// brightness at its eyes.
+func sunBurnTick(e *Ent, tx *world.Tx) bool {
+	if tx.World().Dimension() != world.Overworld || tx.IsDarkOutside() {
 		return false
 	}
-	if b.kind == "minecraft:ravager" {
-		// The ATTACK_KNOCKBACK of 1.5 adds to the knockback of the hit.
-		l.KnockBack(m.data.Pos, .95, .4)
-	} else {
-		l.KnockBack(m.data.Pos, .4, .4)
+	pos := e.Position()
+	eye := cube.PosFromVec3(mgl64.Vec3{pos[0], entityEyeY(e.living()), pos[2]})
+	brightness := float32(tx.RawBrightness(eye)) / 15
+	brightness /= 4 - 3*brightness
+	if brightness <= 0.5 || entRandom(tx, e).NextFloat()*30 >= (brightness-0.4)*2 {
+		return false
 	}
-	switch b.kind {
-	case "minecraft:zombie", "minecraft:zombie_villager", "minecraft:husk":
-		difficulty := float64(m.tx.LocalDifficulty(m.BlockPos()).Effective)
-		if b.main.Empty() && m.OnFireDuration() > 0 && float64(m.Random().NextFloat()) < difficulty*.3 {
-			if f, ok := target.(interface{ SetOnFire(time.Duration) }); ok {
-				f.SetOnFire(time.Duration(2*int(difficulty)) * time.Second)
+	if e.inRain(tx) || sunBurnInWater(tx, e) || e.data.InPowderSnow || e.data.WasInPowderSnow {
+		return false
+	}
+	return tx.SkyLight(eye) >= 15
+}
+
+func sunBurnInWater(tx *world.Tx, e *Ent) bool {
+	box := e.H().Type().BBox(e.living()).Translate(e.Position()).Grow(-0.001)
+	minP, maxP := cube.PosFromVec3(box.Min()), cube.PosFromVec3(box.Max())
+	for x := minP[0]; x <= maxP[0]; x++ {
+		for y := minP[1]; y <= maxP[1]; y++ {
+			for z := minP[2]; z <= maxP[2]; z++ {
+				if liquid, ok := tx.Liquid(cube.Pos{x, y, z}); ok && liquid.LiquidType() == "water" {
+					return true
+				}
 			}
 		}
-		if l.Dead() {
-			(&hostileMob{Ent: m.Ent}).convertVillager(m.tx, target)
-		}
-		if b.kind == "minecraft:husk" && b.main.Empty() && dealt > 0 {
-			ticks := 140 * int(difficulty)
-			l.AddEffect(effect.New(effect.Hunger, 1, time.Duration(ticks)*time.Second/20))
-		}
-	case "minecraft:wither_skeleton":
-		l.AddEffect(effect.New(effect.Wither, 1, 10*time.Second))
 	}
-	return true
+	return false
 }
 
 // BreakDoorGoal makes a mob break the wooden door in its way, ported from
@@ -509,4 +310,3 @@ func (g *breakDoorGoal) Tick(m *Mob) {
 
 // attackDamageBase returns the attack damage attribute of the mob, without
 // its weapon.
-func (b *hostileState) attackDamageBase() float64 { return b.attack }
