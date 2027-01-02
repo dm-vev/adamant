@@ -42,7 +42,7 @@ type hostileBehaviour interface {
 }
 
 func (b *hostileBase) base() *hostileBase   { return b }
-func (m *hostileLiving) base() *hostileBase { return m.Behaviour().(hostileBehaviour).base() }
+func (m *hostileLiving) base() *hostileBase { return m.data.Data.(hostileBehaviour).base() }
 
 func (b *hostileBase) mobAI() *MobAI { return &b.ai }
 
@@ -205,7 +205,8 @@ func (t hostileType) wrap(e *Ent) world.Entity {
 
 func (t hostileType) EncodeEntity() string { return t.id }
 func (t hostileType) BBox(e world.Entity) cube.BBox {
-	if mobIsBaby(e) {
+	// Only the zombie family can change dimensions as it ages.
+	if zombieKind(t.id) && mobIsBaby(e) {
 		return cube.Box(-.245, 0, -.245, .245, .98, .245)
 	}
 	return cube.Box(-t.width/2, 0, -t.width/2, t.width/2, t.height, t.width/2)
@@ -288,10 +289,25 @@ func (*hostileLiving) AcceptItem(from world.Entity, tx *world.Tx, ctx *item.UseC
 }
 func (*hostileLiving) Interact(tx *world.Tx, u item.User, ctx *item.UseContext) bool { return false }
 
-func (m *hostileLiving) Health() float64        { return m.base().health.Health() }
-func (m *hostileLiving) MaxHealth() float64     { return m.base().health.MaxHealth() }
-func (m *hostileLiving) SetMaxHealth(v float64) { m.base().health.SetMaxHealth(v) }
-func (m *hostileLiving) Dead() bool             { return m.base().dead || m.Health() <= 0 }
+func (m *hostileLiving) Health() float64    { return m.base().health.Health() }
+func (m *hostileLiving) MaxHealth() float64 { return m.base().health.MaxHealth() }
+func (m *hostileLiving) SetMaxHealth(v float64) {
+	b := m.base()
+	b.health.SetMaxHealth(v)
+	// Zombies reload their maximum from the Java attribute. Keep a
+	// plain base in sync without replacing a leader's spawn modifiers.
+	const key = "minecraft:max_health"
+	if a := b.attrs[key]; a != nil && len(a.Modifiers) == 0 {
+		a.Base = b.health.MaxHealth()
+	} else if a == nil && zombieKind(b.kind) {
+		b.attrs.get(key, b.health.MaxHealth())
+	}
+}
+
+func (m *hostileLiving) Dead() bool {
+	b := m.base()
+	return b.dead || b.health.Health() <= 0
+}
 func (m *hostileLiving) Hurt(d float64, s world.DamageSource) (float64, bool) {
 	if m.Dead() || d < 0 || (s.Fire() && (m.hasEffect(effect.FireResistance) || m.FireImmune())) {
 		return 0, false
@@ -439,3 +455,111 @@ func (b *hostileBase) setDropChance(slot int, chance float32) {
 
 var _ world.EntityType = hostileType{}
 var _ Living = (*hostileLiving)(nil)
+
+// hostileHealth resolves the two health fields independently. Explicit state
+// overrides native attributes, whose missing fields fall back to root tags.
+// A missing current value means full health, even with a custom maximum.
+func hostileHealth(n map[string]any, def float64) (current, maximum float64) {
+	current, maximum, set := animalHealth(n, false)
+	extra := readNativeMobExtraState(n)
+	if v, ok := extra["Health"].(float32); ok && isFiniteFloat(float64(v)) {
+		current, set = float64(v), true
+	}
+	if v, ok := extra["MaxHealth"].(float32); ok && isFiniteFloat(float64(v)) && v > 0 {
+		maximum = float64(v)
+	}
+	if maximum <= 0 {
+		maximum = def
+	}
+	if !set {
+		current = maximum
+	}
+	return current, maximum
+}
+
+func hostileHealthAttribute(h *HealthManager) nativeMobAttr {
+	maxHP := h.MaxHealth()
+	return nativeMobAttr{Name: "minecraft:health", Base: maxHP, Current: h.Health(), DefaultMax: maxHP, Max: maxHP}
+}
+
+// Only update scalar copies already present in the detached save. Otherwise
+// the next load could restore a value from before the mob was hurt or healed.
+func syncHostileHealth(n map[string]any, h *HealthManager) map[string]any {
+	extra, _ := n["adamant:state"].(map[string]any)
+	syncHealthTags(n, h)
+	syncHealthTags(extra, h)
+	return n
+}
+
+func syncHealthTags(tags map[string]any, h *HealthManager) {
+	if _, ok := tags["Health"]; ok {
+		tags["Health"] = float32(h.Health())
+	}
+	if _, ok := tags["MaxHealth"]; ok {
+		tags["MaxHealth"] = float32(h.MaxHealth())
+	}
+}
+
+// decodeHostile keeps the monster codec's compatibility flags for a fresh
+// decode without replacing a native payload already owned by the world.
+func (s *monsterState) decodeHostile(d *world.EntityData, n map[string]any) {
+	if d.NativeNBT == nil {
+		s.decode(d, n)
+	} else {
+		s.decoded = true
+	}
+	current, maximum := hostileHealth(n, s.health.MaxHealth())
+	if current != s.health.Health() || maximum != s.health.MaxHealth() {
+		s.health = NewHealthManager(current, maximum)
+	}
+}
+
+func (s *monsterState) encodeHostile(d *world.EntityData, a monsterAttributes) map[string]any {
+	a.health = s.health.MaxHealth()
+	n := s.encode(d, a)
+	if extra, _ := n["adamant:state"].(map[string]any); extra == nil {
+		n["adamant:state"] = make(map[string]any)
+	}
+	return syncHostileHealth(n, s.health)
+}
+
+// familyState fills gaps in the private copy of adamant:state. The Java
+// max_health attribute, including any spawn modifiers, takes priority over
+// the species default written by older versions in the Bedrock attribute.
+func (b *hostileBase) familyState(n, extra map[string]any) map[string]any {
+	current, maximum := hostileHealth(n, b.health.MaxHealth())
+	if b.attrs["minecraft:max_health"] != nil {
+		maximum = b.health.MaxHealth()
+		if _, present := extra["Health"]; !present {
+			current = b.health.Health()
+		}
+	}
+	if current != b.health.Health() || maximum != b.health.MaxHealth() {
+		b.health = NewHealthManager(current, maximum)
+	}
+	if extra == nil {
+		return n
+	}
+	for key, value := range n {
+		if _, ok := extra[key]; !ok {
+			extra[key] = value
+		}
+	}
+	return extra
+}
+
+// The common encoder builds Attributes before calling the family encoder.
+// Reflect live changes to the maximum in its detached health entry.
+func (b *hostileBase) encodeFamilyHealth(native, extra map[string]any) {
+	syncHealthTags(native, b.health)
+	syncHealthTags(extra, b.health)
+	attrs, _ := native["Attributes"].([]any)
+	for _, raw := range attrs {
+		a, _ := raw.(map[string]any)
+		if a["Name"] == "minecraft:health" {
+			maximum := float32(b.health.MaxHealth())
+			a["Base"], a["DefaultMax"], a["Max"] = maximum, maximum, maximum
+			break
+		}
+	}
+}

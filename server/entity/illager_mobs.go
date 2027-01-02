@@ -65,8 +65,10 @@ type illagerState struct {
 	ravagerAttack, ravagerStun, ravagerRoar  int
 }
 
-func (b *illagerState) decodeFamily(_, extra map[string]any) {
-	b.raidID, b.raidWave, b.raidLeader = nbtconv.Int64(extra, "RaidID"), int(nbtconv.Int32(extra, "RaidWave")), nbtBool(extra, "RaidLeader")
+func (b *illagerState) decodeFamily(n, extra map[string]any) {
+	extra = b.familyState(n, extra)
+	b.raidID, _ = nbtconv.Integer(extra, "RaidID")
+	b.raidWave, b.raidLeader = int(nbtconv.Int32(extra, "RaidWave")), nbtBool(extra, "RaidLeader")
 	b.headDropGuaranteed = nbtBool(extra, "RaidBannerDrop")
 	b.patrolLeader, b.patrolling = nbtBool(extra, "PatrolLeader"), nbtBool(extra, "Patrolling")
 	b.johnny = nbtBool(extra, "Johnny")
@@ -86,7 +88,8 @@ func (b *illagerState) decodeFamily(_, extra map[string]any) {
 	}
 }
 
-func (b *illagerState) encodeFamily(_, extra map[string]any) {
+func (b *illagerState) encodeFamily(native, extra map[string]any) {
+	b.encodeFamilyHealth(native, extra)
 	extra["RaidID"], extra["RaidWave"], extra["RaidLeader"] = b.raidID, int32(b.raidWave), b.raidLeader
 	extra["RaidBannerDrop"] = b.headDropGuaranteed
 	extra["PatrolLeader"], extra["Patrolling"] = b.patrolLeader, b.patrolling
@@ -97,8 +100,8 @@ func (b *illagerState) encodeFamily(_, extra map[string]any) {
 	switch b.kind {
 	case "minecraft:vindicator":
 		delete(extra, "Johnny")
-		if b.johnny {
-			extra["Johnny"] = true
+		if b.johnny || native["Johnny"] != nil {
+			extra["Johnny"] = b.johnny
 		}
 	case "minecraft:evoker":
 		extra["SpellTicks"] = int32(b.spellTicks)
@@ -149,7 +152,13 @@ func (b *illagerState) Tick(e *Ent, tx *world.Tx) *Movement {
 	}
 	self := hostileSelf(e, b.kind)
 	if hostileRaidMob(b.kind) {
-		b.raiderTick(ai.Mob(e, self))
+		// Without a target the only work in raiderTick is the extra
+		// idle tick. joinRaid already looked up membership above.
+		if ai.target == nil {
+			ai.noActionTime++
+		} else {
+			b.raiderTick(ai.Mob(e, self))
+		}
 	}
 	mov := ai.Tick(e, self, b.registerGoals)
 	if !b.dead {

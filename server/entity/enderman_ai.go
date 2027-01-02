@@ -454,6 +454,11 @@ func (g *endermanTakeBlockGoal) Tick(m *Mob) {
 	zt := int(math.Floor(p[2] - 2 + r.NextDouble()*4))
 	pos := cube.Pos{xt, yt, zt}
 	b := m.tx.Block(pos)
+	// Air cannot be held. Avoid resolving a canonical block state for
+	// empty space, the usual outcome of sampling above the feet.
+	if _, air := b.(block.Air); air {
+		return
+	}
 	feet := m.BlockPos()
 	from := mgl64.Vec3{float64(feet[0]) + .5, float64(yt) + .5, float64(feet[2]) + .5}
 	if !blockInTag(b, "minecraft:enderman_holdable") || !outlineClipReaches(m.tx, from, pos.Vec3Centre(), pos) {

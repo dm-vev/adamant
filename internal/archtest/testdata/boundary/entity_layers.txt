@@ -30,13 +30,13 @@
 #	core       from ai          223
 #	dragon     from ai            8
 #	dragon     from core         13
-#	hostile    from ai          228
+#	hostile    from ai          229
 #	hostile    from aquatic      17
 #	hostile    from core        117
 #	hostile    from dragon        1
 #	hostile    from nether        1
 #	hostile    from object        2
-#	hostile    from passive      14
+#	hostile    from passive      16
 #	hostile    from projectile    3
 #	hostile    from spawn         5
 #	hostile    from villager     41

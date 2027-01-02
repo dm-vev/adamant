@@ -41,19 +41,12 @@ func (creakingType) BBox(world.Entity) cube.BBox {
 }
 func (creakingType) DecodeNBT(n map[string]any, data *world.EntityData) {
 	conf := creakingConfig{}
-	for _, attr := range readNativeMobAttributes(n) {
-		switch attr.Name {
-		case "minecraft:health":
-			conf.health, conf.healthSet = attr.Current, true
-		case "minecraft:movement":
-			conf.speed = attr.Current
-		}
+	conf.health, conf.maxHealth = hostileHealth(n, 1)
+	conf.healthSet = true
+	if a, ok := nativeMobAttribute(n, "minecraft:movement"); ok {
+		conf.speed = a.Current
 	}
-	if !conf.healthSet {
-		if _, ok := n["Health"]; ok {
-			conf.health, conf.healthSet = float64(nbtconv.Float32(n, "Health")), true
-		}
-	}
+	n = mobStateWithFallback(n, [2]string{"home_pos", "HomePos"})
 	if home, ok := n["home_pos"].([]int32); ok && len(home) == 3 {
 		conf.home = cube.Pos{int(home[0]), int(home[1]), int(home[2])}
 		conf.bound = true
@@ -98,29 +91,19 @@ func (creakingType) DecodeNBT(n map[string]any, data *world.EntityData) {
 	if dim, ok := n["HomeDimensionId"].(int32); ok {
 		conf.homeDimension, conf.homeDimensionSet = dim, true
 	}
-	if extra := readNativeMobExtraState(n); extra != nil {
-		if home, ok := extra["home_pos"].([]int32); ok && len(home) == 3 {
-			conf.home = cube.Pos{int(home[0]), int(home[1]), int(home[2])}
-			conf.bound = true
-		}
-	}
 	// Java restores home/health, not gaze, sway or teardown animation state.
 	// Bedrock properties are emitted for clients but do not change reload rules.
 	if conf.bound {
 		data.FireDuration = 0
 	}
 	state := conf.New()
-	extra := readNativeMobExtraState(n)
-	if extra == nil {
-		extra = n
-	}
-	if words, ok := extra["last_hurt_by_player"].([]int32); ok && len(words) == 4 {
+	if words, ok := n["last_hurt_by_player"].([]int32); ok && len(words) == 4 {
 		for i, word := range words {
 			binary.BigEndian.PutUint32(state.lastHurtByPlayer[i*4:], uint32(word))
 		}
 	}
-	state.lastHurtByPlayerMemoryTime = int(nbtconv.Int32(extra, "last_hurt_by_player_memory_time"))
-	state.persistenceRequired = nbtconv.Uint8(extra, "PersistenceRequired") != 0
+	state.lastHurtByPlayerMemoryTime = int(nbtconv.Int32(n, "last_hurt_by_player_memory_time"))
+	state.persistenceRequired = nbtBool(n, "PersistenceRequired")
 	data.Data = state
 }
 func (creakingType) EncodeNBT(data *world.EntityData) map[string]any {
@@ -130,9 +113,11 @@ func (creakingType) EncodeNBT(data *world.EntityData) map[string]any {
 		native = make(map[string]any)
 	}
 	native["Attributes"] = encodeNativeMobAttributes(readNativeMobAttributes(data.NativeNBT), []nativeMobAttr{
-		{Name: "minecraft:health", Base: 1, Current: b.health.Health(), DefaultMin: 0, DefaultMax: 1, Min: 0, Max: 1},
+		hostileHealthAttribute(b.health),
 		{Name: "minecraft:movement", Base: .4, Current: b.speed, DefaultMin: 0, DefaultMax: math.MaxFloat32, Min: 0, Max: math.MaxFloat32},
 	})
+	delete(native, "home_pos")
+	delete(native, "HomeDimensionId")
 	if b.bound {
 		native["HomePos"] = []any{float32(b.home.X()), float32(b.home.Y()), float32(b.home.Z())}
 		if b.homeDimensionSet {
@@ -140,7 +125,6 @@ func (creakingType) EncodeNBT(data *world.EntityData) map[string]any {
 		}
 	} else {
 		delete(native, "HomePos")
-		delete(native, "HomeDimensionId")
 	}
 	state, sway := b.nativeState()
 	switch {
@@ -160,37 +144,45 @@ func (creakingType) EncodeNBT(data *world.EntityData) map[string]any {
 	for i := range words {
 		words[i] = int32(binary.BigEndian.Uint32(b.lastHurtByPlayer[i*4:]))
 	}
-	extraState := map[string]any{"last_hurt_by_player": words, "last_hurt_by_player_memory_time": int32(b.lastHurtByPlayerMemoryTime)}
-	extraState["PersistenceRequired"] = uint8(0)
-	if b.persistenceRequired {
-		extraState["PersistenceRequired"] = uint8(1)
+	extraState := readNativeMobExtraState(native)
+	if extraState == nil {
+		extraState = make(map[string]any)
 	}
+	delete(extraState, "HomeDimensionId")
+	delete(extraState, "HomePos")
+	delete(extraState, "home_pos")
+	extraState["last_hurt_by_player"], extraState["last_hurt_by_player_memory_time"] = words, int32(b.lastHurtByPlayerMemoryTime)
+	extraState["PersistenceRequired"] = boolByte(b.persistenceRequired)
 	if b.bound {
 		extraState["home_pos"] = []int32{int32(b.home.X()), int32(b.home.Y()), int32(b.home.Z())}
 	}
-	return mergeNativeMobExtraState(native, extraState)
+	return syncHostileHealth(mergeNativeMobExtraState(native, extraState), b.health)
 }
 
 type creakingConfig struct {
-	health, speed    float64
-	healthSet        bool
-	home             cube.Pos
-	homeDimension    int32
-	homeDimensionSet bool
-	bound            bool
+	health, maxHealth, speed float64
+	healthSet                bool
+	home                     cube.Pos
+	homeDimension            int32
+	homeDimensionSet         bool
+	bound                    bool
 }
 
 func (c creakingConfig) Apply(data *world.EntityData) { data.Data = c.New() }
 func (c creakingConfig) New() *creakingState {
+	maximum := c.maxHealth
+	if maximum <= 0 {
+		maximum = 1
+	}
 	health := c.health
 	if !c.healthSet {
-		health = 1
+		health = maximum
 	}
 	speed := c.speed
 	if speed <= 0 {
 		speed = float64(float32(.4))
 	}
-	s := &creakingState{health: NewHealthManager(health, 1), effects: NewEffectManager(), speed: speed, home: c.home, homeDimension: c.homeDimension, homeDimensionSet: c.homeDimensionSet, bound: c.bound, canMove: true}
+	s := &creakingState{health: NewHealthManager(health, maximum), effects: NewEffectManager(), speed: speed, home: c.home, homeDimension: c.homeDimension, homeDimensionSet: c.homeDimensionSet, bound: c.bound, canMove: true}
 	s.br = newCreakingBrain(s)
 	return s
 }

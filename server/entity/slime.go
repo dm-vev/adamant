@@ -73,15 +73,18 @@ func (c slimeConfig) Apply(d *world.EntityData) {
 
 func (slimeType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	// Size is zero-based, saved as a Bedrock byte or a legacy int.
-	size, _ := nbtconv.Integer(n, "Size")
+	size, _ := nbtconv.Integer(mobStateWithFallback(n), "Size")
 	slimeConfig{size: int(max(0, min(size, 126))) + 1}.Apply(d)
-	d.Data.(*slimeState).decode(d, n)
+	d.Data.(*slimeState).decodeHostile(d, n)
 }
 
 func (slimeType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*slimeState)
-	n := s.encode(d, slimeAttributes(s.size))
+	n := s.encodeHostile(d, slimeAttributes(s.size))
 	n["Size"] = uint8(s.size - 1)
+	if extra := n["adamant:state"].(map[string]any); extra["Size"] != nil {
+		extra["Size"] = n["Size"]
+	}
 	return n
 }
 

@@ -2,6 +2,7 @@ package entity
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
@@ -32,14 +33,15 @@ func (t hostileType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	for _, attribute := range readNativeMobAttributes(n) {
 		switch attribute.Name {
 		case "minecraft:health":
-			health, healthSet = attribute.Current, true
+			health = attribute.Current
+			_, healthSet = attribute.Raw["Current"]
 		case "minecraft:movement":
 			if attribute.Current > 0 {
 				b.speed, speedSet = attribute.Current, true
 			}
 		}
 	}
-	if health == 0 {
+	if !healthSet {
 		if _, ok := n["Health"]; ok {
 			health, healthSet = float64(nbtconv.Float32(n, "Health")), true
 		}
@@ -54,6 +56,11 @@ func (t hostileType) DecodeNBT(n map[string]any, d *world.EntityData) {
 		health = maxHealth
 	}
 	b.health = NewHealthManager(health, maxHealth)
+	// Skeletons and illagers resolve their own family state. Zombies
+	// read drowning timers directly from the extension, even on Java saves.
+	if _, zombie := behaviour.(*zombieState); zombie {
+		extra = b.familyState(n, extra)
+	}
 	behaviour.decodeFamily(n, extra)
 	if baby, ok := behaviour.(interface{ Baby() bool }); ok && baby.Baby() && !speedSet {
 		b.speed *= 1.5
@@ -162,6 +169,7 @@ func (t hostileType) EncodeNBT(d *world.EntityData) map[string]any {
 	}
 	if len(b.attrs) != 0 {
 		extra["attributes"] = b.attrs.encode()
+		b.syncRetainedMaxHealth(native)
 	} else {
 		delete(extra, "attributes")
 	}
@@ -169,8 +177,35 @@ func (t hostileType) EncodeNBT(d *world.EntityData) map[string]any {
 		extra["SpawnData"] = cloneNativeMobNBT(b.spawnData)
 	}
 
+	if _, zombie := behaviour.(*zombieState); zombie {
+		b.encodeFamilyHealth(native, extra)
+	}
 	behaviour.encodeFamily(native, extra)
 	return mergeNativeMobExtraState(native, extra)
+}
+
+// A retained Java list takes precedence over the extension on load. Detach
+// the list once and only copy entries whose plain base changed with SetMaxHealth.
+func (b *hostileBase) syncRetainedMaxHealth(native map[string]any) {
+	a := b.attrs["minecraft:max_health"]
+	if a == nil || len(a.Modifiers) != 0 {
+		return
+	}
+	list := nbtconv.Slice(native, "attributes")
+	var updated []any
+	for i, raw := range list {
+		entry, _ := raw.(map[string]any)
+		if entry["id"] != a.ID || nativeNBTNumber(entry["base"]) == a.Base {
+			continue
+		}
+		if updated == nil {
+			updated = slices.Clone(list)
+			native["attributes"] = updated
+		}
+		entry = maps.Clone(entry)
+		entry["base"] = a.Base
+		updated[i] = entry
+	}
 }
 
 // A conversion with zero ticks left completes on the next tick. Only a

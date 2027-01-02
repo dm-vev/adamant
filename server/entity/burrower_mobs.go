@@ -45,12 +45,12 @@ func (silverfishType) Apply(d *world.EntityData) {
 func (t silverfishType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	t.Apply(d)
 	s := d.Data.(*silverfishState)
-	s.decode(d, n)
+	s.decodeHostile(d, n)
 }
 
 func (silverfishType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*silverfishState)
-	return s.encode(d, silverfishAttributes)
+	return s.encodeHostile(d, silverfishAttributes)
 }
 
 type endermiteType struct{}
@@ -87,12 +87,12 @@ func (endermiteType) Apply(d *world.EntityData) {
 func (t endermiteType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	t.Apply(d)
 	s := d.Data.(*endermiteState)
-	s.decode(d, n)
+	s.decodeHostile(d, n)
 }
 
 func (endermiteType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*endermiteState)
-	return s.encode(d, endermiteAttributes)
+	return s.encodeHostile(d, endermiteAttributes)
 }
 
 func (m silverfish) Hurt(d float64, src world.DamageSource) (float64, bool) {

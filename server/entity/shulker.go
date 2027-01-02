@@ -6,7 +6,6 @@ import (
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
-	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -97,17 +96,11 @@ func shulkerProgressBox(dir cube.Face, from, to float64) cube.BBox {
 
 func (shulkerType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	conf := ShulkerBehaviourConfig{}
-	extraState := readNativeMobExtraState(m)
-	source := m
-	if extraState != nil {
-		source = extraState
-	}
+	source := mobStateWithFallback(m)
 	if value, ok := source["AttachFace"]; ok {
 		conf.AttachFace = shulkerFace(value)
 	}
 	if value, ok := source["Peek"]; ok {
-		conf.Peek = nativeNBTByte(value)
-	} else if value, ok := m["Peek"]; ok {
 		conf.Peek = nativeNBTByte(value)
 	}
 	// Bedrock stores the shell colour in Variant, not the generic Color tag.
@@ -116,30 +109,18 @@ func (shulkerType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	} else if value, ok := source["Color"]; ok {
 		conf.Color, conf.colorSet = shulkerColourSwap(nativeNBTByte(value)), true
 	}
-	if _, ok := source["Health"]; ok {
-		conf.Health = float64(nbtconv.Float32(source, "Health"))
-		conf.healthSet = true
-	} else if health, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		conf.Health, conf.healthSet = health.Current, true
-	}
-	if _, ok := source["MaxHealth"]; ok {
-		conf.MaxHealth = float64(nbtconv.Float32(source, "MaxHealth"))
-	} else if health, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		conf.MaxHealth = health.Base
-	}
+	conf.Health, conf.MaxHealth = hostileHealth(m, 30)
+	conf.healthSet = true
 	data.Data = conf.newBehaviour()
 }
 func (shulkerType) EncodeNBT(data *world.EntityData) map[string]any {
 	b := data.Data.(*shulkerBehaviour)
-	attributes := encodeNativeMobAttributes(readNativeMobAttributes(data.NativeNBT), []nativeMobAttr{{
-		Name: "minecraft:health", Base: b.health.MaxHealth(), Current: b.health.Health(),
-		DefaultMin: 0, DefaultMax: b.health.MaxHealth(), Min: 0, Max: b.health.MaxHealth(),
-	}})
-	native := map[string]any{"Attributes": attributes, "Variant": int32(b.color)}
+	attributes := encodeNativeMobAttributes(readNativeMobAttributes(data.NativeNBT), []nativeMobAttr{hostileHealthAttribute(b.health)})
+	native := mergeNativeMobNBT(data.NativeNBT, map[string]any{"Attributes": attributes, "Variant": int32(b.color)})
 	extraState := mergeNativeMobNBT(readNativeMobExtraState(data.NativeNBT), map[string]any{
 		"AttachFace": b.attachFace.String(), "Peek": b.peek, "Color": shulkerColourSwap(b.color),
 	})
-	return mergeNativeMobExtraState(native, extraState)
+	return syncHostileHealth(mergeNativeMobExtraState(native, extraState), b.health)
 }
 
 // ShulkerBehaviourConfig configures shulker health and persisted shell state.

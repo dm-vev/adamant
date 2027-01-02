@@ -34,61 +34,58 @@ func (phantomType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData
 	return &phantom{Ent: &Ent{tx: tx, handle: h, data: d}}
 }
 func (phantomType) DecodeNBT(n map[string]any, d *world.EntityData) {
+	src := mobStateWithFallback(n)
 	c := phantomConfig{
-		health: nativeBossHealth(n, 20),
-		size:   int(nbtconv.Int32(n, "Size")),
-		attack: int(nbtconv.Int32(n, "Attack")),
-		target: nbtconv.Int64(n, "Target"),
+		size:   int(nbtconv.Int32(src, "Size")),
+		attack: int(nbtconv.Int32(src, "Attack")),
+		target: nbtconv.Int64(src, "Target"),
 	}
-	if j := readNativeMobExtraState(n); j != nil {
-		if _, ok := j["Size"]; ok {
-			c.size = int(nbtconv.Int32(j, "Size"))
-		}
-		if _, ok := j["Attack"]; ok {
-			c.attack = int(nbtconv.Int32(j, "Attack"))
-		}
-		if _, ok := j["Target"]; ok {
-			c.target = nbtconv.Int64(j, "Target")
-		}
-	}
+	c.health, c.maxHealth = hostileHealth(n, 20)
 	c.Apply(d)
 	d.Data.(*phantomState).speed = nativeBossMovementSpeed(n, phantomBaseMovementSpeed)
-	if _, ok := n["AnchorX"]; ok {
+	if _, ok := src["AnchorX"]; ok {
 		s := d.Data.(*phantomState)
-		s.anchor = mgl64.Vec3{nbtconv.Float64(n, "AnchorX"), nbtconv.Float64(n, "AnchorY"), nbtconv.Float64(n, "AnchorZ")}
+		s.anchor = mgl64.Vec3{nbtconv.Float64(src, "AnchorX"), nbtconv.Float64(src, "AnchorY"), nbtconv.Float64(src, "AnchorZ")}
 		s.anchorSet = true
 	}
 }
 func (phantomType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*phantomState)
-	maxHealth := s.health.MaxHealth()
 	attrs := []nativeMobAttr{
-		{Name: "minecraft:health", Base: maxHealth, Current: s.health.Health(), DefaultMin: 0, DefaultMax: maxHealth, Min: 0, Max: maxHealth},
+		hostileHealthAttribute(s.health),
 		{Name: "minecraft:movement", Base: phantomBaseMovementSpeed, Current: s.speed, DefaultMin: 0, DefaultMax: 1024, Min: 0, Max: 1024},
 		{Name: "minecraft:follow_range", Base: 64, Current: 64, DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
 		{Name: "minecraft:attack_damage", Base: float64(6 + s.size), Current: float64(6 + s.size), DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
 	}
-	n := encodeBossNBT(d, attrs, map[string]any{"Size": int32(s.size), "Attack": int32(s.attack), "Target": s.target})
+	extra := mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), map[string]any{"Size": int32(s.size), "Attack": int32(s.attack), "Target": s.target})
+	n := encodeBossNBT(d, attrs, extra)
 	if s.anchorSet {
-		n["AnchorX"], n["AnchorY"], n["AnchorZ"] = float64(s.anchor[0]), float64(s.anchor[1]), float64(s.anchor[2])
+		state := n["adamant:state"].(map[string]any)
+		for i, key := range []string{"AnchorX", "AnchorY", "AnchorZ"} {
+			n[key] = s.anchor[i]
+			if state[key] != nil {
+				state[key] = s.anchor[i]
+			}
+		}
 	}
-	return n
+	return syncHostileHealth(n, s.health)
 }
 
 type phantomConfig struct {
-	health       float64
-	size, attack int
-	target       int64
+	health, maxHealth float64
+	size, attack      int
+	target            int64
 }
 
 func (c phantomConfig) Apply(d *world.EntityData) {
 	size := max(0, min(64, c.size))
-	const maxHealth = 20
-	health := c.health
-	if health <= 0 {
-		health = maxHealth
+	if c.maxHealth <= 0 {
+		c.maxHealth = 20
+		if c.health <= 0 {
+			c.health = c.maxHealth
+		}
 	}
-	d.Data = &phantomState{health: NewHealthManager(health, maxHealth), effects: NewEffectManager(), speed: phantomBaseMovementSpeed, mc: &MovementComputer{Gravity: 0, Drag: .02, DragBeforeGravity: true}, random: vanilla.NewLegacyRandom(0), size: size, attack: c.attack, target: c.target}
+	d.Data = &phantomState{health: NewHealthManager(c.health, c.maxHealth), effects: NewEffectManager(), speed: phantomBaseMovementSpeed, mc: &MovementComputer{Gravity: 0, Drag: .02, DragBeforeGravity: true}, random: vanilla.NewLegacyRandom(0), size: size, attack: c.attack, target: c.target}
 }
 
 type phantomState struct {

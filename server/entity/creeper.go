@@ -15,6 +15,7 @@ const defaultCreeperFuse = 30
 type creeperType struct{}
 
 var entityCreeperType creeperType
+var creeperBox = cube.Box(-.3, 0, -.3, .3, 1.7, .3)
 var creeperAttributes = monsterAttributes{20, .25, 2}
 
 type creeper struct{ *creeperBody }
@@ -35,7 +36,7 @@ func NewCreeper(o world.EntitySpawnOpts) *world.EntityHandle {
 }
 
 func (creeperType) EncodeEntity() string           { return "minecraft:creeper" }
-func (creeperType) BBox(world.Entity) cube.BBox    { return cube.Box(-.3, 0, -.3, .3, 1.7, .3) }
+func (creeperType) BBox(world.Entity) cube.BBox    { return creeperBox }
 func (*creeperBody) SpeciesType() world.EntityType { return entityCreeperType }
 func (m *creeperBody) s() *creeperState            { return m.Behaviour().(*creeperState) }
 
@@ -54,18 +55,19 @@ func (creeperType) Apply(d *world.EntityData) {
 func (t creeperType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	t.Apply(d)
 	s := d.Data.(*creeperState)
-	s.decode(d, n)
-	if extra, ok := d.NativeNBT["adamant:state"].(map[string]any); ok {
-		s.fuse = monsterFuse(extra)
-		s.swell = int(nbtconv.Int32(extra, "Swell"))
-		s.charged = nbtBool(extra, "Charged")
-		s.ignited = nbtBool(extra, "Ignited")
+	s.decodeHostile(d, n)
+	src := mobStateWithFallback(n, [2]string{"Charged", "powered"}, [2]string{"Ignited", "ignited"})
+	if fuse, ok := nbtconv.Integer(src, "Fuse"); ok && fuse > 0 && fuse <= 1<<31-1 {
+		s.fuse = int(fuse)
 	}
+	s.swell = int(nbtconv.Int32(src, "Swell"))
+	s.charged = nbtBool(src, "Charged") || src["Charged"] == nil && nbtBool(src, "powered")
+	s.ignited = nbtBool(src, "Ignited") || src["Ignited"] == nil && nbtBool(src, "ignited")
 }
 
 func (creeperType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*creeperState)
-	n := s.encode(d, creeperAttributes)
+	n := s.encodeHostile(d, creeperAttributes)
 	extra := n["adamant:state"].(map[string]any)
 	extra["Fuse"], extra["Swell"] = int32(s.fuse), int32(s.swell)
 	extra["Charged"], extra["Ignited"] = s.charged, s.ignited

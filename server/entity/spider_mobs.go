@@ -18,6 +18,7 @@ type spiderBody struct {
 type spiderType struct{}
 
 var entitySpiderType spiderType
+var spiderBox = cube.Box(-.7, 0, -.7, .7, .9, .7)
 var spiderAttributes = monsterAttributes{16, .3, 2}
 
 type spider struct{ *speciesMob }
@@ -32,7 +33,7 @@ func NewSpider(o world.EntitySpawnOpts) *world.EntityHandle {
 }
 
 func (spiderType) EncodeEntity() string        { return "minecraft:spider" }
-func (spiderType) BBox(world.Entity) cube.BBox { return cube.Box(-.7, 0, -.7, .7, .9, .7) }
+func (spiderType) BBox(world.Entity) cube.BBox { return spiderBox }
 func (spider) SpeciesType() world.EntityType   { return entitySpiderType }
 func (m spider) s() *spiderState               { return m.Behaviour().(*spiderState) }
 
@@ -51,12 +52,13 @@ func (spiderType) Apply(d *world.EntityData) {
 func (t spiderType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	t.Apply(d)
 	s := d.Data.(*spiderState)
-	s.climbing = nbtBool(s.decode(d, n), "Climbing")
+	s.decodeHostile(d, n)
+	s.climbing = nbtBool(mobStateWithFallback(n), "Climbing")
 }
 
 func (spiderType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*spiderState)
-	n := s.encode(d, spiderAttributes)
+	n := s.encodeHostile(d, spiderAttributes)
 	n["adamant:state"].(map[string]any)["Climbing"] = s.climbing
 	return n
 }
@@ -64,6 +66,7 @@ func (spiderType) EncodeNBT(d *world.EntityData) map[string]any {
 type caveSpiderType struct{}
 
 var entityCaveSpiderType caveSpiderType
+var caveSpiderBox = cube.Box(-.35, 0, -.35, .35, .45, .35)
 var caveSpiderAttributes = monsterAttributes{12, .3, 2}
 
 type caveSpider struct{ *speciesMob }
@@ -77,7 +80,7 @@ func NewCaveSpider(o world.EntitySpawnOpts) *world.EntityHandle {
 }
 
 func (caveSpiderType) EncodeEntity() string        { return "minecraft:cave_spider" }
-func (caveSpiderType) BBox(world.Entity) cube.BBox { return cube.Box(-.35, 0, -.35, .35, .45, .35) }
+func (caveSpiderType) BBox(world.Entity) cube.BBox { return caveSpiderBox }
 func (caveSpider) SpeciesType() world.EntityType   { return entityCaveSpiderType }
 func (m caveSpider) s() *caveSpiderState           { return m.Behaviour().(*caveSpiderState) }
 
@@ -96,12 +99,13 @@ func (caveSpiderType) Apply(d *world.EntityData) {
 func (t caveSpiderType) DecodeNBT(n map[string]any, d *world.EntityData) {
 	t.Apply(d)
 	s := d.Data.(*caveSpiderState)
-	s.climbing = nbtBool(s.decode(d, n), "Climbing")
+	s.decodeHostile(d, n)
+	s.climbing = nbtBool(mobStateWithFallback(n), "Climbing")
 }
 
 func (caveSpiderType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*caveSpiderState)
-	n := s.encode(d, caveSpiderAttributes)
+	n := s.encodeHostile(d, caveSpiderAttributes)
 	n["adamant:state"].(map[string]any)["Climbing"] = s.climbing
 	return n
 }

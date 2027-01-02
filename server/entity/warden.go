@@ -36,23 +36,25 @@ func (wardenType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData)
 	return &warden{Ent: &Ent{tx: tx, handle: h, data: d}}
 }
 func (wardenType) DecodeNBT(n map[string]any, d *world.EntityData) {
-	c := wardenConfig{health: nativeBossHealth(n, 500)}
-	if extra := readNativeMobExtraState(n); extra != nil {
-		if anger, ok := extra["anger"].(map[string]any); ok {
-			suspects, _ := anger["suspects"].([]any)
-			for _, raw := range suspects {
-				if len(c.anger) >= maxWardenSuspects {
-					break
-				}
-				s, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				id, err := uuid.Parse(uuidString(s["uuid"]))
-				if err == nil {
-					c.anger = append(c.anger, wardenSavedAnger{id, max(0, min(150, int(nbtconv.Int32(s, "anger"))))})
-				}
-			}
+	var c wardenConfig
+	c.health, c.maxHealth = hostileHealth(n, 500)
+	src := mobStateWithFallback(n, [2]string{"anger", "Anger"})
+	anger, ok := src["anger"].(map[string]any)
+	if !ok {
+		anger, _ = src["Anger"].(map[string]any)
+	}
+	suspects, _ := anger["suspects"].([]any)
+	for _, raw := range suspects {
+		if len(c.anger) >= maxWardenSuspects {
+			break
+		}
+		s, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, err := uuid.Parse(uuidString(s["uuid"]))
+		if err == nil {
+			c.anger = append(c.anger, wardenSavedAnger{id, max(0, min(150, int(nbtconv.Int32(s, "anger"))))})
 		}
 	}
 	c.Apply(d)
@@ -61,7 +63,7 @@ func (wardenType) DecodeNBT(n map[string]any, d *world.EntityData) {
 func (wardenType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*wardenState)
 	attrs := []nativeMobAttr{
-		{Name: "minecraft:health", Base: 500, Current: s.health.Health(), DefaultMin: 0, DefaultMax: 500, Min: 0, Max: 500},
+		hostileHealthAttribute(s.health),
 		{Name: "minecraft:movement", Base: wardenBaseMovementSpeed, Current: s.speed, DefaultMin: 0, DefaultMax: 1024, Min: 0, Max: 1024},
 		{Name: "minecraft:follow_range", Base: 24, Current: 24, DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
 		{Name: "minecraft:attack_damage", Base: 30, Current: 30, DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
@@ -70,7 +72,9 @@ func (wardenType) EncodeNBT(d *world.EntityData) map[string]any {
 	for _, a := range s.anger.saved() {
 		suspects = append(suspects, map[string]any{"uuid": uuidIntArray(a.id.String()), "anger": int32(a.anger)})
 	}
-	return encodeBossNBT(d, attrs, map[string]any{"anger": map[string]any{"suspects": suspects}})
+	extra := mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), map[string]any{"anger": map[string]any{"suspects": suspects}})
+	delete(extra, "Anger")
+	return syncHostileHealth(encodeBossNBT(d, attrs, extra), s.health)
 }
 
 type wardenSavedAnger struct {
@@ -79,16 +83,18 @@ type wardenSavedAnger struct {
 }
 
 type wardenConfig struct {
-	health float64
-	anger  []wardenSavedAnger
+	health, maxHealth float64
+	anger             []wardenSavedAnger
 }
 
 func (c wardenConfig) Apply(d *world.EntityData) {
-	h := c.health
-	if h <= 0 {
-		h = 500
+	if c.maxHealth <= 0 {
+		c.maxHealth = 500
+		if c.health <= 0 {
+			c.health = c.maxHealth
+		}
 	}
-	s := &wardenState{health: NewHealthManager(h, 500), effects: NewEffectManager(), speed: wardenBaseMovementSpeed, vibrations: &world.VibrationData{}}
+	s := &wardenState{health: NewHealthManager(c.health, c.maxHealth), effects: NewEffectManager(), speed: wardenBaseMovementSpeed, vibrations: &world.VibrationData{}}
 	s.anger = newAngerManagement(c.anger)
 	s.br = newWardenBrain(s)
 	d.Data = s

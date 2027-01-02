@@ -59,12 +59,14 @@ type skeletonState struct {
 	strayConverting, weaponSet, weaponBow, drawingBow bool
 }
 
-func (b *skeletonState) decodeFamily(_, extra map[string]any) {
+func (b *skeletonState) decodeFamily(n, extra map[string]any) {
+	extra = b.familyState(n, extra)
 	b.freezingTime = int(nbtconv.Int32(extra, "FreezingTime"))
 	b.strayConversionTime, b.strayConverting = readConversionTime(extra, "StrayConversionTime")
 }
 
-func (b *skeletonState) encodeFamily(_, extra map[string]any) {
+func (b *skeletonState) encodeFamily(native, extra map[string]any) {
+	b.encodeFamilyHealth(native, extra)
 	extra["FreezingTime"] = int32(b.freezingTime)
 	extra["StrayConversionTime"] = int32(-1)
 	if b.strayConverting {
