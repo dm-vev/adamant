@@ -105,6 +105,80 @@ func TestHopperMinecartCollectsStackWithoutDuplication(t *testing.T) {
 	})
 }
 
+type minecartPickupViewer struct {
+	world.NopViewer
+	target  *world.EntityHandle
+	actions []world.EntityAction
+}
+
+func (v *minecartPickupViewer) ViewEntityAction(e world.Entity, a world.EntityAction) {
+	v.target = e.H()
+	v.actions = append(v.actions, a)
+}
+
+func TestHopperMinecartPartialPickup(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	opts := world.EntitySpawnOpts{Position: cube.Pos{0, 64, 0}.Vec3Centre()}
+	viewer, shared := &minecartPickupViewer{}, &stageBBroadcastViewer{}
+	plainLoader, sharedLoader := world.NewLoader(1, w, viewer), world.NewLoader(1, w, shared)
+	// Let the world finish registering both viewers before the transfer.
+	mustDo(t, w, func(tx *world.Tx) {
+		for _, loader := range []*world.Loader{plainLoader, sharedLoader} {
+			loader.Move(tx, opts.Position)
+			loader.Load(tx, 9)
+		}
+	})
+	mustDo(t, w, func(tx *world.Tx) {
+		defer plainLoader.Close(tx)
+		defer sharedLoader.Close(tx)
+		cart := tx.AddEntity(opts.New(entityHopperMinecartType, hopperMinecartConf)).(*minecartContainer)
+		b := cart.Behaviour().(*hopperMinecartBehaviour)
+		if err := b.inv.SetItem(0, item.NewStack(item.Diamond{}, 63)); err != nil {
+			t.Fatal(err)
+		}
+		for slot := 1; slot < b.inv.Size(); slot++ {
+			if err := b.inv.SetItem(slot, item.NewStack(item.Diamond{}, 64)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opts.Velocity[0] = .125
+		drop := tx.AddEntity(NewItem(opts, item.NewStack(item.Diamond{}, 3)))
+		viewer.actions, shared.sharedActions = nil, nil
+		if !b.collectItem(cart.Ent, tx) || b.collectItem(cart.Ent, tx) {
+			t.Fatal("expected one transfer before the cart filled")
+		}
+		if viewer.target != drop.H() || len(viewer.actions) != 1 || viewer.actions[0] != (ItemStackSizeAction{Count: 2}) {
+			t.Errorf("expected one size update on the original drop, got %v", viewer.actions)
+		}
+		if n := len(shared.sharedActions); n != 1 {
+			t.Errorf("shared viewer received %d actions, want 1", n)
+		}
+		left, ok := drop.H().Entity(tx)
+		if !ok || left.(*Ent).Velocity() != opts.Velocity {
+			t.Fatal("partial pickup should preserve the item entity and its motion")
+		}
+		if count := left.(*Ent).Behaviour().(*ItemBehaviour).Item().Count(); count != 2 || inventoryCount(b.inv.Items()) != 320 {
+			t.Errorf("remaining = %d, collected total = %d, want 2 and 320", count, inventoryCount(b.inv.Items()))
+		}
+	})
+}
+
+func TestHopperMinecartSkipsUnsupportedItem(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	mustDo(t, w, func(tx *world.Tx) {
+		opts := world.EntitySpawnOpts{Position: cube.Pos{0, 64, 0}.Vec3Centre()}
+		cart := tx.AddEntity(opts.New(entityHopperMinecartType, hopperMinecartConf)).(*minecartContainer)
+		b := cart.Behaviour().(*hopperMinecartBehaviour)
+		drop := tx.AddEntity(opts.New(ItemType, StationaryBehaviourConfig{}))
+		defer tx.RemoveEntity(drop)
+		if b.collectItem(cart.Ent, tx) || drop.H().Closed() || inventoryCount(b.inv.Items()) != 0 {
+			t.Fatal("cart should ignore an item without a mutable stack")
+		}
+	})
+}
+
 func TestHopperMinecartNBTRoundTrip(t *testing.T) {
 	t.Parallel()
 	world.DefaultBlockRegistry.Finalize()

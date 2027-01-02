@@ -18,7 +18,7 @@ var endFeatureSetOpts = &world.SetOpts{DisableBlockUpdates: true, DisableRedston
 type endPortalPattern struct{ origin, right, up, forward cube.Pos }
 
 func (p endPortalPattern) block(x, y, z int) cube.Pos {
-	return p.origin.Add(golemScale(p.right, x)).Sub(golemScale(p.up, y)).Add(golemScale(p.forward, z))
+	return p.origin.Add(scalePos(p.right, x)).Sub(scalePos(p.up, y)).Add(scalePos(p.forward, z))
 }
 
 var endPortalBedrockOffsets = func() []cube.Pos {
@@ -48,7 +48,7 @@ func findEndPortalPattern(tx *world.Tx, origin cube.Pos, bedrock map[cube.Pos]bo
 		for y := range 7 {
 			for x := range 7 {
 				anchor := origin.Add(cube.Pos{x, y, z})
-				if forEachGolemPatternOrientation(func(right, up, forward cube.Pos) bool {
+				if forEachPatternOrientation(func(right, up, forward cube.Pos) bool {
 					pattern := endPortalPattern{anchor, right, up, forward}
 					for _, offset := range endPortalBedrockOffsets {
 						pos := pattern.block(offset[0], offset[1], offset[2])

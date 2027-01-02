@@ -131,7 +131,10 @@ func (b *hopperMinecartBehaviour) collectItem(e *Ent, tx *world.Tx) bool {
 		if !ok || itemEntity.H().Type() != ItemType {
 			continue
 		}
-		behaviour := itemEntity.Behaviour().(*ItemBehaviour)
+		behaviour, ok := itemEntity.Behaviour().(mutableItemStack)
+		if !ok {
+			continue
+		}
 		stack := behaviour.Item()
 		added, _ := b.inv.AddItem(stack)
 		if added == 0 {

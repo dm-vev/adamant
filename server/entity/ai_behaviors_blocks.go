@@ -62,6 +62,12 @@ func findManhattanBox(origin cube.Pos, h, v int, match func(cube.Pos) bool) (cub
 	return found, ok
 }
 
+// sheepGrass reports whether pos holds a grass block.
+func sheepGrass(tx *world.Tx, pos cube.Pos) bool {
+	_, ok := tx.Block(pos).(block.Grass)
+	return ok
+}
+
 // collisionEmpty reports if the block at pos has no collision shape.
 func collisionEmpty(tx *world.Tx, pos cube.Pos) bool {
 	return len(tx.Block(pos).Model().BBox(pos, tx)) == 0

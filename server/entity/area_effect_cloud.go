@@ -17,22 +17,8 @@ func NewAreaEffectCloud(opts world.EntitySpawnOpts, p potion.Potion) *world.Enti
 	return newLingeringCloud(opts, p, nil)
 }
 
-// newLingeringCloud returns the cloud ThrownLingeringPotion.onHitAsPotion
-// leaves: radius 3 shrinking by 0.5 a use and 3/600 a tick for 600 ticks
-// after a wait of 10, a quarter of the potion's durations, effects again
-// after AreaEffectCloud's reapplication delay of 20 ticks.
-func newLingeringCloud(opts world.EntitySpawnOpts, p potion.Potion, owner *world.EntityHandle) *world.EntityHandle {
-	return opts.New(entityAreaEffectCloudType, AreaEffectCloudBehaviourConfig{
-		Potion:             p,
-		Radius:             3,
-		RadiusUseGrowth:    -0.5,
-		RadiusTickGrowth:   -3.0 / 600,
-		Duration:           30 * time.Second,
-		ReapplicationDelay: time.Second,
-		WaitTime:           time.Second / 2,
-		DurationScale:      0.25,
-		Owner:              owner,
-	})
+func (AreaEffectCloudBehaviourConfig) cloudType() world.EntityType {
+	return entityAreaEffectCloudType
 }
 
 // newCreeperCloud returns the cloud Creeper.spawnLingeringCloud leaves of
@@ -145,27 +131,6 @@ func (areaEffectCloudType) EncodeNBT(data *world.EntityData) map[string]any {
 		m["ParticleId"] = int32(a.conf.Particle)
 	}
 	return m
-}
-
-// newDragonBreathCloud returns a cloud of dragon's breath, as the ender
-// dragon breathes and its fireballs leave: Instant Damage of the amplifier,
-// lasting the ticks given, that a glass bottle may collect.
-func newDragonBreathCloud(pos mgl64.Vec3, owner *world.EntityHandle, radius float64, ticks int, radiusPerTick float64, amplifier int) *world.EntityHandle {
-	p := potion.Harming()
-	if amplifier > 0 {
-		p = potion.StrongHarming()
-	}
-	return world.EntitySpawnOpts{Position: pos}.New(entityAreaEffectCloudType, AreaEffectCloudBehaviourConfig{
-		Potion:             p,
-		Radius:             radius,
-		RadiusTickGrowth:   radiusPerTick,
-		Duration:           time.Duration(ticks) * time.Second / 20,
-		ReapplicationDelay: time.Second,
-		WaitTime:           time.Second,
-		DurationScale:      0.25,
-		Owner:              owner,
-		Particle:           CloudParticleDragonBreath,
-	})
 }
 
 // durationToTicks converts a duration to the tick units used in NBT payloads.

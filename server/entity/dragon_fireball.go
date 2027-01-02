@@ -1,8 +1,11 @@
 package entity
 
 import (
+	"time"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/block/cube/trace"
+	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -49,6 +52,27 @@ func dragonFireballHit(e *Ent, tx *world.Tx, res trace.Result) {
 	}
 	tx.AddEntity(newDragonBreathCloud(pos, owner, 3, 600, float64(float32(7-3)/600), 1))
 	tx.PlaySound(e.Position(), sound.Custom{Name: "entity.dragon_fireball.explode", Volume: 1, Pitch: 1})
+}
+
+// newDragonBreathCloud returns a cloud of dragon's breath, as the ender
+// dragon breathes and its fireballs leave: Instant Damage of the amplifier,
+// lasting the ticks given, that a glass bottle may collect.
+func newDragonBreathCloud(pos mgl64.Vec3, owner *world.EntityHandle, radius float64, ticks int, radiusPerTick float64, amplifier int) *world.EntityHandle {
+	p := potion.Harming()
+	if amplifier > 0 {
+		p = potion.StrongHarming()
+	}
+	return newCloud(world.EntitySpawnOpts{Position: pos}, AreaEffectCloudBehaviourConfig{
+		Potion:             p,
+		Radius:             radius,
+		RadiusTickGrowth:   radiusPerTick,
+		Duration:           time.Duration(ticks) * time.Second / 20,
+		ReapplicationDelay: time.Second,
+		WaitTime:           time.Second,
+		DurationScale:      0.25,
+		Owner:              owner,
+		Particle:           CloudParticleDragonBreath,
+	})
 }
 
 func spawnDragonFireballFrom(owner *Ent, pos, target mgl64.Vec3, tx *world.Tx) {

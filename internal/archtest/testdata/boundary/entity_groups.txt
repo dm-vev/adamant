@@ -37,6 +37,7 @@ ai_behaviors_jump.go ai
 ai_behaviors_move.go ai
 ai_brain.go ai
 ai_brain_memory.go ai
+ai_breeding.go ai
 ai_controls.go ai
 ai_fly_evaluator.go ai
 ai_goal.go ai
@@ -78,7 +79,6 @@ attribute.go core
 axolotl.go aquatic
 axolotl_ai.go aquatic
 baby.go passive
-base_behaviour.go object
 bat.go passive
 bee.go passive
 bee_ai.go passive
@@ -140,6 +140,7 @@ enderman.go hostile
 enderman_ai.go hostile
 enderman_carry.go hostile
 ent.go core
+entity_contracts.go core
 equine_horses.go passive
 evoker_fangs.go object
 experience.go object
@@ -246,7 +247,6 @@ panda_ai.go passive
 panic.go ai
 parrot.go passive
 parrot_ai.go passive
-passive.go passive
 patrol.go villager
 phantom.go hostile
 phantom_ai.go hostile

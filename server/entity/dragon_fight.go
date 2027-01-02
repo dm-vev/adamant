@@ -352,7 +352,7 @@ func (f *dragonFight) TryRespawn(tx *world.Tx) bool {
 	center := f.data.ExitPortal.Side(cube.FaceUp)
 	var ids []int64
 	for _, face := range cube.HorizontalFaces() {
-		pos := center.Add(golemScale(golemFaceOffset(face), 3))
+		pos := center.Add(scalePos(cube.Pos{}.Side(face), 3))
 		box := cube.Box(float64(pos[0]), float64(pos[1]), float64(pos[2]), float64(pos[0]+1), float64(pos[1]+1), float64(pos[2]+1))
 		before := len(ids)
 		for e := range tx.EntitiesWithin(box.Grow(2)) {

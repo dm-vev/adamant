@@ -113,6 +113,69 @@ func TestAIMountTamingThreshold(t *testing.T) {
 	})
 }
 
+func TestAIBreedGoalPartner(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	mustDo(t, w, func(tx *world.Tx) {
+		add := func(x float64) *Sheep {
+			s := tx.AddEntity(NewSheep(world.EntitySpawnOpts{Position: mgl64.Vec3{x, 64, .5}})).(*Sheep)
+			s.breedingState().inLove = 2
+			return s
+		}
+		self, near, far := add(.5), add(1.5), add(3.5)
+		m := self.behaviour().ai.Mob(self.Ent, self)
+		g := newBreedGoal(1)
+		near.behaviour().panic = &panicGoal{running: true}
+		if !g.CanUse(m) || g.partner != far.H() || !g.CanContinueToUse(m) {
+			t.Fatal("goal did not skip the panicking partner")
+		}
+		near.behaviour().panic.running = false
+		g.Stop(m)
+		if !g.CanUse(m) || g.partner != near.H() {
+			t.Fatal("goal did not choose the nearest eligible partner")
+		}
+		tickAgeing(near, tx)
+		if !g.CanContinueToUse(m) {
+			t.Fatal("goal stopped before love expired")
+		}
+		tickAgeing(near, tx)
+		if g.CanContinueToUse(m) {
+			t.Fatal("goal continued after love expired")
+		}
+	})
+}
+
+func TestAISheepGraze(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	mustDo(t, w, func(tx *world.Tx) {
+		ground := cube.Pos{1, 63, 1}
+		opts := world.EntitySpawnOpts{Position: ground.Side(cube.FaceUp).Vec3Middle()}
+		lamb := tx.AddEntity(opts.New(entitySheepType, sheepConfig{AgeTicks: -2400, Sheared: true})).(*Sheep)
+		b := lamb.behaviour()
+		g := newEatBlockGoal(b.ate)
+		graze := func(floor world.Block) {
+			tx.SetBlock(ground, floor, nil)
+			g.eatAnimationTick = adjustedTickDelay(g, 4) + 1
+			g.Tick(b.ai.Mob(lamb.Ent, lamb))
+		}
+		graze(block.Dirt{})
+		if !lamb.Sheared() || b.ageTicks != -2400 {
+			t.Fatal("grazing dirt changed the lamb")
+		}
+		b.breeding.ageLocked = true
+		graze(block.Grass{})
+		if _, dirt := tx.Block(ground).(block.Dirt); !dirt || lamb.Sheared() || b.ageTicks != -2400 {
+			t.Fatal("a growth-locked lamb should eat grass and regrow wool without ageing")
+		}
+		b.breeding.ageLocked = false
+		graze(block.Grass{})
+		if b.ageTicks != -1200 {
+			t.Errorf("age after grazing = %d, want -1200", b.ageTicks)
+		}
+	})
+}
+
 func TestAIMountBreeding(t *testing.T) {
 	w := world.Config{Entities: DefaultRegistry, Synchronous: true}.New()
 	defer w.Close()

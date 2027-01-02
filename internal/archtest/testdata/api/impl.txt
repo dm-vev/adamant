@@ -3961,6 +3961,7 @@ server/entity.AreaEffectCloudBehaviour	protocol/bedrock/session.effectBearer	*
 server/entity.AreaEffectCloudBehaviour	protocol/bedrock/session.owned	*
 server/entity.AreaEffectCloudBehaviour	server/entity.Behaviour	*
 server/entity.AreaEffectCloudBehaviour	server/entity.portalTravelComputerProvider	*
+server/entity.AreaEffectCloudBehaviourConfig	server/entity.cloudConfig	value
 server/entity.AreaEffectCloudBehaviourConfig	server/world.EntityConfig	value
 server/entity.Armadillo	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.Armadillo	protocol/bedrock/session.baby	*
@@ -4958,6 +4959,7 @@ server/entity.Husk	server/world.TickerEntity	value
 server/entity.IndirectMagicDamageSource	server/world.DamageSource	value
 server/entity.ItemBehaviour	server/entity.Behaviour	*
 server/entity.ItemBehaviour	server/entity.lootItem	*
+server/entity.ItemBehaviour	server/entity.mutableItemStack	*
 server/entity.ItemBehaviour	server/entity.pistonMovable	*
 server/entity.ItemBehaviour	server/entity.portalTravelComputerProvider	*
 server/entity.ItemStackSizeAction	server/world.EntityAction	value

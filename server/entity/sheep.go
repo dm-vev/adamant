@@ -4,7 +4,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
@@ -117,11 +116,6 @@ func (b *sheepBehaviour) ate(m *Mob) {
 	}
 }
 
-// sheepGrass reports whether pos holds a grass block.
-func sheepGrass(tx *world.Tx, pos cube.Pos) bool {
-	_, ok := tx.Block(pos).(block.Grass)
-	return ok
-}
 func (s *Sheep) Health() float64    { return s.behaviour().health }
 func (s *Sheep) MaxHealth() float64 { return s.behaviour().maxHealth }
 func (s *Sheep) SetMaxHealth(v float64) {
