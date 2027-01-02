@@ -149,6 +149,16 @@ func (a *AreaEffectCloudBehaviour) Effects() []effect.Effect {
 	return append(a.conf.Potion.Effects(), a.conf.Effects...)
 }
 
+// Potion IDs are bytes. Share their immutable effect templates across scans
+// while Effects still returns an independent slice to callers.
+var cloudPotionEffects = func() [256][]effect.Effect {
+	var effects [256][]effect.Effect
+	for id := range effects {
+		effects[id] = potion.From(int32(id)).Effects()
+	}
+	return effects
+}()
+
 // Tick ports AreaEffectCloud.serverTick: after its wait time the cloud
 // shrinks or grows every tick, ends once its duration has passed, and every
 // five ticks gives its effects to the living entities in reach.
@@ -202,8 +212,8 @@ func (a *AreaEffectCloudBehaviour) viewState(e *Ent, tx *world.Tx) {
 // were given them within the reapplication delay. Instant effects apply at
 // half strength. It reports if the cloud changed.
 func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *world.Tx) bool {
-	effects := a.Effects()
-	if len(effects) == 0 {
+	base := cloudPotionEffects[a.conf.Potion.Uint8()]
+	if len(base) == 0 && len(a.conf.Effects) == 0 {
 		clear(a.targets)
 		return false
 	}
@@ -221,19 +231,8 @@ func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *wo
 			continue
 		}
 		a.targets[e.H()] = ent.Age() + a.conf.ReapplicationDelay
-		for _, eff := range effects {
-			if lasting, ok := eff.Type().(effect.LastingType); ok {
-				if eff.Infinite() {
-					l.AddEffect(effect.NewInfinite(lasting, eff.Level()))
-					continue
-				}
-				if dur, ok := scaleEffectDuration(eff.Duration(), a.conf.DurationScale); ok {
-					l.AddEffect(effect.New(lasting, eff.Level(), dur))
-				}
-				continue
-			}
-			l.AddEffect(effect.NewInstantWithPotency(eff.Type(), eff.Level(), 0.5))
-		}
+		a.giveEffects(l, base)
+		a.giveEffects(l, a.conf.Effects)
 		update = true
 		if a.conf.RadiusUseGrowth != 0 {
 			if a.radius += a.conf.RadiusUseGrowth; a.radius < 0.5 {
@@ -249,6 +248,22 @@ func (a *AreaEffectCloudBehaviour) applyEffects(pos mgl64.Vec3, ent *Ent, tx *wo
 		}
 	}
 	return update
+}
+
+func (a *AreaEffectCloudBehaviour) giveEffects(l Living, effects []effect.Effect) {
+	for _, eff := range effects {
+		if lasting, ok := eff.Type().(effect.LastingType); ok {
+			if eff.Infinite() {
+				l.AddEffect(effect.NewInfinite(lasting, eff.Level()))
+				continue
+			}
+			if dur, ok := scaleEffectDuration(eff.Duration(), a.conf.DurationScale); ok {
+				l.AddEffect(effect.New(lasting, eff.Level(), dur))
+			}
+			continue
+		}
+		l.AddEffect(effect.NewInstantWithPotency(eff.Type(), eff.Level(), 0.5))
+	}
 }
 
 // scaleEffectDuration scales a lasting effect duration for an area effect cloud,

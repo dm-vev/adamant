@@ -3,6 +3,7 @@ package entity
 import (
 	"math"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl32"
@@ -93,12 +94,27 @@ func itemEscape(point, velocity mgl32.Vec3, body, single cube.BBox32, shapes []c
 	return result
 }
 
+// itemEscapeBlockFlags uses the registry's encoded name for ordinary states,
+// avoiding a fresh properties map. Block entities need their live state.
+func itemEscapeBlockFlags(tx *world.Tx, pos cube.Pos, b world.Block) (bool, uint64) {
+	if _, air := b.(block.Air); air {
+		return false, 0
+	}
+	if reg, ok := tx.World().BlockRegistry().(*world.BasicBlockRegistry); ok {
+		if rid, ok := tx.BlockRID(pos); ok && !reg.NBTBlock(rid) {
+			name, _, _ := reg.RuntimeIDToStateView(rid)
+			return nativeItemEscapeFlags(name)
+		}
+	}
+	name, _ := b.EncodeBlock()
+	return nativeItemEscapeFlags(name)
+}
+
 func (i *ItemBehaviour) pushOutOfBlocks(e *Ent, tx *world.Tx) {
 	pos := e.Position()
 	cell := cube.PosFromVec3(pos)
 	current := tx.Block(cell)
-	name, _ := current.EncodeBlock()
-	pushes, properties := nativeItemEscapeFlags(name)
+	pushes, properties := itemEscapeBlockFlags(tx, cell, current)
 	i.passive.mc.NoBlockCollisions = false
 	i.passive.mc.depenetrationBits &^= 8
 	if !pushes {
@@ -128,8 +144,8 @@ func (i *ItemBehaviour) pushOutOfBlocks(e *Ent, tx *world.Tx) {
 	}
 	var neighbours uint8
 	for face := cube.FaceDown; face <= cube.FaceEast; face++ {
-		name, _ := tx.Block(cell.Side(face)).EncodeBlock()
-		if pushes, _ := nativeItemEscapeFlags(name); pushes {
+		neighbour := cell.Side(face)
+		if pushes, _ := itemEscapeBlockFlags(tx, neighbour, tx.Block(neighbour)); pushes {
 			neighbours |= 1 << face
 		}
 	}
