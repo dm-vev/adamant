@@ -35,3 +35,13 @@ func TestLegacyType3FrequencyMatchesMineshafts(t *testing.T) {
 		t.Fatalf("%d of 40000 chunks pass a frequency of 0.004", n)
 	}
 }
+
+func TestAdaptItemFrameEntitiesPreservesBeyondChunk(t *testing.T) {
+	out, err := (Placement{BeyondChunk: true}).AdaptItemFrameEntities()
+	if err != nil {
+		t.Fatalf("AdaptItemFrameEntities: %v", err)
+	}
+	if !out.BeyondChunk {
+		t.Fatal("AdaptItemFrameEntities dropped BeyondChunk=true")
+	}
+}

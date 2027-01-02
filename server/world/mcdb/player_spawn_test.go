@@ -3,6 +3,7 @@ package mcdb
 import (
 	"testing"
 
+	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/google/uuid"
 )
@@ -44,5 +45,64 @@ func TestPlayerSpawnPositionRoundTrip(t *testing.T) {
 	}
 	if _, ok, err := db.LoadPlayerSpawnPosition(alex); ok || err != nil {
 		t.Errorf("spawn point of another player: %t, %v", ok, err)
+	}
+}
+
+func TestLoadPlayerSpawnPositionRejectsBadTypes(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	id := uuid.New()
+	serverKey := "player_server_" + id.String()
+	pd, err := nbt.MarshalEncoding(playerData{UUID: id.String(), ServerID: serverKey}, nbt.LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := nbt.MarshalEncoding(map[string]any{
+		"SpawnX": "not-an-int",
+		"SpawnY": int32(64),
+		"SpawnZ": int32(0),
+	}, nbt.LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ldb.Put([]byte("player_"+id.String()), pd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ldb.Put([]byte(serverKey), sd, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := db.LoadPlayerSpawnPosition(id); err == nil {
+		t.Fatal("expected error for non-int32 SpawnX")
+	}
+}
+
+func TestSavePlayerSpawnPositionRecreatesDanglingServerData(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	id := uuid.New()
+	serverKey := "player_server_" + id.String()
+	pd, err := nbt.MarshalEncoding(playerData{UUID: id.String(), ServerID: serverKey}, nbt.LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ldb.Put([]byte("player_"+id.String()), pd, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := cube.Pos{10, 64, -20}
+	if err := db.SavePlayerSpawnPosition(id, want); err != nil {
+		t.Fatalf("SavePlayerSpawnPosition failed on dangling player record: %v", err)
+	}
+	got, ok, err := db.LoadPlayerSpawnPosition(id)
+	if err != nil || !ok || got != want {
+		t.Fatalf("LoadPlayerSpawnPosition = (%v, %t, %v), want (%v, true, nil)", got, ok, err, want)
 	}
 }

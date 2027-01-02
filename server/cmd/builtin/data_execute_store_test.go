@@ -98,3 +98,161 @@ func TestScoreboardPlayersSelectorsAndReset(t *testing.T) {
 		}
 	})
 }
+
+func TestExecuteStoreIfUnlessFailureStoresZero(t *testing.T) {
+	prev := commandServer
+	commandServer = nil
+	t.Cleanup(func() { commandServer = prev })
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	execute := cmd.New("execute", "", nil, executeCommand{})
+	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{0, 64, 0})
+		m := tx.World().Scoreboard()
+		if err := m.AddObjective("cond", "cond", scoreboard.Dummy); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.SetScore("cond", "S", 9); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.SetScore("cond", "R", 9); err != nil {
+			t.Fatal(err)
+		}
+		src := consoleTestSource{pos: mgl64.Vec3{0, 64, 0}, out: &cmd.Output{}}
+		execute.Execute("store success score S cond if block 0 64 0 minecraft:diamond_block", src, tx)
+		if v, ok := m.Score("cond", "S"); !ok || v != 0 {
+			t.Fatalf("store success on failed if = %d/%v, want 0", v, ok)
+		}
+		execute.Execute("store result score R cond unless block 0 64 0 minecraft:air", src, tx)
+		if v, ok := m.Score("cond", "R"); !ok || v != 0 {
+			t.Fatalf("store result on failed unless = %d/%v, want 0", v, ok)
+		}
+	})
+}
+
+func TestExecuteStoreConditionalFailureAndNestedExecute(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	defer w.Close()
+
+	prevServer := commandServer
+	prev := map[string]cmd.Command{}
+	for _, name := range []string{"execute", "time", "setblock", "scoreboard"} {
+		if c, ok := cmd.ByAlias(name); ok {
+			prev[name] = c
+		}
+	}
+	defer func() {
+		commandServer = prevServer
+		for _, c := range prev {
+			cmd.Register(c)
+		}
+	}()
+	commandServer = executeDimensionAdapter{world: w}
+	cmd.Register(cmd.New("time", "", nil, timeQueryCommand{}))
+	cmd.Register(cmd.New("setblock", "", nil, setBlockCommand{}))
+	cmd.Register(cmd.New("scoreboard", "", nil, scoreboardObjectiveAdd{}, scoreboardScoreSet{}, scoreboardScoreGet{}))
+	execute := cmd.New("execute", "", nil, executeCommand{})
+	cmd.Register(execute)
+
+	<-w.Exec(func(tx *world.Tx) {
+		_ = tx.Block(cube.Pos{0, 64, 0})
+		m := tx.World().Scoreboard()
+		if err := m.AddObjective("obj", "obj", scoreboard.Dummy); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.AddObjective("obj2", "obj2", scoreboard.Dummy); err != nil {
+			t.Fatal(err)
+		}
+		src := consoleTestSource{pos: mgl64.Vec3{0, 64, 0}, out: &cmd.Output{}}
+
+		// (a) Failing conditional before `run` must still store (false, 0).
+		if err := m.SetScore("obj", "Fake", 7); err != nil {
+			t.Fatal(err)
+		}
+		execute.Execute("store result score Fake obj if entity @e[type=pig] run setblock 0 64 0 minecraft:stone", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 0 {
+			t.Fatalf("store result after failing if before run = %d/%v, want 0/true", v, ok)
+		}
+		if err := m.SetScore("obj", "Fake", 9); err != nil {
+			t.Fatal(err)
+		}
+		execute.Execute("store success score Fake obj if block 0 64 0 minecraft:diamond_block run setblock 0 64 0 minecraft:stone", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 0 {
+			t.Fatalf("store success after failing if block before run = %d/%v, want 0/true", v, ok)
+		}
+
+		// (b) Nested `execute ... run execute ...` must not double-fire outer storeSource
+		// with the empty inner execute Output (which would overwrite the stored result with 1).
+		w.SetTime(1234)
+		execute.Execute("store result score Fake obj run execute store result score Fake obj2 run time query daytime", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 1234 {
+			t.Fatalf("outer store result for nested execute = %d/%v, want 1234/true", v, ok)
+		}
+		if v, ok := m.Score("obj2", "Fake"); !ok || v != 1234 {
+			t.Fatalf("inner store result for nested execute = %d/%v, want 1234/true", v, ok)
+		}
+		execute.Execute("store success score Fake obj run execute store success score Fake obj2 run setblock 0 400 0 minecraft:stone", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 0 {
+			t.Fatalf("outer store success for failing nested execute = %d/%v, want 0/true", v, ok)
+		}
+		if v, ok := m.Score("obj2", "Fake"); !ok || v != 0 {
+			t.Fatalf("inner store success for failing nested execute = %d/%v, want 0/true", v, ok)
+		}
+	})
+}
+
+func TestExecuteStoreBeforeForkPreservesPassingBranchResult(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	defer w.Close()
+
+	prevServer := commandServer
+	prev := map[string]cmd.Command{}
+	for _, name := range []string{"execute", "time"} {
+		if c, ok := cmd.ByAlias(name); ok {
+			prev[name] = c
+		}
+	}
+	defer func() {
+		commandServer = prevServer
+		for _, c := range prev {
+			cmd.Register(c)
+		}
+	}()
+	commandServer = executeDimensionAdapter{world: w}
+	cmd.Register(cmd.New("time", "", nil, timeQueryCommand{}))
+	execute := cmd.New("execute", "", nil, executeCommand{})
+	cmd.Register(execute)
+
+	w.SetTime(777)
+	<-w.Exec(func(tx *world.Tx) {
+		// Spawn both a passing entity (cow) and failing sibling (zombie) in @e.
+		tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{1, 64, 1}}))
+		tx.AddEntity(entity.NewZombie(world.EntitySpawnOpts{Position: mgl64.Vec3{2, 64, 2}}))
+
+		m := tx.World().Scoreboard()
+		if err := m.AddObjective("obj", "obj", scoreboard.Dummy); err != nil {
+			t.Fatal(err)
+		}
+		src := consoleTestSource{out: &cmd.Output{}}
+
+		// Passing branch followed by or preceded by failing sibling branch must keep 777.
+		execute.Execute("store result score Fake obj as @e if entity @s[type=cow] run time query daytime", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 777 {
+			t.Fatalf("store result before fork = %d/%v, want 777/true", v, ok)
+		}
+
+		// Trailing condition after fork: passing branch must keep 1.
+		_ = m.SetScore("obj", "Fake", 99)
+		execute.Execute("store success score Fake obj as @e if entity @s[type=cow]", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 1 {
+			t.Fatalf("store success trailing condition before fork = %d/%v, want 1/true", v, ok)
+		}
+
+		// When all branches fail, store must record 0.
+		_ = m.SetScore("obj", "Fake", 99)
+		execute.Execute("store result score Fake obj as @e if entity @s[type=pig] run time query daytime", src, tx)
+		if v, ok := m.Score("obj", "Fake"); !ok || v != 0 {
+			t.Fatalf("store result when all branches fail = %d/%v, want 0/true", v, ok)
+		}
+	})
+}

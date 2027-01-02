@@ -117,3 +117,23 @@ func TestCycleAfterTableReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateSeedZero(t *testing.T) {
+	stacks, err := Generate("minecraft:chests/simple_dungeon", 0, Context{})
+	if err != nil {
+		t.Fatalf("Generate with seed=0 failed: %v", err)
+	}
+	if len(stacks) == 0 {
+		t.Fatal("Generate with seed=0 returned empty loot")
+	}
+}
+
+func TestLootCycleAndDepthGuard(t *testing.T) {
+	const name = "minecraft:test/cycle_a"
+	tables[name] = table{Pools: []pool{{Rolls: 1, Entries: []entry{{Type: "minecraft:loot_table", Value: name, Weight: 1}}}}}
+	t.Cleanup(func() { delete(tables, name) })
+
+	if _, err := Generate(name, 1, Context{}); err == nil {
+		t.Fatal("expected cycle error, got nil")
+	}
+}

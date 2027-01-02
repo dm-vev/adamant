@@ -301,3 +301,49 @@ func TestIPBanPrefixes(t *testing.T) {
 		t.Error("the address of an older file bans its network")
 	}
 }
+
+func TestExpiredBanFallsThroughToActiveIPOrCIDRBan(t *testing.T) {
+	now := time.Unix(10000, 0)
+	bans, err := loadBans(filepath.Join(t.TempDir(), "bans.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bans.now = func() time.Time { return now }
+	past := now.Add(-time.Minute)
+
+	aliceKey, _ := identity.OfXUID(steveXUID)
+	if _, err := bans.add(entry{key: aliceKey, name: "Alice", ban: banFields{expires: past}}, "old player ban"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bans.addAddress("192.0.2.8", "old exact ip ban", banFields{expires: past}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bans.addAddress("192.0.2.0/24", "active cidr ban", banFields{}); err != nil {
+		t.Fatal(err)
+	}
+
+	hit, ok := bans.bannedAccount("192.0.2.8", aliceKey)
+	if !ok || !hit.ip || hit.reason != "active cidr ban" {
+		t.Fatalf("bannedAccount = (%+v, %t), want active cidr ban", hit, ok)
+	}
+
+	// Re-add expired entries and verify name-keyed banned() also falls through.
+	if _, err := bans.add(entry{key: aliceKey, name: "Alice", ban: banFields{expires: past}}, "old player ban"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bans.addAddress("192.0.2.8", "old exact ip ban", banFields{expires: past}); err != nil {
+		t.Fatal(err)
+	}
+	hit, ok = bans.banned("192.0.2.8", "Alice")
+	if !ok || !hit.ip || hit.reason != "active cidr ban" {
+		t.Fatalf("banned = (%+v, %t), want active cidr ban", hit, ok)
+	}
+
+	// Verify expired entries were pruned even though an active hit was returned.
+	if got := bans.entries(false); len(got) != 0 {
+		t.Fatalf("expired player ban was not pruned: %v", got)
+	}
+	if got := bans.entries(true); len(got) != 1 || got[0] != "192.0.2.0/24" {
+		t.Fatalf("ip bans after prune = %v, want [192.0.2.0/24]", got)
+	}
+}

@@ -14,6 +14,16 @@ import (
 	"github.com/dm-vev/adamant/server/world/chunk"
 )
 
+func openTestDB(t *testing.T) *DB {
+	t.Helper()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 type fixedColumnValue []byte
 
 func (v fixedColumnValue) get([]byte) ([]byte, error) { return v, nil }
@@ -322,4 +332,30 @@ func TestMissingColumnRejectedBeforeStaging(t *testing.T) {
 	if err := c.StoreColumnActors(markerA, world.Overworld, nil); err == nil || c.Size() != 0 {
 		t.Fatalf("stored nil actors with error %v and %d staged bytes", err, c.Size())
 	}
+}
+
+func TestStoreColumnAtomicityOnEncodeFailure(t *testing.T) {
+	world.DefaultBlockRegistry.Finalize()
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	c := db.BeginCommit().(*Commit)
+	pos := world.ChunkPos{3, 4}
+	badCol := &chunk.Column{
+		Chunk:      chunk.New(world.DefaultBlockRegistry, world.Overworld.Range()),
+		Components: map[string]any{"bad": make(chan int)},
+	}
+	if err := c.StoreColumn(pos, world.Overworld, badCol); err == nil {
+		t.Fatal("expected StoreColumn to fail on unmarshalable components")
+	}
+	c.mu.Lock()
+	nOps := len(c.ops)
+	c.mu.Unlock()
+	if nOps != 0 {
+		t.Fatalf("failed StoreColumn left %d partial ops in Commit, want 0", nOps)
+	}
+	c.Discard()
 }

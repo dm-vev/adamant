@@ -3,9 +3,11 @@ package builtin
 import (
 	"testing"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -51,6 +53,38 @@ func TestExecuteAsAtAndIfBlock(t *testing.T) {
 		cmd.New("execute", "execute", nil, executeCommand{}).Execute("if block 0 64 0 minecraft:dirt run "+probeName, source, tx)
 		if executeContextProbeResult.Position != (mgl64.Vec3{9, 9, 9}) {
 			t.Fatal("execute if block ran despite a mismatched block")
+		}
+	})
+}
+
+func TestExecuteIfBlockAndBlocksBannerAndBeehiveNoPanic(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	execute := cmd.New("execute", "", nil, executeCommand{})
+	<-w.Exec(func(tx *world.Tx) {
+		p1 := cube.Pos{0, 64, 0}
+		p2 := cube.Pos{1, 64, 0}
+		d1 := cube.Pos{4, 64, 0}
+		d2 := cube.Pos{5, 64, 0}
+		tx.SetBlock(p1, block.Banner{Colour: item.ColourRed()}, nil)
+		tx.SetBlock(d1, block.Banner{Colour: item.ColourRed()}, nil)
+		tx.SetBlock(p2, block.Beehive{Facing: cube.North}, nil)
+		tx.SetBlock(d2, block.Beehive{Facing: cube.North}, nil)
+
+		out := &cmd.Output{}
+		execute.Execute("if block 0 64 0 minecraft:red_banner[rotation=0]", consoleTestSource{out: out}, tx)
+		if out.ErrorCount() != 0 || out.Result() != 1 {
+			t.Fatalf("if block red_banner: errors=%v result=%d", out.Errors(), out.Result())
+		}
+		out = &cmd.Output{}
+		execute.Execute("if block 1 64 0 minecraft:beehive[facing=north]", consoleTestSource{out: out}, tx)
+		if out.ErrorCount() != 0 || out.Result() != 1 {
+			t.Fatalf("if block beehive: errors=%v result=%d", out.Errors(), out.Result())
+		}
+		out = &cmd.Output{}
+		execute.Execute("if blocks 0 64 0 1 64 0 4 64 0 all", consoleTestSource{out: out}, tx)
+		if out.ErrorCount() != 0 || out.Result() != 2 {
+			t.Fatalf("if blocks banner/beehive: errors=%v result=%d", out.Errors(), out.Result())
 		}
 	})
 }

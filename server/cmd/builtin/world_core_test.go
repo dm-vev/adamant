@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block"
@@ -241,6 +242,105 @@ func TestCloneCopiesBlockEntitiesAndShapes(t *testing.T) {
 	<-w.Exec(func(tx *world.Tx) {
 		if _, ok := tx.Block(door.Add(cube.Pos{0, 0, 4})).(block.IronDoor); !ok {
 			t.Fatalf("cloned lone door half became %#v", tx.Block(door.Add(cube.Pos{0, 0, 4})))
+		}
+	})
+}
+
+func TestSetBlockAndFillAirDestroySucceed(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	defer w.Close()
+	setblock := worldTestCommand("setblock", setBlockCommand{})
+	fill := worldTestCommand("fill", fillCommand{}, fillReplaceCommand{})
+	<-w.Exec(func(tx *world.Tx) {
+		p := cube.Pos{0, 64, 0}
+		tx.SetBlock(p, block.Stone{}, nil)
+		out := runTestCommand(setblock, "0 64 0 minecraft:air destroy", tx)
+		if out.ErrorCount() != 0 || out.Result() == 0 {
+			t.Fatalf("setblock air destroy failed: errors=%v result=%d", out.Errors(), out.Result())
+		}
+		if !isAir(tx.Block(p)) {
+			t.Fatalf("block after setblock air destroy = %v, want air", tx.Block(p))
+		}
+		out = runTestCommand(setblock, "0 64 0 minecraft:air destroy", tx)
+		if out.ErrorCount() == 0 {
+			t.Fatal("setblock air destroy on air unexpectedly succeeded")
+		}
+
+		p1, p2 := cube.Pos{2, 64, 0}, cube.Pos{3, 64, 0}
+		tx.SetBlock(p1, block.Stone{}, nil)
+		tx.SetBlock(p2, block.Dirt{}, nil)
+		out = runTestCommand(fill, "2 64 0 3 64 0 minecraft:air destroy", tx)
+		if out.ErrorCount() != 0 || out.Result() == 0 {
+			t.Fatalf("fill air destroy failed: errors=%v result=%d", out.Errors(), out.Result())
+		}
+		if !isAir(tx.Block(p1)) || !isAir(tx.Block(p2)) {
+			t.Fatalf("blocks after fill air destroy not air: %v %v", tx.Block(p1), tx.Block(p2))
+		}
+		if got := out.Messages()[0].String(); !strings.Contains(got, "2") {
+			t.Fatalf("fill air destroy message = %q, want count 2", got)
+		}
+	})
+}
+
+func TestCloneMoveWaterloggedAndDryOntoWater(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	clone := worldTestCommand("clone", cloneCommand{})
+	<-w.Exec(func(tx *world.Tx) {
+		// Moving a waterlogged slab leaves dry air at the source.
+		srcWL := cube.Pos{0, 64, 0}
+		dstWL := cube.Pos{5, 64, 0}
+		water := block.Water{Depth: 8, Still: true}
+		slab := block.Slab{Block: block.Stone{}}
+		tx.SetBlock(srcWL, slab, nil)
+		tx.SetLiquid(srcWL, water)
+		if out := runTestCommand(clone, "0 64 0 0 64 0 5 64 0 replace move", tx); out.ErrorCount() != 0 {
+			t.Fatalf("clone move waterlogged: %v", out.Errors())
+		}
+		if !isAir(tx.Block(srcWL)) {
+			t.Fatalf("source block after move = %v, want air", tx.Block(srcWL))
+		}
+		if liq, has := tx.Liquid(srcWL); has {
+			t.Fatalf("source liquid after move = %v, want none", liq)
+		}
+		if _, has := tx.Liquid(dstWL); !has {
+			t.Fatal("destination waterlogged slab lost its water")
+		}
+
+		// A dry slab stays dry when cloned onto water.
+		srcDry := cube.Pos{0, 64, 2}
+		dstWater := cube.Pos{5, 64, 2}
+		tx.SetBlock(srcDry, slab, nil)
+		tx.SetBlock(dstWater, water, nil)
+		if out := runTestCommand(clone, "0 64 2 0 64 2 5 64 2", tx); out.ErrorCount() != 0 {
+			t.Fatalf("clone dry onto water: %v", out.Errors())
+		}
+		if liq, has := tx.Liquid(dstWater); has {
+			t.Fatalf("dry slab cloned onto water became waterlogged: %v", liq)
+		}
+	})
+}
+
+func TestWorldBorderCenterRejectsInvalidBounds(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	c := cmd.New("worldborder", "", nil, borderCommand{})
+	<-w.Exec(func(tx *world.Tx) {
+		w.SetBorderCenter(5, -7)
+		for _, args := range []string{
+			"center NaN 0",
+			"center 0 Inf",
+			"center 30000000 0",
+			"center 0 -30000000",
+		} {
+			out := runTestCommand(c, args, tx)
+			if out.ErrorCount() == 0 {
+				t.Fatalf("worldborder %q unexpectedly succeeded", args)
+			}
+			b := w.Border()
+			if b.CenterX != 5 || b.CenterZ != -7 {
+				t.Fatalf("worldborder %q mutated center to (%v, %v)", args, b.CenterX, b.CenterZ)
+			}
 		}
 	})
 }

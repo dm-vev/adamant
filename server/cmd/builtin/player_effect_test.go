@@ -282,3 +282,31 @@ func TestEnchantCommandEnchantsTheItemEveryHoldingMobHolds(t *testing.T) {
 		})
 	}
 }
+
+func TestEffectGiveInstantEffects(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		p := tx.AddEntity(world.EntitySpawnOpts{}.New(player.Type, player.Config{Name: "InstantTarget", Position: mgl64.Vec3{0, 64, 0}})).(*player.Player)
+		before := p.Health()
+		if out := runTestCommand(effectTestCommand(), "give @a minecraft:instant_damage 1 0", tx); out.ErrorCount() != 0 {
+			t.Fatalf("instant_damage failed: %v", out.Errors())
+		}
+		if p.Health() >= before {
+			t.Fatalf("instant_damage did not hurt player: before=%v after=%v", before, p.Health())
+		}
+		before = p.Health()
+		if out := runTestCommand(effectTestCommand(), "give @a minecraft:instant_health 1 0", tx); out.ErrorCount() != 0 {
+			t.Fatalf("instant_health failed: %v", out.Errors())
+		}
+		if p.Health() <= before {
+			t.Fatalf("instant_health did not heal player: before=%v after=%v", before, p.Health())
+		}
+		if out := runTestCommand(effectTestCommand(), "give @a minecraft:saturation 1 0", tx); out.ErrorCount() != 0 {
+			t.Fatalf("saturation failed: %v", out.Errors())
+		}
+		if out := runTestCommand(effectTestCommand(), "give @a minecraft:instant_health infinite 0", tx); out.ErrorCount() == 0 {
+			t.Fatal("instant_health infinite unexpectedly succeeded")
+		}
+	})
+}

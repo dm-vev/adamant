@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/identity"
 	"github.com/dm-vev/adamant/server/player"
 )
@@ -72,5 +73,22 @@ func TestRenameUpdatesTheLists(t *testing.T) {
 	jt.srv.bans.view(func(e *entries) { ban, _ = e.get(k) })
 	if ban.name != "Griefer" {
 		t.Errorf("the ban of an account that did not join was renamed %q", ban.name)
+	}
+}
+
+func TestFollowRenameUpdatesRoles(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := xuidConfig(t, filepath.Join(dir, "white-list.txt"), true)
+	if _, err := srv.SetRole("Steve", client.RoleVisitor, 0); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := identity.OfXUID(steveXUID)
+	if _, _, err := srv.roles.bind(k, "Steve"); err != nil {
+		t.Fatal(err)
+	}
+	srv.followRename(k, "Stephen", "Steve")
+	en, ok := srv.roles.entry(k)
+	if !ok || en.name != "Stephen" {
+		t.Fatalf("role entry after rename = (%+v, %t), want name Stephen", en, ok)
 	}
 }

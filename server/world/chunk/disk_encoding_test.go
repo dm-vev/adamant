@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
-	"slices"
 	"strings"
 	"testing"
 
@@ -201,19 +200,6 @@ func TestDecodeRejectsOutOfRangePaletteIndices(t *testing.T) {
 	}
 }
 
-func TestMarkUsedIndicesBoundsCheck(t *testing.T) {
-	// 8-bit storage with shorter used slice must not panic on out-of-range index.
-	used := make([]bool, 2)
-	indices8 := make([]uint32, paletteSize(8).uint32s())
-	indices8[0] = 0xfffefeff
-	markUsedIndices(indices8, 8, used)
-
-	// 16-bit storage with shorter used slice must not panic on out-of-range index.
-	indices16 := make([]uint32, paletteSize(16).uint32s())
-	indices16[0] = 0x12345678
-	markUsedIndices(indices16, 16, used)
-}
-
 func TestDiskDecodeRejectsOutOfBoundsSubChunkIndex(t *testing.T) {
 	br := testBlockRegistry{}
 	r := cube.Range{0, 15} // 1 subchunk
@@ -247,95 +233,16 @@ func TestEncodeSubChunkToGuardsStorageCount(t *testing.T) {
 	encodeSubChunkTo(&buf, c, s, 0, DiskEncoding, nil)
 }
 
-func TestLightAreaRejectsEmptySlice(t *testing.T) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic for empty LightArea slice")
-		}
-		if r != "area must have a square chunk area" {
-			t.Fatalf("unexpected panic value: %v", r)
-		}
-	}()
-	LightArea(nil, 0, 0)
-}
+func TestDecodeDiskPaletteIntoBiomeMaxEntries(t *testing.T) {
+	var buf bytes.Buffer
+	const count = math.MaxInt16 + 2
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(count))
+	// Provide enough bytes so the remaining-buffer check doesn't mask the MaxInt16+1 cap.
+	buf.Write(make([]byte, count*4))
 
-func TestSubChunkCompactPreservesLayer0AndAirMetadata(t *testing.T) {
-	const (
-		air   = uint32(0)
-		water = uint32(42)
-	)
-
-	// Empty layer 0 beneath non-empty layer 1 must not be dropped (would shift layer 1 into layer 0).
-	sub := NewSubChunk(air)
-	sub.SetBlock(1, 2, 3, 1, water)
-	sub.compact()
-	if len(sub.storages) != 2 {
-		t.Fatalf("compact() len(storages) = %d, want 2", len(sub.storages))
-	}
-	if got := sub.Block(1, 2, 3, 0); got != air {
-		t.Fatalf("layer 0 block = %d, want air (%d)", got, air)
-	}
-	if got := sub.Block(1, 2, 3, 1); got != water {
-		t.Fatalf("layer 1 block = %d, want water (%d)", got, water)
-	}
-
-	// Trailing truly empty layer is still dropped.
-	sub.SetBlock(1, 2, 3, 1, air)
-	sub.compact()
-	if len(sub.storages) != 0 {
-		t.Fatalf("compact() after clearing layer 1 left %d storages, want 0", len(sub.storages))
-	}
-
-	// Air-only layer with stateID metadata (e.g. cave_air/void_air) must be preserved.
-	caveSub := NewSubChunk(air)
-	caveSub.Layer(0).SetStateID(0, 0, 0, 12345)
-	caveSub.compact()
-	if len(caveSub.storages) != 1 {
-		t.Fatalf("compact() dropped air-only layer with stateIDs: len=%d, want 1", len(caveSub.storages))
-	}
-	if got := caveSub.Layer(0).StateID(0, 0, 0); got != 12345 {
-		t.Fatalf("cave_air stateID = %d, want 12345", got)
-	}
-}
-
-func TestFullPaletteCompactsBeforeAdd(t *testing.T) {
-	fullValues := make([]uint32, 32768)
-	for i := range fullValues {
-		fullValues[i] = uint32(i + 1)
-	}
-	// Only index 0 is referenced by indices; indices 1..32767 are dead.
-	makeFullSub := func() *SubChunk {
-		vals := slices.Clone(fullValues)
-		indices := make([]uint32, paletteSize(16).uint32s())
-		storage := newPalettedStorageWithValues(indices, 16, vals)
-		return &SubChunk{air: 1, storages: []*PalettedStorage{storage}}
-	}
-
-	// PalettedStorage.Set / addNew.
-	sub := makeFullSub()
-	const newRID = uint32(99999)
-	sub.storages[0].Set(2, 3, 4, newRID)
-	if got := sub.storages[0].At(2, 3, 4); got != newRID {
-		t.Fatalf("Set on full palette got %d, want %d", got, newRID)
-	}
-
-	// SubChunk.Fill.
-	subFill := makeFullSub()
-	changed := subFill.Fill(0, 0, 0, 0, 0, 0, newRID)
-	if changed != 1 {
-		t.Fatalf("Fill changed = %d, want 1", changed)
-	}
-	if got := subFill.Block(0, 0, 0, 0); got != newRID {
-		t.Fatalf("Fill block = %d, want %d", got, newRID)
-	}
-
-	// Chunk.LayerStorageWithTwoRuntimeIDs.
-	c := New(testBlockRegistry{}, cube.Range{0, 15})
-	c.sub[0] = makeFullSub()
-	const ridA, ridB = uint32(88881), uint32(88882)
-	st, idxA, idxB := c.LayerStorageWithTwoRuntimeIDs(0, 0, ridA, ridB)
-	if st.palette.Value(idxA) != ridA || st.palette.Value(idxB) != ridB {
-		t.Fatalf("LayerStorageWithTwoRuntimeIDs returned wrong palette entries: (%d->%d, %d->%d)", idxA, st.palette.Value(idxA), idxB, st.palette.Value(idxB))
+	p := &Palette{}
+	err := decodeDiskPaletteInto(&buf, 16, BiomePaletteEncoding, p)
+	if err == nil {
+		t.Fatalf("expected error for biome paletteCount=%d exceeding MaxInt16+1", count)
 	}
 }

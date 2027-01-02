@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math"
 	"testing"
 
 	"github.com/dm-vev/adamant/net/nbt"
@@ -140,4 +141,75 @@ func (v *vibrationTestUser) ReceiveVibration(tx *Tx, _, _ cube.Pos, info Vibrati
 func (*vibrationTestUser) RequiresAdjacentChunksToBeTicking() bool { return true }
 func (*vibrationTestUser) VibrationParticle(mgl64.Vec3, int) Particle {
 	panic("particle constructed without any observing players")
+}
+
+type noopVibrationUser struct {
+	sent bool
+}
+
+type noopParticle struct{}
+
+func (noopParticle) Spawn(*World, mgl64.Vec3) {}
+
+type vibrationTestViewer struct {
+	NopViewer
+	handle *EntityHandle
+	pos    mgl64.Vec3
+	seen   []mgl64.Vec3
+}
+
+func (v *vibrationTestViewer) ViewerEntity() *EntityHandle { return v.handle }
+func (v *vibrationTestViewer) ViewParticle(pos mgl64.Vec3, _ Particle) {
+	v.seen = append(v.seen, pos)
+}
+
+func (u *noopVibrationUser) VibrationRadius() int { return 8 }
+func (u *noopVibrationUser) CanReceiveVibration(*Tx, cube.Pos, cube.Pos, GameEvent, GameEventContext) bool {
+	return true
+}
+func (u *noopVibrationUser) ReceiveVibration(*Tx, cube.Pos, cube.Pos, VibrationInfo, float32) {}
+func (u *noopVibrationUser) VibrationParticle(mgl64.Vec3, int) Particle {
+	u.sent = true
+	return noopParticle{}
+}
+
+func TestTickVibrationReloadParticleZeroDistance(t *testing.T) {
+	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	pos := cube.Pos{4, 64, 4}
+	user := &noopVibrationUser{}
+	data := &VibrationData{
+		HasCurrent:     true,
+		ReloadParticle: true,
+		TravelTime:     0,
+		Current: VibrationInfo{
+			Event:    GameEventStep,
+			Distance: 0,
+			Position: pos.Vec3Centre(),
+		},
+	}
+	var seen []mgl64.Vec3
+	<-w.Exec(func(tx *Tx) {
+		e := tx.AddEntity(EntitySpawnOpts{Position: pos.Vec3Centre()}.New(testEntityType{}, testEntityConfig{}))
+		viewer := &vibrationTestViewer{handle: e.H(), pos: pos.Vec3Centre()}
+		cp := chunkPosFromBlockPos(pos)
+		col := tx.chunk(cp)
+		col.viewers[viewer] = struct{}{}
+		w.viewerMu.Lock()
+		w.viewers[&Loader{}] = viewer
+		w.viewerMu.Unlock()
+		w.TickVibrationSystem(tx, pos, user, data)
+		seen = viewer.seen
+	})
+	if data.ReloadParticle {
+		t.Fatalf("expected ReloadParticle to be cleared for zero-distance vibration")
+	}
+	if len(seen) != 1 {
+		t.Fatalf("viewer saw %d particles, want 1", len(seen))
+	}
+	p := seen[0]
+	if math.IsNaN(p[0]) || math.IsNaN(p[1]) || math.IsNaN(p[2]) || math.IsInf(p[0], 0) || math.IsInf(p[1], 0) || math.IsInf(p[2], 0) {
+		t.Fatalf("vibration particle origin contains NaN/Inf: %v", p)
+	}
 }

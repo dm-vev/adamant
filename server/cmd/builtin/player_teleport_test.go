@@ -3,6 +3,7 @@ package builtin
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -118,6 +119,22 @@ func TestSpreadPlayersWithinRangeOnSafeGround(t *testing.T) {
 			if cube.PosFromVec3(pos).Side(cube.FaceDown) == (cube.Pos{0, 63, 0}) {
 				t.Errorf("player placed on lava at %v", pos)
 			}
+		}
+	})
+}
+
+func TestSpreadPlayersCapsUnloadedChunkProbes(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		start := time.Now()
+		dests, ok := computeSpreadPositions(tx, mgl64.Vec3{0, 64, 0}, 1, 1_000_000, -63, 1)
+		elapsed := time.Since(start)
+		if ok || dests != nil {
+			t.Fatalf("computeSpreadPositions unexpectedly succeeded: %v", dests)
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("computeSpreadPositions took %v; expected fast termination via probe cap", elapsed)
 		}
 	})
 }

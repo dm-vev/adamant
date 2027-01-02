@@ -68,3 +68,25 @@ func TestTickQueryReportsTickTimes(t *testing.T) {
 		}
 	})
 }
+
+func TestWorldTickAndForceloadNilTx(t *testing.T) {
+	run := func(name string, fn func(*cmd.Output)) {
+		t.Helper()
+		o := &cmd.Output{}
+		fn(o)
+		if o.ErrorCount() == 0 {
+			t.Errorf("%s with nil tx produced no error", name)
+		}
+	}
+	run("tickRate", func(o *cmd.Output) { (tickRateCommand{Value: 20}).Run(nil, o, nil) })
+	run("tickFreeze", func(o *cmd.Output) { (tickFreezeCommand{}).Run(nil, o, nil) })
+	run("tickUnfreeze", func(o *cmd.Output) { (tickUnfreezeCommand{}).Run(nil, o, nil) })
+	run("tickStep", func(o *cmd.Output) { (tickStepCommand{}).Run(nil, o, nil) })
+	run("tickStepStop", func(o *cmd.Output) { (tickStepStopCommand{}).Run(nil, o, nil) })
+	run("tickSprint", func(o *cmd.Output) { (tickSprintCommand{}).Run(nil, o, nil) })
+	run("tickSprintStop", func(o *cmd.Output) { (tickSprintStopCommand{}).Run(nil, o, nil) })
+	run("forceLoadAdd", func(o *cmd.Output) { (forceLoadAddCommand{}).Run(nil, o, nil) })
+	run("forceLoadRemove", func(o *cmd.Output) { (forceLoadRemoveCommand{}).Run(nil, o, nil) })
+	run("forceLoadRemoveAll", func(o *cmd.Output) { (forceLoadRemoveAllCommand{}).Run(nil, o, nil) })
+	run("forceLoadQuery", func(o *cmd.Output) { (forceLoadQueryCommand{}).Run(nil, o, nil) })
+}

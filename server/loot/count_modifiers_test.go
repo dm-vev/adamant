@@ -8,7 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/enchantment"
 )
 
-func TestFixesRound3ApplyBonusParameters(t *testing.T) {
+func TestApplyBonusParameters(t *testing.T) {
 	t.Run("binomial_with_bonus_count runs extra trials at level 0", func(t *testing.T) {
 		m := modifier{
 			Type:        "minecraft:apply_bonus",
@@ -58,7 +58,7 @@ func TestFixesRound3ApplyBonusParameters(t *testing.T) {
 	})
 }
 
-func TestFixesRound3LimitCount(t *testing.T) {
+func TestLimitCount(t *testing.T) {
 	r := vanilla.NewLegacyRandom(1)
 	c := &Context{Random: &r}
 
@@ -84,7 +84,7 @@ func TestFixesRound3LimitCount(t *testing.T) {
 	}
 }
 
-func TestFixesRound3EnchantedCountIncrease(t *testing.T) {
+func TestEnchantedCountIncrease(t *testing.T) {
 	tool := item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1).
 		WithEnchantments(item.NewEnchantment(enchantment.Looting, 3))
 	r := vanilla.NewLegacyRandom(1)
@@ -105,5 +105,16 @@ func TestFixesRound3EnchantedCountIncrease(t *testing.T) {
 	}, c)
 	if err != nil || it.count != 6 {
 		t.Fatalf("enchanted_count_increase 1 + round(3*1.5): got %d, err=%v, want 6", it.count, err)
+	}
+}
+
+func TestLootCountAbove99(t *testing.T) {
+	r := vanilla.NewLegacyRandom(1)
+	s, err := applyModifiers("minecraft:apple", 120, map[string]any{}, nil, &Context{Random: &r})
+	if err != nil {
+		t.Fatalf("applyModifiers with count=120 failed: %v", err)
+	}
+	if s.Count() != 120 {
+		t.Fatalf("count = %d, want 120", s.Count())
 	}
 }

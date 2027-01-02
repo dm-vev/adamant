@@ -182,3 +182,35 @@ func extractMcworld(t *testing.T, path, dst string) {
 		}
 	}
 }
+
+func TestUnzipWorldRejectsWindowsBackslashZipSlip(t *testing.T) {
+	dir := t.TempDir()
+	for _, bad := range []string{`..\evil.txt`, `sub\..\..\evil.txt`, `\abs.txt`} {
+		archive := filepath.Join(dir, "bad.zip")
+		f, err := os.Create(archive)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(f)
+		w, err := zw.Create(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte("pwned")); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		dest := filepath.Join(dir, "out")
+		if err := os.MkdirAll(dest, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := unzipWorld(archive, dest); err == nil {
+			t.Errorf("unzipWorld accepted malicious entry %q", bad)
+		}
+	}
+}

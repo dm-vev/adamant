@@ -1,12 +1,44 @@
 package cmd
 
 import (
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/dm-vev/adamant/server/world"
 )
+
+func TestOutputConcurrentWrites(t *testing.T) {
+	out := &Output{}
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := range 20 {
+				out.Printf("msg %d-%d", i, j)
+				out.Errorf("err %d-%d", i, j)
+				out.SetResult(i*20 + j)
+				_ = out.MessageCount()
+				_ = out.ErrorCount()
+				_ = out.Messages()
+				_ = out.Errors()
+				_ = out.Result()
+				_ = out.Success()
+			}
+		}(i)
+	}
+	wg.Wait()
+	if out.MessageCount() != 16*20 || out.ErrorCount() != 16*20 {
+		t.Fatalf("counts = %d/%d, want %d/%d", out.MessageCount(), out.ErrorCount(), 16*20, 16*20)
+	}
+	cp := out.WithoutMessages()
+	if cp.MessageCount() != 0 || cp.ErrorCount() != 16*20 {
+		t.Fatalf("WithoutMessages counts = %d/%d", cp.MessageCount(), cp.ErrorCount())
+	}
+	_ = fmt.Sprint(cp.Messages())
+}
 
 func TestOutputSuppressEmptyReleaseAndFinishExecute(t *testing.T) {
 	t.Run("release_last_sees_suppress_after_finishExecute", func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,5 +151,40 @@ func TestSnapshotSequenceOverflow(t *testing.T) {
 	var m manifestState
 	if err := m.apply(binary.AppendUvarint([]byte{recSeqNum}, math.MaxUint64)); err == nil {
 		t.Fatal("accepted a manifest whose next sequence wraps to zero")
+	}
+}
+
+func TestSequenceFollowGuardsUnderflowAndPrevJournal(t *testing.T) {
+	var rec [batchHeaderLen]byte
+	// seq == 0 must not underflow to max uint64.
+	binary.LittleEndian.PutUint64(rec[:8], 0)
+	binary.LittleEndian.PutUint32(rec[8:12], 1)
+	s := sequence{next: 5}
+	err := s.follow(rec[:])
+	if err == nil {
+		t.Fatal("expected error for seq 0 when expecting 5")
+	}
+	if strings.Contains(err.Error(), "18446744073709551615") {
+		t.Fatalf("uint64 underflow in error message: %v", err)
+	}
+
+	// Legacy prevJournal batch with seq <= m.seq is accepted without advancing past next.
+	s = sequence{next: 10, allowPrev: true}
+	binary.LittleEndian.PutUint64(rec[:8], 4)
+	binary.LittleEndian.PutUint32(rec[8:12], 3)
+	if err := s.follow(rec[:]); err != nil {
+		t.Fatalf("prevJournal batch rejected: %v", err)
+	}
+	if s.next != 10 {
+		t.Fatalf("s.next = %d, want 10", s.next)
+	}
+	// Batch spanning m.seq advances s.next to seq+n.
+	binary.LittleEndian.PutUint64(rec[:8], 8)
+	binary.LittleEndian.PutUint32(rec[8:12], 5)
+	if err := s.follow(rec[:]); err != nil {
+		t.Fatalf("spanning prevJournal batch rejected: %v", err)
+	}
+	if s.next != 13 {
+		t.Fatalf("s.next = %d, want 13", s.next)
 	}
 }

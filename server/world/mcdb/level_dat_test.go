@@ -205,3 +205,90 @@ func TestOpenBothLevelDatsBroken(t *testing.T) {
 		}
 	})
 }
+
+func TestReconcileByCheckpointIDWhenTickEqual(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := db.BeginCommit()
+	s := db.Settings().Snapshot()
+	s.CurrentTick = 100
+	s.Time = 111
+	c.SaveSettings(s)
+	if err := c.Commit(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WriteSettings(); err != nil {
+		t.Fatal(err)
+	}
+	older, err := os.ReadFile(filepath.Join(dir, "level.dat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Same CurrentTick, higher checkpoint ID and different Time.
+	c = db.BeginCommit()
+	s = db.Settings().Snapshot()
+	s.CurrentTick = 100
+	s.Time = 222
+	c.SaveSettings(s)
+	if err := c.Commit(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate stale level.dat from checkpoint 1.
+	if err := os.WriteFile(filepath.Join(dir, "level.dat"), older, 0644); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	db, err = (Config{Log: slog.New(slog.NewTextHandler(&logs, nil))}).Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if db.Settings().Time != 222 {
+		t.Fatalf("reconciled time = %d, want 222 (from checkpoint 2)", db.Settings().Time)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("expected WARN log on stale checkpoint_id, got %q", logs.String())
+	}
+}
+
+func TestOpenRecoversCorruptLevelDatFromCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := db.BeginCommit()
+	s := db.Settings().Snapshot()
+	s.CurrentTick = 77
+	s.Time = 333
+	c.SaveSettings(s)
+	if err := c.Commit(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Corrupt level.dat and remove level.dat_old.
+	if err := os.WriteFile(filepath.Join(dir, "level.dat"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(dir, "level.dat_old"))
+
+	db, err = Config{Log: slog.New(slog.DiscardHandler)}.Open(dir)
+	if err != nil {
+		t.Fatalf("expected Open to recover from checkpoint when level.dat is 0 bytes: %v", err)
+	}
+	defer db.Close()
+	if db.Settings().CurrentTick != 77 || db.Settings().Time != 333 {
+		t.Fatalf("recovered settings tick=%d time=%d, want 77/333", db.Settings().CurrentTick, db.Settings().Time)
+	}
+}

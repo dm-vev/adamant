@@ -10,19 +10,9 @@ import (
 	"github.com/google/uuid"
 )
 
-func openTestDB(t *testing.T) *DB {
-	t.Helper()
-	db, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
-
 func TestCommitKeysSeesCommittedState(t *testing.T) {
 	db := openTestDB(t)
-	pfx := []byte("r3:keys:")
+	pfx := []byte("db:keys:")
 	keyExisting := append(slices.Clone(pfx), "a"...)
 	keyDeleted := append(slices.Clone(pfx), "b"...)
 	keyAdded := append(slices.Clone(pfx), "c"...)
@@ -54,7 +44,7 @@ func TestCommitKeysSeesCommittedState(t *testing.T) {
 		t.Fatalf("keys after commit = %v, want %v", got, want)
 	}
 
-	// Also stress concurrent Commit.Commit vs c.keys under -race.
+	// Key iteration may overlap the commit.
 	for i := range 20 {
 		kAdd := append(slices.Clone(pfx), byte('d'+i))
 		cc := db.BeginCommit().(*Commit)

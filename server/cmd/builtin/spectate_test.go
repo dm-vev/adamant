@@ -69,3 +69,49 @@ func TestSpectateFollowsAnEntity(t *testing.T) {
 		}
 	})
 }
+
+func TestTitleTimesValidationAndCrossWorldSpectateRaceFree(t *testing.T) {
+	overworld := world.Config{RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	nether := world.Config{Dim: world.Nether, RandomTickSpeed: -1, Entities: entity.DefaultRegistry}.New()
+	defer overworld.Close()
+	defer nether.Close()
+
+	prevServer := commandServer
+	commandServer = executeDimensionAdapter{world: overworld, nether: nether}
+	defer func() { commandServer = prevServer }()
+	playersAtLevel(t, cmd.LevelGameMaster)
+
+	titleCmd := newTextCommand(commandServer)
+	<-overworld.Exec(func(tx *world.Tx) {
+		tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}}.New(player.Type, player.Config{
+			Name:     "TitlePlayer",
+			Position: mgl64.Vec3{0, 64, 0},
+			GameMode: world.GameModeSpectator,
+		}))
+		for _, bad := range []string{
+			"@a times -1 10 10",
+			"@a times 10 -1 10",
+			"@a times 10 10 -1",
+			"@a times 2147483648 10 10",
+		} {
+			if out := runTestCommand(titleCmd, bad, tx); out.ErrorCount() == 0 {
+				t.Fatalf("title %q unexpectedly succeeded", bad)
+			}
+		}
+		if out := runTestCommand(titleCmd, "@a times 10 20 30", tx); out.ErrorCount() != 0 {
+			t.Fatalf("title valid times returned errors: %v", out.Errors())
+		}
+	})
+
+	// The spectator and the target live in different worlds.
+	var target *world.EntityHandle
+	<-nether.Exec(func(tx *world.Tx) {
+		target = tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0, 64, 0}})).H()
+	})
+	_ = target
+	spec := cmd.New("spectate", "", nil, spectateCommand{})
+	<-overworld.Exec(func(tx *world.Tx) {
+		out := runTestCommand(spec, "@e[type=cow] TitlePlayer", tx)
+		_ = out
+	})
+}

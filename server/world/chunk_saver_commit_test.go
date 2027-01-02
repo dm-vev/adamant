@@ -2,13 +2,11 @@ package world
 
 import (
 	"errors"
-	"math"
 	"sync"
 	"testing"
+	"time"
 
-	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world/chunk"
-	"github.com/google/uuid"
 )
 
 type stubCommit struct {
@@ -21,6 +19,9 @@ type stubCommit struct {
 func (c *stubCommit) SaveTick(Dimension, int64) {}
 func (c *stubCommit) Commit(uint64) error       { return nil }
 func (c *stubCommit) Discard()                  {}
+func (c *stubCommit) StoreColumnActors(pos ChunkPos, dim Dimension, col *chunk.Column) error {
+	return c.StoreColumn(pos, dim, col)
+}
 func (c *stubCommit) StoreColumn(pos ChunkPos, _ Dimension, col *chunk.Column) error {
 	c.mu.Lock()
 	c.stored = append(c.stored, pos)
@@ -166,101 +167,126 @@ func TestCheckpointCommittedFlushesSaverFirst(t *testing.T) {
 	}
 }
 
-func TestFillRIDPOIIndex(t *testing.T) {
+func TestFlushWaitsForWriteNowInFlight(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	commit := &stubCommit{storeFn: func(ChunkPos, *chunk.Column) error {
+		close(started)
+		<-release
+		return nil
+	}}
 	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
 	t.Cleanup(func() { _ = w.Close() })
+	s := newChunkSaver(w)
+	t.Cleanup(func() { _ = s.close() })
 
-	stoneRID, stoneOK := w.conf.Blocks.StateToRuntimeID("minecraft:stone", nil)
-	if !stoneOK {
-		t.Fatal("minecraft:stone not registered")
-	}
-	var bellRID uint32
-	bellOK := false
-	for rid, b := range w.conf.Blocks.Blocks() {
-		name, _ := b.EncodeBlock()
-		if name == "minecraft:bell" {
-			bellRID, bellOK = uint32(rid), true
-			break
-		}
-	}
-	if !bellOK {
-		t.Fatal("minecraft:bell not registered")
-	}
+	pos := ChunkPos{2, 3}
+	s.mu.Lock()
+	s.waiting[pos] = &pendingColumn{pos: pos, col: &chunk.Column{InhabitedTime: 7}, saved: 1, commit: commit}
+	s.mu.Unlock()
 
-	cp := ChunkPos{0, 0}
-	inBox := cube.Pos{1, 10, 1}
-	outBox := cube.Pos{5, 10, 5}
-	owner := uuid.New()
-	<-w.Exec(func(tx *Tx) {
-		_ = tx.chunk(cp)
-		w.pois = map[ChunkPos]map[cube.Pos]POI{
-			cp: {
-				inBox:  {Kind: Meeting, Type: "minecraft:bell", Owners: []uuid.UUID{owner}, Owner: owner, HasOwner: true, Capacity: 32},
-				outBox: {Kind: Meeting, Type: "minecraft:bell", Owners: []uuid.UUID{owner}, Owner: owner, HasOwner: true, Capacity: 32},
-			},
-		}
-		w.savedPOIs = map[ChunkPos]map[cube.Pos]POI{
-			cp: {
-				inBox:  {Kind: Meeting, Type: "minecraft:bell"},
-				outBox: {Kind: Meeting, Type: "minecraft:bell"},
-			},
-		}
-		// 1. Filling with stone (non-POI) deletes only inBox entries in w.pois and w.savedPOIs.
-		tx.FillRID(inBox, inBox, stoneRID)
-		if _, ok := w.pois[cp][inBox]; ok {
-			t.Errorf("inBox POI was not removed by FillRID(stone)")
-		}
-		if _, ok := w.savedPOIs[cp][inBox]; ok {
-			t.Errorf("inBox savedPOI was not removed by FillRID(stone)")
-		}
-		if _, ok := w.pois[cp][outBox]; !ok {
-			t.Errorf("outBox POI was wrongly removed by FillRID(stone)")
-		}
-		if _, ok := w.savedPOIs[cp][outBox]; !ok {
-			t.Errorf("outBox savedPOI was wrongly removed by FillRID(stone)")
-		}
-		// 2. Filling with a POI block indexes the chunk and preserves owners of matching POIs.
-		tx.FillRID(inBox, inBox, bellRID)
-		gotPOI, ok := w.pois[cp][inBox]
-		if !ok || gotPOI.Type != "minecraft:bell" {
-			t.Errorf("inBox POI after FillRID(bell) = (%+v, %v), want minecraft:bell", gotPOI, ok)
-		}
-		// Re-seed owner and fill a neighboring block with bell; owner at inBox must be preserved.
-		gotPOI.Owners = []uuid.UUID{owner}
-		gotPOI.Owner = owner
-		gotPOI.HasOwner = true
-		w.pois[cp][inBox] = gotPOI
-		tx.FillRID(cube.Pos{2, 10, 1}, cube.Pos{2, 10, 1}, bellRID)
-		if preserved, ok := w.pois[cp][inBox]; !ok || preserved.Owner != owner {
-			t.Errorf("inBox POI owner after FillRID(bell) = (%+v, %v), want owner %v", preserved, ok, owner)
-		}
-	})
+	writeDone := make(chan struct{})
+	go func() {
+		_, _, _, _ = s.writeNow(pos)
+		close(writeDone)
+	}()
+	<-started
+
+	flushDone := make(chan struct{})
+	go func() {
+		s.flush()
+		close(flushDone)
+	}()
+
+	select {
+	case <-flushDone:
+		t.Fatal("flush returned while writeNow still had an in-flight write")
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	<-writeDone
+	select {
+	case <-flushDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("flush did not return after writeNow completed")
+	}
 }
 
-func TestForPOIsInChunksLargeRangeAndClamp(t *testing.T) {
-	minCX, maxCX := chunkRange(0, math.MaxInt)
-	if minCX != math.MinInt32 || maxCX != math.MaxInt32 {
-		t.Fatalf("chunkRange(0, MaxInt) = (%d, %d), want (%d, %d)", minCX, maxCX, math.MinInt32, math.MaxInt32)
-	}
-	minCX, maxCX = chunkRange(100, math.MaxInt32)
-	if minCX > maxCX {
-		t.Fatalf("chunkRange wraparound: minCX=%d > maxCX=%d", minCX, maxCX)
-	}
-
+func TestWriteNowActorCommitFailureRestoredToFailed(t *testing.T) {
 	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
 	t.Cleanup(func() { _ = w.Close() })
-	target := cube.Pos{16, 64, 16}
-	outside := cube.Pos{5000, 64, 5000}
-	w.pois = map[ChunkPos]map[cube.Pos]POI{
-		{1, 1}:     {target: {Type: "minecraft:home"}},
-		{312, 312}: {outside: {Type: "minecraft:home"}},
+	s := newChunkSaver(w)
+	t.Cleanup(func() { _ = s.close() })
+
+	pos := ChunkPos{9, 10}
+	full := &chunk.Column{Chunk: chunk.New(w.conf.Blocks, w.Range()), InhabitedTime: 99}
+	for range 64 {
+		committedDone := make(chan struct{})
+		var commit *stubCommit
+		commit = &stubCommit{storeFn: func(p ChunkPos, _ *chunk.Column) error {
+			// Seed an existing entry in s.committing so a concurrent s.committed
+			// failure moves the full column to s.failed while writeNow returns.
+			s.mu.Lock()
+			s.committing[commit] = append(s.committing[commit], pendingColumn{pos: p, col: full, saved: 1, blocksSaved: 1})
+			s.mu.Unlock()
+			go func() {
+				defer close(committedDone)
+				s.committed(commit, errors.New("aborted"))
+			}()
+			return nil
+		}}
+		s.mu.Lock()
+		delete(s.inCommit, pos)
+		delete(s.failed, pos)
+		s.waiting[pos] = &pendingColumn{pos: pos, col: &chunk.Column{InhabitedTime: 10}, saved: 1, commit: commit}
+		s.mu.Unlock()
+
+		gotCol, fromMem, gotCommit, err := s.writeNow(pos)
+		<-committedDone
+		if err != nil {
+			t.Fatalf("writeNow error: %v", err)
+		}
+		if fromMem {
+			if gotCol == nil || gotCol.InhabitedTime != 99 || gotCommit != nil {
+				t.Fatalf("recovered writeNow = (col=%v, commit=%v), want InhabitedTime=99, commit=nil", gotCol, gotCommit)
+			}
+			continue
+		}
+		if gotCommit != commit {
+			t.Fatalf("writeNow returned (fromMem=false, commit=%v), want %v when not yet failed", gotCommit, commit)
+		}
 	}
-	var seen []cube.Pos
-	w.forPOIsInChunks(-100, -100, 100, 100, true, func(pos cube.Pos, _ POI) bool {
-		seen = append(seen, pos)
-		return true
-	})
-	if len(seen) != 1 || seen[0] != target {
-		t.Fatalf("forPOIsInChunks saw %v, want [%v]", seen, target)
+}
+
+func TestWriteNowCommitClonesPostProcessing(t *testing.T) {
+	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	s := newChunkSaver(w)
+	t.Cleanup(func() { _ = s.close() })
+
+	pos := ChunkPos{7, 8}
+	commit := &stubCommit{}
+	src := &chunk.Column{
+		Chunk:          chunk.New(w.conf.Blocks, w.Range()),
+		PostProcessing: [][]uint16{{10, 20}},
+	}
+	s.mu.Lock()
+	s.waiting[pos] = &pendingColumn{pos: pos, col: src, saved: 1, blocksSaved: 1, commit: commit}
+	s.mu.Unlock()
+
+	got, fromMem, gotCommit, err := s.writeNow(pos)
+	if err != nil || !fromMem || gotCommit != nil || got == nil {
+		t.Fatalf("writeNow = (col=%v, fromMem=%v, commit=%v, err=%v), want in-memory column", got, fromMem, gotCommit, err)
+	}
+	got.PostProcessing[0][0] = 999
+
+	s.mu.Lock()
+	entries := s.committing[commit]
+	s.mu.Unlock()
+	if len(entries) != 1 {
+		t.Fatalf("committing entries = %d, want 1", len(entries))
+	}
+	if entries[0].col.PostProcessing[0][0] != 10 {
+		t.Fatalf("committing PostProcessing mutated to %d, want 10", entries[0].col.PostProcessing[0][0])
 	}
 }

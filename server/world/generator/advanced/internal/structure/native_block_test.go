@@ -336,3 +336,42 @@ func TestChestStateDeterminesNativePartner(t *testing.T) {
 		})
 	}
 }
+
+func TestBlockEntityPayloadLecternZeroPagesClampsToZero(t *testing.T) {
+	payload, err := BlockEntityPayload(
+		world.BlockState{Name: "minecraft:lectern"},
+		[3]int32{0, 64, 0},
+		map[string]any{
+			"id": "minecraft:lectern",
+			"Book": map[string]any{
+				"id":    "minecraft:written_book",
+				"count": int32(1),
+				"components": map[string]any{
+					"minecraft:written_book_content": map[string]any{
+						"title":  "Empty",
+						"author": "Test",
+						"pages":  []any{},
+					},
+				},
+			},
+			"Page": int32(0),
+		},
+	)
+	if err != nil {
+		t.Fatalf("BlockEntityPayload lectern: %v", err)
+	}
+	if page, ok := nbtInt(payload["page"]); !ok || page != 0 {
+		t.Fatalf("lectern page = %v (%T), want 0", payload["page"], payload["page"])
+	}
+}
+
+func TestBlockEntityPayloadSculkSensorValidatesStateName(t *testing.T) {
+	_, err := BlockEntityPayload(
+		world.BlockState{Name: "minecraft:stone"},
+		[3]int32{0, 64, 0},
+		map[string]any{"id": "minecraft:sculk_sensor"},
+	)
+	if err == nil {
+		t.Fatal("BlockEntityPayload accepted sculk_sensor actor with non-sensor block state")
+	}
+}

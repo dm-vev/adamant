@@ -415,3 +415,24 @@ func TestPrefetchCloseCancelsQueuedReads(t *testing.T) {
 	}
 	<-w.readSlots
 }
+
+func TestTakePrefetchedStateRejectsCommitSourceWhenFromNil(t *testing.T) {
+	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	pos := ChunkPos{4, 5}
+	commit := &stubCommit{}
+	ch := make(chan struct{})
+	close(ch)
+	w.prefetched[pos] = &columnRead{
+		done: ch,
+		col:  &chunk.Column{InhabitedTime: 123},
+		at:   time.Now(),
+		from: commit,
+	}
+
+	col, staged, taken, err := w.takePrefetchedState(pos, nil)
+	if taken || staged || col != nil || err != nil {
+		t.Fatalf("takePrefetchedState(pos, nil) = (col=%v, staged=%v, taken=%v, err=%v), want rejected", col, staged, taken, err)
+	}
+}

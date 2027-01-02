@@ -515,3 +515,22 @@ func TestArgumentKindsRefuse(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorRestrictionsAndNBTCap(t *testing.T) {
+	nonOp := levelSource{level: LevelAll}
+	for _, sel := range []string{"@a", "@e", "@p", "@r", "@n", "@s[nbt={}]"} {
+		if _, err := parseSelector(sel, nonOp); err == nil {
+			t.Errorf("non-op selector %q was accepted", sel)
+		}
+	}
+	if _, err := parseSelector("@s", nonOp); err != nil {
+		t.Errorf("bare @s rejected for non-op: %v", err)
+	}
+	op := levelSource{level: LevelGameMaster}
+	if _, err := parseSelector("@e[nbt={a:1},nbt={b:2},nbt={c:3},nbt={d:4}]", op); err != nil {
+		t.Errorf("4 nbt filters rejected for op: %v", err)
+	}
+	if _, err := parseSelector("@e[nbt={a:1},nbt={b:2},nbt={c:3},nbt={d:4},nbt={e:5}]", op); err == nil {
+		t.Errorf("5 nbt filters accepted")
+	}
+}

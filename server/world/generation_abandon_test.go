@@ -317,3 +317,25 @@ func TestGenerationQueuePrioritizesLiveTask(t *testing.T) {
 		t.Fatalf("task = %v of %p, want the live column %p", task.pos, task.col, live)
 	}
 }
+
+func TestGenerationTaskSkipsReplacedColumn(t *testing.T) {
+	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	pos := ChunkPos{15, 16}
+	staleCol := newQueuedColumn()
+	liveCol := newColumn(chunk.New(w.conf.Blocks, w.Range()))
+	liveCol.markReady()
+
+	<-w.Exec(func(tx *Tx) {
+		w.chunks[pos] = liveCol
+		w.chunkCount.Add(1)
+	})
+	w.runGenerationTask(generationTask{pos: pos, col: staleCol})
+
+	<-w.Exec(func(tx *Tx) {
+		if got := w.chunks[pos]; got != liveCol {
+			t.Fatalf("live column was replaced by stale generation task")
+		}
+	})
+}

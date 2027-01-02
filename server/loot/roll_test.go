@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/server/internal/vanilla"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 )
 
 func TestPoolRollsWithFractionalLuck(t *testing.T) {
@@ -148,5 +150,44 @@ func TestTableReferencePathAndDepth(t *testing.T) {
 	tooDeep := entry{Type: "minecraft:group", Children: []entry{e}}
 	if _, err := expand(tooDeep, ctx); err == nil || !strings.Contains(err.Error(), "depth") || ctx.depth != 0 {
 		t.Fatalf("over depth: err=%v, restored depth=%d", err, ctx.depth)
+	}
+}
+
+func TestSequenceKeepsPrecedingEntries(t *testing.T) {
+	r := vanilla.NewLegacyRandom(1)
+	c := &Context{Random: &r}
+
+	seq := entry{
+		Type: "minecraft:sequence",
+		Children: []entry{
+			{Type: "minecraft:item", Name: "minecraft:diamond", Weight: 1},
+			{Type: "minecraft:empty", Weight: 1},
+			{Type: "minecraft:item", Name: "minecraft:emerald", Weight: 1},
+		},
+	}
+	got, err := expand(seq, c)
+	if err != nil {
+		t.Fatalf("expand sequence failed: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "minecraft:diamond" {
+		t.Fatalf("sequence returned %#v, want [minecraft:diamond]", got)
+	}
+}
+
+func TestLootWeightAndBonusOverflowGuard(t *testing.T) {
+	r := vanilla.NewLegacyRandom(1)
+	_, err := choose([]entry{
+		{Type: "minecraft:item", Name: "minecraft:apple", Weight: math.MaxInt32},
+		{Type: "minecraft:item", Name: "minecraft:stick", Weight: math.MaxInt32},
+	}, &Context{Random: &r})
+	if err == nil {
+		t.Fatal("expected weight sum overflow error")
+	}
+
+	tool := item.NewStack(item.Pickaxe{Tier: item.ToolTierDiamond}, 1).
+		WithForcedEnchantments(item.NewEnchantment(enchantment.Fortune, math.MaxInt32))
+	got := applyBonus(1, modifier{Formula: "minecraft:ore_drops", Enchantment: "minecraft:fortune"}, &Context{Random: &r, ToolStack: tool})
+	if got < 1 {
+		t.Fatalf("applyBonus overflow returned %d", got)
 	}
 }

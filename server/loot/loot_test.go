@@ -205,3 +205,36 @@ func TestDiamondOreFortuneMatchesBonusBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestSetEnchantmentsDeterministicOrder(t *testing.T) {
+	m := modifier{
+		Type: "minecraft:set_enchantments",
+		Enchantments: map[string]any{
+			"minecraft:sharpness":   map[string]any{"type": "minecraft:uniform", "min": 1, "max": 5},
+			"minecraft:unbreaking":  map[string]any{"type": "minecraft:uniform", "min": 1, "max": 3},
+			"minecraft:looting":     map[string]any{"type": "minecraft:uniform", "min": 1, "max": 3},
+			"minecraft:fire_aspect": map[string]any{"type": "minecraft:uniform", "min": 1, "max": 2},
+		},
+	}
+	var baseline []item.Enchantment
+	for i := range 20 {
+		r := vanilla.NewLegacyRandom(42)
+		s, err := applyModifiers("minecraft:diamond_sword", 1, map[string]any{}, []modifier{m}, &Context{Random: &r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		enchants := s.Enchantments()
+		if i == 0 {
+			baseline = enchants
+			continue
+		}
+		if len(enchants) != len(baseline) {
+			t.Fatalf("run %d length mismatch: %v vs %v", i, enchants, baseline)
+		}
+		for j := range enchants {
+			if enchants[j] != baseline[j] {
+				t.Fatalf("run %d non-deterministic enchantments: %v vs %v", i, enchants, baseline)
+			}
+		}
+	}
+}

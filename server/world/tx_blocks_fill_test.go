@@ -101,3 +101,32 @@ func TestTxFillRIDClipsAndPreservesPendingUpdates(t *testing.T) {
 		}
 	})
 }
+
+func TestFillChunkRIDMarksModifiedWhenOnlyMissingBlockStatesCleared(t *testing.T) {
+	w := Config{Provider: NopProvider{}, Generator: NopGenerator{}, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	airRID := w.conf.Blocks.BlockRuntimeID(w.conf.Blocks.Air())
+	pos := ChunkPos{0, 0}
+	target := cube.Pos{2, 64, 3}
+
+	<-w.Exec(func(tx *Tx) {
+		col := tx.chunk(pos)
+		col.markReady()
+		col.modified.Store(false)
+		col.missingBlockStates = map[cube.Pos]pendingMissingBlockState{
+			target: {properties: []string{"facing"}},
+		}
+
+		changed := tx.FillRID(target, target, airRID)
+		if changed != 0 {
+			t.Fatalf("FillRID changed = %d, want 0", changed)
+		}
+		if _, stillPending := col.missingBlockStates[target]; stillPending {
+			t.Fatalf("expected missingBlockStates entry at %v to be cleared", target)
+		}
+		if !col.modified.Load() {
+			t.Fatalf("expected column to be marked modified after clearing missingBlockStates")
+		}
+	})
+}
