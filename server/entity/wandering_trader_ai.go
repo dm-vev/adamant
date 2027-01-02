@@ -17,11 +17,24 @@ const traderSpeed = .7
 func (b *wanderingTraderBehaviour) mobAI() *MobAI { return &b.ai }
 
 func (b *wanderingTraderBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	t := &wanderingTrader{Ent: e}
+	// Keep the same entity identity so MobAI can reuse its Mob across ticks.
+	t, ok := e.living().(*wanderingTrader)
+	if !ok {
+		t = &wanderingTrader{Ent: e}
+	}
 	b.trading.tick(tx, e.data.Pos)
 	b.tickUsingItem(t, tx)
 	b.ai.MovementSpeed, b.ai.EyeHeight = traderSpeed, 1.62
-	return b.ai.Tick(e, t, b.registerGoals)
+	if b.ai.started {
+		return b.ai.Tick(e, t, nil)
+	}
+	home := b.ai.home
+	return b.ai.Tick(e, t, func(m *Mob) {
+		// MobAI defaults a zero-value home to noHome on startup. The
+		// trader has already distinguished these when loading its state.
+		b.ai.home = home
+		b.registerGoals(m)
+	})
 }
 
 // registerGoals ports WanderingTrader.registerGoals.

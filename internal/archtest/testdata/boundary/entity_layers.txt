@@ -96,7 +96,7 @@
 #	vehicle    from core         13
 #	vehicle    from object        1
 #	villager   from ai          205
-#	villager   from core         53
+#	villager   from core         55
 #	villager   from hostile      35
 #	villager   from passive       7
 #	villager   from spawn         4

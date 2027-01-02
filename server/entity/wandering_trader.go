@@ -28,21 +28,17 @@ func (wanderingTraderType) EncodeEntity() string        { return "minecraft:wand
 func (wanderingTraderType) BBox(world.Entity) cube.BBox { return cube.Box(-.3, 0, -.3, .3, 1.95, .3) }
 
 func (wanderingTraderType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
-	c := wanderingTraderConfig{DespawnDelay: int(nbtconv.Int32(s, "DespawnDelay")), Home: readMobHome(s)}
-	if _, ok := s["Health"]; ok {
-		c.Health, c.healthSet = float64(nbtconv.Float32(s, "Health")), true
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.healthSet = h.Current, true
-	}
+	s := merchantState(m)
+	c := wanderingTraderConfig{DespawnDelay: int(nbtconv.Int32(s, "DespawnDelay"))}
+	c.Health, c.MaxHealth, c.healthSet = readMerchantHealth(m, s)
 	c.WanderTarget, c.HasWanderTarget = readMobPosNBT(s["wander_target"])
 	if _, ok := s["Offers"]; ok {
 		c.Offers, c.OffersGenerated = readMerchantOffers(s), true
 	}
-	c.Apply(d)
+	b := c.New()
+	// A saved home at the origin with radius zero is distinct from noHome.
+	b.ai.home = readMobHome(s)
+	d.Data = b
 }
 
 func (wanderingTraderType) EncodeNBT(d *world.EntityData) map[string]any {
@@ -62,21 +58,21 @@ func (wanderingTraderType) EncodeNBT(d *world.EntityData) map[string]any {
 		state["Offers"] = writeMerchantOffers(b.offers)
 	}
 	extraState := mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), state)
-	if !b.hasWanderTarget {
-		delete(extraState, "wander_target")
-	}
-	if !b.ai.home.set() {
-		delete(extraState, "home_pos")
-		delete(extraState, "home_radius")
+	// Clear both locations so a legacy root field cannot reappear on load.
+	for _, key := range []string{"wander_target", "home_pos", "home_radius", "Offers"} {
+		if _, present := state[key]; !present {
+			delete(native, key)
+			delete(extraState, key)
+		}
 	}
 	return mergeNativeMobExtraState(native, extraState)
 }
 
 type wanderingTraderConfig struct {
-	Health          float64
-	DespawnDelay    int
-	WanderTarget    cube.Pos
-	HasWanderTarget bool
+	Health, MaxHealth float64
+	DespawnDelay      int
+	WanderTarget      cube.Pos
+	HasWanderTarget   bool
 	// Home restricts where the trader wanders. The zero value means no home.
 	Home            mobHome
 	Offers          []MerchantOffer
@@ -87,14 +83,17 @@ type wanderingTraderConfig struct {
 func (c wanderingTraderConfig) Apply(d *world.EntityData) { d.Data = c.New() }
 
 func (c wanderingTraderConfig) New() *wanderingTraderBehaviour {
-	if !c.healthSet {
-		c.Health = 20
+	if c.MaxHealth <= 0 || !isFiniteFloat(c.MaxHealth) {
+		c.MaxHealth = 20
+	}
+	if !c.healthSet || !isFiniteFloat(c.Health) {
+		c.Health = c.MaxHealth
 	}
 	if c.Home == (mobHome{}) {
 		c.Home = noHome
 	}
 	b := &wanderingTraderBehaviour{
-		health: NewHealthManager(c.Health, 20), effects: NewEffectManager(),
+		health: NewHealthManager(c.Health, c.MaxHealth), effects: NewEffectManager(),
 		despawnDelay: c.DespawnDelay, wanderTarget: c.WanderTarget, hasWanderTarget: c.HasWanderTarget,
 		offers: c.Offers, offersGenerated: c.OffersGenerated,
 	}

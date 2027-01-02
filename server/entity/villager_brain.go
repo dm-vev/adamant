@@ -473,15 +473,24 @@ func (villagerBabiesSensor) doTick(m *Mob, b *brain) {
 		b.erase(memVisibleVillagerBabies)
 		return
 	}
-	// Keep nearest-first order without building an intermediate list of entities.
-	var babies []*world.EntityHandle
+	// PlayTag reads the handles only during its tick. Refill the existing
+	// list in nearest-first order and release any handles that left range.
+	previous, _ := b.get(memVisibleVillagerBabies)
+	old, _ := previous.([]*world.EntityHandle)
+	babies := old[:0]
 	for _, h := range v.entities {
 		e, ok := h.Entity(m.tx)
 		if ok && isVillagerMob(e) && mobBaby(e) && v.visible(m, e) {
 			babies = append(babies, h)
 		}
 	}
-	b.set(memVisibleVillagerBabies, babies)
+	if len(babies) < len(old) {
+		clear(old[len(babies):])
+	}
+	// At equal length the stored slice already describes the updated list.
+	if len(babies) != len(old) {
+		b.set(memVisibleVillagerBabies, babies)
+	}
 }
 
 // villagerNearestBedSensor ports NearestBedSensor: the nearest bed a baby

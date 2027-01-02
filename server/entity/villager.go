@@ -40,13 +40,13 @@ func (villagerType) BBox(e world.Entity) cube.BBox {
 
 // VillagerBehaviourConfig stores Java villager state decoded from NBT.
 type villagerBehaviourConfig struct {
-	Health                                                                                                     float64
+	Health, MaxHealth                                                                                          float64
 	XP, Level, FoodLevel, RestocksToday, Age                                                                   int
 	Profession, Type                                                                                           string
 	Offers                                                                                                     []MerchantOffer
 	Inventory                                                                                                  []villagerInventorySlot
 	Gossips                                                                                                    []villagerGossip
-	LastGossipDecay, LastRestock                                                                               int64
+	LastGossip, LastGossipDecay, LastRestock, RestockCheckDay                                                  int64
 	LastSlept, GolemDetectedUntil                                                                              int64
 	JobSite, PotentialJobSite, Home, MeetingPoint                                                              cube.Pos
 	HasJobSite, HasPotentialJobSite, HasHome, HasMeetingPoint, HasSlept, Finalized, OffersGenerated, healthSet bool
@@ -63,9 +63,12 @@ func (c villagerBehaviourConfig) New() *villagerBehaviour {
 	if c.Type == "" {
 		c.Type = "minecraft:plains"
 	}
+	if c.MaxHealth <= 0 || !isFiniteFloat(c.MaxHealth) {
+		c.MaxHealth = 20
+	}
 	health := c.Health
-	if !c.healthSet || health <= 0 {
-		health = 20
+	if !c.healthSet || !isFiniteFloat(health) || health <= 0 {
+		health = c.MaxHealth
 	}
 	gossips := make(map[string]map[string]int)
 	for _, g := range c.Gossips {
@@ -81,11 +84,11 @@ func (c villagerBehaviourConfig) New() *villagerBehaviour {
 		}
 	}
 	age, finalized := c.Age, c.Finalized
-	b := &villagerBehaviour{health: NewHealthManager(health, 20), effects: NewEffectManager(),
+	b := &villagerBehaviour{health: NewHealthManager(health, c.MaxHealth), effects: NewEffectManager(),
 		speed:      villagerSpeed,
 		profession: c.Profession, villagerType: c.Type, level: c.Level, xp: max(0, c.XP), foodLevel: max(0, c.FoodLevel), age: age, finalized: finalized, inventory: inv,
 		offers: append([]MerchantOffer(nil), c.Offers...), offersGenerated: c.OffersGenerated, gossips: gossips, lastGossipDecay: c.LastGossipDecay,
-		lastRestock: c.LastRestock, restocksToday: max(0, c.RestocksToday),
+		lastGossip: c.LastGossip, lastRestock: c.LastRestock, restockCheckDay: c.RestockCheckDay, restocksToday: max(0, c.RestocksToday),
 	}
 	b.br = newVillagerBrain(b)
 	b.pending = villagerPendingMemories{jobSite: c.JobSite, home: c.Home, meetingPoint: c.MeetingPoint, potentialJobSite: c.PotentialJobSite,
@@ -240,7 +243,7 @@ func (v *Villager) SetAge(age int) { v.behaviour().age = age }
 // food.
 func (v *Villager) CanBreed() bool {
 	b := v.behaviour()
-	return b.age == 0 && b.sleeping == nil && b.foodLevel+b.foodPoints() >= 12
+	return b.age == 0 && b.sleeping == nil && b.hasFoodPoints(12-b.foodLevel)
 }
 
 // BreedWith creates a child with Java's 50/25/25 biome/parent variant selection.

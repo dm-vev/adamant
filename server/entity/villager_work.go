@@ -423,7 +423,7 @@ func newUseBonemeal(b *villagerBehaviour) *behavior {
 			if tick%10 != 0 || last != 0 && last+160 > tick {
 				return false
 			}
-			if villagerItemCount(b.inventory.Slots(), "minecraft:bone_meal") <= 0 {
+			if !b.hasItems("minecraft:bone_meal", 1) {
 				return false
 			}
 			pickNext(m)
@@ -443,7 +443,7 @@ func newUseBonemeal(b *villagerBehaviour) *behavior {
 			if time < next || crop.Vec3Centre().Sub(m.data.Pos).LenSqr() >= 1 {
 				return
 			}
-			if villagerItemCount(b.inventory.Slots(), "minecraft:bone_meal") > 0 {
+			if b.hasItems("minecraft:bone_meal", 1) {
 				if bm, ok := m.tx.Block(*crop).(item.BoneMealAffected); ok && bm.BoneMeal(*crop, m.tx) != item.BoneMealResultNone {
 					removeInventoryItems(b.inventory, "minecraft:bone_meal", 1)
 					pickNext(m)

@@ -42,19 +42,31 @@ func villagerTargetValid(m *Mob, mem memoryType) *Villager {
 	return v
 }
 
+// The GossipType constants are shared by reputation events, daily decay
+// and weighted transfers. A major positive entry never decays on its own.
+var villagerGossipTypes = map[string]struct {
+	maxValue, dailyDecay, transferDecay, weight int
+}{
+	"major_negative": {maxValue: 100, dailyDecay: 10, transferDecay: 10, weight: -5},
+	"minor_negative": {maxValue: 200, dailyDecay: 20, transferDecay: 20, weight: -1},
+	"minor_positive": {maxValue: 25, dailyDecay: 1, transferDecay: 5, weight: 1},
+	"major_positive": {maxValue: 20, dailyDecay: 0, transferDecay: 20, weight: 5},
+	"trading":        {maxValue: 25, dailyDecay: 2, transferDecay: 20, weight: 1},
+}
+
 func (b *villagerBehaviour) addGossip(target, kind string, amount int) {
-	if target == "" || !villagerGossipType(kind) || amount == 0 {
+	rule, ok := villagerGossipTypes[kind]
+	if target == "" || !ok || amount == 0 {
 		return
 	}
 	if b.gossips[target] == nil {
 		b.gossips[target] = make(map[string]int)
 	}
-	maximum := map[string]int{"major_negative": 100, "minor_negative": 200, "minor_positive": 25, "major_positive": 20, "trading": 25}[kind]
 	value := b.gossips[target][kind] + amount
 	if value < 2 {
 		delete(b.gossips[target], kind)
 	} else {
-		b.gossips[target][kind] = min(value, maximum)
+		b.gossips[target][kind] = min(value, rule.maxValue)
 	}
 	if len(b.gossips[target]) == 0 {
 		delete(b.gossips, target)
@@ -70,8 +82,7 @@ func (b *villagerBehaviour) tickGossip(current int64) {
 	}
 	for target, entries := range b.gossips {
 		for kind, value := range entries {
-			decay := map[string]int{"major_negative": 10, "minor_negative": 20, "minor_positive": 1, "major_positive": 0, "trading": 2}[kind]
-			value -= decay
+			value -= villagerGossipTypes[kind].dailyDecay
 			if value < 2 {
 				delete(entries, kind)
 			} else {
@@ -96,12 +107,6 @@ func (b *villagerBehaviour) gossip(m *Mob, target *Villager, time int64) {
 	b.lastGossip, tb.lastGossip = time, time
 	m.Self.(*Villager).spawnGolemIfNeeded(m.tx, time, 5)
 }
-
-// gossipDecayPerTransfer is GossipType.decayPerTransfer.
-var gossipDecayPerTransfer = map[string]int{"major_negative": 10, "minor_negative": 20, "minor_positive": 5, "major_positive": 20, "trading": 20}
-
-// gossipWeight is GossipType.weight.
-var gossipWeight = map[string]int{"major_negative": -5, "minor_negative": -1, "minor_positive": 1, "major_positive": 5, "trading": 1}
 
 // transferGossip ports GossipContainer.transferFrom: up to count gossips of
 // the source, picked by weighted value, are learned decayed.
@@ -130,7 +135,7 @@ func (b *villagerBehaviour) transferGossip(m *Mob, source *villagerBehaviour, co
 	ranges := make([]int, len(entries))
 	end := 0
 	for i, e := range entries {
-		w := e.value * gossipWeight[e.kind]
+		w := e.value * villagerGossipTypes[e.kind].weight
 		if w < 0 {
 			w = -w
 		}
@@ -148,7 +153,7 @@ func (b *villagerBehaviour) transferGossip(m *Mob, source *villagerBehaviour, co
 	}
 	for i := range picked {
 		e := entries[i]
-		value := e.value - gossipDecayPerTransfer[e.kind]
+		value := e.value - villagerGossipTypes[e.kind].transferDecay
 		if value < 2 {
 			continue
 		}

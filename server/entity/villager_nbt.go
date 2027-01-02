@@ -2,6 +2,7 @@ package entity
 
 import (
 	"encoding/binary"
+	"maps"
 
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
@@ -10,20 +11,50 @@ import (
 	"github.com/google/uuid"
 )
 
-func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
-	source := readNativeMobExtraState(nbt)
-	if source == nil {
-		source = nbt
-	}
-	c := villagerBehaviourConfig{}
-	if _, ok := source["Health"]; ok {
-		if h := float64(nbtconv.Float32(source, "Health")); isFiniteFloat(h) {
-			c.Health, c.healthSet = h, true
+// merchantState returns an owned snapshot. Older saves may split fields
+// between the root and an extended compound, including within VillagerData.
+func merchantState(nbt map[string]any) map[string]any {
+	root := maps.Clone(nbt)
+	delete(root, "adamant:state")
+	delete(root, "adamant:java")
+	return mergeNativeMobNBT(root, readNativeMobExtraState(nbt))
+}
+
+// readMerchantHealth prefers native Current and Base independently. A
+// missing or corrupt field falls back to the extended scalar, then the root.
+func readMerchantHealth(native, state map[string]any) (health, maxHealth float64, healthSet bool) {
+	attr, _ := nativeMobAttribute(native, "minecraft:health")
+	// Check the raw field so a missing Current is distinguishable from zero.
+	for _, value := range [...]any{attr.Raw["Current"], state["Health"], native["Health"]} {
+		if h, ok := merchantHealthNumber(value); ok {
+			health, healthSet = h, true
+			break
 		}
 	}
-	if health, ok := nativeMobAttribute(nbt, "minecraft:health"); ok && isFiniteFloat(health.Current) {
-		c.Health, c.healthSet = health.Current, true
+	for _, value := range [...]any{attr.Base, state["MaxHealth"], native["MaxHealth"]} {
+		if h, ok := merchantHealthNumber(value); ok && h > 0 {
+			maxHealth = h
+			break
+		}
 	}
+	return
+}
+
+func merchantHealthNumber(value any) (float64, bool) {
+	switch value.(type) {
+	case float32, float64:
+		h := nativeNBTNumber(value)
+		return h, isFiniteFloat(h)
+	default:
+		n, ok := nativeNBTInt(value)
+		return float64(n), ok
+	}
+}
+
+func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
+	source := merchantState(nbt)
+	c := villagerBehaviourConfig{}
+	c.Health, c.MaxHealth, c.healthSet = readMerchantHealth(nbt, source)
 	if _, ok := source["Xp"]; ok {
 		c.XP = max(0, int(nbtconv.Int32(source, "Xp")))
 	}
@@ -32,8 +63,10 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 	}
 	c.Finalized = nbtconv.Bool(source, "VillagerDataFinalized")
 	c.FoodLevel = int(nbtconv.Uint8(source, "FoodLevel"))
+	c.LastGossip = nbtconv.Int64(source, "LastGossip")
 	c.LastGossipDecay = nbtconv.Int64(source, "LastGossipDecay")
 	c.LastRestock = nbtconv.Int64(source, "LastRestock")
+	c.RestockCheckDay = nbtconv.Int64(source, "RestockCheckDay")
 	c.RestocksToday = int(nbtconv.Int32(source, "RestocksToday"))
 	c.LastSlept = nbtconv.Int64(source, "VillagerLastSlept")
 	c.HasSlept = nbtconv.Bool(source, "VillagerHasSlept")
@@ -57,12 +90,11 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 		c.Type = villagerString(d, "type", "minecraft:plains")
 		c.Profession = villagerString(d, "profession", "minecraft:none")
 		c.Level = max(1, min(5, int(nbtconv.Int32(d, "level"))))
-		if _, hasType := d["type"]; hasType {
-			if _, hasProfession := d["profession"]; hasProfession {
-				if _, hasLevel := d["level"]; hasLevel {
-					c.Finalized = true
-				}
-			}
+		if _, explicit := source["VillagerDataFinalized"]; !explicit {
+			_, hasType := d["type"]
+			_, hasProfession := d["profession"]
+			_, hasLevel := d["level"]
+			c.Finalized = hasType && hasProfession && hasLevel
 		}
 	}
 	if raw, ok := source["Gossips"]; ok {
@@ -78,7 +110,7 @@ func (villagerType) DecodeNBT(nbt map[string]any, data *world.EntityData) {
 			target := villagerUUIDString(g["Target"])
 			kind := villagerString(g, "Type", "")
 			value := int(nbtconv.Int32(g, "Value"))
-			if target != "" && value >= 2 && villagerGossipType(kind) {
+			if _, known := villagerGossipTypes[kind]; target != "" && value >= 2 && known {
 				c.Gossips = append(c.Gossips, villagerGossip{target, kind, min(value, 200)})
 			}
 		}
@@ -112,8 +144,8 @@ func (villagerType) EncodeNBT(data *world.EntityData) map[string]any {
 	result := map[string]any{"Health": float32(b.health.Health()), "Xp": int32(b.xp), "FoodLevel": uint8(b.foodLevel),
 		"Age": int32(b.age), "VillagerDataFinalized": boolByte(b.finalized), "OffersGenerated": boolByte(b.offersGenerated),
 		"VillagerData": map[string]any{"type": b.villagerType, "profession": b.profession, "level": int32(b.level)},
-		"Inventory":    inventoryRows, "Offers": rows, "Gossips": gossips, "LastGossipDecay": b.lastGossipDecay,
-		"LastRestock": b.lastRestock, "RestocksToday": int32(b.restocksToday)}
+		"Inventory":    inventoryRows, "Offers": rows, "Gossips": gossips, "LastGossip": b.lastGossip, "LastGossipDecay": b.lastGossipDecay,
+		"LastRestock": b.lastRestock, "RestockCheckDay": b.restockCheckDay, "RestocksToday": int32(b.restocksToday)}
 	mem := b.savedMemories()
 	result["VillagerLastSlept"], result["VillagerHasSlept"], result["VillagerGolemDetectedUntil"] = mem.lastSlept, boolByte(mem.hasSlept), mem.golemDetectedUntil
 	if mem.hasJobSite {
@@ -138,6 +170,7 @@ func (villagerType) EncodeNBT(data *world.EntityData) map[string]any {
 	for key, has := range map[string]bool{"VillagerJobSite": mem.hasJobSite, "VillagerHome": mem.hasHome,
 		"VillagerPotentialJobSite": mem.hasPotentialJobSite, "VillagerMeetingPoint": mem.hasMeetingPoint} {
 		if !has {
+			delete(native, key)
 			delete(extraState, key)
 		}
 	}
@@ -329,14 +362,6 @@ func villagerUUIDString(raw any) string {
 type villagerGossip struct {
 	target, kind string
 	value        int
-}
-
-func villagerGossipType(kind string) bool {
-	switch kind {
-	case "major_negative", "minor_negative", "minor_positive", "major_positive", "trading":
-		return true
-	}
-	return false
 }
 
 type villagerInventorySlot struct {

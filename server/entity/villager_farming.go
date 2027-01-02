@@ -18,29 +18,30 @@ type villagerSecondaryPoiSensor struct{ b *villagerBehaviour }
 func (villagerSecondaryPoiSensor) scanRate() int          { return 40 }
 func (villagerSecondaryPoiSensor) requires() []memoryType { return []memoryType{memSecondaryJobSite} }
 func (s villagerSecondaryPoiSensor) doTick(m *Mob, b *brain) {
-	var sites []globalPos
-	if s.b.profession == "minecraft:farmer" {
-		// The stroll behaviour copies its chosen position, so the previous
-		// scan's backing array belongs exclusively to this memory.
-		if previous, ok := b.get(memSecondaryJobSite); ok {
-			sites = previous.([]globalPos)[:0]
-		}
-		dim, centre := m.tx.World().Dimension(), m.BlockPos()
-		for x := -4; x <= 4; x++ {
-			for y := -2; y <= 2; y++ {
-				for z := -4; z <= 4; z++ {
-					p := centre.Add(cube.Pos{x, y, z})
-					if _, ok := m.tx.Block(p).(block.Farmland); ok {
-						sites = append(sites, globalPos{dim: dim, pos: p})
-					}
+	if s.b.profession != "minecraft:farmer" {
+		b.erase(memSecondaryJobSite)
+		return
+	}
+	// The stroll behaviour copies its chosen position, so the previous
+	// scan's backing array belongs exclusively to this memory.
+	previous, _ := b.get(memSecondaryJobSite)
+	old, _ := previous.([]globalPos)
+	sites := old[:0]
+	dim, centre := m.tx.World().Dimension(), m.BlockPos()
+	for x := -4; x <= 4; x++ {
+		for y := -2; y <= 2; y++ {
+			for z := -4; z <= 4; z++ {
+				p := centre.Add(cube.Pos{x, y, z})
+				if _, ok := m.tx.Block(p).(block.Farmland); ok {
+					sites = append(sites, globalPos{dim: dim, pos: p})
 				}
 			}
 		}
 	}
-	if len(sites) > 0 {
-		b.set(memSecondaryJobSite, sites)
-	} else {
+	if len(sites) == 0 {
 		b.erase(memSecondaryJobSite)
+	} else if len(sites) != len(old) {
+		b.set(memSecondaryJobSite, sites)
 	}
 }
 
@@ -253,15 +254,25 @@ func villagerFoodPoints(stack item.Stack) int {
 	}
 	return 0
 }
-func (b *villagerBehaviour) foodPoints() int {
-	points := 0
-	for _, stack := range b.inventory.Items() {
-		points += villagerFoodPoints(stack)
-	}
-	return points
+
+// hasFoodPoints scans non-empty stacks under one inventory read lock.
+// Stop at the first stack that brings the running total to the threshold.
+func (b *villagerBehaviour) hasFoodPoints(needed int) bool {
+	return needed <= 0 || b.inventory.ContainsItemFunc(1, func(stack item.Stack) bool {
+		needed -= villagerFoodPoints(stack)
+		return needed <= 0
+	})
 }
-func (v *Villager) HasExcessFood() bool { return v.behaviour().foodPoints() >= 24 }
-func (v *Villager) WantsMoreFood() bool { return v.behaviour().foodPoints() < 12 }
+
+func (b *villagerBehaviour) hasItems(name string, count int) bool {
+	return b.inventory.ContainsItemFunc(count, func(stack item.Stack) bool {
+		id, _ := stack.Item().EncodeItem()
+		return id == name
+	})
+}
+
+func (v *Villager) HasExcessFood() bool { return v.behaviour().hasFoodPoints(24) }
+func (v *Villager) WantsMoreFood() bool { return !v.behaviour().hasFoodPoints(12) }
 func (v *Villager) EatAndDigestFood() {
 	b := v.behaviour()
 	if b.foodLevel < 12 {
@@ -359,10 +370,10 @@ func newTradeWithVillager() *behavior {
 			b := villagerOf(m)
 			b.gossip(m, target, time)
 			farmer := b.profession == "minecraft:farmer"
-			if b.foodPoints() >= 24 && (farmer || target.WantsMoreFood()) {
+			if b.hasFoodPoints(24) && (farmer || target.WantsMoreFood()) {
 				b.throwHalfStack(m, func(s item.Stack) bool { return villagerFoodPoints(item.NewStack(s.Item(), 1)) > 0 }, target)
 			}
-			if farmer && villagerItemCount(b.inventory.Slots(), "minecraft:wheat") > 32 {
+			if farmer && b.hasItems("minecraft:wheat", 33) {
 				b.throwHalfStack(m, func(s item.Stack) bool { n, _ := s.Item().EncodeItem(); return n == "minecraft:wheat" }, target)
 			}
 			if len(trades) > 0 {
