@@ -117,28 +117,6 @@ func TestPathTablesResetGrowAndWrap(t *testing.T) {
 			t.Fatal("stale floor entry survived generation wrap")
 		}
 	})
-
-	t.Run("groundNodeTableAndWalkTable", func(t *testing.T) {
-		var nt groundNodeTable
-		var arena groundNodeArena
-		nt.reset()
-		for i := range 300 {
-			pos := cube.Pos{i, 1, -i}
-			nt.put(pos, arena.alloc(pos, float64(i), float64(i), nil))
-		}
-		for i := range 300 {
-			n := nt.get(cube.Pos{i, 1, -i})
-			if n == nil || n.g != float64(i) {
-				t.Fatalf("ground node %d lost value: got %v", i, n)
-			}
-		}
-		nt.gen = math.MaxUint32
-		arena.reset()
-		nt.reset()
-		if n := nt.get(cube.Pos{0, 1, 0}); n != nil {
-			t.Fatalf("stale ground node survived wrap: %+v", n)
-		}
-	})
 }
 
 func TestPathScratchReentrantFallback(t *testing.T) {
@@ -341,59 +319,63 @@ func TestPathfindSwimAndAmphibiousReuse(t *testing.T) {
 	})
 }
 
-func TestFindGroundPathWaterFireAndReuse(t *testing.T) {
+// TestCowFollowsNavigatorThroughWindingCorridor checks a cow walks a path
+// with two turns through a corridor one block wide. The path stays within
+// the 16 blocks a cow walks at most, its follow range.
+func TestCowFollowsNavigatorThroughWindingCorridor(t *testing.T) {
 	t.Parallel()
 	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
 	defer w.Close()
-
+	start, goal := cube.Pos{1, 1, 7}, cube.Pos{7, 1, 3}
+	reached := false
 	w.Do(func(tx *world.Tx) {
-		for x := -1; x <= 8; x++ {
-			for z := -2; z <= 2; z++ {
+		for x := 0; x <= 8; x++ {
+			for z := 0; z <= 8; z++ {
 				tx.SetBlock(cube.Pos{x, 0, z}, block.Stone{}, nil)
-			}
-		}
-		// Wall across x=3 with an open gap at z=0.
-		for z := -2; z <= 2; z++ {
-			if z == 0 {
-				continue
-			}
-			tx.SetBlock(cube.Pos{3, 1, z}, block.Stone{}, nil)
-			tx.SetBlock(cube.Pos{3, 2, z}, block.Stone{}, nil)
-		}
-		// Water trench at x=5.
-		for z := -2; z <= 2; z++ {
-			tx.SetBlock(cube.Pos{5, 1, z}, block.Water{Depth: 8, Still: true}, nil)
-		}
-		// Fire on the direct line after the water trench.
-		tx.SetBlock(cube.Pos{6, 1, 0}, block.Fire{}, nil)
-
-		start, goal := cube.Pos{0, 1, 0}, cube.Pos{7, 1, 0}
-		// Blocked when water is disallowed.
-		if p := findGroundPath(tx, start, goal, groundProfile{MaxVisitedNodes: 256, AllowWater: false}); len(p) != 0 {
-			t.Fatalf("expected no path with AllowWater=false, got %v", p)
-		}
-		// Reachable when water is allowed, routes around fire, and is identical across repeated calls.
-		first := findGroundPath(tx, start, goal, groundProfile{MaxVisitedNodes: 256, AllowWater: true})
-		if len(first) == 0 || first[len(first)-1] != goal {
-			t.Fatalf("expected valid path to %v, got %v", goal, first)
-		}
-		for _, pos := range first {
-			if pos == (cube.Pos{6, 1, 0}) {
-				t.Fatalf("expected path to avoid fire at (6,1,0), got %v", first)
-			}
-		}
-		for i := range 5 {
-			again := findGroundPath(tx, start, goal, groundProfile{MaxVisitedNodes: 256, AllowWater: true})
-			if len(again) != len(first) {
-				t.Fatalf("repeat %d length mismatch: %d vs %d", i, len(again), len(first))
-			}
-			for j := range first {
-				if again[j] != first[j] {
-					t.Fatalf("repeat %d pos %d mismatch: %v vs %v", i, j, again[j], first[j])
+				if x == 0 || x == 8 || z == 0 || z == 8 {
+					tx.SetBlock(cube.Pos{x, 1, z}, block.Stone{}, nil)
+					tx.SetBlock(cube.Pos{x, 2, z}, block.Stone{}, nil)
 				}
 			}
 		}
+		for _, wall := range []struct{ x, gap int }{{3, 7}, {5, 1}} {
+			for z := 1; z < 8; z++ {
+				if z == wall.gap {
+					continue
+				}
+				tx.SetBlock(cube.Pos{wall.x, 1, z}, block.Stone{}, nil)
+				tx.SetBlock(cube.Pos{wall.x, 2, z}, block.Stone{}, nil)
+			}
+		}
+		handle := NewCow(world.EntitySpawnOpts{Position: start.Vec3Centre()})
+		tx.AddEntity(handle)
+		ent, ok := handle.Entity(tx)
+		if !ok {
+			t.Fatal("cow did not spawn")
+		}
+		cow := ent.(*Cow)
+		for tick := int64(1); tick <= 5; tick++ {
+			cow.Tick(tx, tick)
+		}
+		ai := &cow.behaviour().ai
+		m := ai.Mob(cow.Ent, cow)
+		ai.Goals.Remove(m, func(Goal) bool { return true })
+		g := goal.Vec3()
+		if !ai.nav.MoveToPos(m, g[0], g[1], g[2], 1) {
+			t.Fatal("cow route through winding corridor was not found")
+		}
+		for tick := int64(6); tick <= 2000; tick++ {
+			cow.Tick(tx, tick)
+			// The path ends within a block of the target, its reach range.
+			if d := cow.Position().Sub(goal.Vec3Centre()); math.Hypot(d[0], d[2]) < 1.5 {
+				reached = true
+				break
+			}
+		}
 	})
+	if !reached {
+		t.Fatal("cow did not reach the target through the winding corridor within 2000 ticks")
+	}
 }
 
 func TestUnreachablePathBackoffAndInvalidation(t *testing.T) {

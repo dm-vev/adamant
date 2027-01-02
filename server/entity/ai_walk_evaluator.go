@@ -1286,6 +1286,18 @@ func fullCollisionCube(tx world.BlockSource, pos cube.Pos, b world.Block) bool {
 	return bb.Min() == (mgl64.Vec3{}) && bb.Max() == (mgl64.Vec3{1, 1, 1})
 }
 
+// isPassable reports whether a loaded block has no collision boxes.
+func isPassable(tx *world.Tx, pos cube.Pos) bool {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	if isAir(b) {
+		return true
+	}
+	return len(b.Model().BBox(pos, tx)) == 0
+}
+
 // isAir reports if a block is air.
 func isAir(b world.Block) bool {
 	_, ok := b.(block.Air)

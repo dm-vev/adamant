@@ -22,10 +22,10 @@ import (
 // target, Java's SPEED_MODIFIER_ATTACKING.
 const endermanSpeedBonus = .15
 
-func endermanState(m *Mob) *speciesState { return m.Behaviour().(*speciesState) }
+func endermanStateOf(m *Mob) *endermanState { return m.Behaviour().(*endermanState) }
 
 // registerEndermanGoals ports Enderman.registerGoals.
-func (s *speciesState) registerEndermanGoals(m *Mob) {
+func (s *endermanState) registerEndermanGoals(m *Mob) {
 	ai := m.AI
 	ai.SetPathfindingMalus(PathWater, -1)
 	ai.Goals.Add(0, newFloatGoal(m))
@@ -46,10 +46,7 @@ func (s *speciesState) registerEndermanGoals(m *Mob) {
 
 // targetSet ports Enderman.setTarget: an enderman with a target screams and
 // moves faster.
-func (s *speciesState) targetSet(m *Mob, target world.Entity) {
-	if s.kind != endermanSpecies {
-		return
-	}
+func (s *endermanState) targetSet(m *Mob, target world.Entity) {
 	creepy := target != nil
 	if creepy {
 		s.targetChangeTime = m.AI.tickCount
@@ -73,8 +70,8 @@ func (s *speciesState) targetSet(m *Mob, target world.Entity) {
 
 // customServerAiStep ports Enderman.customServerAiStep: an enderman in the
 // sun without a target teleports away now and then.
-func (s *speciesState) customServerAiStep(m *Mob) {
-	if s.kind != endermanSpecies || !brightOutside(m.tx) || m.AI.tickCount < s.targetChangeTime+600 {
+func (s *endermanState) customServerAiStep(m *Mob) {
+	if !brightOutside(m.tx) || m.AI.tickCount < s.targetChangeTime+600 {
 		return
 	}
 	br := lightLevelDependentMagicValue(m)
@@ -87,8 +84,8 @@ func (s *speciesState) customServerAiStep(m *Mob) {
 // endermanHurt ports the start of Enderman.hurtServer. It returns false if
 // the enderman dodges the damage, and a function to run once the damage was
 // dealt.
-func (m *speciesMob) endermanHurt(src world.DamageSource) (func(), bool) {
-	mob := m.s().ai.Mob(m.Ent, speciesSelf(m.Ent, endermanSpecies))
+func (m *Enderman) endermanHurt(src world.DamageSource) (func(), bool) {
+	mob := m.s().ai.Mob(m.Ent, m.self)
 	switch src.(type) {
 	case ProjectileDamageSource:
 		if !isPassenger(mob.Self) {
@@ -308,7 +305,7 @@ type endermanLookForPlayerGoal struct {
 }
 
 func (g *endermanLookForPlayerGoal) angerInducing(m *Mob, target world.Entity) bool {
-	return (endermanStaredAt(m, target) || endermanState(m).angryAt(m, target)) && !indirectPassenger(m, target)
+	return (endermanStaredAt(m, target) || endermanStateOf(m).angryAt(m, target)) && !indirectPassenger(m, target)
 }
 
 func (g *endermanLookForPlayerGoal) CanUse(m *Mob) bool {
@@ -325,7 +322,7 @@ func (g *endermanLookForPlayerGoal) CanUse(m *Mob) bool {
 func (g *endermanLookForPlayerGoal) Start(m *Mob) {
 	g.aggroTime = adjustedTickDelay(g, 5)
 	g.teleportTime = 0
-	endermanState(m).staredAt = true
+	endermanStateOf(m).staredAt = true
 }
 
 func (g *endermanLookForPlayerGoal) Stop(m *Mob) {
@@ -436,7 +433,7 @@ func (g *resetUniversalAngerTargetGoal) Start(m *Mob) {
 }
 
 // setCarried sets the block an enderman carries, nil for none.
-func (s *speciesState) setCarried(m *Mob, b world.Block) {
+func (s *endermanState) setCarried(m *Mob, b world.Block) {
 	s.carried = b
 	m.updateState()
 }
@@ -446,7 +443,7 @@ func (s *speciesState) setCarried(m *Mob, b world.Block) {
 type endermanTakeBlockGoal struct{ goalFlags }
 
 func (g *endermanTakeBlockGoal) CanUse(m *Mob) bool {
-	return endermanState(m).carried == nil && !mobGriefingDisabled(m.tx) && m.Random().NextInt(int32(reducedTickDelay(20))) == 0
+	return endermanStateOf(m).carried == nil && !mobGriefingDisabled(m.tx) && m.Random().NextInt(int32(reducedTickDelay(20))) == 0
 }
 
 func (g *endermanTakeBlockGoal) Tick(m *Mob) {
@@ -464,7 +461,7 @@ func (g *endermanTakeBlockGoal) Tick(m *Mob) {
 	}
 	m.tx.SetBlock(pos, nil, nil)
 	m.tx.EmitGameEvent(world.GameEventBlockDestroy, pos.Vec3Centre(), world.GameEventContext{Source: m.Self, AffectedState: b})
-	endermanState(m).setCarried(m, defaultBlockState(b))
+	endermanStateOf(m).setCarried(m, defaultBlockState(b))
 }
 
 // outlineClipReaches reports if a clip of block outlines from one point to
@@ -503,14 +500,14 @@ func defaultBlockState(b world.Block) world.Block {
 type endermanLeaveBlockGoal struct{ goalFlags }
 
 func (g *endermanLeaveBlockGoal) CanUse(m *Mob) bool {
-	return endermanState(m).carried != nil && !mobGriefingDisabled(m.tx) && m.Random().NextInt(int32(reducedTickDelay(2000))) == 0
+	return endermanStateOf(m).carried != nil && !mobGriefingDisabled(m.tx) && m.Random().NextInt(int32(reducedTickDelay(2000))) == 0
 }
 
 func (g *endermanLeaveBlockGoal) Tick(m *Mob) {
 	r := m.Random()
 	p := m.data.Pos
 	pos := cube.Pos{int(math.Floor(p[0] - 1 + r.NextDouble()*2)), int(math.Floor(p[1] + r.NextDouble()*2)), int(math.Floor(p[2] - 1 + r.NextDouble()*2))}
-	s := endermanState(m)
+	s := endermanStateOf(m)
 	if s.carried == nil {
 		return
 	}
@@ -550,9 +547,9 @@ func (g *endermanLeaveBlockGoal) Tick(m *Mob) {
 
 // dropCustomDeathLoot ports Enderman.dropCustomDeathLoot: the block an
 // enderman carries drops as if mined with a silk touch diamond axe.
-func (m *speciesMob) dropCustomDeathLoot(bool, int) {
+func (m *Enderman) dropCustomDeathLoot(bool, int) {
 	s := m.s()
-	if s.kind != endermanSpecies || s.carried == nil {
+	if s.carried == nil {
 		return
 	}
 	breakable, ok := s.carried.(block.Breakable)

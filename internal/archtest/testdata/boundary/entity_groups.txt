@@ -15,6 +15,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -62,6 +63,7 @@ breeding.go passive
 breeze.go hostile
 breeze_ai.go hostile
 breeze_wind_charge.go projectile
+burrower_mobs.go hostile
 camel.go passive
 camel_ai.go passive
 canonical_nbt.go spawn
@@ -73,6 +75,7 @@ conversion.go core
 copper_golem.go passive
 cow.go passive
 creaking.go hostile
+creeper.go hostile
 cube_mob_ai.go ai
 cushion.go core
 custom_spawners.go spawn
@@ -99,6 +102,7 @@ egg.go projectile
 elemental.go nether
 end_crystal.go dragon
 ender_pearl.go projectile
+enderman.go hostile
 enderman_ai.go hostile
 enderman_carry.go hostile
 ent.go core
@@ -172,6 +176,7 @@ mob_equipment.go core
 mob_kinetic.go core
 mob_knockback.go core
 mob_loot.go core
+monster.go hostile
 mooshroom.go passive
 mount_ai.go ai
 mount_base.go passive
@@ -182,7 +187,6 @@ natural_spawn.go spawn
 natural_spawn_rules.go spawn
 natural_spawner.go spawn
 nautilus.go aquatic
-navigation.go ai
 nether_mobs_ai.go nether
 neutral_anger.go core
 ocean_living.go aquatic
@@ -196,7 +200,6 @@ panic.go ai
 parrot.go passive
 parrot_ai.go passive
 passive.go passive
-path.go ai
 patrol.go villager
 phantom.go hostile
 phantom_ai.go hostile
@@ -224,15 +227,14 @@ school_fish.go aquatic
 shear_equipment.go passive
 sheep.go passive
 shulker.go hostile
+slime.go hostile
 small_fireball.go projectile
 sniffer.go passive
 snowball.go projectile
 spawn.go spawn
 spawn_egg_offspring.go spawn
-species_ai.go ai
-species_mobs.go passive
-species_native_state.go passive
 spider_jockey.go hostile
+spider_mobs.go hostile
 splash_potion.go projectile
 splashable.go projectile
 squid_ai.go aquatic

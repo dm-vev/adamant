@@ -442,6 +442,16 @@ func endermanAngry(w *world.World, h *world.EntityHandle) (angry bool) {
 	return angry
 }
 
+func TestEndermiteChasesAndBitesPlayers(t *testing.T) {
+	t.Parallel()
+	w := aiTestWorld(t)
+	p := addAITestPlayer(w, mgl64.Vec3{4.5, 65, .5}, world.GameModeSurvival)
+	addSpecies(w, entity.NewEndermite(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}}))
+	if health := lowestHealth(t, w, p, 200, nil); health >= 20 {
+		t.Fatal("endermite did not reach and bite the player")
+	}
+}
+
 // TestEndermanAngersAtPlayersStaringAtIt checks a player looking an enderman
 // in the eyes makes it scream and freeze, and a carved pumpkin hides the
 // stare.

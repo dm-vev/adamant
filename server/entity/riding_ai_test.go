@@ -71,6 +71,37 @@ func TestBabyPiglinsRideBabyHoglins(t *testing.T) {
 	t.Fatal("hurt baby piglin stayed on its baby hoglin")
 }
 
+func TestSpiderJockeyMountAndDismount(t *testing.T) {
+	t.Parallel()
+	w := aiTestWorld(t)
+	w.Do(func(tx *world.Tx) {
+		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}, SpawnFinalized: true}
+		spider := tx.AddEntity(entity.NewSpider(opts))
+		cave := tx.AddEntity(entity.NewCaveSpider(opts))
+		skeleton := tx.AddEntity(entity.NewSkeleton(opts))
+		if entity.StartRiding(tx, skeleton, cave) {
+			t.Fatal("cave spider accepted a jockey")
+		}
+		if !entity.StartRiding(tx, skeleton, spider) || ridingOf(tx, skeleton.H()) != spider.H() {
+			t.Fatal("skeleton did not mount the spider")
+		}
+		links := spider.(interface{ Links() []entity.Link }).Links()
+		if len(links) != 1 || links[0].Ridden != spider.H() || links[0].Rider != skeleton.H() || links[0].Type != entity.LinkRider {
+			t.Fatalf("unexpected spider jockey links %v", links)
+		}
+		spider.(interface{ Tick(*world.Tx, int64) }).Tick(tx, 1)
+		if want := spider.Position().Add(mgl64.Vec3{0, .85, 0}); skeleton.Position() != want {
+			t.Fatalf("jockey position %v, want %v", skeleton.Position(), want)
+		}
+		if err := spider.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if ridingOf(tx, skeleton.H()) != nil {
+			t.Fatal("skeleton still riding a removed spider")
+		}
+	})
+}
+
 // TestChickenJockeysChasePlayers checks Mob.getNavigation and
 // updateControlFlags: a baby zombie riding a chicken walks it up to a
 // player with its own goals and attacks.

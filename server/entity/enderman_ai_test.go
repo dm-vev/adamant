@@ -17,8 +17,8 @@ func TestEndermanSavesCarriedBlockAsBDS(t *testing.T) {
 	world.DefaultBlockRegistry.Finalize()
 	data := &world.EntityData{}
 	entityEndermanType.DecodeNBT(map[string]any{"carriedBlock": map[string]any{"name": "minecraft:grass_block", "states": map[string]any{}}}, data)
-	if _, ok := data.Data.(*speciesState).carried.(block.Grass); !ok {
-		t.Fatalf("decoded carried block %#v, want grass", data.Data.(*speciesState).carried)
+	if _, ok := data.Data.(*endermanState).carried.(block.Grass); !ok {
+		t.Fatalf("decoded carried block %#v, want grass", data.Data.(*endermanState).carried)
 	}
 	saved := entityEndermanType.EncodeNBT(data)
 	carried, _ := saved["carriedBlock"].(map[string]any)
@@ -32,8 +32,8 @@ func TestEndermanSavesCarriedBlockAsBDS(t *testing.T) {
 	// Saves of earlier versions kept the block in the Java state.
 	legacy := &world.EntityData{}
 	entityEndermanType.DecodeNBT(mergeNativeMobExtraState(map[string]any{}, map[string]any{"CarriedBlock": map[string]any{"Name": "minecraft:sand", "Properties": map[string]any{}}}), legacy)
-	if _, ok := legacy.Data.(*speciesState).carried.(block.Sand); !ok {
-		t.Fatalf("decoded legacy carried block %#v, want sand", legacy.Data.(*speciesState).carried)
+	if _, ok := legacy.Data.(*endermanState).carried.(block.Sand); !ok {
+		t.Fatalf("decoded legacy carried block %#v, want sand", legacy.Data.(*endermanState).carried)
 	}
 }
 

@@ -415,7 +415,6 @@ type livingEntityDist struct {
 type pathWorldLocal struct {
 	typeCache   pathTypeCache
 	scratch     pathSearchScratch
-	ground      groundPathScratch
 	livingFound []livingEntityDist
 }
 

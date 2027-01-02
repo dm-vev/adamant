@@ -5,12 +5,19 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-func (s *speciesState) DismountAll(e *Ent, tx *world.Tx) {
-	(&speciesMob{Ent: e, kind: s.kind}).DismountAll(e, tx)
+func (s *spiderState) DismountAll(e *Ent, tx *world.Tx) {
+	if s.passenger == nil {
+		return
+	}
+	if passenger, ok := s.passenger.Entity(tx); ok {
+		s.dismount(e, tx, passenger)
+		return
+	}
+	s.passenger = nil
 }
 
-func (m *speciesMob) Mount(tx *world.Tx, passenger world.Entity) bool {
-	if m.kind != spiderSpecies || passenger == nil || m.s().passenger != nil {
+func (m spider) Mount(tx *world.Tx, passenger world.Entity) bool {
+	if passenger == nil || m.s().passenger != nil {
 		return false
 	}
 	rider, ok := passenger.(Rider)
@@ -18,44 +25,39 @@ func (m *speciesMob) Mount(tx *world.Tx, passenger world.Entity) bool {
 		return false
 	}
 	m.s().passenger = passenger.H()
-	seatRider(rider, m)
-	m.viewLink(tx, passenger.H(), true)
+	seatRider(rider, m.self)
+	viewRidingLink(tx, m.self, passenger.H(), true)
 	m.updateJockey(tx)
 	return true
 }
 
 // addMobPassenger seats a mob that starts riding the spider.
-func (m *speciesMob) addMobPassenger(tx *world.Tx, passenger world.Entity, _ bool) bool {
+func (m spider) addMobPassenger(tx *world.Tx, passenger world.Entity, _ bool) bool {
 	return m.Mount(tx, passenger)
 }
 
-func (m *speciesMob) Dismount(tx *world.Tx, passenger world.Entity) {
-	if passenger == nil || m.s().passenger != passenger.H() {
+func (m spider) Dismount(tx *world.Tx, passenger world.Entity) {
+	m.s().dismount(m.Ent, tx, passenger)
+}
+
+func (s *spiderState) dismount(e *Ent, tx *world.Tx, passenger world.Entity) {
+	if passenger == nil || s.passenger != passenger.H() {
 		return
 	}
 	if rider, ok := passenger.(Rider); ok {
 		rider.SetRiding(nil)
 	}
-	h := m.s().passenger
-	m.s().passenger = nil
-	m.viewLink(tx, h, false)
+	s.passenger = nil
+	viewRidingLink(tx, e, passenger.H(), false)
 }
 
-func (m *speciesMob) DismountAll(_ *Ent, tx *world.Tx) {
-	h := m.s().passenger
-	if h == nil {
-		return
-	}
-	if passenger, ok := h.Entity(tx); ok {
-		m.Dismount(tx, passenger)
-		return
-	}
-	m.s().passenger = nil
+func (m spider) DismountAll(_ *Ent, tx *world.Tx) {
+	m.s().DismountAll(m.Ent, tx)
 }
 
 // RiderSeat returns the seat of Bedrock's spider, whose jockey groups seat
 // bogged lower and wither skeletons centred.
-func (m *speciesMob) RiderSeat(rider world.Entity) world.RiderSeat {
+func (*speciesMob) RiderSeat(rider world.Entity) world.RiderSeat {
 	pos := mgl64.Vec3{0, 0.54, -0.1}
 	switch rider.H().Type().EncodeEntity() {
 	case "minecraft:bogged":
@@ -65,14 +67,14 @@ func (m *speciesMob) RiderSeat(rider world.Entity) world.RiderSeat {
 	}
 	return seat{pos: pos}.riderSeat(rider)
 }
-func (m *speciesMob) Links() []Link {
+func (m spider) Links() []Link {
 	if h := m.s().passenger; h != nil {
 		return []Link{{Ridden: m.H(), Rider: h, Type: LinkRider}}
 	}
 	return nil
 }
 
-func (m *speciesMob) updateJockey(tx *world.Tx) {
+func (m spider) updateJockey(tx *world.Tx) {
 	h := m.s().passenger
 	if h == nil {
 		return
@@ -90,20 +92,4 @@ func (m *speciesMob) updateJockey(tx *world.Tx) {
 	if teleporter, ok := passenger.(interface{ Teleport(mgl64.Vec3) }); ok {
 		teleporter.Teleport(m.Position().Add(mgl64.Vec3{0, .85, 0}))
 	}
-}
-
-func (m *speciesMob) viewLink(tx *world.Tx, rider *world.EntityHandle, mounted bool) {
-	viewers := tx.Viewers(m.Position())
-	for _, viewer := range viewers {
-		if linkViewer, ok := viewer.(interface {
-			ViewEntityLinkType(*world.EntityHandle, *world.EntityHandle, LinkType, bool)
-		}); ok {
-			linkViewer.ViewEntityLinkType(m.H(), rider, LinkRider, mounted)
-		} else if linkViewer, ok := viewer.(interface {
-			ViewEntityLink(*world.EntityHandle, *world.EntityHandle, bool)
-		}); ok {
-			linkViewer.ViewEntityLink(m.H(), rider, mounted)
-		}
-	}
-	tx.ReleaseViewers(viewers)
 }
