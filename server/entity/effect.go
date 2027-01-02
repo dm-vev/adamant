@@ -2,7 +2,6 @@ package entity
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -86,7 +85,10 @@ func refreshEffectState(entity Living, action effectAction) {
 func (m *EffectManager) Effect(e effect.Type) (effect.Effect, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.effectLocked(e)
+}
 
+func (m *EffectManager) effectLocked(e effect.Type) (effect.Effect, bool) {
 	for _, eff := range m.initialEffects {
 		if eff.Type() == e {
 			return eff, true
@@ -103,22 +105,43 @@ func (m *EffectManager) Effects() []effect.Effect {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	effects := m.orderedLocked()
-	initial := append([]effect.Effect(nil), m.initialEffects...)
-	return append(effects, initial...)
+	if len(m.effects) == 0 {
+		return append([]effect.Effect(nil), m.initialEffects...)
+	}
+	effects := make([]effect.Effect, 0, len(m.effects)+len(m.initialEffects))
+	for _, eff := range m.effects {
+		effects = append(effects, eff)
+	}
+	sortEffects(effects)
+	return append(effects, m.initialEffects...)
 }
 
-// orderedLocked returns the lasting effects in the order of their IDs, so that
-// ticking them and listing them does not depend on the order of a map. The
-// caller holds the lock.
-func (m *EffectManager) orderedLocked() []effect.Effect {
-	effects := slices.Collect(maps.Values(m.effects))
+const smallEffectCount = 4
+
+// sortEffects keeps both tick callbacks and snapshots in effect ID order.
+func sortEffects(effects []effect.Effect) {
+	if len(effects) < 2 {
+		return
+	}
+	if len(effects) <= smallEffectCount {
+		// Insertion sort small sets with one registry lookup per effect.
+		var ids [smallEffectCount]int
+		for i, eff := range effects {
+			id, _ := effect.ID(eff.Type())
+			j := i
+			for j > 0 && id < ids[j-1] {
+				ids[j], effects[j] = ids[j-1], effects[j-1]
+				j--
+			}
+			ids[j], effects[j] = id, eff
+		}
+		return
+	}
 	slices.SortFunc(effects, func(a, b effect.Effect) int {
 		x, _ := effect.ID(a.Type())
 		y, _ := effect.ID(b.Type())
 		return x - y
 	})
-	return effects
 }
 
 // restore adds an effect a saved entity had. Like the effects passed to
@@ -139,33 +162,50 @@ func (m *EffectManager) Tick(entity Living, tx *world.Tx) {
 // applicable, removing expired effects, and calling onExpire for each effect that expired naturally.
 func (m *EffectManager) TickWithExpire(entity Living, tx *world.Tx, onExpire func(effect.Type)) {
 	m.mu.Lock()
+	if len(m.effects) == 0 && len(m.initialEffects) == 0 {
+		m.mu.Unlock()
+		return
+	}
 	initialActions := m.collectInitialActionsLocked()
-	// Effects a mob spawned or was loaded with become visible now.
-	update := len(initialActions) != 0
 
-	var toApply []effect.Effect
-	var toEnd []effect.Effect
-	for _, eff := range m.orderedLocked() {
-		i := reflect.TypeOf(eff.Type())
+	// Keep the pre-tick values local: callbacks can re-enter the manager
+	// after unlocking. Most mobs need no heap storage for this snapshot.
+	var buf [smallEffectCount]effect.Effect
+	effects := buf[:0]
+	if n := len(m.effects); n > len(buf) {
+		effects = make([]effect.Effect, 0, n)
+	}
+	expired := false
+	for typ, eff := range m.effects {
+		effects = append(effects, eff)
 		if m.expired(eff) {
-			delete(m.effects, i)
-			toEnd = append(toEnd, eff)
-			update = true
-			continue
+			delete(m.effects, typ)
+			expired = true
+		} else {
+			m.effects[typ] = eff.TickDuration()
 		}
-		toApply = append(toApply, eff)
-		m.effects[i] = eff.TickDuration()
 	}
 	m.mu.Unlock()
 
+	sortEffects(effects)
 	m.applyActions(entity, initialActions)
-	for _, eff := range toEnd {
-		eff.Type().(effect.LastingType).End(entity, eff.Level())
-		if onExpire != nil {
-			onExpire(eff.Type())
+	if expired {
+		// End every expired effect before applying any survivors. Compact
+		// the snapshot in place only on ticks with expirations.
+		live := effects[:0]
+		for _, eff := range effects {
+			if !m.expired(eff) {
+				live = append(live, eff)
+				continue
+			}
+			eff.Type().(effect.LastingType).End(entity, eff.Level())
+			if onExpire != nil {
+				onExpire(eff.Type())
+			}
 		}
+		effects = live
 	}
-	for _, eff := range toApply {
+	for _, eff := range effects {
 		if eff.Type() == effect.Freezing {
 			if !canFreeze(entity) || entityInPowderSnow(tx, entity) {
 				continue
@@ -192,7 +232,7 @@ func (m *EffectManager) TickWithExpire(entity Living, tx *world.Tx, onExpire fun
 		}
 	}
 
-	if update {
+	if expired || len(initialActions) != 0 {
 		world.BroadcastEntityState(tx, entity)
 	}
 }
@@ -343,10 +383,23 @@ func entityInPowderSnow(tx *world.Tx, e world.Entity) bool {
 // Resistance makes fire harmless and Resistance reduces the damage. It
 // returns the damage left and whether the mob takes it.
 func mobEffectDamage(m *EffectManager, damage float64, src world.DamageSource) (float64, bool) {
-	if _, ok := m.Effect(effect.FireResistance); ok && src.Fire() {
-		return 0, false
+	m.mu.Lock()
+	if len(m.effects) == 0 && len(m.initialEffects) == 0 {
+		m.mu.Unlock()
+		return damage, true
 	}
-	if r, ok := m.Effect(effect.Resistance); ok {
+	if _, ok := m.effectLocked(effect.FireResistance); ok {
+		// A custom source may call back into the manager. Check Resistance
+		// afterwards so any changes it made still take effect.
+		m.mu.Unlock()
+		if src.Fire() {
+			return 0, false
+		}
+		m.mu.Lock()
+	}
+	r, ok := m.effectLocked(effect.Resistance)
+	m.mu.Unlock()
+	if ok {
 		damage *= effect.Resistance.Multiplier(src, r.Level())
 	}
 	return damage, true

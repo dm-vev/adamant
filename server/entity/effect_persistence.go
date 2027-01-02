@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"math"
 	"time"
 
 	"github.com/dm-vev/adamant/server/entity/effect"
@@ -70,7 +71,13 @@ func decodeEffectEntry(raw any) (effect.Effect, bool) {
 	if !ok {
 		return effect.Effect{}, false
 	}
-	t, ok := effect.ByID(int(nbtconv.Uint8(entry, "Id")))
+	// Accept other NBT integer widths without wrapping values that cannot
+	// be written back as a byte ID, byte amplifier or int32 tick count.
+	id, ok := nbtconv.Integer(entry, "Id")
+	if !ok || id < 0 || id > math.MaxUint8 {
+		return effect.Effect{}, false
+	}
+	t, ok := effect.ByID(int(id))
 	if !ok {
 		return effect.Effect{}, false
 	}
@@ -78,19 +85,33 @@ func decodeEffectEntry(raw any) (effect.Effect, bool) {
 	if !ok {
 		return effect.Effect{}, false
 	}
-	level := int(nbtconv.Uint8(entry, "Amplifier")) + 1
-	ticks := nbtconv.Int32(entry, "Duration")
+	amplifier, _ := nbtconv.Integer(entry, "Amplifier")
+	ticks, _ := nbtconv.Integer(entry, "Duration")
+	if amplifier < 0 || amplifier > math.MaxUint8 || ticks < math.MinInt32 || ticks > math.MaxInt32 {
+		return effect.Effect{}, false
+	}
+	level := int(amplifier) + 1
 	var e effect.Effect
 	switch {
 	case ticks < 0:
 		e = effect.NewInfinite(lasting, level)
-	case nbtconv.Bool(entry, "Ambient"):
+	case effectEntryFlag(entry, "Ambient"):
 		e = effect.NewAmbient(lasting, level, time.Duration(ticks)*time.Second/20)
 	default:
 		e = effect.New(lasting, level, time.Duration(ticks)*time.Second/20)
 	}
-	if _, shown := entry["ShowParticles"]; shown && !nbtconv.Bool(entry, "ShowParticles") {
+	if _, shown := entry["ShowParticles"]; shown && !effectEntryFlag(entry, "ShowParticles") {
 		e = e.WithoutParticles()
 	}
 	return e, true
+}
+
+// effectEntryFlag accepts booleans from in-memory compounds and keeps
+// nbtconv.Bool's exact value of 1 for a true flag in binary NBT.
+func effectEntryFlag(entry map[string]any, key string) bool {
+	if flag, ok := entry[key].(bool); ok {
+		return flag
+	}
+	v, _ := nbtconv.Integer(entry, key)
+	return v == 1
 }

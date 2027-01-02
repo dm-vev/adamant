@@ -2,6 +2,8 @@ package entity
 
 import (
 	"slices"
+
+	"github.com/dm-vev/adamant/server/internal/nbtconv"
 )
 
 // javaAttribute ports an AttributeInstance: a base value and the modifiers
@@ -81,37 +83,45 @@ func (m *mobAttributes) get(id string, def float64) *mobAttribute {
 	return a
 }
 
-// decodeJavaAttributes reads the attributes list Java saves.
+// decodeMobAttributes reads both decoded NBT lists and typed compound lists
+// supplied directly by a structure. A missing list allows the caller to
+// fall back to the attributes in the saved mob state.
 func decodeMobAttributes(raw any) mobAttributes {
-	list, ok := raw.([]any)
-	if !ok {
-		return nil
+	var out mobAttributes
+	switch list := raw.(type) {
+	case []any:
+		out = make(mobAttributes, len(list))
+		for _, v := range list {
+			entry, _ := v.(map[string]any)
+			out.decodeAttribute(entry)
+		}
+	case []map[string]any:
+		out = make(mobAttributes, len(list))
+		for _, entry := range list {
+			out.decodeAttribute(entry)
+		}
 	}
-	out := mobAttributes{}
-	for _, v := range list {
-		entry, ok := v.(map[string]any)
+	return out
+}
+
+func (m mobAttributes) decodeAttribute(entry map[string]any) {
+	id := nbtconv.String(entry, "id")
+	if id == "" {
+		return
+	}
+	a := &mobAttribute{ID: id, Base: nativeNBTNumber(entry["base"])}
+	for _, v := range nbtconv.Slice(entry, "modifiers") {
+		mod, ok := v.(map[string]any)
 		if !ok {
 			continue
 		}
-		id, _ := entry["id"].(string)
-		if id == "" {
-			continue
-		}
-		a := &mobAttribute{ID: id, Base: oceanNumber(entry["base"])}
-		if mods, ok := entry["modifiers"].([]any); ok {
-			for _, mv := range mods {
-				m, ok := mv.(map[string]any)
-				if !ok {
-					continue
-				}
-				mid, _ := m["id"].(string)
-				op, _ := m["operation"].(string)
-				a.Modifiers = append(a.Modifiers, mobAttributeModifier{ID: mid, Amount: oceanNumber(m["amount"]), Operation: op})
-			}
-		}
-		out[id] = a
+		a.Modifiers = append(a.Modifiers, mobAttributeModifier{
+			ID:        nbtconv.String(mod, "id"),
+			Amount:    nativeNBTNumber(mod["amount"]),
+			Operation: nbtconv.String(mod, "operation"),
+		})
 	}
-	return out
+	m[id] = a
 }
 
 // encode writes the attributes as Java saves them.

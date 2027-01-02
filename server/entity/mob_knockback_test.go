@@ -11,6 +11,23 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+func TestKnockbackDirection(t *testing.T) {
+	// A worldless mob has no random stream for coincident positions.
+	data := &world.EntityData{Pos: mgl64.Vec3{3, 64, 4}, OnGround: true}
+	cow := entity.CowType.Open(nil, nil, data).(*entity.Cow)
+	for _, tc := range []struct{ src, want mgl64.Vec3 }{
+		{mgl64.Vec3{0, 64, 0}, mgl64.Vec3{.6, .4, .8}},
+		{data.Pos, mgl64.Vec3{1, .4, 0}},
+		{mgl64.Vec3{math.NaN(), 64, 0}, mgl64.Vec3{}},
+	} {
+		cow.SetVelocity(mgl64.Vec3{})
+		cow.KnockBack(tc.src, 1, .4)
+		if got := cow.Velocity(); got != tc.want {
+			t.Errorf("knockback from %v = %v, want %v", tc.src, got, tc.want)
+		}
+	}
+}
+
 // TestKnockBackKeepsHalfTheSpeed checks mobs are knocked back as
 // LivingEntity.knockback does: half their speed is kept, the push is added,
 // only a mob on the ground is lifted, and resistance weakens the push.
