@@ -67,7 +67,7 @@
 #	object     from villager      1
 #	passive    from ai          316
 #	passive    from aquatic       3
-#	passive    from core         88
+#	passive    from core         89
 #	passive    from hostile      27
 #	passive    from nether       15
 #	passive    from object        6

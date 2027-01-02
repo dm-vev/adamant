@@ -29,37 +29,22 @@ func (catType) EncodeEntity() string        { return "minecraft:cat" }
 func (catType) BBox(world.Entity) cube.BBox { return cube.Box(-.3, 0, -.3, .3, .7, .3) }
 func (catType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	c := catBehaviourConfig{}
-	extraState := readNativeMobExtraState(m)
-	source := m
-	if extraState != nil {
-		source = extraState
-	}
-	if _, ok := source["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(source, "Health"))
-		c.healthSet = true
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.healthSet = h.Current, true
-	}
-	if _, ok := source["MaxHealth"]; ok {
-		c.MaxHealth = float64(nbtconv.Float32(source, "MaxHealth"))
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.MaxHealth = h.Base
-	}
+	source := animalNBT(m)
+	c.Health, c.MaxHealth, c.healthSet = animalHealth(source, true)
 	c.OwnerUUID = catReadOwner(source["Owner"])
 	if c.OwnerUUID == "" {
 		c.OwnerUUID = nbtconv.String(source, "OwnerUUID")
 	}
-	c.Tamed = nbtconv.Bool(source, "Tame") || c.OwnerUUID != ""
-	c.Sitting = nbtconv.Bool(source, "Sitting")
+	c.Tamed = nbtBool(source, "Tame") || c.OwnerUUID != ""
+	c.Sitting = nbtBool(source, "Sitting")
+	// A retained legacy CatType must not undo a later variant change.
 	if v, ok := source["variant"].(string); ok {
 		c.Variant = catVariantFromName(v)
 		c.variantSet = true
+	} else if v, ok := source["CatType"].(int32); ok {
+		c.Variant, c.variantSet = int(v), true
 	} else if v, ok := nativeMobVariant(m); ok && v >= 0 && int(v) < len(bedrockCatVariants) {
 		c.Variant = int(bedrockCatVariants[v])
-		c.variantSet = true
-	}
-	if _, ok := source["CatType"]; ok {
-		c.Variant = int(nbtconv.Int32(source, "CatType"))
 		c.variantSet = true
 	}
 	// Java saves a byte; earlier Adamant versions an int.
@@ -67,9 +52,7 @@ func (catType) DecodeNBT(m map[string]any, d *world.EntityData) {
 		c.CollarColor = uint8(collar)
 		c.collarSet = true
 	}
-	if value, ok := source["Age"]; ok {
-		c.AgeTicks = int(nbtconv.Int32(map[string]any{"Age": value}, "Age"))
-	}
+	c.AgeTicks = int(nbtconv.Int32(source, "Age"))
 	if value, ok := source["sound_variant"].(string); ok {
 		c.SoundVariant = strings.TrimPrefix(value, "minecraft:")
 	}
@@ -105,19 +88,7 @@ func catReadOwner(raw any) string {
 		}
 		return ""
 	}
-	parts, ok := raw.([]int32)
-	if !ok || len(parts) != 4 {
-		return ""
-	}
-	var b [16]byte
-	for i, p := range parts {
-		binary.BigEndian.PutUint32(b[i*4:], uint32(p))
-	}
-	id, err := uuid.FromBytes(b[:])
-	if err != nil {
-		return ""
-	}
-	return id.String()
+	return uuidString(raw)
 }
 
 var catVariantNames = []string{"tabby", "black", "red", "siamese", "british_shorthair", "calico", "persian", "ragdoll", "white", "jellie", "all_black"}
@@ -221,7 +192,10 @@ func (c *Cat) SpeciesType() world.EntityType { return entityCatType }
 func (c *Cat) b() *catBehaviour              { return c.Behaviour().(*catBehaviour) }
 func (c *Cat) Tick(tx *world.Tx, n int64)    { c.b().effects.Tick(c, tx); c.Ent.Tick(tx, n) }
 func (b *catBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	c := &Cat{Ent: e}
+	c, ok := e.living().(*Cat)
+	if !ok {
+		c = &Cat{Ent: e}
+	}
 	b.ai.MovementSpeed, b.ai.EyeHeight = b.speed, .35
 	if b.ageTicks < 0 {
 		b.ai.EyeHeight = .2125

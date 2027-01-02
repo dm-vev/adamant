@@ -28,21 +28,14 @@ func (parrotType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData)
 func (parrotType) EncodeEntity() string        { return "minecraft:parrot" }
 func (parrotType) BBox(world.Entity) cube.BBox { return cube.Box(-.25, 0, -.25, .25, .9, .25) }
 func (parrotType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
+	s := animalNBT(m)
+	// Variant is written on the native actor, unlike the taming fields.
+	variant, ok := m["Variant"].(int32)
+	if !ok {
+		variant = nbtconv.Int32(s, "Variant")
 	}
-	c := parrotConfig{Variant: int(nbtconv.Int32(m, "Variant")), Tame: nbtconv.Bool(s, "Tame"), Sitting: nbtconv.Bool(s, "Sitting"), Owner: catReadOwner(s["Owner"])}
-	if _, ok := s["Health"]; ok {
-		if h := float64(nbtconv.Float32(s, "Health")); isFiniteFloat(h) {
-			c.Health, c.healthSet = h, true
-		}
-	} else if a, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(a.Current) {
-		c.Health, c.healthSet = a.Current, true
-	}
-	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok && isFiniteFloat(a.Base) {
-		c.MaxHealth = a.Base
-	}
+	c := parrotConfig{Variant: int(variant), Tame: nbtBool(s, "Tame"), Sitting: nbtBool(s, "Sitting"), Owner: catReadOwner(s["Owner"])}
+	c.Health, c.MaxHealth, c.healthSet = animalHealth(s, true)
 	c.Apply(d)
 }
 func (parrotType) EncodeNBT(d *world.EntityData) map[string]any {
@@ -116,7 +109,10 @@ func (p *Parrot) Tick(tx *world.Tx, n int64) {
 	p.Ent.Tick(tx, n)
 }
 func (b *parrotBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	p := &Parrot{Ent: e}
+	p, ok := e.living().(*Parrot)
+	if !ok {
+		p = &Parrot{Ent: e}
+	}
 	// ShoulderRidingEntity.tick counts the ticks before anything else.
 	b.rideCooldown++
 	ai := &b.ai

@@ -21,6 +21,7 @@ type pandaConfig struct {
 	Gene, HiddenGene              int
 	SneezeTicks, UnhappyTicks     int
 	Rolling, Sitting, LyingOnBack bool
+	healthSet                     bool
 }
 type pandaState struct {
 	health   *HealthManager
@@ -73,7 +74,7 @@ func (c pandaConfig) New() *pandaState {
 		}
 	}
 	h := c.Health
-	if h <= 0 {
+	if h < 0 || h == 0 && !c.healthSet {
 		h = m
 	}
 	s := &pandaState{health: NewHealthManager(h, m), effects: NewEffectManager(), age: c.Age, variant: variant, gene: max(0, min(c.Gene, 6)), hiddenGene: max(0, min(c.HiddenGene, 6)), sneezeCounter: c.SneezeTicks, unhappy: c.UnhappyTicks, rolling: c.Rolling, sitting: c.Sitting, lying: c.LyingOnBack, speed: .15}
@@ -97,23 +98,33 @@ func (pandaType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*pandaState)
 	m := s.health.MaxHealth()
 	a := encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), []nativeMobAttr{{Name: "minecraft:health", Base: m, Current: s.health.Health(), DefaultMin: 0, DefaultMax: m, Min: 0, Max: m}})
-	state := s.breeding.encodeNBT(map[string]any{"Age": int32(s.age), "Variant": int32(s.variant), "MainGene": int32(s.gene), "HiddenGene": int32(s.hiddenGene), "SneezeTicks": int32(s.sneezeCounter), "UnhappyTicks": int32(s.unhappy), "Rolling": s.rolling, "Sitting": s.sitting, "LyingOnBack": s.lying})
+	state := s.breeding.encodeNBT(map[string]any{
+		"Age": int32(s.age), "Variant": int32(s.variant), "MainGene": int32(s.gene), "HiddenGene": int32(s.hiddenGene),
+		"SneezeTicks": int32(s.sneezeCounter), "UnhappyTicks": int32(s.unhappy),
+		"Rolling": boolByte(s.rolling), "Sitting": boolByte(s.sitting), "LyingOnBack": boolByte(s.lying),
+	})
 	return mergeNativeMobExtraState(map[string]any{"Attributes": a}, mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), state))
 }
 func (pandaType) DecodeNBT(n map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(n)
-	if s == nil {
-		s = n
+	s := animalNBT(n)
+	c := pandaConfig{
+		Age: int(nbtconv.Int32(s, "Age")), Variant: int(nbtconv.Int32(s, "Variant")),
+		Gene: int(nbtconv.Int32(s, "MainGene")), HiddenGene: int(nbtconv.Int32(s, "HiddenGene")),
+		SneezeTicks: int(nbtconv.Int32(s, "SneezeTicks")), UnhappyTicks: int(nbtconv.Int32(s, "UnhappyTicks")),
+		Rolling: nbtBool(s, "Rolling"), Sitting: nbtBool(s, "Sitting"), LyingOnBack: nbtBool(s, "LyingOnBack"),
 	}
-	c := pandaConfig{Age: int(nbtconv.Int32(s, "Age")), Variant: int(nbtconv.Int32(s, "Variant")), Gene: int(nbtconv.Int32(s, "MainGene")), HiddenGene: int(nbtconv.Int32(s, "HiddenGene")), SneezeTicks: int(nbtconv.Int32(s, "SneezeTicks")), UnhappyTicks: int(nbtconv.Int32(s, "UnhappyTicks")), Rolling: nbtconv.Bool(s, "Rolling"), Sitting: nbtconv.Bool(s, "Sitting"), LyingOnBack: nbtconv.Bool(s, "LyingOnBack")}
-	if a, ok := nativeMobAttribute(n, "minecraft:health"); ok {
-		c.Health, c.MaxHealth = a.Current, a.Base
-	}
-	d.Data = c.New()
-	d.Data.(*pandaState).breeding.decodeNBT(s)
+	c.Health, c.MaxHealth, c.healthSet = animalHealth(s, false)
+	p := c.New()
+	// The sneeze counter only advances during a sneeze and resets at its end.
+	p.sneezing = p.sneezeCounter > 0
+	p.breeding.decodeNBT(s)
+	d.Data = p
 }
 func (s *pandaState) Tick(e *Ent, tx *world.Tx) *Movement {
-	p := &Panda{Ent: e}
+	p, ok := e.living().(*Panda)
+	if !ok {
+		p = &Panda{Ent: e}
+	}
 	ai := &s.ai
 	// Panda.BABY_DIMENSIONS lowers the eyes of a cub to 0.28125.
 	ai.MovementSpeed, ai.EyeHeight = s.speed, 1.0625

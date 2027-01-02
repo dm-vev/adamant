@@ -5,6 +5,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/gamedata"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -253,7 +254,7 @@ func (g *raidGardenGoal) Tick(m *Mob) {
 // validTarget ports RaidGardenGoal.isValidTarget: farmland under a fully
 // grown carrot, while the rabbit wants food and has found none yet.
 func (g *raidGardenGoal) validTarget(m *Mob, pos cube.Pos) bool {
-	if !blockInTag(m.tx.Block(pos), "minecraft:supports_crops") || !g.wantsToRaid || g.canRaid {
+	if !rabbitSupportsCrops(m.tx.Block(pos)) || !g.wantsToRaid || g.canRaid {
 		return false
 	}
 	if carrot, ok := m.tx.Block(pos.Side(cube.FaceUp)).(block.Carrot); ok && carrot.Growth == 7 {
@@ -261,6 +262,21 @@ func (g *raidGardenGoal) validTarget(m *Mob, pos cube.Pos) bool {
 		return true
 	}
 	return false
+}
+
+// rabbitSupportsCrops uses the same dry block state as world.CanonicalStateOf,
+// without materialising its properties for each position in the garden scan.
+func rabbitSupportsCrops(b world.Block) bool {
+	const tag = "minecraft:supports_crops"
+	if _, custom := b.(interface{ CanonicalState() world.BlockState }); !custom {
+		reg := world.DefaultBlockRegistry
+		state := world.NativeState{Block: reg.BlockRuntimeID(b), Liquid: reg.AirRuntimeID()}
+		if id := state.CanonicalID(reg); id != 0 {
+			in, _ := gamedata.BlockTagContainsID(tag, id)
+			return in
+		}
+	}
+	return blockInTag(b, tag)
 }
 
 // climbOnTopOfPowderSnowGoal makes a mob that walks on powder snow jump out

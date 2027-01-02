@@ -36,14 +36,9 @@ func (rabbitType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-.25, 0, -.25, .25, .5, .25)
 }
 func (rabbitType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := animalNBT(m)
 	c := rabbitConfig{Variant: int(nbtconv.Int32(s, "RabbitType")), Age: int(nbtconv.Int32(s, "Age")), MoreCarrotTicks: int(nbtconv.Int32(s, "MoreCarrotTicks"))}
-	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.MaxHealth = a.Current, a.Base
-	}
+	c.Health, c.MaxHealth, c.healthSet = animalHealth(s, false)
 	d.Data = c.New()
 	d.Data.(*rabbitBehaviour).breeding.decodeNBT(s)
 }
@@ -57,6 +52,7 @@ func (rabbitType) EncodeNBT(d *world.EntityData) map[string]any {
 type rabbitConfig struct {
 	Health, MaxHealth             float64
 	Variant, Age, MoreCarrotTicks int
+	healthSet                     bool
 }
 
 func (c rabbitConfig) Apply(d *world.EntityData) { d.Data = c.New() }
@@ -64,7 +60,7 @@ func (c rabbitConfig) New() *rabbitBehaviour {
 	if c.MaxHealth <= 0 {
 		c.MaxHealth = 3
 	}
-	if c.Health <= 0 {
+	if c.Health < 0 || c.Health == 0 && !c.healthSet {
 		c.Health = c.MaxHealth
 	}
 	return &rabbitBehaviour{health: c.Health, maxHealth: c.MaxHealth, variant: max(0, min(c.Variant, 99)), age: c.Age, killer: c.Variant == 99, moreCarrotTicks: c.MoreCarrotTicks, speed: .3, effects: NewEffectManager()}
@@ -97,7 +93,10 @@ func (r *Rabbit) Tick(tx *world.Tx, t int64) {
 	r.Ent.Tick(tx, t)
 }
 func (b *rabbitBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
-	rabbit := &Rabbit{Ent: e}
+	rabbit, ok := e.living().(*Rabbit)
+	if !ok {
+		rabbit = &Rabbit{Ent: e}
+	}
 	b.ai.MovementSpeed, b.ai.EyeHeight = b.speed, .59
 	if b.age < 0 {
 		b.ai.EyeHeight = .39

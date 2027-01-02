@@ -455,20 +455,19 @@ type pandaSitGoal struct {
 	cooldown int
 }
 
-// pandaGroundFood returns the item entities of food within distance a panda
-// eats off the ground, as Panda.canPickUpAndEat selects.
-func pandaGroundFood(m *Mob, distance float64) []world.Entity {
-	var items []world.Entity
-	for e := range m.tx.EntitiesWithin(m.BBox().Grow(distance)) {
+// pandaGroundFood returns the first eligible drop in world iteration order.
+// CanUse checks six blocks, then Start searches again within eight.
+func pandaGroundFood(m *Mob, distance float64) world.Entity {
+	for e := range m.tx.EntitiesOfTypesWithin(m.BBox().Grow(distance), itemEntityTypes) {
 		i, ok := e.(*Ent)
 		if !ok || i.H().Type() != ItemType {
 			continue
 		}
 		if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 && pandaEatsFromGround(b.i) {
-			items = append(items, e)
+			return e
 		}
 	}
-	return items
+	return nil
 }
 
 func (g *pandaSitGoal) CanUse(m *Mob) bool {
@@ -476,7 +475,7 @@ func (g *pandaSitGoal) CanUse(m *Mob) bool {
 	if g.cooldown > m.AI.tickCount || s.age < 0 || m.InWater() || !s.canPerformAction(m.tx) || s.unhappy > 0 {
 		return false
 	}
-	return !s.held.Empty() || len(pandaGroundFood(m, 6)) > 0
+	return !s.held.Empty() || pandaGroundFood(m, 6) != nil
 }
 
 func (g *pandaSitGoal) CanContinueToUse(m *Mob) bool {
@@ -495,8 +494,8 @@ func (g *pandaSitGoal) Tick(m *Mob) {
 
 func (g *pandaSitGoal) Start(m *Mob) {
 	if g.panda.held.Empty() {
-		if items := pandaGroundFood(m, 8); len(items) > 0 {
-			m.AI.nav.MoveToEntity(m, items[0], float64(float32(1.2)))
+		if food := pandaGroundFood(m, 8); food != nil {
+			m.AI.nav.MoveToEntity(m, food, float64(float32(1.2)))
 		}
 	} else {
 		g.panda.tryToSit(m)
