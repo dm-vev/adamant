@@ -11,36 +11,6 @@ import (
 // Mob.getControllingPassenger, getNavigation, getMoveControl and
 // updateControlFlags.
 
-// firstSeatProvider identifies the steering seat even when it is empty
-// and another passenger is still riding.
-type firstSeatProvider interface {
-	firstSeat() *world.EntityHandle
-}
-
-// firstPassenger returns the first passenger of a vehicle, if it carries one.
-// Vehicles that keep no seats of their own are found riding by their
-// passengers alone.
-func firstPassenger(tx *world.Tx, vehicle world.Entity) (world.Entity, bool) {
-	if v, ok := vehicle.(firstSeatProvider); ok {
-		if h := v.firstSeat(); h != nil {
-			return h.Entity(tx)
-		}
-		return nil, false
-	}
-	if l, ok := vehicle.(Linker); ok {
-		for _, link := range l.Links() {
-			if link.Ridden == vehicle.H() && link.Rider != nil {
-				return link.Rider.Entity(tx)
-			}
-		}
-		return nil, false
-	}
-	if passengers := passengersOf(tx, vehicle); len(passengers) > 0 {
-		return passengers[0], true
-	}
-	return nil, false
-}
-
 // controllingMob ports Mob.getControllingPassenger for a mob passenger: a
 // mob with its AI on is steered by its first passenger if that is a mob
 // other than a slime. Vehicles that hand control to a player instead have
@@ -102,34 +72,6 @@ func (ai *MobAI) updateControlFlags(m *Mob) {
 	ai.Goals.SetControlFlag(GoalLook, !controlled)
 }
 
-// mobVehicleSelector lets a rider type choose where to sit on a stack of mobs.
-type mobVehicleSelector interface {
-	ridingTarget(tx *world.Tx, rider, vehicle world.Entity) world.Entity
-}
-
-// mobStartRiding ports Entity.startRiding for a mob mounting another
-// entity: vehicles that keep seats of their own seat it there, and the rest
-// learn of it from the passenger riding them. announce sends the link to
-// the viewers of the vehicle, which those spawning together with their
-// vehicle do not need, as they are shown riding it.
-func mobStartRiding(tx *world.Tx, rider, vehicle world.Entity, announce bool) bool {
-	if selector, ok := rider.H().Type().(mobVehicleSelector); ok {
-		vehicle = selector.ridingTarget(tx, rider, vehicle)
-	}
-	r, ok := rider.(Rider)
-	if !ok || r.Riding() != nil || rider.H() == vehicle.H() || rootVehicle(tx, vehicle) == rider.H() {
-		return false
-	}
-	if v, ok := vehicle.(mobPassengerSeater); ok {
-		return v.addMobPassenger(tx, rider, announce)
-	}
-	seatRider(r, vehicle)
-	if announce {
-		viewRidingLink(tx, vehicle, rider.H(), true)
-	}
-	return true
-}
-
 // topPassenger ports Piglin.getTopPassenger: the passenger counter-1 high
 // in the stack riding vehicle, or the topmost below that.
 func topPassenger(tx *world.Tx, vehicle world.Entity, counter int) world.Entity {
@@ -140,46 +82,6 @@ func topPassenger(tx *world.Tx, vehicle world.Entity, counter int) world.Entity 
 		return topPassenger(tx, first, counter-1)
 	}
 	return vehicle
-}
-
-// mobPassengerSeater is implemented by vehicles that keep the seats of the
-// mobs riding them themselves.
-type mobPassengerSeater interface {
-	addMobPassenger(tx *world.Tx, passenger world.Entity, announce bool) bool
-}
-
-// mobStopRiding ports Entity.stopRiding for a mob.
-func mobStopRiding(tx *world.Tx, rider world.Entity) {
-	r, ok := rider.(Rider)
-	if !ok || r.Riding() == nil {
-		return
-	}
-	if DismountRider(rider, tx) && r.Riding() == nil {
-		return
-	}
-	vehicle, ok := r.Riding().Entity(tx)
-	r.SetRiding(nil)
-	if ok {
-		viewRidingLink(tx, vehicle, rider.H(), false)
-	}
-}
-
-// viewRidingLink shows the viewers of a vehicle a passenger mounting or
-// dismounting it.
-func viewRidingLink(tx *world.Tx, vehicle world.Entity, rider *world.EntityHandle, mounted bool) {
-	viewers := tx.Viewers(vehicle.Position())
-	for _, v := range viewers {
-		if lv, ok := v.(interface {
-			ViewEntityLinkType(*world.EntityHandle, *world.EntityHandle, LinkType, bool)
-		}); ok {
-			lv.ViewEntityLinkType(vehicle.H(), rider, LinkRider, mounted)
-		} else if lv, ok := v.(interface {
-			ViewEntityLink(*world.EntityHandle, *world.EntityHandle, bool)
-		}); ok {
-			lv.ViewEntityLink(vehicle.H(), rider, mounted)
-		}
-	}
-	tx.ReleaseViewers(viewers)
 }
 
 // passengerAttachment ports the passenger attachment of the types of

@@ -153,6 +153,22 @@ type Mob struct {
 	Self world.Entity
 }
 
+// AddGoal registers g in the entity's MobAI goal selector if its behaviour is
+// driven by a MobAI.
+func (e *Ent) AddGoal(priority int, g Goal) {
+	if ai := e.MobAI(); ai != nil {
+		ai.Goals.Add(priority, g)
+	}
+}
+
+// AddTargetGoal registers g in the entity's MobAI target selector if its
+// behaviour is driven by a MobAI.
+func (e *Ent) AddTargetGoal(priority int, g Goal) {
+	if ai := e.MobAI(); ai != nil {
+		ai.Targets.Add(priority, g)
+	}
+}
+
 // AddGoal registers g in the mob's goal selector with the priority given.
 func (ai *MobAI) AddGoal(priority int, g Goal) {
 	ai.Goals.Add(priority, g)
@@ -278,23 +294,6 @@ func (m *Mob) asValidTarget(t world.Entity) world.Entity {
 	return t
 }
 
-// creativeOrSpectator reports if an entity is a player in creative or
-// spectator mode.
-func creativeOrSpectator(e world.Entity) bool {
-	if p, ok := e.(interface{ GameMode() world.GameMode }); ok {
-		mode := p.GameMode()
-		return mode == world.GameModeCreative || mode == world.GameModeSpectator
-	}
-	return false
-}
-
-func spectator(e world.Entity) bool {
-	if p, ok := e.(interface{ GameMode() world.GameMode }); ok {
-		return p.GameMode() == world.GameModeSpectator
-	}
-	return false
-}
-
 // mobAttackRestrictor is implemented by species whose mobs may not attack
 // some entities, as overrides of Mob.canAttack.
 type mobAttackRestrictor interface {
@@ -330,6 +329,10 @@ func canBeSeenAsEnemy(e world.Entity) bool {
 		return false
 	}
 	return true
+}
+
+func (ai *MobAI) recentPlayerAttacker() (uuid.UUID, bool) {
+	return ai.lastHurtByPlayerUUID, ai.hasLastHurtByPlayer && ai.tickCount-ai.lastHurtByPlayerTick <= 100
 }
 
 // LastHurtBy returns the living entity that last hurt the mob within 100
@@ -500,4 +503,11 @@ func (m *Mob) LastHurtMob() (world.Entity, int) {
 // setLastHurtMob records the entity the mob hurt.
 func (ai *MobAI) setLastHurtMob(e world.Entity) {
 	ai.lastHurtMob, ai.lastHurtMobTime = e.H(), ai.tickCount
+}
+
+func (m *Mob) copyMobFlagsTo(to world.Entity) {
+	if dst, ok := mobOf(to); ok {
+		dst.AI.NoAI = m.AI.NoAI
+		dst.AI.persistent = dst.AI.persistent || m.AI.persistent
+	}
 }

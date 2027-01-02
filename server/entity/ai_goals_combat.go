@@ -6,6 +6,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
+	"github.com/google/uuid"
 )
 
 // mobMeleeAttacker is implemented by behaviours of mobs that hit their
@@ -428,4 +429,137 @@ func (g *hurtByTargetGoal) alertOthers(m *Mob, attacker world.Entity) {
 		}
 		other.SetTarget(attacker)
 	}
+}
+
+// updatePersistentAnger ports NeutralMob.updatePersistentAnger: the target
+// of the mob becomes the one it is angry at, which it may stay while it has
+// the target.
+func (n *neutralAnger) updatePersistentAnger(m *Mob, stayAngryIfTargetPresent bool) {
+	if n.angerTicks > 0 {
+		n.angerTicks--
+	}
+	angerTarget := n.angerTarget
+	var previous world.Entity
+	if m.AI.target != nil {
+		previous, _ = m.AI.target.Entity(m.tx)
+	}
+	if previous != nil && !entityAlive(previous) && angerTarget != uuid.Nil && angerTarget == previous.H().UUID() && !isPlayerEntity(previous) {
+		n.stopBeingAngry(m)
+		return
+	}
+	target := m.Target()
+	if target != nil {
+		newTarget := angerTarget != target.H().UUID()
+		if newTarget {
+			n.angerTarget = target.H().UUID()
+		}
+		if newTarget || stayAngryIfTargetPresent {
+			n.startAngerTimer(m)
+		}
+	}
+	if angerTarget != uuid.Nil && !n.angry() && (target == nil || !validPlayerTarget(m.tx, target) || !stayAngryIfTargetPresent) {
+		n.stopBeingAngry(m)
+	}
+	if angerTarget == uuid.Nil {
+		return
+	}
+	if p, ok := m.tx.EntityByUUID(angerTarget); ok && isPlayerEntity(p) && (creativeOrSpectator(p) || m.tx.World().Difficulty() == world.DifficultyPeaceful) {
+		n.stopBeingAngry(m)
+	}
+}
+
+// forgiveAnger ports NeutralMob.playerDied: the mob stops being angry at a
+// player that died.
+func (n *neutralAnger) forgiveAnger(ai *MobAI, id string) {
+	if n.angerTarget == uuid.Nil || n.angerTarget.String() != id {
+		return
+	}
+	n.angerTarget, n.angerTicks = uuid.Nil, 0
+	ai.lastHurtBy = nil
+	if ai.target != nil && ai.target.UUID().String() == id {
+		ai.target = nil
+	}
+}
+
+// neutralMob is implemented by the behaviours of mobs angered as Java's
+// NeutralMob.
+type neutralMob interface {
+	forgetCurrentTargetAndRefreshUniversalAnger(m *Mob)
+}
+
+// resetUniversalAngerTargetGoal makes a mob hit by a player angry at all
+// players under the universal_anger game rule, ported from Java's
+// ResetUniversalAngerTargetGoal.
+type resetUniversalAngerTargetGoal struct {
+	goalFlags
+	lastHurtByPlayer int
+	// alertSameType makes the mobs of the same type around angry at all
+	// players too.
+	alertSameType bool
+}
+
+func (g *resetUniversalAngerTargetGoal) CanUse(m *Mob) bool {
+	if !m.tx.World().GameRuleBool("universal_anger") {
+		return false
+	}
+	attacker, timestamp := m.LastHurtBy()
+	return attacker != nil && isPlayerEntity(attacker) && timestamp > g.lastHurtByPlayer
+}
+
+func (g *resetUniversalAngerTargetGoal) Start(m *Mob) {
+	_, g.lastHurtByPlayer = m.LastHurtBy()
+	if n, ok := m.Behaviour().(neutralMob); ok {
+		n.forgetCurrentTargetAndRefreshUniversalAnger(m)
+	}
+	if !g.alertSameType {
+		return
+	}
+	r := m.AI.FollowRange
+	for e := range m.tx.EntitiesWithin(m.BBox().GrowVec3(mgl64.Vec3{r, 10, r})) {
+		if e.H() == m.H() || e.H().Type() != m.H().Type() || spectator(e) {
+			continue
+		}
+		if other, ok := mobOf(e); ok {
+			if n, ok := other.Behaviour().(neutralMob); ok {
+				n.forgetCurrentTargetAndRefreshUniversalAnger(other)
+			}
+		}
+	}
+}
+
+// newUniversalAngerGoal gives each neutral mob its own hit timestamp.
+// Wolves, bees and zombified piglins alert nearby members of their species.
+func newUniversalAngerGoal(alertSameType bool) Goal {
+	return &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: alertSameType}
+}
+
+// zombieAttackGoal is Java's ZombieAttackGoal: a melee attack that lowers
+// the arms of the zombie when it stops.
+type zombieAttackGoal struct {
+	*meleeAttackGoal
+	raiseArmTicks int
+}
+
+func newZombieAttackGoal() *zombieAttackGoal {
+	goal := &zombieAttackGoal{}
+	goal.initAttack()
+	return goal
+}
+
+func (goal *zombieAttackGoal) initAttack() {
+	goal.meleeAttackGoal = newMeleeAttackGoal(1, false)
+	goal.OnTick = func(m *Mob, g *meleeAttackGoal) {
+		goal.raiseArmTicks++
+		m.SetAggressive(goal.raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
+	}
+}
+
+func (g *zombieAttackGoal) Start(m *Mob) {
+	g.meleeAttackGoal.Start(m)
+	g.raiseArmTicks = 0
+}
+
+func (g *zombieAttackGoal) Stop(m *Mob) {
+	g.meleeAttackGoal.Stop(m)
+	m.SetAggressive(false)
 }

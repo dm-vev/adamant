@@ -1,322 +1,40 @@
 package entity
 
 import (
-	"math"
-
 	"github.com/dm-vev/adamant/server/world"
 )
 
-// This file ports Mob.checkDespawn: when a mob far from players leaves the
-// world, and what keeps it.
-
-// notInPeaceful are the entity types EntityTypes marks notInPeaceful, which
-// leave the world on peaceful.
-var notInPeaceful = func() map[string]bool {
-	m := map[string]bool{}
-	for _, id := range []string{"blaze", "bogged", "breeze", "cave_spider", "creaking", "creeper", "drowned", "elder_guardian", "enderman",
-		"endermite", "evoker", "ghast", "giant", "guardian", "hoglin", "husk", "illusioner", "magma_cube", "parched", "phantom", "piglin_brute",
-		"pillager", "ravager", "silverfish", "skeleton", "slime", "spider", "stray", "vex", "vindicator", "warden", "witch", "wither",
-		"wither_skeleton", "zoglin", "zombie", "zombie_nautilus", "zombie_villager", "zombified_piglin"} {
-		m["minecraft:"+id] = true
-	}
-	return m
-}()
-
-// javaAnimalClasses are the mobs that extend Java's Animal, which
-// Animal.removeWhenFarAway keeps however far they are.
-var persistentAnimalIDs = func() map[string]bool {
-	m := map[string]bool{}
-	for _, id := range []string{"armadillo", "axolotl", "bee", "camel", "camel_husk", "cat", "chicken", "cow", "donkey", "fox", "frog",
-		"goat", "happy_ghast", "hoglin", "horse", "llama", "mooshroom", "mule", "ocelot", "panda", "parrot", "pig", "polar_bear", "rabbit",
-		"sheep", "skeleton_horse", "sniffer", "strider", "trader_llama", "turtle", "wolf", "zombie_horse"} {
-		m["minecraft:"+id] = true
-	}
-	return m
-}()
-
-// despawnDistance ports MobCategory.getDespawnDistance: a mob beyond it
-// leaves at once.
-func despawnDistance(id string) float64 {
-	if mobCategories[id] == spawnWaterAmbient {
-		return 64
-	}
-	return 128
+// mobPersistence exposes the state shared by mob saves. Species with their
+// own air supply handle the Air tag separately.
+type mobPersistence interface {
+	persistenceFlags() (persistent, noAI bool)
+	restoreFlags(persistent, noAI bool)
+	airSupply() int
+	restoreAir(air int)
 }
 
-// noDespawnDistance is MobCategory.getNoDespawnDistance: a mob within it never
-// leaves of its own accord.
-const noDespawnDistance = 32
-const noDespawnDistSqr = noDespawnDistance * noDespawnDistance
-
-// randomDespawnDelay is the number of idle ticks before the 1-in-800 roll.
-const randomDespawnDelay = 600
-
-// despawnSearch is the furthest despawn distance.
-const despawnSearch = 128
-
-// mobDespawner is implemented by the behaviours of mobs that override
-// Mob.removeWhenFarAway or requiresCustomPersistence.
-type mobDespawner interface {
-	removeWhenFarAway(m *Mob, distSqr float64) bool
-}
-
-// mobPersister is implemented by the behaviours of mobs that override
-// Mob.requiresCustomPersistence.
-type mobPersister interface {
-	requiresCustomPersistence(m *Mob) bool
-}
-
-// checkDespawn ports Mob.checkDespawn. It reports whether the mob left the
-// world.
-func (ai *MobAI) checkDespawn(m *Mob) bool {
-	if ai.caps == 0 {
-		ai.initCaps(m)
+func persistenceOf(data *world.EntityData) mobPersistence {
+	if b, ok := data.Data.(mobAIBehaviour); ok {
+		return b.mobAI()
 	}
-	id := ai.canonicalID
-	if id == "" {
-		id = world.CanonicalEntityID(m.Self)
-	}
-	if ai.caps&mobCapNotInPeaceful != 0 && m.tx.World().Difficulty() == world.DifficultyPeaceful {
-		discardMob(m)
-		return true
-	}
-	persistent := ai.persistent || mobRequiresCustomPersistence(m)
-	if ai.capsSelf == m.Self {
-		if ai.caps&mobCapPersistenceRequired != 0 && m.Self.(mobPersistenceRequired).PersistenceRequired() {
-			persistent = true
-		}
-	} else if p, ok := m.Self.(mobPersistenceRequired); ok && p.PersistenceRequired() {
-		persistent = true
-	}
-	if persistent && ai.noActionTime == 0 {
-		return false
-	}
-	far := ai.despawnDist
-	if far == 0 {
-		far = despawnDistance(id)
-	}
-	nearest := ai.despawnPlayerDistance(m, persistent, far)
-	if nearest < 0 {
-		return false
-	}
-	if !persistent && nearest > far*far && mobRemoveWhenFarAway(m, id, nearest) {
-		discardMob(m)
-		return true
-	}
-	if !persistent && ai.noActionTime > randomDespawnDelay && m.Random().NextInt(800) == 0 && nearest > noDespawnDistSqr && mobRemoveWhenFarAway(m, id, nearest) {
-		discardMob(m)
-		return true
-	} else if nearest < noDespawnDistSqr {
-		ai.noActionTime = 0
-	}
-	return false
-}
-
-type despawnPlayerKey struct{}
-
-// despawnPlayerDistance returns a squared distance sufficient for checkDespawn,
-// or -1 if there is no player to consider. Keep the random draw in checkDespawn:
-// even a player strictly inside 32 blocks can consume it before the timer resets.
-func (ai *MobAI) despawnPlayerDistance(m *Mob, persistent bool, far float64) float64 {
-	tx, pos := m.tx, m.data.Pos
-	farSqr := far * far
-	// Neighbouring mobs often share a player. Remember only the ID on this
-	// worker and recheck region ownership, game mode and position every time.
-	last := tx.Local(despawnPlayerKey{}, func() any { return new(int64) }).(*int64)
-	withinFar := -1.0
-	if *last != 0 {
-		if p, ok := tx.EntityByUniqueID(*last); ok && p.H().Type().EncodeEntity() == "minecraft:player" && !spectator(p) {
-			d := p.Position().Sub(pos).LenSqr()
-			// At zero idle ticks there is no timer to reset or roll to
-			// consume. Otherwise even an exact 32 needs a closer-player check.
-			if d < noDespawnDistSqr || ai.noActionTime == 0 && d <= farSqr {
-				return d
-			}
-			// An active timer still needs the 32-block search. Until the
-			// random roll is possible, this player settles the outer search.
-			if d <= farSqr && ai.noActionTime <= randomDespawnDelay {
-				withinFar = d
-			}
-		} else {
-			*last = 0
-		}
-	}
-	// At exactly 32 the timer neither resets nor causes a random despawn.
-	// Keep looking for a closer player before accepting that boundary.
-	nearest := -1.0
-	for p := range tx.PlayersNear(pos, noDespawnDistance) {
-		if spectator(p) {
-			continue
-		}
-		d := p.Position().Sub(pos).LenSqr()
-		if d <= noDespawnDistSqr {
-			*last = p.H().UniqueID()
-			if d < noDespawnDistSqr {
-				return d
-			}
-			nearest = d
-		}
-	}
-	if nearest >= 0 || persistent {
-		return nearest
-	}
-	if withinFar >= 0 {
-		return withinFar
-	}
-	for p := range tx.PlayersNear(pos, far) {
-		if spectator(p) {
-			continue
-		}
-		if d := p.Position().Sub(pos).LenSqr(); d <= farSqr {
-			*last = p.H().UniqueID()
-			return d
-		}
-	}
-	// Every local player is outside the instant-despawn radius. A player
-	// in another region already proves the world isn't empty, so skip the
-	// regional player snapshot that Players would allocate.
-	if tx.PlayersElsewhere() {
-		return math.MaxFloat64
-	}
-	for p := range tx.Players() {
-		if !spectator(p) {
-			return p.Position().Sub(pos).LenSqr()
-		}
-	}
-	return -1
-}
-
-// farAwayRemover is a mob whose class overrides Mob.removeWhenFarAway with
-// state of the mob, as Chicken does.
-type farAwayRemover interface {
-	removesWhenFarAway() bool
-}
-
-// mobRemoveWhenFarAway ports Mob.removeWhenFarAway and its overrides.
-func mobRemoveWhenFarAway(m *Mob, id string, distSqr float64) bool {
-	if d, ok := m.Behaviour().(mobDespawner); ok {
-		return d.removeWhenFarAway(m, distSqr)
-	}
-	switch id {
-	case "minecraft:hoglin", "minecraft:camel_husk", "minecraft:zombie_horse", "minecraft:nautilus", "minecraft:zombie_nautilus":
-		return true
-	case "minecraft:villager", "minecraft:wandering_trader", "minecraft:iron_golem", "minecraft:snow_golem", "minecraft:copper_golem",
-		"minecraft:allay", "minecraft:warden":
-		return false
-	case "minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish", "minecraft:pufferfish", "minecraft:tadpole", "minecraft:axolotl":
-		// AbstractFish and Axolotl: what came from a bucket or was named
-		// stays.
-		return !mobFromBucket(m) && m.NameTag() == ""
-	case "minecraft:chicken":
-		r, ok := m.Self.(farAwayRemover)
-		return ok && r.removesWhenFarAway()
-	case "minecraft:cat", "minecraft:ocelot":
-		// Cat and Ocelot: strays that are not tame or trusting leave once
-		// two minutes old.
-		if t, ok := m.Self.(interface{ Tamed() bool }); ok && t.Tamed() {
-			return false
-		}
-		if t, ok := m.Self.(interface{ Trusting() bool }); ok && t.Trusting() {
-			return false
-		}
-		return m.AI.tickCount > 2400
-	}
-	return !persistentAnimalIDs[id]
-}
-
-// mobRequiresCustomPersistence ports Mob.requiresCustomPersistence and its
-// overrides: passengers and leashed mobs stay.
-func mobRequiresCustomPersistence(m *Mob) bool {
-	if m.data.Riding != nil || m.HolderLeashID() != 0 {
-		return true
-	}
-	if m.AI.hasCap(m, mobCapPersister) && m.Behaviour().(mobPersister).requiresCustomPersistence(m) {
-		return true
-	}
-	id := m.AI.canonicalID
-	if id == "" {
-		id = world.CanonicalEntityID(m.Self)
-	}
-	switch id {
-	case "minecraft:elder_guardian":
-		// ElderGuardian sets persistenceRequired when it is made.
-		return true
-	case "minecraft:cod", "minecraft:salmon", "minecraft:tropical_fish", "minecraft:pufferfish", "minecraft:tadpole", "minecraft:axolotl", "minecraft:sulfur_cube":
-		return mobFromBucket(m)
-	case "minecraft:nautilus", "minecraft:zombie_nautilus":
-		t, ok := m.Self.(interface{ Tamed() bool })
-		return ok && t.Tamed()
-	case "minecraft:enderman":
-		c, ok := m.Self.(interface{ CarriedBlock() (world.Block, bool) })
-		if ok {
-			_, carrying := c.CarriedBlock()
-			return carrying
-		}
-	}
-	return false
-}
-
-// mobFromBucket reports whether a mob came from a bucket.
-func mobFromBucket(m *Mob) bool {
-	b, ok := m.Self.(interface{ FromBucket() bool })
-	return ok && b.FromBucket()
-}
-
-// discardMob removes a mob from the world, as Entity.discard.
-func discardMob(m *Mob) {
-	if c, ok := m.Self.(interface{ CloseIn(*world.Tx) error }); ok {
-		_ = c.CloseIn(m.tx)
-		return
-	}
-	m.tx.RemoveEntity(m.Self)
-}
-
-// PersistenceRequired reports whether the mob never leaves the world of its
-// own accord, as Mob.isPersistenceRequired.
-func (e *Ent) PersistenceRequired() bool {
-	ai, _ := e.mobAI()
-	return ai != nil && ai.persistent
-}
-
-// DespawnCheck runs Mob.checkDespawn for a sleeping mob outside the active
-// tick range so distant mobs beyond the despawn sphere (or on Peaceful) leave
-// the world instead of permanently holding mob-cap slots.
-func (e *Ent) DespawnCheck(tx *world.Tx) bool {
-	ai, _ := e.mobAI()
-	if ai == nil {
-		return false
-	}
-	e.tx = tx
-	return ai.checkDespawn(ai.Mob(e, e.living()))
-}
-
-// SetPersistenceRequired makes the mob stay in the world however far it is
-// from players, as Mob.setPersistenceRequired.
-func (e *Ent) SetPersistenceRequired(v bool) {
-	if ai, _ := e.mobAI(); ai != nil {
-		ai.persistent = v
-	}
+	return nil
 }
 
 // encodePersistence writes the persistence of a mob as the Persistent flag
 // Bedrock saves actors with, its NoAI flag, and the Air it has left if it
 // breathes as LivingEntity does.
 func encodePersistence(data *world.EntityData) map[string]any {
-	b, ok := data.Data.(mobAIBehaviour)
-	if !ok {
+	state := persistenceOf(data)
+	if state == nil {
 		return nil
 	}
-	ai := b.mobAI()
-	out := map[string]any{"Persistent": boolByte(ai.persistent)}
-	if ai.NoAI {
+	persistent, noAI := state.persistenceFlags()
+	out := map[string]any{"Persistent": boolByte(persistent)}
+	if noAI {
 		out["NoAI"] = byte(1)
 	}
 	if _, own := data.Data.(ownAirSupply); !own {
-		air := maxMobAirSupply
-		if ai.airSet {
-			air = ai.air
-		}
-		out["Air"] = int16(air)
+		out["Air"] = int16(state.airSupply())
 	}
 	return out
 }
@@ -324,24 +42,18 @@ func encodePersistence(data *world.EntityData) map[string]any {
 // decodePersistence reads the persistence of a mob from Bedrock's Persistent
 // flag or Java's PersistenceRequired, its NoAI flag and its Air.
 func decodePersistence(data *world.EntityData, m map[string]any) {
-	b, ok := data.Data.(mobAIBehaviour)
-	if !ok {
+	state := persistenceOf(data)
+	if state == nil {
 		return
 	}
 	persistent := nbtBool(m, "Persistent") || nbtBool(m, "PersistenceRequired")
 	if extra := readNativeMobExtraState(m); extra != nil {
 		persistent = persistent || nbtBool(extra, "PersistenceRequired")
 	}
-	if persistent {
-		b.mobAI().persistent = true
-	}
-	if nbtBool(m, "NoAI") {
-		// Mob.setNoAi: the mob neither thinks nor moves of its own accord.
-		b.mobAI().NoAI = true
-	}
+	state.restoreFlags(persistent, nbtBool(m, "NoAI"))
 	if air, ok := m["Air"].(int16); ok {
 		if _, own := data.Data.(ownAirSupply); !own {
-			b.mobAI().air, b.mobAI().airSet = int(air), true
+			state.restoreAir(int(air))
 		}
 	}
 }

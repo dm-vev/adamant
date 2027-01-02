@@ -1,7 +1,10 @@
 package entity
 
 import (
+	"math"
+
 	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -56,4 +59,53 @@ type Living interface {
 
 func isPlayerEntity(e world.Entity) bool {
 	return e.H().Type().EncodeEntity() == "minecraft:player"
+}
+
+// creativeOrSpectator reports if an entity is a player in creative or
+// spectator mode.
+func creativeOrSpectator(e world.Entity) bool {
+	if p, ok := e.(interface{ GameMode() world.GameMode }); ok {
+		mode := p.GameMode()
+		return mode == world.GameModeCreative || mode == world.GameModeSpectator
+	}
+	return false
+}
+
+func spectator(e world.Entity) bool {
+	if p, ok := e.(interface{ GameMode() world.GameMode }); ok {
+		return p.GameMode() == world.GameModeSpectator
+	}
+	return false
+}
+
+// entityAlive reports if an entity is alive, as Entity.isAlive.
+func entityAlive(e world.Entity) bool {
+	if e == nil {
+		return false
+	}
+	if l, ok := e.(Living); ok {
+		return !l.Dead()
+	}
+	return !e.H().Closed()
+}
+
+// randomOf returns the random stream an entity draws from: the stream of its
+// mob, Java's entity.random, or the Level.random of the world for an entity
+// that is no mob.
+func randomOf(tx *world.Tx, e world.Entity) *vanilla.Random {
+	if m, ok := mobOf(e); ok {
+		return m.Random()
+	}
+	return tx.RegionRandom()
+}
+
+// randInt returns a random int in [0, n) from r, as RandomSource.nextInt(n).
+func randInt(r *vanilla.Random, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		n = math.MaxInt32
+	}
+	return int(r.NextInt(int32(n)))
 }

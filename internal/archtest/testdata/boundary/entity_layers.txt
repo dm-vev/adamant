@@ -6,8 +6,9 @@
 # however often it uses it.
 #
 # Core is what every family builds on, so it should name no family: a family answers core through an interface
-# it implements, and a helper that several families share belongs in a core file. The AI engine is not a family
-# here: core and AI still use each other (E4 of the monster split separates them).
+# it implements, and a helper that several families share belongs in a core file. Independently of this list,
+# TestEntityLayers rejects private references from core to AI and between different families. The family
+# check excludes core, AI and the registry.
 #
 # This list is a ratchet. It may only shrink: an entry that is no longer used fails the test until it is
 # removed, and a new use fails the test. Adding an entry needs a justification in review.
@@ -20,24 +21,23 @@
 
 
 # Distinct unexported identifiers that each group takes from each other, as of the last regeneration.
-# They are recorded here, not checked: only the lines above are.
+# The counts are informational. The zero-reference checks use the live package.
 #
-#	ai         from core         96
-#	aquatic    from ai          191
-#	aquatic    from core         89
-#	core       from ai          241
-#	dragon     from ai            8
-#	dragon     from core         17
-#	hostile    from ai          246
-#	hostile    from core        197
-#	nether     from ai          242
-#	nether     from core        104
-#	object     from ai           23
-#	object     from core         44
-#	passive    from ai          316
-#	passive    from core        125
-#	projectile from ai           17
-#	projectile from core         18
+#	ai         from core        124
+#	aquatic    from ai          195
+#	aquatic    from core         85
+#	dragon     from ai            3
+#	dragon     from core         22
+#	hostile    from ai          265
+#	hostile    from core        178
+#	nether     from ai          256
+#	nether     from core         90
+#	object     from ai            4
+#	object     from core         63
+#	passive    from ai          342
+#	passive    from core         99
+#	projectile from ai            3
+#	projectile from core         32
 #	registry   from ai            1
 #	registry   from aquatic      13
 #	registry   from core          5
@@ -50,9 +50,9 @@
 #	registry   from spawn         6
 #	registry   from vehicle      13
 #	registry   from villager      2
-#	spawn      from ai           13
-#	spawn      from core         49
-#	vehicle    from ai           21
-#	vehicle    from core         15
-#	villager   from ai          165
-#	villager   from core         64
+#	spawn      from ai           14
+#	spawn      from core         48
+#	vehicle    from ai            1
+#	vehicle    from core         35
+#	villager   from ai          164
+#	villager   from core         65

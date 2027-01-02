@@ -91,6 +91,20 @@ func convertSingle(tx *world.Tx, from, to world.Entity, c conversion) {
 	}
 }
 
+// mobConversion carries the mob-specific parts of a conversion. The source
+// copies its anger before loot pickup settings and its flags afterwards.
+type mobConversion interface {
+	copyAngerTo(to world.Entity)
+	copyMobFlagsTo(to world.Entity)
+}
+
+func conversionSource(e world.Entity) mobConversion {
+	if m, ok := mobOf(e); ok {
+		return m
+	}
+	return nil
+}
+
 // convertCommon ports ConversionType.convertCommon.
 func convertCommon(tx *world.Tx, from, to world.Entity, c conversion) {
 	if l, ok := from.(Living); ok {
@@ -100,12 +114,9 @@ func convertCommon(tx *world.Tx, from, to world.Entity, c conversion) {
 			}
 		}
 	}
-	if fm, ok := brainMobOf(from); ok {
-		if tm, ok := brainMobOf(to); ok {
-			if v, ok := fm.brain().get(memAngryAt); ok && tm.brain().check(memAngryAt, memRegistered) {
-				tm.brain().set(memAngryAt, v)
-			}
-		}
+	source := conversionSource(from)
+	if source != nil {
+		source.copyAngerTo(to)
 	}
 	if c.preserveCanPickUpLoot {
 		src, okFrom := lootPickerOf(from)
@@ -114,11 +125,8 @@ func convertCommon(tx *world.Tx, from, to world.Entity, c conversion) {
 			dst.setCanPickUpLoot(src.canPickUpLoot())
 		}
 	}
-	if fm, ok := mobOf(from); ok {
-		if tm, ok := mobOf(to); ok {
-			tm.AI.NoAI = fm.AI.NoAI
-			tm.AI.persistent = tm.AI.persistent || fm.AI.persistent
-		}
+	if source != nil {
+		source.copyMobFlagsTo(to)
 	}
 	fromEnt, okFrom := entOf(from)
 	toEnt, okTo := entOf(to)

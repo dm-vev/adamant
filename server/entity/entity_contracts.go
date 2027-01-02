@@ -505,8 +505,6 @@ func (b *oceanBase) mobAI() *MobAI { return &b.ai }
 
 func (*oceanBase) keepsOwnAirSupply() {}
 
-func (b *oceanBase) walkTargetValue(m *Mob, pos cube.Pos) float64 { return monsterWalkTarget(m, pos) }
-
 // meleeAttack applies the mob's weapon bonus and knockback on a successful hit.
 func (b *oceanBase) meleeAttack(m *Mob, target world.Entity, damage float64) bool {
 	l, ok := target.(Living)
@@ -547,4 +545,21 @@ func boxCollides(tx *world.Tx, box cube.BBox) bool {
 		}
 	}
 	return false
+}
+
+// mobAIOf looks up the behaviour without binding a Mob to the entity.
+func mobAIOf(e world.Entity) (*MobAI, *Ent) {
+	if holder, ok := e.(interface{ mobAI() (*MobAI, *Ent) }); ok {
+		return holder.mobAI()
+	}
+	return nil, nil
+}
+
+// mobOf returns the mob of an entity with a MobAI.
+func mobOf(e world.Entity) (*Mob, bool) {
+	ai, ent := mobAIOf(e)
+	if ai == nil {
+		return nil, false
+	}
+	return ai.Mob(ent, e), true
 }

@@ -9,6 +9,22 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
+// blockReader reads blocks and liquids: a world transaction, or the read
+// view of a world during a parallel phase of its owner.
+type blockReader interface {
+	world.BlockSource
+	World() *world.World
+	BlockRID(pos cube.Pos) (uint32, bool)
+	LiquidRID(pos cube.Pos) (uint32, bool)
+	Liquid(pos cube.Pos) (world.Liquid, bool)
+	MayContainLiquid(lo, hi cube.Pos) bool
+}
+
+var (
+	_ blockReader = (*world.Tx)(nil)
+	_ blockReader = (*world.ReadView)(nil)
+)
+
 // fluidCurrent ports EntityFluidInteraction.CurrentAccumulator: the flows of
 // the blocks of a fluid an entity is in.
 type fluidCurrent struct {
@@ -313,4 +329,20 @@ func liquidSolidFace(tx blockReader, pos cube.Pos, face cube.Face, l world.Liqui
 	default:
 		return b.Model().FaceSolid(pos, face, tx)
 	}
+}
+
+// liquidHeight ports FlowingFluid.getHeight: a liquid under the same liquid
+// fills its block, others amount/9 of it.
+func liquidHeight(tx blockReader, pos cube.Pos, l world.Liquid) float64 {
+	kind := liquidKindOf(l.LiquidType())
+	if kind != liquidKindNone {
+		return liquidHeightInfo(tx, tx.World().BlockRegistry(), pos, kind, uint8(max(0, min(8, l.LiquidDepth()))), l.LiquidFalling())
+	}
+	if above, ok := tx.Liquid(pos.Side(cube.FaceUp)); ok && above.LiquidType() == l.LiquidType() {
+		return 1
+	}
+	if l.LiquidFalling() {
+		return 8.0 / 9
+	}
+	return float64(l.LiquidDepth()) / 9
 }

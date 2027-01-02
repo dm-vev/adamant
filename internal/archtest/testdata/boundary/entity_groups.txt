@@ -39,16 +39,19 @@ ai_brain.go ai
 ai_brain_memory.go ai
 ai_breeding.go ai
 ai_controls.go ai
+ai_despawn.go ai
 ai_fly_evaluator.go ai
 ai_goal.go ai
 ai_goals_combat.go ai
 ai_goals_common.go ai
 ai_goals_ranged.go ai
 ai_mob.go ai
+ai_mob_physics.go ai
 ai_mob_tick.go ai
 ai_navigation.go ai
 ai_navigation_follow.go ai
 ai_path_cache.go ai
+ai_path_prefetch.go ai
 ai_path_scratch.go ai
 ai_path_state.go ai
 ai_pathfinder.go ai
@@ -60,6 +63,7 @@ ai_random_pos.go ai
 ai_riding.go ai
 ai_sensing.go core
 ai_sensors.go ai
+ai_spear.go ai
 ai_swim_evaluator.go ai
 ai_transport_items.go ai
 ai_walk_evaluator.go ai

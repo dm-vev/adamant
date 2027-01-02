@@ -4,6 +4,7 @@ import (
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/particle"
+	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
 )
@@ -222,4 +223,48 @@ func viewBreederAction(a breeder, action world.EntityAction) {
 
 func viewBreederState(a breeder) {
 	world.BroadcastEntityState(a.currentTx(), a)
+}
+
+// feedBreeder ports Animal.mobInteract and AgeableMob.mobInteract: food puts
+// an adult that can fall in love in love when a player feeds it and lets a
+// growing baby grow up a tenth of its remaining time faster, and a golden
+// dandelion pauses or resumes the growth of a baby. The item is used up.
+func feedBreeder(a breeder, user item.User, ctx *item.UseContext) bool {
+	held, _ := user.HeldItems()
+	if ctx == nil || held.Empty() {
+		return false
+	}
+	b, age := a.breedingState(), a.ageTicks()
+	if a.breedingFood(held) {
+		player, isPlayer := user.(interface{ UUID() uuid.UUID })
+		isPlayer = isPlayer && user.H() != nil && user.H().Type().EncodeEntity() == "minecraft:player"
+		switch {
+		case *age == 0 && b.inLove <= 0 && isPlayer && fallsInLove(a):
+			ctx.SubtractFromCount(1)
+			b.inLove, b.loveCause = loveDuration, player.UUID()
+			viewBreederAction(a, LoveHeartsAction{})
+			viewBreederState(a)
+			return true
+		case *age < 0 && !b.ageLocked:
+			ctx.SubtractFromCount(1)
+			ageUp(a, int(float32(-*age/20)*0.1), true)
+			return true
+		}
+	}
+	if itemNamed(held, "minecraft:golden_dandelion") && *age < 0 && b.ageLockTimer == 0 {
+		// AgeableMob.setAgeLockedData: the baby starts growing anew.
+		b.ageLocked, b.ageLockTimer = !b.ageLocked, 40
+		setAge(a, newbornAge)
+		ctx.SubtractFromCount(1)
+		a.currentTx().PlaySound(a.Position(), sound.MobGrowth{Paused: b.ageLocked})
+		return true
+	}
+	return false
+}
+
+// fallsInLove ports Animal.canFallInLove beyond not being in love yet, which
+// species like hoglins restrict further.
+func fallsInLove(a breeder) bool {
+	c, ok := a.(interface{ canFallInLove() bool })
+	return !ok || c.canFallInLove()
 }

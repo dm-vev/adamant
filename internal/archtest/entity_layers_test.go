@@ -28,9 +28,10 @@ const (
 	entityPkg = rootModule + "/server/entity"
 
 	// coreGroup is the group of entity files every family may build on: Ent, living, damage, effects, physics,
-	// NBT, registration. aiGroup is the AI engine of the mobs. Every other group is a family.
-	coreGroup = "core"
-	aiGroup   = "ai"
+	// NBT, registration. aiGroup is the AI engine of the mobs. The registry wires the families together.
+	coreGroup     = "core"
+	aiGroup       = "ai"
+	registryGroup = "registry"
 )
 
 // entityLayersHeader starts the ratchet file.
@@ -42,8 +43,9 @@ const entityLayersHeader = `# Unexported identifiers of the families of server/e
 # however often it uses it.
 #
 # Core is what every family builds on, so it should name no family: a family answers core through an interface
-# it implements, and a helper that several families share belongs in a core file. The AI engine is not a family
-# here: core and AI still use each other (E4 of the monster split separates them).
+# it implements, and a helper that several families share belongs in a core file. Independently of this list,
+# TestEntityLayers rejects private references from core to AI and between different families. The family
+# check excludes core, AI and the registry.
 #
 # This list is a ratchet. It may only shrink: an entry that is no longer used fails the test until it is
 # removed, and a new use fails the test. Adding an entry needs a justification in review.
@@ -215,6 +217,10 @@ func coreTakesFromFamily(u entityLayerUse) bool {
 	return u.user == coreGroup && u.home != coreGroup && u.home != aiGroup && !u.exported
 }
 
+func entityFamily(group string) bool {
+	return group != coreGroup && group != aiGroup && group != registryGroup
+}
+
 // entityLayerMatrix writes, for each pair of groups, how many distinct unexported identifiers the first takes
 // from the second, as comment lines.
 func entityLayerMatrix(uses []entityLayerUse) string {
@@ -236,15 +242,15 @@ func entityLayerMatrix(uses []entityLayerUse) string {
 	slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0]+" "+a[1], b[0]+" "+b[1]) })
 	var b strings.Builder
 	b.WriteString("# Distinct unexported identifiers that each group takes from each other, as of the last regeneration.\n")
-	b.WriteString("# They are recorded here, not checked: only the lines above are.\n#\n")
+	b.WriteString("# The counts are informational. The zero-reference checks use the live package.\n#\n")
 	for _, k := range keys {
 		fmt.Fprintf(&b, "#\t%-10s from %-10s %4d\n", k[0], k[1], len(pairs[k]))
 	}
 	return b.String()
 }
 
-// TestEntityLayers holds the core files of server/entity to the unexported identifiers of its families that
-// they use today, so that core can only stop naming families, until it names none.
+// TestEntityLayers checks private references from core to AI, between families
+// and from core to the families listed in the ratchet.
 func TestEntityLayers(t *testing.T) {
 	groups, err := readEntityGroups(entityGroups)
 	if err != nil {
@@ -264,6 +270,24 @@ func TestEntityLayers(t *testing.T) {
 			t.Errorf("%s lists %s, which server/entity no longer has: remove it", entityGroups, f)
 		}
 	}
+	if t.Failed() {
+		return
+	}
+	// These two boundaries must stay empty, even during snapshot regeneration.
+	t.Run("NoCoreFromAI", func(t *testing.T) {
+		for _, u := range uses {
+			if !u.exported && u.user == coreGroup && u.home == aiGroup {
+				t.Errorf("server/entity/%s (core) uses %s from ai", u.file, u.name)
+			}
+		}
+	})
+	t.Run("NoCrossFamilyReferences", func(t *testing.T) {
+		for _, u := range uses {
+			if !u.exported && entityFamily(u.user) && entityFamily(u.home) && u.user != u.home {
+				t.Errorf("server/entity/%s (%s) uses %s from %s", u.file, u.user, u.name, u.home)
+			}
+		}
+	})
 	if t.Failed() {
 		return
 	}

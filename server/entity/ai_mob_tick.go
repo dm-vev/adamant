@@ -3,8 +3,11 @@ package entity
 import (
 	"math"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -331,17 +334,6 @@ func (m *Mob) Alive() bool {
 	return entityAlive(m.Self)
 }
 
-// entityAlive reports if an entity is alive, as Entity.isAlive.
-func entityAlive(e world.Entity) bool {
-	if e == nil {
-		return false
-	}
-	if l, ok := e.(Living); ok {
-		return !l.Dead()
-	}
-	return !e.H().Closed()
-}
-
 // DistanceToSqr returns the squared distance between the mob and an entity.
 func (m *Mob) DistanceToSqr(e world.Entity) float64 {
 	return m.data.Pos.Sub(e.Position()).LenSqr()
@@ -356,19 +348,6 @@ func entityEyeY(e world.Entity) float64 {
 		return m.EyeY()
 	}
 	return e.Position()[1] + e.H().Type().BBox(e).Height()*.85
-}
-
-// mobOf returns the mob of an entity with a MobAI.
-func mobOf(e world.Entity) (*Mob, bool) {
-	holder, ok := e.(interface{ mobAI() (*MobAI, *Ent) })
-	if !ok {
-		return nil, false
-	}
-	ai, ent := holder.mobAI()
-	if ai == nil {
-		return nil, false
-	}
-	return ai.Mob(ent, e), true
 }
 
 // LookAt turns the mob towards an entity by at most maxYaw and maxPitch
@@ -423,4 +402,121 @@ func rotateIfNecessary(angle, target, max float64) float64 {
 	diff := degreesDifference(angle, target)
 	clamped := math.Max(-max, math.Min(max, diff))
 	return target - clamped
+}
+
+// tickBreath ports the breathing half of LivingEntity.baseTick for a mob.
+func (ai *MobAI) tickBreath(m *Mob) {
+	if !m.Alive() {
+		return
+	}
+	if !ai.NoPhysics && mobInWall(m) {
+		if l, ok := m.Self.(Living); ok {
+			l.Hurt(1, SuffocationDamageSource{})
+		}
+		if !m.Alive() {
+			return
+		}
+	}
+	if _, own := m.Behaviour().(ownAirSupply); own {
+		return
+	}
+	if !ai.airSet {
+		ai.air, ai.airSet = maxMobAirSupply, true
+	}
+	eye := cube.PosFromVec3(m.data.Pos.Add([3]float64{0, m.EyeY() - m.data.Pos[1], 0}))
+	_, bubbles := m.tx.Block(eye).(block.BubbleColumn)
+	if eyeInWater(m) && !bubbles {
+		if !mobBreathesWater(m) {
+			ai.air = ai.decreaseAirSupply(m)
+			if ai.air <= -20 {
+				ai.air = 0
+				if l, ok := m.Self.(Living); ok {
+					l.Hurt(2, DrowningDamageSource{})
+				}
+			}
+		} else if ai.air < maxMobAirSupply {
+			ai.air = min(ai.air+4, maxMobAirSupply)
+		}
+		return
+	}
+	if ai.air < maxMobAirSupply {
+		ai.air = min(ai.air+4, maxMobAirSupply)
+	}
+}
+
+// decreaseAirSupply ports LivingEntity.decreaseAirSupply: Respiration on the
+// helmet of a mob now and then saves it a breath.
+func (ai *MobAI) decreaseAirSupply(m *Mob) int {
+	if m.H().Type().EncodeEntity() == "minecraft:iron_golem" {
+		// IronGolem.decreaseAirSupply: iron golems never run out of air.
+		return ai.air
+	}
+	if h, ok := equipmentHolderOf(m.Self); ok {
+		if e, ok := h.equipment(slotHead).Enchantment(enchantment.Respiration); ok && e.Level() > 0 {
+			if m.Random().NextDouble() >= 1/float64(e.Level()+1) {
+				return ai.air
+			}
+		}
+	}
+	return ai.air - 1
+}
+
+// equipItemIfPossible ports Mob.equipItemIfPossible: a mob equips a stack it
+// picks up if it is better than what it has there, or holds armour it cannot
+// wear better in an empty hand, maybe dropping what it replaces. The item it
+// equips is then sure to drop when it dies.
+func equipItemIfPossible(m *Mob, h equipmentHolder, stack item.Stack, preferred func(item.Stack) bool) item.Stack {
+	slot := equipmentSlotFor(stack)
+	current := *h.equipment(slot)
+	replace := mobCanReplaceItem(stack, current, preferred)
+	if slot != slotMainhand && slot != slotOffhand && !replace {
+		slot = slotMainhand
+		current = *h.equipment(slot)
+		replace = current.Empty()
+	}
+	if !replace {
+		return item.Stack{}
+	}
+	if !current.Empty() && float32(math.Max(float64(m.Random().NextFloat())-.1, 0)) < h.dropChance(slot) {
+		m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.data.Pos}, current))
+	}
+	toEquip := stack.Grow(1 - stack.Count())
+	*h.equipment(slot) = toEquip
+	h.setDropChance(slot, 2)
+	m.AI.persistent = true
+	viewEquipment(m.tx, m.Self)
+	return toEquip
+}
+
+// takeItemEntity takes count items off an item entity, removing it once
+// empty, as Mob.take.
+func takeItemEntity(m *Mob, e world.Entity, count int) {
+	ent := e.(*Ent)
+	if ent.Behaviour().(lootItem).takeLoot(count) {
+		_ = ent.CloseIn(m.tx)
+	}
+}
+
+// pickUpLoot ports the looting half of Mob.aiStep: a mob that may pick up
+// loot equips the items lying within a block of it that it wants, while mob
+// griefing is on.
+func pickUpLoot(m *Mob, h equipmentHolder, wants func(item.Stack) bool, preferred func(item.Stack) bool) {
+	if !m.Alive() || mobGriefingDisabled(m.tx) {
+		return
+	}
+	box := m.BBox().GrowVec3(mgl64.Vec3{1, 0, 1})
+	for e := range m.tx.EntitiesOfTypesWithin(box.Grow(1), itemEntityTypes) {
+		stack, ok := pickableItem(e)
+		if !ok || !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) || wants != nil && !wants(stack) {
+			continue
+		}
+		equipped := equipItemIfPossible(m, h, stack, preferred)
+		if equipped.Empty() {
+			continue
+		}
+		if c, ok := m.Self.(Collector); ok {
+			world.BroadcastEntityAction(m.tx, e, PickedUpAction{Collector: c})
+		}
+		takeItemEntity(m, e, equipped.Count())
+	}
 }

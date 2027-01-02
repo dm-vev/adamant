@@ -3,7 +3,6 @@ package entity
 import (
 	"math"
 
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -21,17 +20,6 @@ var (
 	_ pathWorld = (*world.Tx)(nil)
 	_ pathWorld = (*world.ReadView)(nil)
 )
-
-func pathBlockAt(tx pathWorld, pos cube.Pos) world.Block {
-	if pos.OutOfBounds(tx.Range()) {
-		return block.Air{}
-	}
-	b, ok := tx.BlockLoaded(pos)
-	if !ok {
-		return block.Air{}
-	}
-	return b
-}
 
 // pathChunkVer caches one column's block version for the duration of a single
 // immutable pathfinding or classification pass.

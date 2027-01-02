@@ -3,10 +3,8 @@ package entity
 import (
 	"math"
 
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
-	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/go-gl/mathgl/mgl64"
 )
 
@@ -21,63 +19,6 @@ const maxMobAirSupply = 300
 // their air supply themselves, as WaterAnimal.handleAirSupply does.
 type ownAirSupply interface {
 	keepsOwnAirSupply()
-}
-
-// tickBreath ports the breathing half of LivingEntity.baseTick for a mob.
-func (ai *MobAI) tickBreath(m *Mob) {
-	if !m.Alive() {
-		return
-	}
-	if !ai.NoPhysics && mobInWall(m) {
-		if l, ok := m.Self.(Living); ok {
-			l.Hurt(1, SuffocationDamageSource{})
-		}
-		if !m.Alive() {
-			return
-		}
-	}
-	if _, own := m.Behaviour().(ownAirSupply); own {
-		return
-	}
-	if !ai.airSet {
-		ai.air, ai.airSet = maxMobAirSupply, true
-	}
-	eye := cube.PosFromVec3(m.data.Pos.Add([3]float64{0, m.EyeY() - m.data.Pos[1], 0}))
-	_, bubbles := m.tx.Block(eye).(block.BubbleColumn)
-	if eyeInWater(m) && !bubbles {
-		if !mobBreathesWater(m) {
-			ai.air = ai.decreaseAirSupply(m)
-			if ai.air <= -20 {
-				ai.air = 0
-				if l, ok := m.Self.(Living); ok {
-					l.Hurt(2, DrowningDamageSource{})
-				}
-			}
-		} else if ai.air < maxMobAirSupply {
-			ai.air = min(ai.air+4, maxMobAirSupply)
-		}
-		return
-	}
-	if ai.air < maxMobAirSupply {
-		ai.air = min(ai.air+4, maxMobAirSupply)
-	}
-}
-
-// decreaseAirSupply ports LivingEntity.decreaseAirSupply: Respiration on the
-// helmet of a mob now and then saves it a breath.
-func (ai *MobAI) decreaseAirSupply(m *Mob) int {
-	if m.H().Type().EncodeEntity() == "minecraft:iron_golem" {
-		// IronGolem.decreaseAirSupply: iron golems never run out of air.
-		return ai.air
-	}
-	if h, ok := equipmentHolderOf(m.Self); ok {
-		if e, ok := h.equipment(slotHead).Enchantment(enchantment.Respiration); ok && e.Level() > 0 {
-			if m.Random().NextDouble() >= 1/float64(e.Level()+1) {
-				return ai.air
-			}
-		}
-	}
-	return ai.air - 1
 }
 
 // waterBreather is a mob whose class overrides

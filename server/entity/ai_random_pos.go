@@ -33,6 +33,8 @@ func monsterWalkTarget(m *Mob, pos cube.Pos) float64 {
 	return -pathfindingLightCost(m.tx, pos)
 }
 
+func (b *oceanBase) walkTargetValue(m *Mob, pos cube.Pos) float64 { return monsterWalkTarget(m, pos) }
+
 // animalWalkTargetValue ports Animal.getWalkTargetValue: animals prefer
 // grass and otherwise light.
 func animalWalkTargetValue(m *Mob, pos cube.Pos) float64 {
@@ -441,4 +443,14 @@ func airRandomPosTowards(m *Mob, horizontal, vertical, flyingHeight int, towards
 		}
 	}
 	return finishRandomPos(best, found)
+}
+
+// waterAvoidingRandomFlyingPos ports WaterAvoidingRandomFlyingGoal.getPosition:
+// a spot ahead of the mob hovering over the ground, or else in the air.
+func waterAvoidingRandomFlyingPos(m *Mob) (mgl64.Vec3, bool) {
+	dir := m.data.Rot.Vec3()
+	if pos, ok := hoverRandomPos(m, 8, 7, dir[0], dir[2], math.Pi/2, 3, 1); ok {
+		return pos, true
+	}
+	return airAndWaterRandomPos(m, 8, 4, -2, dir[0], dir[2], math.Pi/2)
 }

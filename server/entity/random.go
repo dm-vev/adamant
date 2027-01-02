@@ -1,32 +1,12 @@
 package entity
 
 import (
-	"github.com/dm-vev/adamant/server/internal/vanilla"
-	"github.com/dm-vev/adamant/server/world"
 	"hash/fnv"
 	"math"
+
+	"github.com/dm-vev/adamant/server/internal/vanilla"
+	"github.com/dm-vev/adamant/server/world"
 )
-
-// randomOf returns the random stream an entity draws from: the stream of its
-// mob, Java's entity.random, or the Level.random of the world for an entity
-// that is no mob.
-func randomOf(tx *world.Tx, e world.Entity) *vanilla.Random {
-	if m, ok := mobOf(e); ok {
-		return m.Random()
-	}
-	return tx.RegionRandom()
-}
-
-// randInt returns a random int in [0, n) from r, as RandomSource.nextInt(n).
-func randInt(r *vanilla.Random, n int) int {
-	if n <= 0 {
-		return 0
-	}
-	if n > math.MaxInt32 {
-		n = math.MaxInt32
-	}
-	return int(r.NextInt(int32(n)))
-}
 
 // randIntRange returns a random int in [lo, hi] from r, as Mth.nextInt.
 func randIntRange(r *vanilla.Random, lo, hi int) int {

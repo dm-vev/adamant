@@ -445,3 +445,16 @@ func brainMobOf(e world.Entity) (*Mob, bool) {
 	}
 	return m, true
 }
+
+// copyAngerTo transfers the AngryAt memory only between mobs with brains
+// and only when the destination has registered that memory.
+func (m *Mob) copyAngerTo(to world.Entity) {
+	if m.brain() == nil {
+		return
+	}
+	if dst, ok := brainMobOf(to); ok {
+		if v, ok := m.brain().get(memAngryAt); ok && dst.brain().check(memAngryAt, memRegistered) {
+			dst.brain().set(memAngryAt, v)
+		}
+	}
+}

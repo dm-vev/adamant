@@ -2,10 +2,11 @@ package entity
 
 import (
 	"math"
+	"sync"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/entity/effect"
+	"github.com/dm-vev/adamant/server/block/model"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -33,525 +34,367 @@ func (e *Ent) MobAI() *MobAI {
 	return ai
 }
 
-// AddGoal registers g in the entity's MobAI goal selector if its behaviour is
-// driven by a MobAI.
-func (e *Ent) AddGoal(priority int, g Goal) {
-	if ai := e.MobAI(); ai != nil {
-		ai.Goals.Add(priority, g)
-	}
+// mobMotion is the part of a mob's movement that Ent needs outside Tick.
+// The behaviour still supplies the concrete AI for the public MobAI method.
+type mobMotion interface {
+	prepareMovement(tx *world.Tx)
+	prefetch(e *Ent, self world.Entity, v *world.ReadView)
+	teleported(pos mgl64.Vec3)
+	headRotation() (yaw float64, started bool)
 }
 
-// AddTargetGoal registers g in the entity's MobAI target selector if its
-// behaviour is driven by a MobAI.
-func (e *Ent) AddTargetGoal(priority int, g Goal) {
-	if ai := e.MobAI(); ai != nil {
-		ai.Targets.Add(priority, g)
+func (e *Ent) mobMotion() mobMotion {
+	if ai, _ := e.mobAI(); ai != nil {
+		return ai
 	}
+	return nil
 }
 
 // HeadYaw returns the yaw of the head of the entity, which is that of its
 // body unless a MobAI turns it.
 func (e *Ent) HeadYaw() float64 {
-	if ai, _ := e.mobAI(); ai != nil && ai.started {
-		return ai.headYaw
+	if motion := e.mobMotion(); motion != nil {
+		if yaw, started := motion.headRotation(); started {
+			return yaw
+		}
 	}
 	return e.data.Rot.Yaw()
 }
 
-type mobImmobileChecker interface {
-	immobile() bool
+// moveTracked is an entity whose movement its viewers are shown by a
+// world.MoveTracker, as BDS shows that of an actor.
+type moveTracked interface {
+	moveTracker() (t *world.MoveTracker, interval int)
 }
 
-type mobPlayerSteered interface {
-	steeredByPlayer(m *Mob) bool
+// MovementComputer is used to compute movement of an entity. When constructed, the Gravity of the entity
+// the movement is computed for must be passed.
+type MovementComputer struct {
+	Gravity, Drag     float64
+	DragBeforeGravity bool
+	// DragAfterMovement applies gravity, moves and resolves collisions, then
+	// damps the resulting velocity, as dropped items do on the client.
+	DragAfterMovement bool
+	NoBlockCollisions bool
+
+	onGround             bool
+	collidedHorizontally bool
+	collidedVertically   bool
+	CollideEntities      bool
+	blockSource          world.BlockSource
+	nativeCollisions     bool
+	nativeMobMovement    bool
+	nativeItemMovement   bool
+	nativeLastDelta      mgl64.Vec3
+	depenetrationBits    uint8
+	skipMovement         bool
+	nativeBox            cube.BBox32
+	nativeBoxPosition    mgl64.Vec3
+	nativeBoxSet         bool
+	lastMovement         Movement
 }
 
-type mobEffectHolder interface {
-	Effect(effect.Type) (effect.Effect, bool)
+// Movement represents the movement of a world.Entity as a result of a call to MovementComputer.TickMovement. The
+// resulting position and velocity can be obtained by calling Position and Velocity. These can be sent to viewers by
+// calling Send.
+type Movement struct {
+	v []world.Viewer
+	// releaseTx hands v back to the viewer pool of its world once sent.
+	releaseTx            *world.Tx
+	e                    world.Entity
+	pos, vel, dpos, dvel mgl64.Vec3
+	rot                  cube.Rotation
+	onGround             bool
+	rotChanged           bool
 }
 
-// mobImmobile reports if a mob may not act, as LivingEntity.isImmobile: a
-// stunned or roaring ravager for one.
-func mobImmobile(m *Mob) bool {
-	return m.AI.hasCap(m, mobCapImmobile) && m.Behaviour().(mobImmobileChecker).immobile()
+var velBroadcastPool = sync.Pool{
+	New: func() any { return new(world.Broadcast) },
 }
 
-// mobSteeredByPlayer reports if a player steers the mob, whose AI then
-// rests as Java leaves the AI of a mob to the client controlling it.
-func mobSteeredByPlayer(m *Mob) bool {
-	return m.AI.hasCap(m, mobCapSteeredByPlayer) && m.Behaviour().(mobPlayerSteered).steeredByPlayer(m)
-}
-
-// mobMoveControl is a move control that replaces the MoveControl of a mob,
-// such as the CubeMobMoveControl of slimes.
-type mobMoveControl interface {
-	tick(m *Mob)
-}
-
-// mobJumper is implemented by behaviours of mobs that override
-// LivingEntity.jumpFromGround or Mob.jumpInLiquid. Each reports false to
-// jump as other mobs do.
-type mobJumper interface {
-	jumpFromGround(m *Mob) bool
-	jumpInLiquid(m *Mob, lava bool) bool
-}
-
-// mobTraveller is implemented by behaviours of mobs that override
-// LivingEntity.travel. It reports false to travel as other mobs do.
-type mobTraveller interface {
-	travel(m *Mob, input mgl64.Vec3) bool
-}
-
-// mobJumpControl is implemented by behaviours of mobs with a JumpControl of
-// their own, which runs in place of the default one.
-type mobJumpControl interface {
-	tickJumpControl(m *Mob)
-}
-
-// mobCustomStep is implemented by behaviours with an AI step of their own
-// after their goals, as Mob.customServerAiStep.
-type mobCustomStep interface {
-	customServerAiStep(m *Mob)
-}
-
-// mobAirMover is implemented by behaviours of mobs that slow down in the air
-// as much up and down as sideways, as Entity.omnidirectionalAirMover.
-type mobAirMover interface {
-	omnidirectionalAirMover() bool
-}
-
-// mobAfterAiStep is implemented by behaviours of mobs whose aiStep does more
-// after that of LivingEntity, such as Parrot.calculateFlapping.
-type mobAfterAiStep interface {
-	afterAiStep(m *Mob)
-}
-
-// Tick runs a tick of the mob: its AI and the movement of a LivingEntity,
-// ported from LivingEntity.aiStep and Mob.serverAiStep. register adds the
-// goals of the mob the first time it ticks. The movement of the tick is
-// returned.
-func (ai *MobAI) Tick(e *Ent, self world.Entity, register func(m *Mob)) *Movement {
-	m := ai.Mob(e, self)
-	first := !ai.started
-	ai.start(m)
-	if first && register != nil {
-		register(m)
-	}
-	// ServerLevel.tick checks whether an entity despawns before it ticks.
-	if ai.checkDespawn(m) {
-		return nil
-	}
-	ai.tickBreath(m)
-	if !m.Alive() {
-		return nil
-	}
-	ai.tickChangedBlock(m)
-	prevPos, prevVel, prevRot, prevHead := e.data.Pos, e.data.Vel, e.data.Rot, ai.headYaw
-	if !first {
-		// Entity.lastKnownSpeed: how far the mob moved in the last tick.
-		ai.knownSpeed = prevPos.Sub(ai.prevPos)
-	}
-	ai.prevPos = prevPos
-	ai.tickCount++
-	ai.updateFluids(m)
-	if ai.lastHurtBy != nil && (ai.tickCount-ai.lastHurtByTime > 100 || !m.Alive()) {
-		ai.lastHurtBy = nil
-	}
-	ai.resetNoActionTimeNearPlayers(m)
-	ai.tickUsingItem(m)
-	if ai.tickCount%5 == 0 {
-		ai.updateControlFlags(m)
-	}
-	if e.data.Riding != nil {
-		if !ai.NoAI && m.Alive() {
-			ai.serverAiStep(m)
-		}
-		return ai.riderMovement(m, prevPos, prevRot, prevHead)
-	}
-	ai.aiStep(m)
-	if ai.hasCap(m, mobCapAfterAiStep) {
-		m.Behaviour().(mobAfterAiStep).afterAiStep(m)
-	}
-	if ai.bodyOverride != nil {
-		ai.bodyOverride.tick(m)
-	} else {
-		ai.body.tick(m)
-	}
-	return newMobMovement(m, prevPos, prevVel, prevRot, prevHead)
-}
-
-// resetNoActionTimeNearPlayers resets the no action time of the mob while a
-// player is within 32 blocks, as Mob.checkDespawn does.
-func (ai *MobAI) resetNoActionTimeNearPlayers(m *Mob) {
-	if ai.noActionTime == 0 {
+// Send sends the Movement to any viewers watching the entity at the time of the movement. If the position/velocity
+// changes were negligible, nothing is sent. The movement of an Ent goes as its world.MoveTracker shows it.
+func (m *Movement) Send() {
+	if tracked, ok := m.e.(moveTracked); ok {
+		m.sendTracked(tracked.moveTracker())
+		m.releaseViewers()
 		return
 	}
-	for p := range m.tx.PlayersNear(m.data.Pos, 32) {
-		if spectator(p) {
-			continue
+	if len(m.v) == 0 {
+		m.releaseViewers()
+		return
+	}
+	posChanged := vecDeltaChanged(m.dpos, epsilon)
+	velChanged := vecDeltaChanged(m.dvel, epsilon)
+
+	var velB *world.Broadcast
+	if velChanged {
+		velB = velBroadcastPool.Get().(*world.Broadcast)
+		*velB = world.Broadcast{}
+	}
+	for _, v := range m.v {
+		if posChanged || m.rotChanged {
+			v.ViewEntityMovement(m.e, m.pos, m.rot, m.onGround)
 		}
-		if p.Position().Sub(m.data.Pos).LenSqr() < 32*32 {
-			ai.noActionTime = 0
-			return
+		if velChanged {
+			if bv, ok := v.(world.EntityBroadcastViewer); ok {
+				bv.ViewEntityVelocityShared(m.e, m.vel, velB)
+			} else {
+				v.ViewEntityVelocity(m.e, m.vel)
+			}
 		}
 	}
+	if velB != nil {
+		*velB = world.Broadcast{}
+		velBroadcastPool.Put(velB)
+	}
+	m.releaseViewers()
 }
 
-// aiStep ports LivingEntity.aiStep for a mob.
-func (ai *MobAI) aiStep(m *Mob) {
-	if ai.noJumpDelay > 0 {
-		ai.noJumpDelay--
+// sendTracked shows the viewers the move a tracker makes of the movement,
+// with moves the ticks of interval apart: the same move to each of them, or
+// a teleport.
+func (m *Movement) sendTracked(t *world.MoveTracker, interval int) {
+	head := m.rot.Yaw()
+	if h, ok := m.e.(interface{ HeadYaw() float64 }); ok {
+		head = h.HeadYaw()
 	}
-	v := m.data.Vel
-	for _, i := range [3]int{0, 1, 2} {
-		if math.Abs(v[i]) < .003 {
-			v[i] = 0
-		}
-	}
-	m.data.Vel = v
-	ai.xxa *= .98
-	ai.zza *= .98
+	moving := vecDeltaChanged(m.dpos, epsilon) || m.rotChanged
+	move, teleport := t.Move(m.pos, m.rot, head, m.vel, m.onGround, moving, interval)
 	switch {
-	case !m.Alive() || mobImmobile(m):
-		ai.jumping, ai.xxa, ai.zza = false, 0, 0
-	case !ai.NoAI && !mobSteeredByPlayer(m):
-		ai.serverAiStep(m)
-	}
-	if ai.jumping {
-		fluidHeight := ai.waterHeight
-		if m.InLava() {
-			fluidHeight = ai.lavaHeight
+	case teleport:
+		move = t.Absolute(m.pos, m.rot, head, m.onGround)
+		fallthrough
+	case move != nil:
+		for _, v := range m.v {
+			v.ViewEntityMove(m.e, move)
 		}
-		inWater := m.InWater() && fluidHeight > 0
-		threshold := m.FluidJumpThreshold()
-		switch {
-		case inWater && !(ai.onGround && fluidHeight <= threshold):
-			ai.jumpInLiquid(m, false)
-		case m.InLava() && !(ai.onGround && ai.lavaHeight <= threshold):
-			ai.jumpInLiquid(m, true)
-		case (ai.onGround || inWater && fluidHeight <= threshold) && ai.noJumpDelay == 0:
-			ai.jumpFromGround(m)
-			ai.noJumpDelay = 10
+		move.Shared = nil
+	}
+}
+
+func (m *Movement) releaseViewers() {
+	if m.releaseTx != nil {
+		m.releaseTx.ReleaseViewers(m.v)
+		m.releaseTx, m.v = nil, nil
+	}
+	m.e = nil
+}
+
+// Position returns the position as a result of the Movement as an mgl64.Vec3.
+func (m *Movement) Position() mgl64.Vec3 {
+	return m.pos
+}
+
+// Velocity returns the velocity after the Movement as an mgl64.Vec3.
+func (m *Movement) Velocity() mgl64.Vec3 {
+	return m.vel
+}
+
+// Rotation returns the rotation, yaw and pitch, of the entity after the Movement.
+func (m *Movement) Rotation() cube.Rotation {
+	return m.rot
+}
+
+// zeroVec3 is a mgl64.Vec3 with zero values.
+var zeroVec3 mgl64.Vec3
+
+// epsilon is the epsilon used for thresholds for change used for change in position and velocity.
+const epsilon = 0.001
+
+// maxCollisionSpan caps the per-axis block span sampled during collision queries.
+const maxCollisionSpan = 64
+
+func isFiniteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+func isFiniteVec3(v mgl64.Vec3) bool {
+	return isFiniteFloat(v[0]) && isFiniteFloat(v[1]) && isFiniteFloat(v[2])
+}
+
+func vecDeltaChanged(v mgl64.Vec3, threshold float64) bool {
+	if !isFiniteVec3(v) {
+		return false
+	}
+	return !v.ApproxEqualThreshold(zeroVec3, threshold)
+}
+
+func clampCollisionAxis(lo, hi int) (int, int) {
+	if hi <= lo {
+		return lo, lo
+	}
+	if int64(hi)-int64(lo) > maxCollisionSpan {
+		return lo, lo + maxCollisionSpan
+	}
+	return lo, hi
+}
+
+func rotationChanged(rot, prev cube.Rotation) bool {
+	const rotationEpsilon = 0.01
+	if math.Abs(rot.Yaw()-prev.Yaw()) > rotationEpsilon {
+		return true
+	}
+	return math.Abs(rot.Pitch()-prev.Pitch()) > rotationEpsilon
+}
+
+// blockBBoxsAround appends the collision boxes of all blocks around box to buf and returns the resulting slice.
+func blockBBoxsAround(source world.BlockSource, box cube.BBox, buf []cube.BBox) []cube.BBox {
+	grown := box.Grow(0.25)
+	minV, maxV := grown.Min(), grown.Max()
+	if !isFiniteVec3(minV) || !isFiniteVec3(maxV) {
+		return buf
+	}
+	minX, minY, minZ := int(math.Floor(minV[0])), int(math.Floor(minV[1])), int(math.Floor(minV[2]))
+	// The maximum bounds are exclusive: A block starting exactly at the box's
+	// maximum cannot collide with it.
+	maxX, maxY, maxZ := int(math.Ceil(maxV[0])), int(math.Ceil(maxV[1])), int(math.Ceil(maxV[2]))
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
+
+	if tx, ok := source.(*world.Tx); ok {
+		return blockBBoxsAroundTx(tx, minX, minY, minZ, maxX, maxY, maxZ, buf)
+	}
+	if rv, ok := source.(*world.ReadView); ok {
+		return blockBBoxsAroundView(rv, minX, minY, minZ, maxX, maxY, maxZ, buf)
+	}
+	for y := minY; y < maxY; y++ {
+		for x := minX; x < maxX; x++ {
+			for z := minZ; z < maxZ; z++ {
+				pos := cube.Pos{x, y, z}
+				boxes := blockCollisionBoxes(source.Block(pos), pos, source)
+				if len(boxes) == 0 {
+					continue
+				}
+				offset := mgl64.Vec3{float64(x), float64(y), float64(z)}
+				for _, bb := range boxes {
+					buf = append(buf, bb.Translate(offset))
+				}
+			}
 		}
-	} else {
-		ai.noJumpDelay = 0
 	}
-	ai.travel(m, mgl64.Vec3{ai.xxa, ai.yya, ai.zza})
+	return buf
 }
 
-// serverAiStep ports Mob.serverAiStep.
-func (ai *MobAI) serverAiStep(m *Mob) {
-	ai.noActionTime++
-	ai.sense.tick()
-	// The goals and brain of a mob steering its vehicle walk it instead.
-	vehicle, _ := m.controlledVehicle()
-	ai.steer(vehicle)
-	if (ai.tickCount+ai.entityID)%2 != 0 && ai.tickCount > 1 {
-		ai.Targets.TickRunning(m, false)
-		ai.Goals.TickRunning(m, false)
-	} else {
-		ai.Targets.Tick(m)
-		ai.Goals.Tick(m)
+// These models depend only on their encoded state. Build their local boxes
+// once, in model order. The sweep translates copies, never the shared boxes.
+var stairBoxes = func() map[model.Stair][]cube.BBox {
+	boxes := make(map[model.Stair][]cube.BBox)
+	for _, facing := range cube.Directions() {
+		for corner := model.StairCornerNone; corner <= model.StairCornerOuterRight; corner++ {
+			for _, upsideDown := range []bool{false, true} {
+				stair := model.Stair{Facing: facing, Corner: corner, UpsideDown: upsideDown}
+				boxes[stair] = stair.BBox(cube.Pos{}, nil)
+			}
+		}
 	}
-	ai.steer(nil)
-	ai.nav.tickNavigation(m)
-	if ai.hasCap(m, mobCapCustomStep) {
-		ai.steer(vehicle)
-		ai.capsCustom.customServerAiStep(m)
-		ai.steer(nil)
+	return boxes
+}()
+
+var woodFenceBoxes = func() map[model.Fence][]cube.BBox {
+	boxes := make(map[model.Fence][]cube.BBox)
+	for mask := range 16 {
+		fence := model.Fence{Wood: true, North: mask&1 != 0, East: mask&2 != 0, South: mask&4 != 0, West: mask&8 != 0}
+		boxes[fence] = fence.BBox(cube.Pos{}, nil)
 	}
-	if ai.moveOverride != nil {
-		ai.moveOverride.tick(m)
-	} else {
-		ai.move.tick(m)
+	return boxes
+}()
+
+// blockCollisionBoxes keeps simple models concrete and uses the original
+// model lookup for dynamic shapes and unknown stair states.
+func blockCollisionBoxes(b world.Block, pos cube.Pos, source world.BlockSource) []cube.BBox {
+	switch v := b.(type) {
+	case block.Slab:
+		return v.Model().BBox(pos, source)
+	case block.Carpet:
+		return v.Model().BBox(pos, source)
+	case block.Stairs:
+		if boxes := stairBoxes[v.Model().(model.Stair)]; boxes != nil {
+			return boxes
+		}
+	case block.WoodFence:
+		return woodFenceBoxes[v.Model().(model.Fence)]
 	}
-	if ai.lookOverride != nil {
-		ai.lookOverride.tick(m)
-	} else {
-		ai.look.tick(m)
-	}
-	if ai.hasCap(m, mobCapJumpControl) {
-		m.Behaviour().(mobJumpControl).tickJumpControl(m)
-	} else {
-		ai.jump.tick(m)
-	}
+	return b.Model().BBox(pos, source)
 }
 
-// jumpFromGround ports LivingEntity.jumpFromGround.
-func (ai *MobAI) jumpFromGround(m *Mob) {
-	if ai.hasCap(m, mobCapJumper) && m.Behaviour().(mobJumper).jumpFromGround(m) {
-		return
-	}
-	power := ai.jumpPower(m)
-	if power <= 1e-5 {
-		return
-	}
-	m.data.Vel[1] = math.Max(power, m.data.Vel[1])
-}
-
-// jumpPower ports LivingEntity.getJumpPower.
-func (ai *MobAI) jumpPower(m *Mob) float64 {
-	return ai.JumpStrength*blockJumpFactor(m) + jumpBoostPower(m)
-}
-
-// jumpBoostPower ports LivingEntity.getJumpBoostPower.
-func jumpBoostPower(m *Mob) float64 {
-	if jump, ok := mobEffect(m, effect.JumpBoost); ok {
-		return .1 * float64(jump.Level())
-	}
-	return 0
-}
-
-// blockJumpFactor ports Entity.getBlockJumpFactor: honey halves jumps.
-func blockJumpFactor(m *Mob) float64 {
-	tx := m.tx
+func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, buf []cube.BBox) []cube.BBox {
 	reg := tx.World().BlockRegistry()
-	pos := m.BlockPos()
-	if rid, ok := tx.BlockRID(pos); ok {
-		if reg.BlockFlags(rid).IsHoneyBlock() {
-			return .5
-		}
-	} else if !pos.OutOfBounds(tx.Range()) {
-		if _, honey := tx.Block(pos).(block.HoneyBlock); honey {
-			return .5
-		}
-	}
-	below := blockPosBelowMovement(m)
-	if rid, ok := tx.BlockRID(below); ok {
-		if reg.BlockFlags(rid).IsHoneyBlock() {
-			return .5
-		}
-	} else if !below.OutOfBounds(tx.Range()) {
-		if _, honey := tx.Block(below).(block.HoneyBlock); honey {
-			return .5
-		}
-	}
-	return 1
-}
-
-// blockPosBelowMovement ports Entity.getBlockPosBelowThatAffectsMyMovement.
-func blockPosBelowMovement(m *Mob) cube.Pos {
-	return cube.PosFromVec3(mgl64.Vec3{m.data.Pos[0], m.data.Pos[1] - .5000001, m.data.Pos[2]})
-}
-
-// blockFriction returns the friction of the block below the mob.
-func blockFriction(m *Mob) float64 {
-	if f, ok := m.tx.Block(blockPosBelowMovement(m)).(interface{ Friction() float64 }); ok {
-		return f.Friction()
-	}
-	return .6
-}
-
-// blockSpeedFactor ports Entity.getBlockSpeedFactor: soul sand and honey
-// slow walking.
-func blockSpeedFactor(m *Mob) float64 {
-	tx := m.tx
-	reg := tx.World().BlockRegistry()
-	pos := m.BlockPos()
-	if lrid, ok := tx.LiquidRID(pos); ok {
-		if kind, _, _ := reg.LiquidInfo(lrid); kind == liquidKindWater {
-			return 1
+	rng := tx.Range()
+	minY = max(minY, rng[0])
+	maxY = min(maxY, rng[1]+1)
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
+	for y := minY; y < maxY; y++ {
+		fy := float64(y)
+		for x := minX; x < maxX; x++ {
+			fx := float64(x)
+			for z := minZ; z < maxZ; z++ {
+				pos := cube.Pos{x, y, z}
+				if rid, ok := tx.BlockRID(pos); ok {
+					flags := reg.BlockFlags(rid)
+					if flags.EmptyCollision() {
+						continue
+					}
+					if flags.FullCubeCollision() {
+						fz := float64(z)
+						buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
+						continue
+					}
+				}
+				boxes := blockCollisionBoxes(tx.Block(pos), pos, tx)
+				if len(boxes) == 0 {
+					continue
+				}
+				offset := mgl64.Vec3{fx, fy, float64(z)}
+				for _, bb := range boxes {
+					buf = append(buf, bb.Translate(offset))
+				}
+			}
 		}
 	}
-	if rid, ok := tx.BlockRID(pos); ok {
-		if reg.BlockFlags(rid).IsSlowBlock() {
-			return .4
-		}
-	} else if !pos.OutOfBounds(tx.Range()) {
-		switch tx.Block(pos).(type) {
-		case block.SoulSand, block.HoneyBlock:
-			return .4
-		}
-	}
-	below := blockPosBelowMovement(m)
-	if rid, ok := tx.BlockRID(below); ok {
-		if reg.BlockFlags(rid).IsSlowBlock() {
-			return .4
-		}
-	} else if !below.OutOfBounds(tx.Range()) {
-		switch tx.Block(below).(type) {
-		case block.SoulSand, block.HoneyBlock:
-			return .4
-		}
-	}
-	return 1
+	return buf
 }
 
-// travel ports LivingEntity.travel.
-func (ai *MobAI) travel(m *Mob, input mgl64.Vec3) {
-	if ai.hasCap(m, mobCapTraveller) && m.Behaviour().(mobTraveller).travel(m, input) {
-		return
-	}
-	if ai.travelsInFluid(m) {
-		ai.travelInFluid(m, input)
-		return
-	}
-	ai.travelInAir(m, input)
-}
-
-// travelRidden ports the travel of LivingEntity.travelRidden: a mob a
-// player steers moves by the input at the speed passed, and at a tenth of
-// it in the air.
-func (ai *MobAI) travelRidden(m *Mob, input mgl64.Vec3, speed float64) {
-	ai.speed, ai.ridden = speed, true
-	if ai.travelsInFluid(m) {
-		ai.travelInFluid(m, input)
-	} else {
-		ai.travelInAir(m, input)
-	}
-	ai.ridden = false
-}
-
-// travelFlying ports LivingEntity.travelFlying: the mob moves by input
-// without gravity, slowed down by the medium it flies in.
-func (ai *MobAI) travelFlying(m *Mob, input mgl64.Vec3, waterSpeed, lavaSpeed, airSpeed float64) {
-	speed, slowDown := airSpeed, .91
-	switch {
-	case m.InWater():
-		speed, slowDown = waterSpeed, .8
-	case m.InLava():
-		speed, slowDown = lavaSpeed, .5
-	}
-	ai.moveRelative(m, speed, input)
-	ai.moveSelf(m, m.data.Vel)
-	m.data.Vel = m.data.Vel.Mul(slowDown)
-}
-
-// travelInAir ports LivingEntity.travelInAir.
-func (ai *MobAI) travelInAir(m *Mob, input mgl64.Vec3) {
-	friction := 1.0
-	if ai.onGround {
-		friction = modifiedFriction(blockFriction(m), ai.FrictionModifier)
-	}
-	speed := ai.flyingSpeed()
-	if ai.onGround {
-		speed = ai.speed
-		if friction > .6 {
-			speed = ai.speed * (.21600002 / (friction * friction * friction))
+func blockBBoxsAroundView(v *world.ReadView, minX, minY, minZ, maxX, maxY, maxZ int, buf []cube.BBox) []cube.BBox {
+	reg := v.World().BlockRegistry()
+	rng := v.Range()
+	minY = max(minY, rng[0])
+	maxY = min(maxY, rng[1]+1)
+	minX, maxX = clampCollisionAxis(minX, maxX)
+	minY, maxY = clampCollisionAxis(minY, maxY)
+	minZ, maxZ = clampCollisionAxis(minZ, maxZ)
+	for y := minY; y < maxY; y++ {
+		fy := float64(y)
+		for x := minX; x < maxX; x++ {
+			fx := float64(x)
+			for z := minZ; z < maxZ; z++ {
+				pos := cube.Pos{x, y, z}
+				rid, ok := v.BlockRID(pos)
+				if !ok {
+					continue
+				}
+				flags := reg.BlockFlags(rid)
+				if flags.EmptyCollision() {
+					continue
+				}
+				if flags.FullCubeCollision() {
+					fz := float64(z)
+					buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
+					continue
+				}
+				boxes := blockCollisionBoxes(v.Block(pos), pos, v)
+				if len(boxes) == 0 {
+					continue
+				}
+				offset := mgl64.Vec3{fx, fy, float64(z)}
+				for _, bb := range boxes {
+					buf = append(buf, bb.Translate(offset))
+				}
+			}
 		}
 	}
-	ai.moveRelative(m, speed, input)
-	m.data.Vel = ai.handleOnClimbable(m, m.data.Vel)
-	ai.moveSelf(m, m.data.Vel)
-	v := m.data.Vel
-	if (ai.collidedHorizontally || ai.jumping) && onClimbable(m) {
-		v[1] = .2
-	}
-	if levitation, ok := mobEffect(m, effect.Levitation); ok {
-		v[1] += (.05*float64(levitation.Level()) - v[1]) * .2
-	} else {
-		v[1] -= ai.effectiveGravity(m)
-	}
-	if ai.DiscardFriction {
-		m.data.Vel = v
-		return
-	}
-	airDrag := modifiedFriction(.91, ai.AirDragModifier)
-	verticalFriction := ai.airDrag(m)
-	m.data.Vel = mgl64.Vec3{v[0] * friction * airDrag, v[1] * verticalFriction, v[2] * friction * airDrag}
-}
-
-// modifiedFriction ports LivingEntity.computeModifiedFriction: a modifier
-// scales how much of its speed friction takes.
-func modifiedFriction(friction, modifier float64) float64 {
-	return math.Max(0, math.Min(1, 1-(1-friction)*modifier))
-}
-
-// airDrag ports LivingEntity.getAirDrag: how much of its vertical speed the
-// air leaves the mob, as much as sideways for mobs that move alike in all
-// directions.
-func (ai *MobAI) airDrag(m *Mob) float64 {
-	if ai.hasCap(m, mobCapAirMover) && m.Behaviour().(mobAirMover).omnidirectionalAirMover() {
-		return modifiedFriction(.91, ai.AirDragModifier)
-	}
-	return modifiedFriction(.98, ai.AirDragModifier)
-}
-
-// flyingSpeed ports LivingEntity.getFlyingSpeed: a mob a player steers
-// keeps a tenth of its speed in the air.
-func (ai *MobAI) flyingSpeed() float64 {
-	if ai.ridden {
-		return ai.speed * .1
-	}
-	return .02
-}
-
-// effectiveGravity ports LivingEntity.getEffectiveGravity: slow falling
-// eases falls.
-func (ai *MobAI) effectiveGravity(m *Mob) float64 {
-	if ai.NoGravity {
-		return 0
-	}
-	if m.data.Vel[1] <= 0 {
-		if _, ok := mobEffect(m, effect.SlowFalling); ok {
-			return math.Min(ai.Gravity, .01)
-		}
-	}
-	return ai.Gravity
-}
-
-func mobEffect(m *Mob, t effect.Type) (effect.Effect, bool) {
-	if m.AI.capsSelf == m.Self {
-		if m.AI.capsEffect != nil {
-			return m.AI.capsEffect.Effect(t)
-		}
-		return effect.Effect{}, false
-	}
-	if l, ok := m.Self.(mobEffectHolder); ok {
-		return l.Effect(t)
-	}
-	return effect.Effect{}, false
-}
-
-// moveRelative ports Entity.moveRelative: input relative to where the mob
-// faces is added to its velocity.
-func (ai *MobAI) moveRelative(m *Mob, speed float64, input mgl64.Vec3) {
-	length := input.LenSqr()
-	if length < 1e-7 {
-		return
-	}
-	if length > 1 {
-		input = input.Normalize()
-	}
-	input = input.Mul(speed)
-	yaw := m.Yaw() * math.Pi / 180
-	sin, cos := math.Sin(yaw), math.Cos(yaw)
-	m.data.Vel = m.data.Vel.Add(mgl64.Vec3{input[0]*cos - input[2]*sin, input[1], input[2]*cos + input[0]*sin})
-}
-
-// newMobMovement returns the movement of a mob over a tick for its viewers.
-func newMobMovement(m *Mob, prevPos, prevVel mgl64.Vec3, prevRot cube.Rotation, prevHead float64) *Movement {
-	tx := m.tx
-	viewers := tx.Viewers(prevPos)
-	mv := &m.AI.movement
-	*mv = Movement{v: viewers, releaseTx: tx, e: m.Self,
-		pos: m.data.Pos, vel: m.data.Vel, dpos: m.data.Pos.Sub(prevPos), dvel: m.data.Vel.Sub(prevVel),
-		rot: m.data.Rot, onGround: m.AI.onGround,
-		rotChanged: rotationChanged(m.data.Rot, prevRot) || math.Abs(m.AI.headYaw-prevHead) > .01,
-	}
-	return mv
-}
-
-// riderMovement places a riding mob on its vehicle.
-func (ai *MobAI) riderMovement(m *Mob, prevPos mgl64.Vec3, prevRot cube.Rotation, prevHead float64) *Movement {
-	tx := m.tx
-	vehicle, ok := m.data.Riding.Entity(tx)
-	if !ok {
-		m.data.Riding = nil
-		return newMobMovement(m, prevPos, m.data.Vel, prevRot, prevHead)
-	}
-	if l, ok := vehicle.(Living); ok && l.Dead() {
-		m.data.Riding = nil
-	} else if positioner, ok := vehicle.(passengerPositioner); ok {
-		m.data.Pos = positioner.PassengerPosition(m.Self)
-	} else if _, seats := vehicle.(interface {
-		Mount(*world.Tx, world.Entity) bool
-	}); !seats {
-		// Entity.positionRider, for vehicles that do not seat their riders
-		// themselves.
-		m.data.Pos = vehicle.Position().Add(passengerAttachment(vehicle)).Sub(vehicleAttachmentPoint(m.Self))
-	}
-	m.data.Vel = mgl64.Vec3{}
-	ai.onGround = false
-	return newMobMovement(m, prevPos, mgl64.Vec3{}, prevRot, prevHead)
+	return buf
 }

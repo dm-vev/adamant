@@ -27,85 +27,6 @@ func anyBlockPosition(box cube.BBox, match func(cube.Pos) bool) bool {
 	return false
 }
 
-// blockVisit tracks goals that stand on top of a block. The search delay
-// counts goal evaluations, while travel and stay times count ticks.
-type blockVisit struct {
-	pos                            cube.Pos
-	nextStartTick, travel, maxStay int
-	reached                        bool
-}
-
-// search visits horizontal rings in MoveToBlockGoal order. A goal may
-// consume the first match, so even the order within a ring matters.
-func (v *blockVisit) search(m *Mob, radius, firstY, lastY, delay int, valid func(*Mob, cube.Pos) bool) bool {
-	if v.nextStartTick > 0 {
-		v.nextStartTick--
-		return false
-	}
-	if delay == 0 {
-		delay = reducedTickDelay(200 + int(m.Random().NextInt(200)))
-	}
-	v.nextStartTick = delay
-	origin := m.BlockPos().Side(cube.FaceDown)
-	for y := firstY; y <= lastY; y = nextRingOffset(y) {
-		for r := range radius {
-			for x := 0; x <= r; x = nextRingOffset(x) {
-				// Only the two outer columns span the full width of a ring.
-				z := r
-				if x == r || x == -r {
-					z = 0
-				}
-				for ; z <= r; z = nextRingOffset(z) {
-					pos := origin.Add(cube.Pos{x, y, z})
-					if m.WithinHome(pos) && valid(m, pos) {
-						v.pos = pos
-						return true
-					}
-				}
-			}
-		}
-	}
-	return false
-}
-
-// nextRingOffset alternates around zero in the order 0, 1, -1, 2, -2, ...
-func nextRingOffset(i int) int {
-	if i > 0 {
-		return -i
-	}
-	return 1 - i
-}
-
-func (v *blockVisit) canStay(m *Mob, valid func(*Mob, cube.Pos) bool) bool {
-	return v.travel >= -v.maxStay && v.travel <= 1200 && valid(m, v.pos)
-}
-
-func (v *blockVisit) move(m *Mob, speed float64) {
-	p := v.pos.Side(cube.FaceUp).Vec3Middle()
-	m.Navigation().MoveToPos(m, p[0], p[1], p[2], speed)
-}
-
-func (v *blockVisit) start(m *Mob, speed float64) {
-	v.move(m, speed)
-	v.travel = 0
-	r := m.Random()
-	v.maxStay = int(r.NextInt(r.NextInt(1200)+1200)) + 1200
-}
-
-func (v *blockVisit) tick(m *Mob, speed, distance float64, repath int) {
-	target := v.pos.Side(cube.FaceUp).Vec3Centre()
-	if target.Sub(m.Position()).LenSqr() >= distance*distance {
-		v.reached = false
-		v.travel++
-		if v.travel%repath == 0 {
-			v.move(m, speed)
-		}
-		return
-	}
-	v.reached = true
-	v.travel--
-}
-
 // shearOff ports Mob.shearItem: the item drops at the seat of the mob, which
 // plays its shearing sound and emits a shear game event.
 func shearOff(tx *world.Tx, e world.Entity, user world.Entity, stack item.Stack, seatHeight float64, soundType string) {
@@ -166,16 +87,6 @@ func shootVelocity(r *vanilla.Random, d mgl64.Vec3, power, uncertainty float64) 
 	return d.Normalize().Add(mgl64.Vec3{triangle(), triangle(), triangle()}).Mul(power)
 }
 
-// waterAvoidingRandomFlyingPos ports WaterAvoidingRandomFlyingGoal.getPosition:
-// a spot ahead of the mob hovering over the ground, or else in the air.
-func waterAvoidingRandomFlyingPos(m *Mob) (mgl64.Vec3, bool) {
-	dir := m.data.Rot.Vec3()
-	if pos, ok := hoverRandomPos(m, 8, 7, dir[0], dir[2], math.Pi/2, 3, 1); ok {
-		return pos, true
-	}
-	return airAndWaterRandomPos(m, 8, 4, -2, dir[0], dir[2], math.Pi/2)
-}
-
 // tickWaterSensitive ports the damage water deals in LivingEntity.aiStep to
 // mobs sensitive to water while they stand in water or rain.
 func tickWaterSensitive(m *Mob) {
@@ -195,58 +106,6 @@ func nearbyAlivePlayer(tx *world.Tx, pos mgl64.Vec3, dist float64) bool {
 		}
 	}
 	return false
-}
-
-// neutralMob is implemented by the behaviours of mobs angered as Java's
-// NeutralMob.
-type neutralMob interface {
-	forgetCurrentTargetAndRefreshUniversalAnger(m *Mob)
-}
-
-// resetUniversalAngerTargetGoal makes a mob hit by a player angry at all
-// players under the universal_anger game rule, ported from Java's
-// ResetUniversalAngerTargetGoal.
-type resetUniversalAngerTargetGoal struct {
-	goalFlags
-	lastHurtByPlayer int
-	// alertSameType makes the mobs of the same type around angry at all
-	// players too.
-	alertSameType bool
-}
-
-func (g *resetUniversalAngerTargetGoal) CanUse(m *Mob) bool {
-	if !m.tx.World().GameRuleBool("universal_anger") {
-		return false
-	}
-	attacker, timestamp := m.LastHurtBy()
-	return attacker != nil && isPlayerEntity(attacker) && timestamp > g.lastHurtByPlayer
-}
-
-func (g *resetUniversalAngerTargetGoal) Start(m *Mob) {
-	_, g.lastHurtByPlayer = m.LastHurtBy()
-	if n, ok := m.Behaviour().(neutralMob); ok {
-		n.forgetCurrentTargetAndRefreshUniversalAnger(m)
-	}
-	if !g.alertSameType {
-		return
-	}
-	r := m.AI.FollowRange
-	for e := range m.tx.EntitiesWithin(m.BBox().GrowVec3(mgl64.Vec3{r, 10, r})) {
-		if e.H() == m.H() || e.H().Type() != m.H().Type() || spectator(e) {
-			continue
-		}
-		if other, ok := mobOf(e); ok {
-			if n, ok := other.Behaviour().(neutralMob); ok {
-				n.forgetCurrentTargetAndRefreshUniversalAnger(other)
-			}
-		}
-	}
-}
-
-// newUniversalAngerGoal gives each neutral mob its own hit timestamp.
-// Wolves, bees and zombified piglins alert nearby members of their species.
-func newUniversalAngerGoal(alertSameType bool) Goal {
-	return &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: alertSameType}
 }
 
 // spawnNoCollision ports Level.noCollision for a spawn box: no block and no
@@ -281,35 +140,4 @@ func spawnNoCollision(tx *world.Tx, box cube.BBox) bool {
 		}
 	}
 	return true
-}
-
-// zombieAttackGoal is Java's ZombieAttackGoal: a melee attack that lowers
-// the arms of the zombie when it stops.
-type zombieAttackGoal struct {
-	*meleeAttackGoal
-	raiseArmTicks int
-}
-
-func newZombieAttackGoal() *zombieAttackGoal {
-	goal := &zombieAttackGoal{}
-	goal.initAttack()
-	return goal
-}
-
-func (goal *zombieAttackGoal) initAttack() {
-	goal.meleeAttackGoal = newMeleeAttackGoal(1, false)
-	goal.OnTick = func(m *Mob, g *meleeAttackGoal) {
-		goal.raiseArmTicks++
-		m.SetAggressive(goal.raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
-	}
-}
-
-func (g *zombieAttackGoal) Start(m *Mob) {
-	g.meleeAttackGoal.Start(m)
-	g.raiseArmTicks = 0
-}
-
-func (g *zombieAttackGoal) Stop(m *Mob) {
-	g.meleeAttackGoal.Stop(m)
-	m.SetAggressive(false)
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/loot"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/go-gl/mathgl/mgl64"
 )
 
 // This file ports what Java's Mob does with its equipment: the armour it
@@ -122,33 +121,6 @@ func halloween() bool {
 	return now.Month() == time.October && now.Day() == 31
 }
 
-// equipItemIfPossible ports Mob.equipItemIfPossible: a mob equips a stack it
-// picks up if it is better than what it has there, or holds armour it cannot
-// wear better in an empty hand, maybe dropping what it replaces. The item it
-// equips is then sure to drop when it dies.
-func equipItemIfPossible(m *Mob, h equipmentHolder, stack item.Stack, preferred func(item.Stack) bool) item.Stack {
-	slot := equipmentSlotFor(stack)
-	current := *h.equipment(slot)
-	replace := mobCanReplaceItem(stack, current, preferred)
-	if slot != slotMainhand && slot != slotOffhand && !replace {
-		slot = slotMainhand
-		current = *h.equipment(slot)
-		replace = current.Empty()
-	}
-	if !replace {
-		return item.Stack{}
-	}
-	if !current.Empty() && float32(math.Max(float64(m.Random().NextFloat())-.1, 0)) < h.dropChance(slot) {
-		m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: m.data.Pos}, current))
-	}
-	toEquip := stack.Grow(1 - stack.Count())
-	*h.equipment(slot) = toEquip
-	h.setDropChance(slot, 2)
-	m.AI.persistent = true
-	viewEquipment(m.tx, m.Self)
-	return toEquip
-}
-
 // lootItem is the behaviour of an item entity, which mobs pick up loot from.
 type lootItem interface {
 	// lootStack returns the stack a mob may pick up: none while the pickup
@@ -170,39 +142,6 @@ func pickableItem(e world.Entity) (item.Stack, bool) {
 		return item.Stack{}, false
 	}
 	return i.lootStack()
-}
-
-// takeItemEntity takes count items off an item entity, removing it once
-// empty, as Mob.take.
-func takeItemEntity(m *Mob, e world.Entity, count int) {
-	ent := e.(*Ent)
-	if ent.Behaviour().(lootItem).takeLoot(count) {
-		_ = ent.CloseIn(m.tx)
-	}
-}
-
-// pickUpLoot ports the looting half of Mob.aiStep: a mob that may pick up
-// loot equips the items lying within a block of it that it wants, while mob
-// griefing is on.
-func pickUpLoot(m *Mob, h equipmentHolder, wants func(item.Stack) bool, preferred func(item.Stack) bool) {
-	if !m.Alive() || mobGriefingDisabled(m.tx) {
-		return
-	}
-	box := m.BBox().GrowVec3(mgl64.Vec3{1, 0, 1})
-	for e := range m.tx.EntitiesOfTypesWithin(box.Grow(1), itemEntityTypes) {
-		stack, ok := pickableItem(e)
-		if !ok || !e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) || wants != nil && !wants(stack) {
-			continue
-		}
-		equipped := equipItemIfPossible(m, h, stack, preferred)
-		if equipped.Empty() {
-			continue
-		}
-		if c, ok := m.Self.(Collector); ok {
-			world.BroadcastEntityAction(m.tx, e, PickedUpAction{Collector: c})
-		}
-		takeItemEntity(m, e, equipped.Count())
-	}
 }
 
 // viewEquipment shows the viewers of a mob what it holds and wears.

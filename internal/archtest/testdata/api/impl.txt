@@ -5032,6 +5032,7 @@ server/entity.Mob	server/entity.Rider	value
 server/entity.Mob	server/entity.Traveller	value
 server/entity.Mob	server/entity.knockBackable	*
 server/entity.Mob	server/entity.mobBrain	*
+server/entity.Mob	server/entity.mobConversion	*
 server/entity.Mob	server/entity.mobPersistenceRequired	value
 server/entity.Mob	server/entity.moveTracked	value
 server/entity.Mob	server/entity.seatHolder	value
@@ -5039,6 +5040,9 @@ server/entity.Mob	server/item.chorusTeleporter	value
 server/entity.Mob	server/world.Entity	value
 server/entity.Mob	server/world.Prefetcher	value
 server/entity.Mob	server/world.TickerEntity	value
+server/entity.MobAI	server/entity.mobMotion	*
+server/entity.MobAI	server/entity.mobPersistence	*
+server/entity.MobAI	server/entity.playerDamageHistory	*
 server/entity.Mooshroom	protocol/bedrock/session.alwaysShowNameTag	value
 server/entity.Mooshroom	protocol/bedrock/session.baby	*
 server/entity.Mooshroom	protocol/bedrock/session.behaviourHolder	value

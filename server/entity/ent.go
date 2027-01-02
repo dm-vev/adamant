@@ -144,12 +144,19 @@ func (e *Ent) SetVelocity(v mgl64.Vec3) {
 	e.data.Vel = v
 }
 
+// movesShown notes a position the viewers of the entity were shown other
+// than by its tracker, as by a teleport, for the moves after it to start
+// from.
+func (e *Ent) movesShown(pos mgl64.Vec3, rot cube.Rotation, headYaw float64) {
+	e.data.Moves.Shown(pos, rot, headYaw, e.data.OnGround)
+}
+
 // Teleport teleports the entity to the position given.
 func (e *Ent) Teleport(pos mgl64.Vec3) {
 	viewers := e.tx.Viewers(e.data.Pos)
 	e.data.Pos = pos
-	if ai, _ := e.mobAI(); ai != nil {
-		ai.prevPos = pos
+	if motion := e.mobMotion(); motion != nil {
+		motion.teleported(pos)
 	}
 	for _, v := range viewers {
 		v.ViewEntityTeleport(e, pos)
@@ -576,8 +583,8 @@ func (e *Ent) bindTx(tx *world.Tx) {
 // BindTransaction binds the Ent to tx for the duration of an owner callback.
 func (e *Ent) BindTransaction(tx *world.Tx) {
 	e.bindTx(tx)
-	if ai, _ := e.mobAI(); ai != nil {
-		ensureSharedPathCache(tx)
+	if motion := e.mobMotion(); motion != nil {
+		motion.prepareMovement(tx)
 	}
 }
 

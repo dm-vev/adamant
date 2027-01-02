@@ -140,14 +140,23 @@ func deathCredit(tx *world.Tx, victim world.Entity, src world.DamageSource) (kil
 			}
 		}
 	}
-	if ent, ok := victim.(interface{ mobAI() (*MobAI, *Ent) }); ok {
-		if ai, _ := ent.mobAI(); ai != nil && ai.hasLastHurtByPlayer && ai.tickCount-ai.lastHurtByPlayerTick <= 100 {
-			if p, ok := tx.EntityByUUID(ai.lastHurtByPlayerUUID); ok && p.H().Type().EncodeEntity() == "minecraft:player" {
-				return killer, p
-			}
-		}
+	if ai, _ := mobAIOf(victim); ai != nil {
+		return killer, creditedPlayer(tx, ai)
 	}
 	return killer, nil
+}
+
+type playerDamageHistory interface {
+	recentPlayerAttacker() (uuid.UUID, bool)
+}
+
+func creditedPlayer(tx *world.Tx, history playerDamageHistory) world.Entity {
+	if id, ok := history.recentPlayerAttacker(); ok {
+		if p, ok := tx.EntityByUUID(id); ok && p.H().Type().EncodeEntity() == "minecraft:player" {
+			return p
+		}
+	}
+	return nil
 }
 
 type chargedSkullDropper interface {
