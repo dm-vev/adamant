@@ -9,7 +9,7 @@ import (
 	"github.com/go-gl/mathgl/mgl64"
 )
 
-func newPushBenchWorld(b *testing.B, maxCramming int) *world.World {
+func newPushWorld(b testing.TB, maxCramming int) *world.World {
 	b.Helper()
 	w := world.Config{
 		Synchronous:     true,
@@ -30,7 +30,7 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 
 	for _, n := range counts {
 		b.Run(fmt.Sprintf("Spread/%d", n), func(b *testing.B) {
-			w := newPushBenchWorld(b, 24)
+			w := newPushWorld(b, 24)
 			<-w.Exec(func(tx *world.Tx) {
 				side := 1
 				for side*side < n {
@@ -41,21 +41,14 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 					z := float64(i/side) * 6.0
 					tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{x, 64, z}}))
 				}
-				// Warm up one call so pool/chunk state is in steady state.
-				tickEntityCollisions(tx)
-				b.ReportAllocs()
-				b.ResetTimer()
-				for range b.N {
-					tickEntityCollisions(tx)
-				}
-				b.StopTimer()
+				benchmarkPushTicks(b, tx)
 			})
 		})
 	}
 
 	for _, n := range counts {
 		b.Run(fmt.Sprintf("TownCrowd/%d", n), func(b *testing.B) {
-			w := newPushBenchWorld(b, 24)
+			w := newPushWorld(b, 24)
 			<-w.Exec(func(tx *world.Tx) {
 				const clusterSize = 10
 				clusters := (n + clusterSize - 1) / clusterSize
@@ -73,19 +66,13 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 					oz := float64(k/4) * 0.12
 					tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{cx + 8 + ox, 64, cz + 8 + oz}}))
 				}
-				tickEntityCollisions(tx)
-				b.ReportAllocs()
-				b.ResetTimer()
-				for range b.N {
-					tickEntityCollisions(tx)
-				}
-				b.StopTimer()
+				benchmarkPushTicks(b, tx)
 			})
 		})
 	}
 
 	b.Run("Cramming/30", func(b *testing.B) {
-		w := newPushBenchWorld(b, 24)
+		w := newPushWorld(b, 24)
 		<-w.Exec(func(tx *world.Tx) {
 			cows := make([]*Cow, 0, 30)
 			for i := range 30 {
@@ -96,19 +83,13 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 				c.Heal(1e9, nil)
 				cows = append(cows, c)
 			}
-			tickEntityCollisions(tx)
-			b.ReportAllocs()
-			b.ResetTimer()
-			for range b.N {
-				tickEntityCollisions(tx)
-			}
-			b.StopTimer()
+			benchmarkPushTicks(b, tx)
 			_ = cows
 		})
 	})
 
 	b.Run("Mixed/1000", func(b *testing.B) {
-		w := newPushBenchWorld(b, 24)
+		w := newPushWorld(b, 24)
 		<-w.Exec(func(tx *world.Tx) {
 			for i := range 500 {
 				x := float64(i%25) * 6.0
@@ -130,18 +111,12 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 				z := float64(i/10) * 16.0
 				tx.AddEntity(NewArmourStand(world.EntitySpawnOpts{Position: mgl64.Vec3{x + 4, 64, z}}))
 			}
-			tickEntityCollisions(tx)
-			b.ReportAllocs()
-			b.ResetTimer()
-			for range b.N {
-				tickEntityCollisions(tx)
-			}
-			b.StopTimer()
+			benchmarkPushTicks(b, tx)
 		})
 	})
 
 	b.Run("SingleChunk/1000", func(b *testing.B) {
-		w := newPushBenchWorld(b, 24)
+		w := newPushWorld(b, 24)
 		<-w.Exec(func(tx *world.Tx) {
 			for i := range 1000 {
 				x := float64(i%32)*0.48 + 0.25
@@ -150,13 +125,7 @@ func BenchmarkTickEntityCollisions(b *testing.B) {
 				c.SetMaxHealth(1e9)
 				c.Heal(1e9, nil)
 			}
-			tickEntityCollisions(tx)
-			b.ReportAllocs()
-			b.ResetTimer()
-			for range b.N {
-				tickEntityCollisions(tx)
-			}
-			b.StopTimer()
+			benchmarkPushTicks(b, tx)
 		})
 	})
 }

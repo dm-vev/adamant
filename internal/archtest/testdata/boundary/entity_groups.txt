@@ -22,6 +22,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_blocks.go ai
@@ -109,6 +110,7 @@ dragon.go dragon
 dragon_fight.go dragon
 dragon_fight_geometry.go dragon
 dragon_fireball.go dragon
+dragon_parts.go dragon
 dragon_path.go dragon
 dragon_phase.go dragon
 drowned.go hostile
@@ -149,6 +151,7 @@ freeze.go core
 frog.go aquatic
 frost_walker.go core
 frostbite.go hostile
+frostbite_ai.go hostile
 ghast.go nether
 goat.go passive
 golem_ai.go passive
@@ -239,6 +242,7 @@ polar_bear.go passive
 polar_bear_ai.go passive
 projectile.go projectile
 push.go core
+push_collision.go core
 rabbit.go passive
 rabbit_ai.go passive
 raid_spawn.go spawn
