@@ -82,7 +82,7 @@ server/world/generator/advanced/overworld/modern_structure_ocean_monument_main.g
 server/world/generator/advanced/overworld/modern_structure_ocean_ruin.go buildModernOceanRuin 102 port
 server/world/generator/advanced/overworld/modern_structure_pyramid.go modernDesertPyramid.Place 344 port
 server/world/generator/advanced/overworld/modern_structure_stronghold.go strongholdPiece.Place 428 port
-server/world/generator/advanced/overworld/modern_surface.go modernSurface.Apply 113 port
+server/world/generator/advanced/overworld/modern_surface.go modernSurface.Apply 108 port
 server/world/portal/nether.go CreateNetherPortal 174
 server/world/redstone_circuit.go redstoneEngine.tickCircuits 115
 server/world/tick.go ticker.tickBlocksRandomly 156
