@@ -2,9 +2,11 @@ package item
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/gob"
 	"math"
-	"sort"
+	"reflect"
+	"slices"
 
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/chunk"
@@ -21,11 +23,25 @@ const (
 // encoded using NBT: the name, metadata value, count and block of its item,
 // with the compound of WriteTag under "tag" when it is not empty.
 func WriteNBT(s Stack) map[string]any {
-	if s.Empty() {
+	return writeNBT(s, 0)
+}
+
+func writeNBT(s Stack, depth int) map[string]any {
+	name, meta, empty := s.encodedItem()
+	if empty {
 		return make(map[string]any)
 	}
 	data := make(map[string]any, 5)
-	writeItemStack(data, writeTagIfAny(s), s)
+	data["Name"], data["Damage"] = name, meta
+	if b, ok := s.item.(world.Block); ok {
+		v := make(map[string]any, 3)
+		writeBlock(v, b)
+		data["Block"] = v
+	}
+	data["Count"] = byte(min(max(s.count, 0), math.MaxUint8))
+	if tag := writeTagIfAny(s, depth); tag != nil {
+		data["tag"] = tag
+	}
 	return data
 }
 
@@ -33,26 +49,29 @@ func WriteNBT(s Stack) map[string]any {
 // of its item, its damage, name and lore, enchantments, lock, anvil cost,
 // unbreakable tag and dragonfly data.
 func WriteTag(s Stack) map[string]any {
-	if tag := writeTagIfAny(s); tag != nil {
-		return tag
+	if !s.Empty() {
+		if tag := writeTagIfAny(s, 0); tag != nil {
+			return tag
+		}
 	}
 	return make(map[string]any)
 }
 
-func writeTagIfAny(s Stack) map[string]any {
-	if s.Empty() {
-		return nil
-	}
+// writeTagIfAny is called only for non-empty stacks.
+func writeTagIfAny(s Stack, depth int) map[string]any {
 	nbt, isNBTer := s.item.(world.NBTer)
 	_, isDurable := s.item.(Durable)
 	if !isNBTer && !isDurable && s.anvilCost <= 0 && s.customName == "" && len(s.lore) == 0 && len(s.data) == 0 && len(s.enchantments) == 0 && s.lockMode == NotLocked && !s.unbreakable {
 		return nil
 	}
-	tag := make(map[string]any, 4)
-	if isNBTer {
-		for k, v := range nbt.EncodeNBT() {
-			tag[k] = v
-		}
+	var tag map[string]any
+	if b, ok := s.item.(Bundle); ok {
+		// Bundle encoding returns a fresh tag and must retain the nesting depth.
+		tag = b.encodeNBT(depth)
+	} else if isNBTer {
+		tag = cloneItemTag(nbt.EncodeNBT())
+	} else {
+		tag = make(map[string]any, 4)
 	}
 	writeAnvilCost(tag, s)
 	writeDamage(tag, s)
@@ -67,13 +86,20 @@ func writeTagIfAny(s Stack) map[string]any {
 	return tag
 }
 
+// Bucket items retain entity data and only copy its outer map. Detach
+// nested payloads in both directions as well as the tag used by world.DecodeNBT.
+func cloneItemTag(src map[string]any) map[string]any {
+	tag := cloneMap(src)
+	if data, ok := tag["BucketEntityData"].(map[string]any); ok {
+		tag["BucketEntityData"] = world.CloneNativeEntityNBT(data)
+	}
+	return tag
+}
+
 // ReadNBT decodes data of the world format, as WriteNBT encodes it, into an
 // item stack, whose item's name and count it reads from data itself.
 func ReadNBT(data map[string]any, registries ...world.BlockRegistry) Stack {
-	tag, ok := data["tag"].(map[string]any)
-	if !ok {
-		tag = map[string]any{}
-	}
+	tag, _ := data["tag"].(map[string]any)
 	return ReadTag(tag, readItemStack(data, tag, registries...))
 }
 
@@ -103,20 +129,6 @@ func MapNBT(x map[string]any, k string, registries ...world.BlockRegistry) Stack
 	return Stack{}
 }
 
-// writeItemStack writes the name, metadata value, count and NBT of an item to a map ready for NBT encoding.
-func writeItemStack(m, t map[string]any, s Stack) {
-	m["Name"], m["Damage"] = s.Item().EncodeItem()
-	if b, ok := s.Item().(world.Block); ok {
-		v := make(map[string]any, 3)
-		writeBlock(v, b)
-		m["Block"] = v
-	}
-	m["Count"] = byte(min(max(s.Count(), 0), math.MaxUint8))
-	if len(t) > 0 {
-		m["tag"] = t
-	}
-}
-
 // writeBlock writes the name, properties and version of a block to a map ready for NBT encoding.
 func writeBlock(m map[string]any, b world.Block) {
 	m["name"], m["states"] = b.EncodeBlock()
@@ -128,13 +140,11 @@ func writeDragonflyData(m map[string]any, s Stack) {
 	if len(s.data) == 0 {
 		return
 	}
-	if v := s.Values(); len(v) != 0 {
-		buf := new(bytes.Buffer)
-		if err := gob.NewEncoder(buf).Encode(mapToSlice(v)); err != nil || buf.Len() > maxDragonflyDataBytes {
-			return
-		}
-		m["dragonflyData"] = buf.Bytes()
+	buf := new(bytes.Buffer)
+	if err := gob.NewEncoder(buf).Encode(mapToSlice(s.data)); err != nil || buf.Len() > maxDragonflyDataBytes {
+		return
 	}
+	m["dragonflyData"] = buf.Bytes()
 }
 
 // mapToSlice converts a map to a slice of the type mapValue and orders the slice by the keys in the map to ensure a
@@ -144,8 +154,8 @@ func mapToSlice(m map[string]any) []mapValue {
 	for k, v := range m {
 		values = append(values, mapValue{K: k, V: v})
 	}
-	sort.Slice(values, func(i, j int) bool {
-		return values[i].K < values[j].K
+	slices.SortFunc(values, func(a, b mapValue) int {
+		return cmp.Compare(a.K, b.K)
 	})
 	return values
 }
@@ -158,6 +168,74 @@ func mapToSlice(m map[string]any) []mapValue {
 type mapValue struct {
 	K string
 	V any
+}
+
+// dataRef preserves shared subvalues and stops recursion on cyclic input.
+// Slices with the same starting address may have different lengths.
+type dataRef struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
+
+// cloneDataValue copies the exported data stored through WithValue. Gob
+// supports named types as well as nested containers behind interfaces.
+func cloneDataValue(v reflect.Value, seen map[dataRef]reflect.Value) reflect.Value {
+	var ref dataRef
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		return cloneDataValue(v.Elem(), seen)
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		ref = dataRef{typ: v.Type(), ptr: v.Pointer()}
+		if v.Kind() == reflect.Slice {
+			ref.length = v.Len()
+		}
+		if existing, ok := seen[ref]; ok {
+			return existing
+		}
+	}
+	switch v.Kind() {
+	case reflect.Pointer:
+		out := reflect.New(v.Type().Elem()).Convert(v.Type())
+		seen[ref] = out
+		out.Elem().Set(cloneDataValue(v.Elem(), seen))
+		return out
+	case reflect.Map:
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		seen[ref] = out
+		for it := v.MapRange(); it.Next(); {
+			out.SetMapIndex(cloneDataValue(it.Key(), seen), cloneDataValue(it.Value(), seen))
+		}
+		return out
+	case reflect.Slice, reflect.Array:
+		var out reflect.Value
+		if v.Kind() == reflect.Slice {
+			out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			seen[ref] = out
+		} else {
+			out = reflect.New(v.Type()).Elem()
+		}
+		for i := range v.Len() {
+			out.Index(i).Set(cloneDataValue(v.Index(i), seen))
+		}
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := range v.NumField() {
+			if out.Field(i).CanSet() {
+				out.Field(i).Set(cloneDataValue(v.Field(i), seen))
+			}
+		}
+		return out
+	}
+	return v
 }
 
 // javaOnlyEnchantmentsKey is the key of the item NBT that holds the
@@ -179,8 +257,11 @@ func writeEnchantments(m map[string]any, s Stack) {
 	}
 	var enchantments, serverOnly []map[string]any
 	other := false
-	for _, e := range s.Enchantments() {
+	for _, e := range s.sortedEnchantments() {
 		if eType, ok := EnchantmentID(e.Type()); ok {
+			if enchantments == nil {
+				enchantments = make([]map[string]any, 0, len(s.enchantments))
+			}
 			enchantments = append(enchantments, map[string]any{
 				"id":  int16(eType),
 				"lvl": int16(min(max(e.Level(), 0), math.MaxInt16)),
@@ -207,16 +288,12 @@ func writeDisplay(m map[string]any, s Stack) {
 	if s.customName == "" && len(s.lore) == 0 {
 		return
 	}
-	name, lore := s.CustomName(), s.Lore()
-	if name == "" && len(lore) == 0 {
-		return
-	}
 	v := make(map[string]any, 2)
-	if name != "" {
-		v["Name"] = name
+	if s.customName != "" {
+		v["Name"] = s.customName
 	}
-	if len(lore) != 0 {
-		v["Lore"] = lore
+	if len(s.lore) != 0 {
+		v["Lore"] = slices.Clone(s.lore)
 	}
 	m["display"] = v
 }
@@ -229,10 +306,10 @@ func writeDamage(m map[string]any, s Stack) {
 			return
 		}
 	}
-	if _, ok := s.Item().(Durable); !ok {
+	if _, ok := s.item.(Durable); !ok {
 		return
 	}
-	dmg := max(s.MaxDurability()-s.Durability(), 0)
+	dmg := max(s.damage, 0)
 	if dmg > math.MaxInt16 {
 		m["Damage"] = int32(min(dmg, math.MaxInt32))
 	} else {
@@ -274,36 +351,37 @@ func readItemStack(m, t map[string]any, registries ...world.BlockRegistry) Stack
 	if it == nil {
 		return Stack{}
 	}
-	if n, ok := it.(world.NBTer); ok {
-		if decoded, ok := world.DecodeNBT(n, t, registries...).(world.Item); ok {
+	if b, ok := it.(Bundle); ok {
+		var registry world.BlockRegistry = world.DefaultBlockRegistry
+		if len(registries) > 0 && registries[0] != nil {
+			registry = registries[0]
+		}
+		it = b.decodeNBT(t, 0, registry)
+	} else if n, ok := it.(world.NBTer); ok {
+		// world.DecodeNBT temporarily attaches the registry to its input.
+		if decoded, ok := world.DecodeNBT(n, cloneItemTag(t), registries...).(world.Item); ok {
 			it = decoded
 		}
 	}
 	return NewStack(it, int(nbtUint8(m, "Count")))
 }
 
-// readDamage reads the damage value stored in the NBT with the Damage tag and saves it to the Stack passed.
+// Damage is an absolute amount of wear. A missing tag leaves the stack
+// alone, while an explicit zero restores full durability.
 func readDamage(m map[string]any, s *Stack) {
-	var dmg int
-	switch v := m["Damage"].(type) {
-	case int16:
-		dmg = int(v)
-	case int32:
-		dmg = int(v)
-	case uint8:
-		dmg = int(v)
-	case int8:
-		dmg = int(v)
-	default:
+	dmg, ok := canonicalInt(m["Damage"])
+	if !ok || dmg < 0 {
 		return
 	}
-	if dmg > 0 {
-		if nbtBool(m, "Unbreakable") && s.MaxDurability() != -1 {
-			*s = s.WithDurability(max(1, s.MaxDurability()-dmg))
-			return
-		}
-		*s = s.Damage(dmg)
+	maximum := s.MaxDurability()
+	if maximum <= 0 {
+		return
 	}
+	left := maximum - int(min(dmg, int64(maximum)))
+	if s.unbreakable || nbtBool(m, "Unbreakable") {
+		left = max(1, left)
+	}
+	*s = s.WithDurability(left)
 }
 
 // readAnvilCost ...
@@ -317,33 +395,46 @@ func readAnvilCost(m map[string]any, s *Stack) {
 // passed, and the Java-only ones under javaOnlyEnchantmentsKey, and stores
 // them into a Stack. Entries of an unknown ID are left out.
 func readEnchantments(m map[string]any, s *Stack) {
-	for _, ench := range nbtCompounds(m, "ench") {
-		if t, ok := EnchantmentByID(int(nbtInt16(ench, "id"))); ok {
-			// NewEnchantment panics below level 1, and this NBT is read from client packets
-			// and player saves, so it cannot be trusted to hold a sensible level.
-			*s = s.WithForcedEnchantments(NewEnchantment(t, int(max(nbtInt16(ench, "lvl"), 1))))
+	// Clone once, on the first recognised entry. Later entries still win.
+	var enchants map[EnchantmentType]Enchantment
+	add := func(t EnchantmentType, entry map[string]any) {
+		if enchants == nil {
+			enchants = cloneMap(s.enchantments)
+			s.enchantments = enchants
 		}
+		level, _ := canonicalInt(entry["lvl"])
+		enchants[t] = NewEnchantment(t, int(min(max(level, 1), math.MaxInt16)))
 	}
-	for _, ench := range nbtCompounds(m, serverOnlyEnchantmentsKey) {
-		// The Java ID of the enchantment names it even once Bedrock gives
-		// it an ID and it is registered with that.
-		if t, ok := enchantmentByCanonicalID(nbtString(ench, "id")); ok {
-			*s = s.WithForcedEnchantments(NewEnchantment(t, int(max(nbtInt16(ench, "lvl"), 1))))
+	forEachCompound(m["ench"], func(entry map[string]any) {
+		id, ok := canonicalInt(entry["id"])
+		if !ok || id < math.MinInt16 || id > math.MaxInt16 {
+			return
 		}
-	}
+		if t, ok := EnchantmentByID(int(id)); ok {
+			add(t, entry)
+		}
+	})
+	forEachCompound(m[serverOnlyEnchantmentsKey], func(entry map[string]any) {
+		if t, ok := enchantmentByCanonicalID(nbtString(entry, "id")); ok {
+			add(t, entry)
+		}
+	})
 }
 
-// nbtCompounds returns the compounds of the list at key k of m.
-func nbtCompounds(m map[string]any, k string) []map[string]any {
-	compounds, ok := m[k].([]map[string]any)
-	if !ok {
-		for _, e := range nbtSlice(m, k) {
-			if v, ok := e.(map[string]any); ok {
-				compounds = append(compounds, v)
+// Native tags use typed lists while binary NBT decodes lists of compounds as []any.
+func forEachCompound(list any, visit func(map[string]any)) {
+	switch entries := list.(type) {
+	case []map[string]any:
+		for _, entry := range entries {
+			visit(entry)
+		}
+	case []any:
+		for _, raw := range entries {
+			if entry, ok := raw.(map[string]any); ok {
+				visit(entry)
 			}
 		}
 	}
-	return compounds
 }
 
 // readDisplay reads the display data present in the display field in the NBT. It includes a custom name of the item
@@ -361,7 +452,7 @@ func readDisplay(m map[string]any, s *Stack) {
 				loreLines[i] = truncateUTF8(lore[i], maxItemLoreBytes)
 			}
 			if len(loreLines) != 0 {
-				*s = s.WithLore(loreLines...)
+				s.lore = loreLines
 			}
 		} else if lore, ok := display["Lore"].([]any); ok {
 			n := min(len(lore), maxItemLoreLines)
@@ -372,7 +463,7 @@ func readDisplay(m map[string]any, s *Stack) {
 				}
 			}
 			if len(loreLines) != 0 {
-				*s = s.WithLore(loreLines...)
+				s.lore = loreLines
 			}
 		}
 	}
@@ -415,9 +506,21 @@ func readDragonflyData(m map[string]any, s *Stack) {
 		if err := gob.NewDecoder(bytes.NewBuffer(d)).Decode(&values); err != nil {
 			return
 		}
-		for _, val := range values {
-			*s = s.WithValue(val.K, val.V)
+		if len(values) == 0 {
+			return
 		}
+		data := cloneMap(s.data)
+		for _, val := range values {
+			if val.V == nil {
+				delete(data, val.K)
+			} else {
+				data[val.K] = val.V
+			}
+		}
+		if len(data) == 0 {
+			data = nil
+		}
+		s.data = data
 	}
 }
 
@@ -436,23 +539,9 @@ func lockModeFromValue(v any) (LockMode, bool) {
 	case map[string]any:
 		mode, _ := v["mode"].(string)
 		return ParseLockMode(mode)
-	case uint8:
-		return LockModeFromLegacyValue(v)
-	case int8:
-		if v >= 0 {
-			return LockModeFromLegacyValue(uint8(v))
-		}
-	case int16:
-		if v >= 0 && v <= 255 {
-			return LockModeFromLegacyValue(uint8(v))
-		}
-	case int32:
-		if v >= 0 && v <= 255 {
-			return LockModeFromLegacyValue(uint8(v))
-		}
-	case int64:
-		if v >= 0 && v <= 255 {
-			return LockModeFromLegacyValue(uint8(v))
+	case uint8, int8, int16, int32, int64:
+		if mode, ok := readUint8(v); ok {
+			return LockModeFromLegacyValue(mode)
 		}
 	case string:
 		return ParseLockMode(v)
@@ -507,9 +596,9 @@ func readUnbreakable(m map[string]any, s *Stack) {
 // nbtBool reads a uint8 value from a map at key k and returns true if it equals 1.
 func nbtBool(m map[string]any, k string) bool { return nbtUint8(m, k) == 1 }
 
-// nbtUint8 reads a uint8 value from a map at key k.
+// nbtUint8 accepts other integer widths only when they fit.
 func nbtUint8(m map[string]any, k string) uint8 {
-	v, _ := m[k].(uint8)
+	v, _ := readUint8(m[k])
 	return v
 }
 
@@ -522,30 +611,20 @@ func nbtString(m map[string]any, k string) string {
 // nbtInt16 reads an int16 value from a map at key k, accepting integer types
 // produced by NBT decoders across Bedrock and Java formats.
 func nbtInt16(m map[string]any, k string) int16 {
-	switch v := m[k].(type) {
-	case int16:
-		return v
-	case int32:
-		return int16(v)
-	case int8:
-		return int16(v)
-	case uint8:
-		return int16(v)
-	default:
+	v, _ := canonicalInt(m[k])
+	if v < math.MinInt16 || v > math.MaxInt16 {
 		return 0
 	}
+	return int16(v)
 }
 
-// nbtInt32 reads an int32 value from a map at key k.
+// nbtInt32 reads a signed integer without wrapping wider values.
 func nbtInt32(m map[string]any, k string) int32 {
-	v, _ := m[k].(int32)
-	return v
-}
-
-// nbtSlice reads a []any value from a map at key k.
-func nbtSlice(m map[string]any, k string) []any {
-	v, _ := m[k].([]any)
-	return v
+	v, _ := canonicalInt(m[k])
+	if v < math.MinInt32 || v > math.MaxInt32 {
+		return 0
+	}
+	return int32(v)
 }
 
 // nbtBlock decodes the data of a block in a map at key k into a world.Block.

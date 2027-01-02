@@ -46,11 +46,11 @@ func StackFromStructureNBT(data map[string]any) (Stack, error) {
 		return Stack{}, fmt.Errorf("item %q: %w", id, err)
 	}
 	s := NewStack(it, count)
-	components := make(map[string]any)
-	if source, ok := data["components"].(map[string]any); ok {
-		for k, v := range source {
-			components[componentKey(k)] = componentValue(componentKey(k), v)
-		}
+	source, _ := data["components"].(map[string]any)
+	components := make(map[string]any, len(source))
+	for k, v := range source {
+		key := componentKey(k)
+		components[key] = componentValue(key, v)
 	}
 	if legacy, ok := data["tag"].(map[string]any); ok {
 		for k, v := range legacyComponents(id, legacy) {
@@ -141,25 +141,25 @@ func StackFromStructureNBT(data map[string]any) (Stack, error) {
 // StackToStructureNBT encodes a Dragonfly stack as a Java ItemStack.CODEC compound.
 // Raw Java components retained by StackFromStructureNBT are preserved where possible.
 func StackToStructureNBT(stack Stack) (map[string]any, error) {
-	if stack.Empty() {
+	name, _, empty := stack.encodedItem()
+	if empty {
 		return nil, nil
 	}
-	mapItem, isMap := stack.Item().(FilledMap)
+	mapItem, isMap := stack.item.(FilledMap)
 	if isMap && !mapItem.Variant.Valid() {
 		return nil, fmt.Errorf("invalid filled map variant %d", mapItem.Variant)
 	}
-	name, _ := stack.Item().EncodeItem()
 	if name == "minecraft:lit_pumpkin" {
 		name = "minecraft:jack_o_lantern"
 	}
 	if isMap {
 		name = mapItem.Variant.CanonicalItemID()
 	}
-	if _, knowledgeBook := stack.Item().(KnowledgeBook); knowledgeBook {
+	if _, knowledgeBook := stack.item.(KnowledgeBook); knowledgeBook {
 		name = "minecraft:knowledge_book"
 	}
 	components := make(map[string]any)
-	if raw, ok := stack.Value("java_components_json"); ok {
+	if raw, ok := stack.data["java_components_json"]; ok {
 		encoded, valid := raw.(string)
 		if !valid {
 			return nil, fmt.Errorf("Java item components have type %T, want JSON string", raw)
@@ -168,8 +168,8 @@ func StackToStructureNBT(stack Stack) (map[string]any, error) {
 			return nil, fmt.Errorf("decode retained Java item components: %w", err)
 		}
 	}
-	if maximum := stack.MaxDurability(); maximum > 0 {
-		damage := maximum - stack.Durability()
+	if durable, ok := stack.item.(Durable); ok && durable.DurabilityInfo().MaxDurability > 0 {
+		damage := stack.damage
 		if damage > 0 {
 			components["minecraft:damage"] = int32(damage)
 		} else {
@@ -183,7 +183,7 @@ func StackToStructureNBT(stack Stack) (map[string]any, error) {
 		delete(components, "minecraft:custom_name")
 		delete(components, "minecraft:item_name")
 	}
-	if lore := stack.Lore(); len(lore) != 0 {
+	if lore := stack.lore; len(lore) != 0 {
 		lines := make([]any, len(lore))
 		for i, line := range lore {
 			lines[i] = map[string]any{"text": line}
@@ -192,7 +192,7 @@ func StackToStructureNBT(stack Stack) (map[string]any, error) {
 	} else {
 		delete(components, "minecraft:lore")
 	}
-	if book, ok := stack.Item().(KnowledgeBook); ok {
+	if book, ok := stack.item.(KnowledgeBook); ok {
 		if book.Recipes == nil {
 			delete(components, "minecraft:recipes")
 		} else {
@@ -207,10 +207,10 @@ func StackToStructureNBT(stack Stack) (map[string]any, error) {
 			components["minecraft:recipes"] = recipes
 		}
 	}
-	if horn, ok := stack.Item().(GoatHorn); ok {
+	if horn, ok := stack.item.(GoatHorn); ok {
 		components["minecraft:instrument"] = InstrumentID(horn.Type)
 	}
-	if bottle, ok := stack.Item().(OminousBottle); ok {
+	if bottle, ok := stack.item.(OminousBottle); ok {
 		if bottle.Amplifier < 0 || bottle.Amplifier > 4 {
 			return nil, fmt.Errorf("ominous bottle amplifier %d is outside 0..4", bottle.Amplifier)
 		}
@@ -275,12 +275,12 @@ func writeCanonicalStackState(components map[string]any, stack Stack) {
 			components[key] = levels
 		}
 	}
-	enchantments := stack.Enchantments()
+	enchantments := stack.sortedEnchantments()
 	if len(enchantments) == 0 {
 		return
 	}
 	component := "minecraft:enchantments"
-	if _, book := stack.Item().(EnchantedBook); book {
+	if _, book := stack.item.(EnchantedBook); book {
 		component = "minecraft:stored_enchantments"
 	}
 	levels, _ := components[component].(map[string]any)
@@ -317,7 +317,7 @@ func potionOfItem(it world.Item) (potion.Potion, bool) {
 // Left as they came are a potion the server has no type of, a plain arrow,
 // whose potion Water means none, and a potion of custom effects only.
 func writePotionContents(components map[string]any, stack Stack) {
-	p, ok := potionOfItem(stack.Item())
+	p, ok := potionOfItem(stack.item)
 	if !ok {
 		return
 	}
@@ -331,7 +331,7 @@ func writePotionContents(components map[string]any, stack Stack) {
 			return
 		}
 	}
-	_, arrow := stack.Item().(Arrow)
+	_, arrow := stack.item.(Arrow)
 	if p == potion.Water() && (arrow || !hasID && len(contents) != 0) {
 		return
 	}
@@ -407,7 +407,8 @@ func withComponentLore(s Stack, value any) Stack {
 			lore = append(lore, text)
 		}
 	}
-	return s.WithLore(lore...)
+	s.lore = lore
+	return s
 }
 
 // withJavaDamage applies a damage component to a durable stack.
@@ -460,16 +461,17 @@ func applyCanonicalEnchantments(s *Stack, value any) {
 			}
 		}
 	}
-	byName := make(map[string]EnchantmentType)
-	for _, enchantment := range Enchantments() {
-		byName[strings.TrimPrefix(CanonicalEnchantmentID(enchantment), "minecraft:")] = enchantment
-	}
+	enchantmentMu.RLock()
+	byName := componentEnchantments
+	enchantmentMu.RUnlock()
 	var found []Enchantment
 	for name, rawLevel := range levels {
-		name = strings.TrimPrefix(name, "minecraft:")
-		enchantment, ok := byName[name]
+		enchantment, ok := byName[strings.TrimPrefix(name, "minecraft:")]
 		level, valid := canonicalEnchantmentLevel(rawLevel)
 		if ok && valid {
+			if found == nil {
+				found = make([]Enchantment, 0, min(len(levels), len(byName)))
+			}
 			found = append(found, NewEnchantment(enchantment, int(min(level, int64(255)))))
 		}
 	}
@@ -522,16 +524,15 @@ func GoatHornFromInstrument(id string) (sound.Horn, bool) {
 }
 
 func unbreakable(value any) bool {
-	if value == true || value == int8(1) || value == uint8(1) || value == int32(1) {
-		return true
-	}
 	if data, ok := value.(map[string]any); ok {
-		if flag, exists := data["unbreakable"]; exists {
-			return flag == true || flag == int8(1) || flag == uint8(1)
+		flag, exists := data["unbreakable"]
+		if !exists {
+			return true
 		}
-		return true
+		value = flag
 	}
-	return false
+	n, _ := canonicalInt(value)
+	return value == true || n == 1
 }
 
 func canonicalInt(v any) (int64, bool) {

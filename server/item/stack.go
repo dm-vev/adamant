@@ -1,12 +1,12 @@
 package item
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
 	"reflect"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 
@@ -229,11 +229,17 @@ func (s Stack) WithoutLock() Stack {
 
 // Empty checks if the stack is empty (has a count of 0).
 func (s Stack) Empty() bool {
-	if s.Count() == 0 || s.item == nil {
-		return true
+	_, _, empty := s.encodedItem()
+	return empty
+}
+
+// encodedItem lets callers that need the identifier reuse the air check.
+func (s Stack) encodedItem() (string, int16, bool) {
+	if s.count == 0 || s.item == nil {
+		return "", 0, true
 	}
-	name, _ := s.item.EncodeItem()
-	return name == "minecraft:air"
+	name, meta := s.item.EncodeItem()
+	return name, meta, name == "minecraft:air"
 }
 
 // Item returns the item that the stack holds. If the stack is considered empty (Stack.Empty()), Item will
@@ -299,16 +305,23 @@ func (s Stack) Lore() []string {
 // WithValue may be called with a nil value, in which case the value at the key will be cleared.
 //
 // WithValue stores Values by encoding them using the encoding/gob package. Users of WithValue must ensure
-// that their value is valid for encoding with this package.
+// that their value is valid for encoding with this package. Mutable data is
+// copied on input and output, so sibling stacks can safely share it.
 func (s Stack) WithValue(key string, val any) Stack {
+	if val == nil {
+		if _, exists := s.data[key]; !exists {
+			return s
+		}
+		if len(s.data) == 1 {
+			s.data = nil
+			return s
+		}
+	}
 	s.data = cloneMap(s.data)
 	if val != nil {
-		s.data[key] = val
+		s.data[key] = cloneStackValue(val)
 	} else {
 		delete(s.data, key)
-		if len(s.data) == 0 {
-			s.data = nil
-		}
 	}
 	return s
 }
@@ -320,7 +333,7 @@ func (s Stack) Value(key string) (val any, ok bool) {
 		return nil, false
 	}
 	val, ok = s.data[key]
-	return val, ok
+	return cloneStackValue(val), ok
 }
 
 // WithEnchantments returns the current stack with the passed enchantments. If an enchantment is not compatible
@@ -359,6 +372,9 @@ func (s Stack) WithEnchantments(enchants ...Enchantment) Stack {
 // bypassing compatibility checks that would normally prevent incompatible enchantments
 // from being applied together.
 func (s Stack) WithForcedEnchantments(enchants ...Enchantment) Stack {
+	if len(enchants) == 0 {
+		return s
+	}
 	s.enchantments = cloneMap(s.enchantments)
 	for _, enchant := range enchants {
 		s.enchantments[enchant.t] = enchant
@@ -391,12 +407,25 @@ func (s Stack) Enchantment(enchant EnchantmentType) (Enchantment, bool) {
 // Enchantments returns an array of all Enchantments on the item. Enchantments returns the enchantments of a Stack in a
 // deterministic order.
 func (s Stack) Enchantments() []Enchantment {
-	if s.Empty() {
+	if len(s.enchantments) == 0 || s.Empty() {
 		return nil
 	}
-	e := slices.Collect(maps.Values(s.enchantments))
-	sort.Slice(e, func(i, j int) bool {
-		return enchantmentOrder(e[i].t) < enchantmentOrder(e[j].t)
+	return s.sortedEnchantments()
+}
+
+func (s Stack) sortedEnchantments() []Enchantment {
+	e := make([]Enchantment, 0, len(s.enchantments))
+	for _, enchant := range s.enchantments {
+		e = append(e, enchant)
+	}
+	if len(e) < 2 {
+		return e
+	}
+	// Compare against one registry order, including during registration.
+	enchantmentMu.RLock()
+	defer enchantmentMu.RUnlock()
+	slices.SortFunc(e, func(a, b Enchantment) int {
+		return cmp.Compare(enchantmentOrder(a.t), enchantmentOrder(b.t))
 	})
 	return e
 }
@@ -432,12 +461,22 @@ func (s Stack) WithItem(t world.Item) Stack {
 	} else {
 		cp = cp.Damage(s.damage)
 	}
-	cp = cp.WithCustomName(s.customName).
-		WithLore(s.lore...).
-		WithForcedEnchantments(s.Enchantments()...).
-		WithAnvilCost(s.anvilCost).
-		WithLockMode(s.lockMode)
-	// Clone custom data to avoid sharing the same map between stacks.
+	if _, ok := cp.item.(nameable); ok {
+		cp = cp.WithCustomName(s.customName)
+	} else {
+		cp.customName = s.customName
+	}
+	// Lore is replaced wholesale and enchantment edits always clone the map.
+	// A broken item may already have enchantments of its own to merge.
+	cp.lore = s.lore
+	if len(s.enchantments) != 0 && !s.Empty() {
+		if len(cp.enchantments) == 0 {
+			cp.enchantments = s.enchantments
+		} else {
+			cp = cp.WithForcedEnchantments(s.Enchantments()...)
+		}
+	}
+	cp = cp.WithAnvilCost(s.anvilCost).WithLockMode(s.lockMode)
 	cp.data = maps.Clone(s.data)
 	return cp
 }
@@ -486,12 +525,14 @@ func (s Stack) Equal(s2 Stack) bool {
 // equal item type and have equal enchantments, lore and custom names, or if one of the stacks is empty.
 // Comparable does not check if the two stacks have the same durability.
 func (s Stack) Comparable(s2 Stack) bool {
-	if s.Empty() || s2.Empty() {
+	name, meta, empty := s.encodedItem()
+	if empty {
 		return true
 	}
-
-	name, meta := s.Item().EncodeItem()
-	name2, meta2 := s2.Item().EncodeItem()
+	name2, meta2, empty := s2.encodedItem()
+	if empty {
+		return true
+	}
 	if name != name2 || meta != meta2 || s.anvilCost != s2.anvilCost || s.customName != s2.customName {
 		return false
 	}
@@ -509,14 +550,23 @@ func (s Stack) Comparable(s2 Stack) bool {
 			return false
 		}
 	}
-	if !reflect.DeepEqual(s.data, s2.data) {
+	if !equalStackData(s.data, s2.data) {
 		return false
 	}
-	if nbt, ok := s.Item().(world.NBTer); ok {
-		nbt2, ok := s2.Item().(world.NBTer)
+	if nbt, ok := s.item.(world.NBTer); ok {
+		nbt2, ok := s2.item.(world.NBTer)
 		return ok && reflect.DeepEqual(nbt.EncodeNBT(), nbt2.EncodeNBT())
 	}
 	return true
+}
+
+// equalStackData keeps DeepEqual's map identity rule (even for NaN values)
+// while avoiding reflection over map keys and boxed interface slots.
+func equalStackData(a, b map[string]any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer() || maps.EqualFunc(a, b, reflect.DeepEqual)
 }
 
 // String implements the fmt.Stringer interface.
@@ -533,13 +583,31 @@ func (s Stack) Values() map[string]any {
 	if s.Empty() {
 		return nil
 	}
-	return maps.Clone(s.data)
+	out := maps.Clone(s.data)
+	for k, v := range out {
+		out[k] = cloneStackValue(v)
+	}
+	return out
+}
+
+// Only values crossing the public API need copying. Gob decoding already
+// creates owned data, and the scalar values used for Java components are immutable.
+func cloneStackValue(value any) any {
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Map, reflect.Slice, reflect.Pointer, reflect.Struct, reflect.Array:
+		if data, ok := value.([]byte); ok {
+			return slices.Clone(data)
+		}
+		return cloneDataValue(v, make(map[dataRef]reflect.Value)).Interface()
+	}
+	return value
 }
 
 // cloneMap calls maps.Clone, but initialises m if it does not yet exist.
 func cloneMap[M ~map[K]V, K comparable, V any](m M) M {
 	if m == nil {
-		m = make(M)
+		return make(M)
 	}
 	return maps.Clone(m)
 }
@@ -566,5 +634,10 @@ func id(s Stack) int32 {
 // format is a utility function to format a list of Values to have spaces between them, but no newline at the
 // end, which is typically used for sending messages, popups and tips.
 func format(a []any) string {
+	if len(a) == 1 {
+		if s, ok := a[0].(string); ok {
+			return s
+		}
+	}
 	return strings.TrimSuffix(fmt.Sprintln(a...), "\n")
 }

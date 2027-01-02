@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -31,6 +32,39 @@ func TestBlockItemNBTRoundTripUsesRegistry(t *testing.T) {
 	}
 	if reencoded := WriteNBT(got); !reflect.DeepEqual(reencoded, encoded) {
 		t.Fatalf("round-trip NBT differs\ngot:  %#v\nwant: %#v", reencoded, encoded)
+	}
+}
+
+func TestBinaryNBTNestedBundleRegistry(t *testing.T) {
+	registry := world.NewBlockRegistry()
+	block := registryBlockItem{Powered: true}
+	name, states := block.EncodeBlock()
+	registry.RegisterBlockState(world.BlockState{Name: name, Properties: states})
+	registry.RegisterBlock(block)
+	registry.Finalize()
+
+	b := Bundle{}
+	wrap := func(s Stack) Stack {
+		return b.WithContents(NewStack(b, 1), BundleContents{Items: []Stack{s}, Selected: -1})
+	}
+	buf, err := nbt.Marshal(WriteNBT(wrap(wrap(NewStack(block, 2)))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := nbt.Unmarshal(buf, &data); err != nil {
+		t.Fatal(err)
+	}
+	got := ReadNBT(data, registry)
+	for depth := range 2 {
+		items := b.Contents(got).Items
+		if len(items) != 1 {
+			t.Fatalf("bundle depth %d has %d items", depth, len(items))
+		}
+		got = items[0]
+	}
+	if got.Item() != block || got.Count() != 2 {
+		t.Errorf("unexpected nested block stack %v", got)
 	}
 }
 

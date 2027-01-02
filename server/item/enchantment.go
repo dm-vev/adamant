@@ -88,13 +88,15 @@ type Enchantable interface {
 // RegisterEnchantment registers an enchantment with the ID passed. Once registered, enchantments may be received
 // by instantiating an EnchantmentType struct (e.g. enchantment.Protection{})
 func RegisterEnchantment(id int, enchantment EnchantmentType) {
+	canonicalID := CanonicalEnchantmentID(enchantment)
 	enchantmentMu.Lock()
 	defer enchantmentMu.Unlock()
 
 	enchantmentsMap[id] = enchantment
 	enchantmentIDs[enchantment] = id
-	enchantmentsByCanonicalID[CanonicalEnchantmentID(enchantment)] = enchantment
-	enchantmentsSorted = sortedEnchantments()
+	enchantmentsByCanonicalID[canonicalID] = enchantment
+	enchantmentNames[enchantment] = strings.TrimPrefix(canonicalID, "minecraft:")
+	refreshEnchantments()
 }
 
 // RegisterJavaOnlyEnchantment registers an enchantment that Java has and
@@ -106,14 +108,16 @@ func RegisterEnchantment(id int, enchantment EnchantmentType) {
 // with an ID, in the order of registration. An enchantment registered with
 // an ID too is not Java-only.
 func RegisterServerOnlyEnchantment(enchantment EnchantmentType) {
+	canonicalID := CanonicalEnchantmentID(enchantment)
 	enchantmentMu.Lock()
 	defer enchantmentMu.Unlock()
 
 	if !slices.Contains(serverOnlyEnchantments, enchantment) {
 		serverOnlyEnchantments = append(serverOnlyEnchantments, enchantment)
 	}
-	enchantmentsByCanonicalID[CanonicalEnchantmentID(enchantment)] = enchantment
-	enchantmentsSorted = sortedEnchantments()
+	enchantmentsByCanonicalID[canonicalID] = enchantment
+	enchantmentNames[enchantment] = strings.TrimPrefix(canonicalID, "minecraft:")
+	refreshEnchantments()
 }
 
 // IsJavaOnlyEnchantment reports if e was registered with
@@ -146,10 +150,8 @@ func enchantmentByCanonicalID(id string) (EnchantmentType, bool) {
 // enchantmentOrder returns the place of e in the order of Enchantments,
 // which Stack.Enchantments sorts by: its ID, or after every ID for a
 // Java-only enchantment, in the order those were registered. An
-// unregistered enchantment is at 0.
+// unregistered enchantment is at 0. The caller holds enchantmentMu.
 func enchantmentOrder(e EnchantmentType) int {
-	enchantmentMu.RLock()
-	defer enchantmentMu.RUnlock()
 	if id, ok := enchantmentIDs[e]; ok {
 		return id
 	}
@@ -170,12 +172,28 @@ var (
 	// enchantmentsByJavaID holds every registered enchantment by its Java
 	// ID.
 	enchantmentsByCanonicalID = map[string]EnchantmentType{}
+	// Compute names before locking. A plugin's Name method may itself
+	// query the registry.
+	enchantmentNames = map[EnchantmentType]string{}
 	// enchantmentsSorted holds the registered enchantments as Enchantments
 	// returns them. RegisterEnchantment and RegisterJavaOnlyEnchantment
 	// build it again; it is never changed otherwise, and Enchantments
 	// returns copies of it.
 	enchantmentsSorted []EnchantmentType
+	// Readers retain the immutable index after releasing the lock.
+	componentEnchantments map[string]EnchantmentType
 )
+
+// Structure import resolves names in registry order, so the last active
+// registration in that order wins a name collision. Rebuild on registration
+// under enchantmentMu, including when an ID is reassigned.
+func refreshEnchantments() {
+	enchantmentsSorted = sortedEnchantments()
+	componentEnchantments = make(map[string]EnchantmentType, len(enchantmentsSorted))
+	for _, e := range enchantmentsSorted {
+		componentEnchantments[enchantmentNames[e]] = e
+	}
+}
 
 // EnchantmentByID attempts to return an enchantment by the ID it was registered with. If found, the enchantment found
 // is returned and the bool true.
