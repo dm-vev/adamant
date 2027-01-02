@@ -70,12 +70,13 @@ func (p *Player) startOffHandItemUse(stack item.Stack) {
 
 func (p *Player) useOffHandChargeable(left item.Stack, usable item.Chargeable) {
 	useCtx := p.useContext()
-	if usable.ReleaseCharge(p, p.tx, useCtx) {
+	releaser := p.releaser(true)
+	if usable.ReleaseCharge(releaser, p.tx, useCtx) {
 		p.handleUseContextForHand(useCtx, true)
 		p.updateState()
 		return
 	}
-	if usable.CanCharge(p, p.tx, useCtx) {
+	if usable.CanCharge(releaser, p.tx, useCtx) {
 		p.startOffHandItemUse(left)
 	}
 	p.handleUseContextForHand(useCtx, true)
