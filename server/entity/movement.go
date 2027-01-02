@@ -1,11 +1,14 @@
 package entity
 
 import (
-	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/world"
-	"github.com/go-gl/mathgl/mgl64"
 	"math"
 	"sync"
+
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/block/model"
+	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // MovementComputer is used to compute movement of an entity. When constructed, the Gravity of the entity
@@ -360,6 +363,7 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 	if !isFiniteVec3(entityBBox.Min()) || !isFiniteVec3(entityBBox.Max()) {
 		return zeroVec3, zeroVec3
 	}
+	sweep := entityBBox.Extend(vel)
 	var stackBlocks [32]cube.BBox
 	var blocks []cube.BBox
 	if !c.NoBlockCollisions {
@@ -367,17 +371,24 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 		if source == nil {
 			source = tx
 		}
-		blocks = blockBBoxsAround(source, entityBBox.Extend(vel), stackBlocks[:0])
+		blocks = blockBBoxsAround(source, sweep, stackBlocks[:0])
 	}
 	var entities []cube.BBox
+	var scratch *[]cube.BBox
 	if c.CollideEntities {
-		entities = entityBBoxsAround(tx, e, entityBBox.Extend(vel))
+		var stackEntities [8]cube.BBox
+		entities, scratch = entityBBoxsAround(tx, e, sweep, stackEntities[:0])
 	}
 
+	// Offsets only shorten motion in its original direction. Once an axis
+	// reaches zero the remaining boxes cannot change it.
 	if !mgl64.FloatEqualThreshold(deltaY, 0, epsilon) {
 		// First we move the entity BBox on the Y axis.
 		for _, blockBBox := range blocks {
 			deltaY = entityBBox.YOffset(blockBBox, deltaY)
+			if deltaY == 0 {
+				break
+			}
 		}
 		for _, colliderBBox := range entities {
 			deltaY = entityBBox.YOffset(colliderBBox, deltaY)
@@ -388,6 +399,9 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 		// Then on the X axis.
 		for _, blockBBox := range blocks {
 			deltaX = entityBBox.XOffset(blockBBox, deltaX)
+			if deltaX == 0 {
+				break
+			}
 		}
 		for _, colliderBBox := range entities {
 			deltaX = entityBBox.XOffset(colliderBBox, deltaX)
@@ -398,6 +412,9 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 		// And finally on the Z axis.
 		for _, blockBBox := range blocks {
 			deltaZ = entityBBox.ZOffset(blockBBox, deltaZ)
+			if deltaZ == 0 {
+				break
+			}
 		}
 		for _, colliderBBox := range entities {
 			deltaZ = entityBBox.ZOffset(colliderBBox, deltaZ)
@@ -408,12 +425,13 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 		// then assume the entity is not currently on the ground.
 		c.onGround = false
 	}
-	c.collidedHorizontally = !mgl64.FloatEqual(deltaX, vel[0]) || !mgl64.FloatEqual(deltaZ, vel[2])
+	hitX, hitZ := !mgl64.FloatEqual(deltaX, vel[0]), !mgl64.FloatEqual(deltaZ, vel[2])
+	c.collidedHorizontally = hitX || hitZ
 	c.collidedVertically = !mgl64.FloatEqual(deltaY, vel[1])
-	if !mgl64.FloatEqual(deltaX, vel[0]) {
+	if hitX {
 		vel[0] = 0
 	}
-	if !mgl64.FloatEqual(deltaY, vel[1]) {
+	if c.collidedVertically {
 		// The entity either hit the ground or hit the ceiling.
 		if vel[1] < 0 {
 			// The entity was going down, so we can assume it is now on the ground.
@@ -421,11 +439,11 @@ func (c *MovementComputer) checkCollision(tx *world.Tx, e world.Entity, pos, vel
 		}
 		vel[1] = 0
 	}
-	if !mgl64.FloatEqual(deltaZ, vel[2]) {
+	if hitZ {
 		vel[2] = 0
 	}
-	if c.CollideEntities {
-		entityBBoxPool.Put(entities[:0]) //nolint:staticcheck // SA6002: boxing the slice costs 24 bytes, less than the boxes it reuses; pointers would change every caller of entityBBoxsAround.
+	if scratch != nil {
+		entityBBoxPool.Put(scratch)
 	}
 	return mgl64.Vec3{deltaX, deltaY, deltaZ}, vel
 }
@@ -455,7 +473,7 @@ func blockBBoxsAround(source world.BlockSource, box cube.BBox, buf []cube.BBox) 
 		for x := minX; x < maxX; x++ {
 			for z := minZ; z < maxZ; z++ {
 				pos := cube.Pos{x, y, z}
-				boxes := source.Block(pos).Model().BBox(pos, source)
+				boxes := blockCollisionBoxes(source.Block(pos), pos, source)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -467,6 +485,48 @@ func blockBBoxsAround(source world.BlockSource, box cube.BBox, buf []cube.BBox) 
 		}
 	}
 	return buf
+}
+
+// These models depend only on their encoded state. Build their local boxes
+// once, in model order. The sweep translates copies, never the shared boxes.
+var stairBoxes = func() map[model.Stair][]cube.BBox {
+	boxes := make(map[model.Stair][]cube.BBox)
+	for _, facing := range cube.Directions() {
+		for corner := model.StairCornerNone; corner <= model.StairCornerOuterRight; corner++ {
+			for _, upsideDown := range []bool{false, true} {
+				stair := model.Stair{Facing: facing, Corner: corner, UpsideDown: upsideDown}
+				boxes[stair] = stair.BBox(cube.Pos{}, nil)
+			}
+		}
+	}
+	return boxes
+}()
+
+var woodFenceBoxes = func() map[model.Fence][]cube.BBox {
+	boxes := make(map[model.Fence][]cube.BBox)
+	for mask := range 16 {
+		fence := model.Fence{Wood: true, North: mask&1 != 0, East: mask&2 != 0, South: mask&4 != 0, West: mask&8 != 0}
+		boxes[fence] = fence.BBox(cube.Pos{}, nil)
+	}
+	return boxes
+}()
+
+// blockCollisionBoxes keeps simple models concrete and uses the original
+// model lookup for dynamic shapes and unknown stair states.
+func blockCollisionBoxes(b world.Block, pos cube.Pos, source world.BlockSource) []cube.BBox {
+	switch v := b.(type) {
+	case block.Slab:
+		return v.Model().BBox(pos, source)
+	case block.Carpet:
+		return v.Model().BBox(pos, source)
+	case block.Stairs:
+		if boxes := stairBoxes[v.Model().(model.Stair)]; boxes != nil {
+			return boxes
+		}
+	case block.WoodFence:
+		return woodFenceBoxes[v.Model().(model.Fence)]
+	}
+	return b.Model().BBox(pos, source)
 }
 
 func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, buf []cube.BBox) []cube.BBox {
@@ -494,7 +554,7 @@ func blockBBoxsAroundTx(tx *world.Tx, minX, minY, minZ, maxX, maxY, maxZ int, bu
 						continue
 					}
 				}
-				boxes := tx.Block(pos).Model().BBox(pos, tx)
+				boxes := blockCollisionBoxes(tx.Block(pos), pos, tx)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -535,7 +595,7 @@ func blockBBoxsAroundView(v *world.ReadView, minX, minY, minZ, maxX, maxY, maxZ 
 					buf = append(buf, cube.Box(fx, fy, fz, fx+1, fy+1, fz+1))
 					continue
 				}
-				boxes := v.Block(pos).Model().BBox(pos, v)
+				boxes := blockCollisionBoxes(v.Block(pos), pos, v)
 				if len(boxes) == 0 {
 					continue
 				}
@@ -565,23 +625,21 @@ var (
 	_ blockReader = (*world.ReadView)(nil)
 )
 
-// entityBBoxPool caches scratch slices used while expanding collision boxes around an entity during movement
-// resolution when checking collisions with other living entities.
+// Only crowded sweeps borrow storage. Pool the pointer to avoid boxing a slice.
 var entityBBoxPool = sync.Pool{
 	New: func() any {
-		return make([]cube.BBox, 0, 8)
+		boxes := make([]cube.BBox, 0, 16)
+		return &boxes
 	},
 }
 
-// entityBBoxsAround returns all entity bounding boxes around the entity passed, using the BBox passed to make a
-// prediction of what entities need to have their BBox returned.
-func entityBBoxsAround(tx *world.Tx, self world.Entity, box cube.BBox) []cube.BBox {
+// entityBBoxsAround appends the living entity boxes around the swept box to buf.
+func entityBBoxsAround(tx *world.Tx, self world.Entity, box cube.BBox, buf []cube.BBox) ([]cube.BBox, *[]cube.BBox) {
 	if _, ok := self.(Living); !ok {
-		return entityBBoxPool.Get().([]cube.BBox)[:0]
+		return buf, nil
 	}
+	var overflow *[]cube.BBox
 	expanded := box.Grow(0.5)
-	entityBBoxs := entityBBoxPool.Get().([]cube.BBox)
-	entityBBoxs = entityBBoxs[:0]
 	for e := range tx.EntitiesWithin(expanded) {
 		if e == self {
 			continue
@@ -590,7 +648,19 @@ func entityBBoxsAround(tx *world.Tx, self world.Entity, box cube.BBox) []cube.BB
 		if !ok || l.Dead() {
 			continue
 		}
-		entityBBoxs = append(entityBBoxs, e.H().Type().BBox(e).Translate(e.Position()))
+		bb := e.H().Type().BBox(e).Translate(e.Position())
+		if len(buf) < cap(buf) {
+			buf = append(buf, bb)
+			continue
+		}
+		if overflow == nil {
+			overflow = entityBBoxPool.Get().(*[]cube.BBox)
+			*overflow = append((*overflow)[:0], buf...)
+		}
+		*overflow = append(*overflow, bb)
 	}
-	return entityBBoxs
+	if overflow != nil {
+		return *overflow, overflow
+	}
+	return buf, nil
 }
