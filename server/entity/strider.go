@@ -27,9 +27,9 @@ type strider struct{ *Ent }
 
 // StriderConfig supplies a strider's persistent state.
 type striderConfig struct {
-	Health  float64
-	Age     int
-	Saddled bool
+	Health, MaxHealth float64
+	Age               int
+	Saddled           bool
 }
 
 type striderState struct {
@@ -47,11 +47,14 @@ type striderState struct {
 
 func (c striderConfig) Apply(d *world.EntityData) { d.Data = c.New() }
 func (c striderConfig) New() *striderState {
+	if c.MaxHealth <= 0 {
+		c.MaxHealth = 20
+	}
 	h := c.Health
 	if h <= 0 {
-		h = 20
+		h = c.MaxHealth
 	}
-	return &striderState{health: NewHealthManager(h, 20), effects: NewEffectManager(), age: c.Age, saddled: c.Saddled, speed: .175}
+	return &striderState{health: NewHealthManager(h, c.MaxHealth), effects: NewEffectManager(), age: c.Age, saddled: c.Saddled, speed: .175}
 }
 
 func (striderType) EncodeEntity() string { return "minecraft:strider" }
@@ -69,25 +72,37 @@ func (striderType) BBox(e world.Entity) cube.BBox {
 }
 
 // striderAttributes are the attributes of a strider as Bedrock knows them.
-func striderAttributes() []nativeMobAttr {
-	return []nativeMobAttr{{Name: "minecraft:health", Base: 20, Current: 20, DefaultMax: 20, Max: 20}, {Name: "minecraft:movement", Base: .175, Current: .175, DefaultMax: .175, Max: .175}, {Name: "minecraft:attack_damage", DefaultMax: 0}}
+func striderAttributes(s *striderState) []nativeMobAttr {
+	maxHealth := s.health.MaxHealth()
+	return []nativeMobAttr{
+		{Name: "minecraft:health", Base: maxHealth, Current: s.health.Health(), DefaultMax: maxHealth, Max: maxHealth},
+		{Name: "minecraft:movement", Base: .175, Current: s.speed, DefaultMax: .175, Max: .175},
+		{Name: "minecraft:attack_damage", DefaultMax: 0},
+	}
 }
 
 func (striderType) DecodeNBT(n map[string]any, d *world.EntityData) {
-	j := readNativeMobExtraState(n)
-	if j == nil {
-		j = n
-	}
+	j := mobStateWithFallback(n, [2]string{"Age", "IsBaby"})
 	c := striderConfig{Age: int(nbtconv.Int32(j, "Age")), Saddled: nbtconv.Uint8(n, "Saddle") != 0}
-	if c.Age == 0 && nbtconv.Bool(j, "IsBaby") {
+	// The actor's int16 Age is its lifetime. Only a species age (int32)
+	// overrides IsBaby, including an explicit adult age of zero.
+	if _, ok := j["Age"].(int32); !ok && nbtconv.Bool(j, "IsBaby") {
 		c.Age = babyStartAge
 	}
-	if x, ok := nativeMobAttribute(n, "minecraft:health"); ok {
-		c.Health = x.Current
-	} else if _, ok := j["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(j, "Health"))
+	c.Health = float64(nbtconv.Float32(j, "Health"))
+	speed := .175
+	for _, attr := range readNativeMobAttributes(n) {
+		switch attr.Name {
+		case "minecraft:health":
+			c.Health, c.MaxHealth = attr.Current, attr.Base
+		case "minecraft:movement":
+			if _, ok := attr.Raw["Current"]; ok && attr.Current >= 0 {
+				speed = attr.Current
+			}
+		}
 	}
 	s := c.New()
+	s.speed = speed
 	s.breeding.decodeNBT(j)
 	s.suffocating = nbtconv.Bool(j, "Suffocating")
 	s.steering.boostTime, s.steering.boostTimeTotal = int(nbtconv.Int32(j, "BoostTime")), int(nbtconv.Int32(j, "BoostTimeMax"))
@@ -97,9 +112,7 @@ func (striderType) DecodeNBT(n map[string]any, d *world.EntityData) {
 
 func (striderType) EncodeNBT(d *world.EntityData) map[string]any {
 	s := d.Data.(*striderState)
-	attrs := striderAttributes()
-	attrs[0].Current = s.health.Health()
-	attrs[1].Current = s.speed
+	attrs := striderAttributes(s)
 	native := map[string]any{"Attributes": encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), attrs), "IsBaby": byte(boolByte(s.age < 0)), "Saddle": byte(boolByte(s.saddled))}
 	out := mergeNativeMobNBT(d.NativeNBT, native)
 	j := readNativeMobExtraState(d.NativeNBT)

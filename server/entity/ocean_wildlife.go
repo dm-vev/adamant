@@ -56,7 +56,12 @@ func (t oceanWildlifeType) DecodeNBT(m map[string]any, d *world.EntityData) {
 		c.healthSet = true
 	}
 	c.age = int(nbtconv.Int32(m, "Age"))
-	c.air = int(nbtconv.Int16(m, "Air"))
+	if air, ok := m["Air"].(int16); ok {
+		c.air = int(air)
+		// For turtles and squid, zero is a saved air supply. Other species
+		// retain their existing zero-as-default behaviour.
+		c.airSet = t.id == "minecraft:turtle" || t.id == "minecraft:squid"
+	}
 	c.darkTicks = int(nbtconv.Int32(m, "DarkTicksRemaining"))
 	c.hasEgg = nbtconv.Bool(m, "has_egg")
 	c.gotFish = nbtconv.Bool(m, "GotFish")
@@ -113,7 +118,7 @@ func (t oceanWildlifeType) EncodeNBT(d *world.EntityData) map[string]any {
 type oceanWildlifeConfig struct {
 	id                                                                                   string
 	maxHealth, health                                                                    float64
-	healthSet                                                                            bool
+	healthSet, airSet                                                                    bool
 	age, air, moistness, darkTicks, homeX, homeY, homeZ, treasureX, treasureY, treasureZ int
 	hasEgg, gotFish, hasTreasure, homeSet                                                bool
 }
@@ -125,7 +130,7 @@ func (c oceanWildlifeConfig) New() *oceanWildlifeBehaviour {
 		h = c.maxHealth
 	}
 	air := c.air
-	if air == 0 {
+	if !c.airSet && air == 0 {
 		air = 300
 	}
 	if c.id == "minecraft:dolphin" && c.air == 0 {

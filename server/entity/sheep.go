@@ -39,20 +39,9 @@ func (sheepType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-.45, 0, -.45, .45, 1.3, .45)
 }
 func (sheepType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m)
 	c := sheepConfig{WoolColor: sheepNBTColor(s["Color"]), Sheared: nbtconv.Bool(s, "Sheared"), AgeTicks: int(nbtconv.Int32(s, "Age"))}
-	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.MaxHealth = a.Current, a.Base
-	}
-	if h, ok := s["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(map[string]any{"h": h}, "h"))
-	}
-	if h, ok := s["MaxHealth"]; ok {
-		c.MaxHealth = float64(nbtconv.Float32(map[string]any{"h": h}, "h"))
-	}
+	c.Health, c.MaxHealth, _ = mobHealthFromNBT(m, s)
 	d.Data = c.New()
 	d.Data.(*sheepBehaviour).breeding.decodeNBT(s)
 }
@@ -60,7 +49,8 @@ func (sheepType) EncodeNBT(d *world.EntityData) map[string]any {
 	b := d.Data.(*sheepBehaviour)
 	attr := encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), []nativeMobAttr{{Name: "minecraft:health", Base: b.maxHealth, Current: b.health, DefaultMin: 0, DefaultMax: b.maxHealth, Min: 0, Max: b.maxHealth}})
 	native := mergeNativeMobNBT(d.NativeNBT, map[string]any{"Attributes": attr})
-	return mergeNativeMobExtraState(native, mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), b.breeding.encodeNBT(map[string]any{"Age": int32(b.ageTicks), "Color": byte(b.color), "Sheared": byte(boolByte(b.sheared))})))
+	state := b.breeding.encodeNBT(map[string]any{"Age": int32(b.ageTicks), "Color": byte(b.color), "Sheared": boolByte(b.sheared)})
+	return mergeFarmAnimalNBT(native, state, b.health, b.maxHealth)
 }
 
 // SheepConfig configures a sheep's saved source state.

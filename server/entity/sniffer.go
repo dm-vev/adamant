@@ -47,10 +47,7 @@ func (snifferType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-w/2, 0, -w/2, w/2, h, w/2)
 }
 func (snifferType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m)
 	c := snifferConfig{Age: int(nbtconv.Int32(s, "Age"))}
 	if positions, ok := s["ExploredPositions"].([]int32); ok {
 		for i := 0; i+2 < len(positions); i += 3 {

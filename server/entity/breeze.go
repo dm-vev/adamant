@@ -30,10 +30,10 @@ func (breezeType) DecodeNBT(n map[string]any, data *world.EntityData) {
 	for _, attr := range readNativeMobAttributes(n) {
 		switch attr.Name {
 		case "minecraft:health":
-			conf.health, conf.healthSet = attr.Current, true
+			conf.health, conf.maxHealth, conf.healthSet = attr.Current, attr.Base, true
 		case "minecraft:movement":
-			if attr.Current > 0 {
-				conf.speed = attr.Current
+			if _, ok := attr.Raw["Current"]; ok && attr.Current >= 0 {
+				conf.speed, conf.speedSet = attr.Current, true
 			}
 		}
 	}
@@ -46,8 +46,9 @@ func (breezeType) DecodeNBT(n map[string]any, data *world.EntityData) {
 }
 func (breezeType) EncodeNBT(data *world.EntityData) map[string]any {
 	b := data.Data.(*breezeState)
+	maxHealth := b.health.MaxHealth()
 	attrs := encodeNativeMobAttributes(readNativeMobAttributes(data.NativeNBT), []nativeMobAttr{
-		{Name: "minecraft:health", Base: 30, Current: b.health.Health(), DefaultMin: 0, DefaultMax: 30, Min: 0, Max: 30},
+		{Name: "minecraft:health", Base: maxHealth, Current: b.health.Health(), DefaultMin: 0, DefaultMax: maxHealth, Min: 0, Max: maxHealth},
 		{Name: "minecraft:movement", Base: .63, Current: b.speed, DefaultMin: 0, DefaultMax: .63, Min: 0, Max: .63},
 		{Name: "minecraft:follow_range", Base: 24, Current: 24, DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
 		{Name: "minecraft:attack_damage", Base: 3, Current: 3, DefaultMin: 0, DefaultMax: 2048, Min: 0, Max: 2048},
@@ -61,22 +62,25 @@ func (breezeType) EncodeNBT(data *world.EntityData) map[string]any {
 }
 
 type breezeConfig struct {
-	health    float64
-	healthSet bool
-	speed     float64
+	health, maxHealth   float64
+	healthSet, speedSet bool
+	speed               float64
 }
 
 func (c breezeConfig) Apply(data *world.EntityData) { data.Data = c.New() }
 func (c breezeConfig) New() *breezeState {
+	if c.maxHealth <= 0 {
+		c.maxHealth = 30
+	}
 	health := c.health
 	if !c.healthSet || health <= 0 {
-		health = 30
+		health = c.maxHealth
 	}
 	speed := c.speed
-	if speed <= 0 {
+	if !c.speedSet && speed <= 0 {
 		speed = float64(float32(.63))
 	}
-	s := &breezeState{health: NewHealthManager(health, 30), effects: NewEffectManager(), speed: speed}
+	s := &breezeState{health: NewHealthManager(health, c.maxHealth), effects: NewEffectManager(), speed: speed}
 	s.br = newBreezeBrain(s)
 	return s
 }

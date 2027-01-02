@@ -43,10 +43,7 @@ func (goatType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-w, 0, -w, w, h, w)
 }
 func (goatType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m)
 	c := goatConfig{Age: int(nbtconv.Int32(s, "Age")), Screaming: nbtconv.Bool(s, "IsScreamingGoat"), LeftHorn: true, RightHorn: true}
 	if _, ok := s["HasLeftHorn"]; ok {
 		c.LeftHorn = nbtconv.Bool(s, "HasLeftHorn")

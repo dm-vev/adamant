@@ -38,10 +38,7 @@ func (mooshroomType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-.45, 0, -.45, .45, 1.4, .45)
 }
 func (mooshroomType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m)
 	c := mooshroomConfig{Variant: 0, Age: int(nbtconv.Int32(s, "Age")), LastLightningBolt: nbtconv.String(s, "LastLightningBolt")}
 	if n, ok := s["Type"].(string); ok && n == "brown" {
 		c.Variant = 1

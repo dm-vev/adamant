@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -39,27 +40,67 @@ func (cowType) BBox(entity world.Entity) cube.BBox {
 	return cube.Box(-0.45, 0, -0.45, 0.45, 1.4, 0.45)
 }
 
+// mobStateWithFallback returns a read-only view for decoding. A save may have
+// only a few tags in adamant:state and the rest at the root. Explicit zeros
+// and false flags in the state take precedence.
+func mobStateWithFallback(m map[string]any, aliases ...[2]string) map[string]any {
+	state := readNativeMobExtraState(m)
+	if state == nil {
+		return m
+	}
+	out := maps.Clone(m)
+	// Resolve the source of a field before choosing between its spellings.
+	for _, pair := range aliases {
+		if state[pair[0]] != nil || state[pair[1]] != nil {
+			delete(out, pair[0])
+			delete(out, pair[1])
+		}
+	}
+	maps.Copy(out, state)
+	return out
+}
+
+// mobHealthFromNBT reads the current and maximum health independently, as
+// older saves may provide only one of the two scalar tags.
+func mobHealthFromNBT(m, state map[string]any) (current, maximum float64, set bool) {
+	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
+		current, maximum, set = a.Current, a.Base, true
+		// Older saves with state may still carry stale root scalars. Only
+		// explicit overrides in the state take priority over the attribute.
+		if m["Health"] != nil || m["MaxHealth"] != nil {
+			if extra := readNativeMobExtraState(m); extra != nil {
+				state = extra
+			}
+		}
+	}
+	if v, ok := state["Health"].(float32); ok {
+		current, set = float64(v), true
+	}
+	if v, ok := state["MaxHealth"].(float32); ok {
+		maximum = float64(v)
+	}
+	return current, maximum, set
+}
+
+// Cows, pigs and sheep save health in Attributes. Refresh any retained
+// scalar copies too, so a later load cannot restore outdated values.
+func mergeFarmAnimalNBT(native, state map[string]any, health, maximum float64) map[string]any {
+	extra := readNativeMobExtraState(native)
+	for _, tags := range []map[string]any{native, extra} {
+		if _, ok := tags["Health"].(float32); ok {
+			tags["Health"] = float32(health)
+		}
+		if _, ok := tags["MaxHealth"].(float32); ok {
+			tags["MaxHealth"] = float32(maximum)
+		}
+	}
+	return mergeNativeMobExtraState(native, mergeNativeMobNBT(extra, state))
+}
+
 func (cowType) DecodeNBT(m map[string]any, data *world.EntityData) {
-	conf := CowConfig{}
-	extraState := readNativeMobExtraState(m)
-	source := m
-	if extraState != nil {
-		source = extraState
-	}
-	if _, ok := source["Health"]; ok {
-		conf.Health = float64(nbtconv.Float32(source, "Health"))
-		conf.healthSet = true
-	} else if health, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		conf.Health, conf.healthSet = health.Current, true
-	}
-	if _, ok := source["MaxHealth"]; ok {
-		conf.MaxHealth = float64(nbtconv.Float32(source, "MaxHealth"))
-	} else if health, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		conf.MaxHealth = health.Base
-	}
-	if _, ok := source["Age"]; ok {
-		conf.AgeTicks = int(nbtconv.Int32(source, "Age"))
-	}
+	source := mobStateWithFallback(m)
+	conf := CowConfig{AgeTicks: int(nbtconv.Int32(source, "Age"))}
+	conf.Health, conf.MaxHealth, conf.healthSet = mobHealthFromNBT(m, source)
 	if value, ok := source["variant"].(string); ok {
 		conf.Variant = cowVariant(value)
 	}
@@ -77,11 +118,11 @@ func (cowType) EncodeNBT(data *world.EntityData) map[string]any {
 		DefaultMin: 0, DefaultMax: health.MaxHealth(), Min: 0, Max: health.MaxHealth(),
 	}})
 	native := mergeNativeMobNBT(data.NativeNBT, map[string]any{"Attributes": attributes})
-	extraState := mergeNativeMobNBT(readNativeMobExtraState(data.NativeNBT), cow.breeding.encodeNBT(map[string]any{
+	extraState := cow.breeding.encodeNBT(map[string]any{
 		"Age": int32(cow.ageTicks), "variant": "minecraft:" + [...]string{"temperate", "warm", "cold"}[min(cow.variant, 2)],
 		"sound_variant": "minecraft:" + cow.soundVariant,
-	}))
-	return mergeNativeMobExtraState(native, extraState)
+	})
+	return mergeFarmAnimalNBT(native, extraState, health.Health(), health.MaxHealth())
 }
 
 func cowVariant(value string) int {

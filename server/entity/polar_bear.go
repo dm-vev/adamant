@@ -61,10 +61,7 @@ func (c polarBearConfig) New() *polarBearState {
 	return &polarBearState{health: NewHealthManager(h, m), effects: NewEffectManager(), age: c.Age, cooldown: c.AttackCooldown, standing: c.Standing, speed: .25}
 }
 func (polarBearType) DecodeNBT(n map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(n)
-	if s == nil {
-		s = n
-	}
+	s := mobStateWithFallback(n)
 	c := polarBearConfig{Age: int(nbtconv.Int32(s, "Age")), Standing: nbtconv.Bool(s, "Standing"), AttackCooldown: int(nbtconv.Int32(s, "AttackCooldown"))}
 	if a, ok := nativeMobAttribute(n, "minecraft:health"); ok {
 		c.Health, c.MaxHealth = a.Current, a.Base

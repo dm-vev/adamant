@@ -42,15 +42,8 @@ func (witchType) EncodeEntity() string        { return "minecraft:witch" }
 func (witchType) BBox(world.Entity) cube.BBox { return cube.Box(-.3, 0, -.3, .3, 1.95, .3) }
 func (witchType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	c := witchConfig{}
-	source := readNativeMobExtraState(m)
-	if source == nil {
-		source = m
-	}
-	if _, ok := source["Health"]; ok {
-		c.Health, c.healthSet = float64(nbtconv.Float32(source, "Health")), true
-	} else if health, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.healthSet = health.Current, true
-	}
+	source := mobStateWithFallback(m)
+	c.Health, c.MaxHealth, c.healthSet = mobHealthFromNBT(m, source)
 	c.drinking = nbtconv.Bool(source, "DrinkingPotion")
 	c.PotionUseTime = int(nbtconv.Int32(source, "PotionUseTime"))
 	c.DrinkPotion = potion.From(nbtconv.Int32(source, "DrinkPotionId"))
@@ -74,7 +67,7 @@ func (witchType) EncodeNBT(d *world.EntityData) map[string]any {
 }
 
 type witchConfig struct {
-	Health              float64
+	Health, MaxHealth   float64
 	PotionUseTime       int
 	DrinkPotion         potion.Potion
 	RaidID              int64
@@ -84,12 +77,15 @@ type witchConfig struct {
 }
 
 func (c witchConfig) Apply(d *world.EntityData) {
+	if c.MaxHealth <= 0 {
+		c.MaxHealth = 26
+	}
 	health := c.Health
 	if !c.healthSet && health <= 0 {
-		health = 26
+		health = c.MaxHealth
 	}
 	d.Data = &witchBehaviour{
-		health: NewHealthManager(health, 26), effects: NewEffectManager(), mc: &MovementComputer{Gravity: .08, Drag: .02, DragBeforeGravity: true},
+		health: NewHealthManager(health, c.MaxHealth), effects: NewEffectManager(), mc: &MovementComputer{Gravity: .08, Drag: .02, DragBeforeGravity: true},
 		speed: .25, drinking: c.drinking, potionUseTime: c.PotionUseTime, drinkPotion: c.DrinkPotion, random: vanilla.NewLegacyRandom(0),
 		raiderState: raiderState{raidID: c.RaidID, raidWave: c.RaidWave, raidLeader: c.RaidLeader},
 	}

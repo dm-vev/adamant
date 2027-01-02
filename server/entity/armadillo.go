@@ -38,15 +38,14 @@ func (armadilloType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-.35, 0, -.35, .35, .65, .35)
 }
 func (armadilloType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m, [2]string{"state", "Rolling"}, [2]string{"scute_time", "ScuteTime"})
 	c := armadilloConfig{Age: int(nbtconv.Int32(s, "Age")), ScuteTicks: int(nbtconv.Int32(s, "scute_time"))}
-	if c.ScuteTicks == 0 {
+	if _, ok := s["scute_time"]; !ok {
 		c.ScuteTicks = int(nbtconv.Int32(s, "ScuteTime"))
 	}
 	switch state, _ := s["state"].(string); state {
+	case "idle":
+		c.State = armadilloIdle
 	case "rolling":
 		c.State = armadilloRolling
 	case "scared":

@@ -34,10 +34,7 @@ func (pigType) BBox(e world.Entity) cube.BBox {
 	return cube.Box(-.45, 0, -.45, .45, .9, .45)
 }
 func (pigType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m)
 	c := pigConfig{Age: int(nbtconv.Int32(s, "Age")), Saddled: nbtconv.Bool(s, "Saddle")}
 	if v, ok := s["variant"].(string); ok {
 		c.Variant = pigVariant(v)
@@ -47,15 +44,7 @@ func (pigType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	if v, ok := s["sound_variant"].(string); ok {
 		c.SoundVariant = v
 	}
-	if a, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.MaxHealth = a.Current, a.Base
-	}
-	if v, ok := s["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(map[string]any{"Health": v}, "Health"))
-	}
-	if v, ok := s["MaxHealth"]; ok {
-		c.MaxHealth = float64(nbtconv.Float32(map[string]any{"MaxHealth": v}, "MaxHealth"))
-	}
+	c.Health, c.MaxHealth, _ = mobHealthFromNBT(m, s)
 	d.Data = c.New()
 	d.Data.(*pigBehaviour).breeding.decodeNBT(s)
 }
@@ -73,7 +62,11 @@ func (pigType) EncodeNBT(d *world.EntityData) map[string]any {
 	b := d.Data.(*pigBehaviour)
 	a := encodeNativeMobAttributes(readNativeMobAttributes(d.NativeNBT), []nativeMobAttr{{Name: "minecraft:health", Base: b.maxHealth, Current: b.health, DefaultMin: 0, DefaultMax: b.maxHealth, Min: 0, Max: b.maxHealth}})
 	native := mergeNativeMobNBT(d.NativeNBT, map[string]any{"Attributes": a, "Variant": int32(b.variant)})
-	return mergeNativeMobExtraState(native, mergeNativeMobNBT(readNativeMobExtraState(d.NativeNBT), b.breeding.encodeNBT(map[string]any{"Age": int32(b.age), "Saddle": byte(boolByte(b.saddled)), "variant": "minecraft:" + [...]string{"temperate", "warm", "cold"}[b.variant], "sound_variant": "minecraft:" + b.soundVariant})))
+	state := b.breeding.encodeNBT(map[string]any{
+		"Age": int32(b.age), "Saddle": boolByte(b.saddled),
+		"variant": "minecraft:" + [...]string{"temperate", "warm", "cold"}[b.variant], "sound_variant": "minecraft:" + b.soundVariant,
+	})
+	return mergeFarmAnimalNBT(native, state, b.health, b.maxHealth)
 }
 
 // PigConfig supplies a pig's persistent Java state.

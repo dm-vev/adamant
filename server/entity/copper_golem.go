@@ -35,7 +35,7 @@ func (copperGolemType) DecodeNBT(m map[string]any, d *world.EntityData) {
 		nextWeatheringTick = value
 	}
 	c := copperGolemBehaviourConfig{WeatherState: copperWeatherFromName(nbtconv.String(m, "weather_state")), State: copperStateFromName(nbtconv.String(m, "State")), NextWeatheringTick: nextWeatheringTick}
-	c.Waxed = nextWeatheringTick == -2
+	c.Waxed = nextWeatheringTick == -2 || nbtconv.Bool(m, "Waxed")
 	if antenna, ok := m["Antenna"].(map[string]any); ok {
 		c.Antenna = item.ReadNBT(antenna)
 	}

@@ -53,7 +53,7 @@
 #	nether     from core         87
 #	nether     from hostile      17
 #	nether     from object        3
-#	nether     from passive      19
+#	nether     from passive      20
 #	nether     from projectile    2
 #	nether     from villager      5
 #	object     from ai           25
@@ -102,5 +102,5 @@
 #	villager   from ai          204
 #	villager   from core         53
 #	villager   from hostile      36
-#	villager   from passive       5
+#	villager   from passive       7
 #	villager   from spawn         4

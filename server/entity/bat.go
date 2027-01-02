@@ -26,30 +26,10 @@ func (batType) EncodeEntity() string        { return "minecraft:bat" }
 func (batType) BBox(world.Entity) cube.BBox { return cube.Box(-.25, 0, -.25, .25, .9, .25) }
 func (batType) DecodeNBT(m map[string]any, d *world.EntityData) {
 	c := batBehaviourConfig{}
-	s := readNativeMobExtraState(m)
-	if s == nil {
-		s = m
-	}
+	s := mobStateWithFallback(m, [2]string{"Resting", "BatFlags"})
 	// Java keeps whether a bat rests in BatFlags.
 	c.Resting = nbtconv.Bool(s, "Resting") || nbtconv.Uint8(s, "BatFlags")&1 != 0
-	if _, ok := s["Health"]; ok {
-		c.Health = float64(nbtconv.Float32(s, "Health"))
-		c.healthSet = true
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.Health, c.healthSet = h.Current, true
-	}
-	if _, ok := s["MaxHealth"]; ok {
-		c.MaxHealth = float64(nbtconv.Float32(s, "MaxHealth"))
-	} else if h, ok := nativeMobAttribute(m, "minecraft:health"); ok {
-		c.MaxHealth = h.Base
-	}
-	if c.MaxHealth <= 0 {
-		c.MaxHealth = 6
-	}
-	if c.Health <= 0 {
-		c.Health = c.MaxHealth
-	}
-	c.healthSet = true
+	c.Health, c.MaxHealth, _ = mobHealthFromNBT(m, s)
 	c.Variant = int(nbtconv.Int32(m, "Variant"))
 	c.variantSet = true
 	c.Apply(d)
