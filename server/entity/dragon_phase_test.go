@@ -133,10 +133,16 @@ func TestDragonLandsAndRoarsAtNearbyPlayer(t *testing.T) {
 			t.Fatalf("dragon stayed in phase %d for %d ticks", phase, limit)
 		}
 		advance(entity.DragonSittingScanning, 40)
+		if tick-1 != 26 {
+			t.Fatalf("dragon stopped scanning on tick %d, want 26", tick-1)
+		}
 		if dragon.Phase() != entity.DragonSittingAttacking {
 			t.Fatalf("scanning dragon went to phase %d, want sitting attacking", dragon.Phase())
 		}
 		advance(entity.DragonSittingAttacking, 50)
+		if tick-1 != 66 {
+			t.Fatalf("dragon stopped roaring on tick %d, want 66", tick-1)
+		}
 		if dragon.Phase() != entity.DragonSittingFlaming || entity.DragonFlameCount(dragon) != 1 {
 			t.Fatalf("roaring dragon went to phase %d with flame count %d", dragon.Phase(), entity.DragonFlameCount(dragon))
 		}

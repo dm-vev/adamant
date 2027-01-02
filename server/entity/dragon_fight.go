@@ -256,8 +256,9 @@ func (f *dragonFight) UpdateDragon(tx *world.Tx, e world.Entity) {
 		health = max(0., min(1., d.Health()/maxHealth))
 	}
 	name := f.bar.Text()
-	if d.NameTag() != "" {
-		name = text.ParseLegacy(d.NameTag())
+	// The bar keeps the original legacy string. Reuse its text on unchanged ticks.
+	if tag := d.NameTag(); tag != "" && tag != name.Legacy() {
+		name = text.ParseLegacy(tag)
 	}
 	if health == f.bar.HealthPercentage() && text.Equal(name, f.bar.Text()) {
 		return

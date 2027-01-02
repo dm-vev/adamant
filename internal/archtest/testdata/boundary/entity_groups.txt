@@ -28,6 +28,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_blocks.go ai
@@ -124,6 +125,7 @@ dragon_fireball.go dragon
 dragon_parts.go dragon
 dragon_path.go dragon
 dragon_phase.go dragon
+dragon_phase_perch.go dragon
 drowned.go hostile
 drowned_ai.go hostile
 drowned_spawn.go spawn
