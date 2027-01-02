@@ -59,6 +59,7 @@ var dragonParts = [8]struct {
 // EnderDragonBehaviourConfig configures an EnderDragon's persistent runtime state.
 type enderDragonBehaviourConfig struct {
 	Health        float64
+	MaxHealth     float64
 	Phase         dragonPhase
 	FightOrigin   cube.Pos
 	DeathTime     int
@@ -89,47 +90,64 @@ func (enderDragonType) Open(tx *world.Tx, h *world.EntityHandle, data *world.Ent
 }
 func (enderDragonType) BBox(world.Entity) cube.BBox { return cube.Box(-2.5, 0, -1.5, 2.5, 3, 1.5) }
 func (enderDragonType) DecodeNBT(m map[string]any, data *world.EntityData) {
-	c := enderDragonBehaviourConfig{Phase: dragonHovering}
-	if _, ok := m["Health"]; ok {
-		if h := float64(nbtconv.Float32(m, "Health")); isFiniteFloat(h) {
-			c.Health = h
-			c.healthSet = true
-		}
+	state, health, maximum, set := nativeMobStateAndHealth(m)
+	c := enderDragonBehaviourConfig{
+		Health: health, MaxHealth: maximum, healthSet: set,
+		Phase: dragonHovering, FightOrigin: nbtconv.Pos(state, "FightOrigin"),
+		DeathTime: int(nbtconv.Int32(state, "DragonDeathTime")),
 	}
-	if _, ok := m["DragonPhase"]; ok {
-		c.Phase = dragonPhase(nbtconv.Int32(m, "DragonPhase"))
+	if phase, ok := state["DragonPhase"].(int32); ok {
+		c.Phase = dragonPhase(phase)
 	}
-	if _, ok := m["DragonDeathTime"]; ok {
-		c.DeathTime = int(nbtconv.Int32(m, "DragonDeathTime"))
-	}
-	if _, ok := m["sitting_damage_received"]; ok {
-		if sd := float64(nbtconv.Float32(m, "sitting_damage_received")); isFiniteFloat(sd) {
-			c.SittingDamage = sd
-		}
-	}
-	if c.Phase < dragonHoldingPattern || c.Phase > dragonHovering {
-		c.Phase = dragonHovering
+	if sd := float64(nbtconv.Float32(state, "sitting_damage_received")); isFiniteFloat(sd) {
+		c.SittingDamage = sd
 	}
 	c.Apply(data)
 }
+
 func (enderDragonType) EncodeNBT(data *world.EntityData) map[string]any {
 	b := data.Data.(*enderDragonBehaviour)
-	return map[string]any{
-		"Health": float32(b.health.Health()), "DragonPhase": int32(b.phase),
+	health, maximum := float32(b.health.Health()), float32(b.health.MaxHealth())
+	tags := map[string]any{
+		"Health": health, "MaxHealth": maximum, "DragonPhase": int32(b.phase),
 		"DragonDeathTime": int32(b.deathTime), "sitting_damage_received": b.sittingDamage,
+		"FightOrigin": nbtconv.PosToInt32Slice(b.origin),
 	}
+	// Refresh retained overrides without replacing unrelated world metadata.
+	extra := readNativeMobExtraState(data.NativeNBT)
+	for key := range extra {
+		if value, ok := tags[key]; ok {
+			extra[key] = value
+		} else {
+			delete(extra, key)
+		}
+	}
+	if len(extra) != 0 {
+		tags["adamant:state"] = extra
+	}
+	if _, ok := nativeMobAttribute(data.NativeNBT, "minecraft:health"); ok {
+		tags["Attributes"] = []any{map[string]any{
+			"Name": "minecraft:health", "Base": maximum, "Current": health, "Max": maximum, "DefaultMax": maximum,
+		}}
+	}
+	return tags
 }
+
 func (c enderDragonBehaviourConfig) Apply(data *world.EntityData) { data.Data = c.New() }
 func (c enderDragonBehaviourConfig) New() *enderDragonBehaviour {
+	maximum := c.MaxHealth
+	if maximum <= 0 || !isFiniteFloat(maximum) {
+		maximum = 200
+	}
 	health := c.Health
 	if !c.healthSet && health <= 0 {
-		health = 200
+		health = maximum
 	}
 	phase := c.Phase
 	if phase < dragonHoldingPattern || phase > dragonHovering {
 		phase = dragonHovering
 	}
-	b := &enderDragonBehaviour{health: NewHealthManager(health, 200), movement: &MovementComputer{NoBlockCollisions: true}, origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage), fight: c.Fight, flightHead: -1}
+	b := &enderDragonBehaviour{health: NewHealthManager(health, maximum), movement: &MovementComputer{NoBlockCollisions: true}, origin: c.FightOrigin, deathTime: c.DeathTime, sittingDamage: float32(c.SittingDamage), fight: c.Fight, flightHead: -1}
 	// readAdditionalSaveData sets the phase through the manager, so that it
 	// begins.
 	b.setPhase(nil, phase)
@@ -185,7 +203,7 @@ type dragonPartBox struct {
 func (d *enderDragon) PartBoxes() [8]dragonPartBox {
 	b := d.behaviour()
 	if !b.partsSet {
-		b.placeParts(d.Ent, false)
+		b.placeParts(d, false)
 	}
 	var boxes [8]dragonPartBox
 	for i := range boxes {
@@ -281,9 +299,15 @@ func (b *enderDragonBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		b.tickPhase(e, tx)
 	}
 	m := b.fly(e, tx, startRot)
-	b.placeParts(e, true)
+	// Use the handle's transaction-bound dragon for both damage and fight
+	// callbacks. A detached behaviour may have no matching open entity.
+	dragon, ok := e.living().(*enderDragon)
+	if !ok || dragon.Ent != e {
+		dragon = &enderDragon{Ent: e}
+	}
+	b.placeParts(dragon, true)
 	if b.fight != nil {
-		b.fight.UpdateDragon(tx, &enderDragon{Ent: e})
+		b.fight.UpdateDragon(tx, dragon)
 	}
 	return m
 }

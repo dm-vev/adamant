@@ -23,6 +23,7 @@ func (hopperMinecartType) BBox(e world.Entity) cube.BBox { return minecartBBox(e
 func (hopperMinecartType) NetworkOffset() float64        { return minecartNetworkOffset }
 
 func (hopperMinecartType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	m = vehicleNBTFields(m)
 	beh := hopperMinecartConf.New()
 	readMinecartDisplayNBT(beh.minecartBehaviour, m)
 	nbtconv.InvFromNBT(beh.inv, nbtconv.Slice(m, "Items"), m)
@@ -41,7 +42,7 @@ func (hopperMinecartType) EncodeNBT(data *world.EntityData) map[string]any {
 	}
 	m := map[string]any{"Items": items, "TransferCooldown": b.transferCooldown, "Enabled": b.enabled}
 	writeMinecartDisplayNBT(b.minecartBehaviour, m)
-	return m
+	return vehicleNBTWithState(data, m)
 }
 
 type hopperMinecartBehaviourConfig struct {

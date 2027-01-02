@@ -5,6 +5,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl32"
@@ -85,21 +86,21 @@ func (b *minecartBehaviour) applyNaturalSlowdown(e *Ent, vel *mgl64.Vec3) {
 }
 
 func minecartInventorySignal(inv *inventory.Inventory) int {
-	// Empty carts have zero signal. Avoid cloning the slots on every rail tick.
-	if inv.Empty() {
+	// ContainsItemFunc visits occupied slots in order under one read lock.
+	// Collect all of them (never match), then call item-specific MaxCount
+	// outside the lock. The largest standard cart has 27 slots.
+	var buf [27]item.Stack
+	stacks := buf[:0]
+	inv.ContainsItemFunc(1, func(stack item.Stack) bool {
+		stacks = append(stacks, stack)
+		return false
+	})
+	if len(stacks) == 0 {
 		return 0
 	}
 	var fraction float32
-	nonempty := false
-	for _, stack := range inv.Slots() {
-		if !stack.Empty() {
-			nonempty = true
-			fraction += float32(stack.Count()) / float32(max(1, stack.MaxCount()))
-		}
-	}
-	// The inventory may have been emptied before Slots took its snapshot.
-	if !nonempty {
-		return 0
+	for _, stack := range stacks {
+		fraction += float32(stack.Count()) / float32(max(1, stack.MaxCount()))
 	}
 	return int(math.Floor(float64(float32(fraction/float32(inv.Size()))*14))) + 1
 }

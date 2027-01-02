@@ -166,6 +166,7 @@ func (commandBlockMinecartType) EncodeEntity() string          { return "minecra
 func (commandBlockMinecartType) BBox(e world.Entity) cube.BBox { return minecartBBox(e) }
 func (commandBlockMinecartType) NetworkOffset() float64        { return minecartNetworkOffset }
 func (commandBlockMinecartType) DecodeNBT(m map[string]any, d *world.EntityData) {
+	m = vehicleNBTFields(m)
 	b := &commandBlockMinecartBehaviour{minecartBehaviour: minecartConf.New(), inv: inventory.New(1, nil)}
 	nbtconv.InvFromNBT(b.inv, nbtconv.Slice(m, "Items"), m)
 	b.command = nbtconv.String(m, "Command")
@@ -205,7 +206,7 @@ func (commandBlockMinecartType) EncodeNBT(d *world.EntityData) map[string]any {
 	} else {
 		m["Items"] = []map[string]any{}
 	}
-	return m
+	return vehicleNBTWithState(d, m)
 }
 
 // UpdateCommandBlock applies client editor fields to the minecart actor.

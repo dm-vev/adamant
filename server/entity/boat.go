@@ -469,6 +469,7 @@ func (boatType) BBox(world.Entity) cube.BBox {
 }
 
 func (boatType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	m = vehicleNBTFields(m)
 	conf := boatConf
 	beh := conf.New()
 	if v, ok := m["Variant"]; ok {
@@ -482,7 +483,7 @@ func (boatType) EncodeNBT(data *world.EntityData) map[string]any {
 	if b == nil {
 		return map[string]any{}
 	}
-	return map[string]any{"Variant": b.variant}
+	return vehicleNBTWithState(data, map[string]any{"Variant": b.variant})
 }
 
 var boatConf = boatBehaviourConfig{MaxPassengers: 2}

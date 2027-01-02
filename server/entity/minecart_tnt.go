@@ -175,6 +175,7 @@ func (tntMinecartType) BBox(e world.Entity) cube.BBox { return minecartBBox(e) }
 func (tntMinecartType) NetworkOffset() float64        { return minecartNetworkOffset }
 
 func (tntMinecartType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	m = vehicleNBTFields(m)
 	conf := tntMinecartConf
 	base := conf.New()
 	readMinecartDisplayNBT(base.minecartBehaviour, m)
@@ -189,7 +190,7 @@ func (tntMinecartType) EncodeNBT(data *world.EntityData) map[string]any {
 	b := data.Data.(*minecartTNTBehaviour)
 	m := map[string]any{"fuse": int32(b.fuse)}
 	writeMinecartDisplayNBT(b.minecartBehaviour, m)
-	return m
+	return vehicleNBTWithState(data, m)
 }
 
 var tntMinecartConf = minecartTNTBehaviourConfig{

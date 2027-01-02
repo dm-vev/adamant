@@ -116,7 +116,8 @@ func (b *enderDragonBehaviour) fly(e *Ent, tx *world.Tx, prevRot cube.Rotation) 
 // body and wings and the head, the dragon pushes away what its wings touch
 // and hurts what its head and neck touched, as Java does with the head and
 // neck where the last tick put them.
-func (b *enderDragonBehaviour) placeParts(e *Ent, live bool) {
+func (b *enderDragonBehaviour) placeParts(dragon *enderDragon, live bool) {
+	e := dragon.Ent
 	pos := e.Position()
 	yaw := float32(e.Rotation().Yaw())
 	p5, p10 := b.flightSample(5, e), b.flightSample(10, e)
@@ -128,7 +129,6 @@ func (b *enderDragonBehaviour) placeParts(e *Ent, live bool) {
 	b.parts[dragonPartWing1] = pos.Add(mgl64.Vec3{float64(cc1 * 4.5), 2, float64(ss1 * 4.5)})
 	b.parts[dragonPartWing2] = pos.Add(mgl64.Vec3{float64(cc1 * -4.5), 2, float64(ss1 * -4.5)})
 	if live && b.hurtTime <= 0 {
-		dragon := &enderDragon{Ent: e}
 		for _, wing := range [2]int{dragonPartWing1, dragonPartWing2} {
 			b.knockBack(dragon, b.partBox(wing).GrowVec3(mgl64.Vec3{4, 2, 4}).Translate(mgl64.Vec3{0, -2, 0}))
 		}

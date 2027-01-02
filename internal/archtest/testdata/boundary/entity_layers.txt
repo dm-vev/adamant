@@ -28,7 +28,7 @@
 #	aquatic    from object        1
 #	core       from ai          236
 #	dragon     from ai            8
-#	dragon     from core         13
+#	dragon     from core         17
 #	hostile    from ai          247
 #	hostile    from aquatic      17
 #	hostile    from core        152

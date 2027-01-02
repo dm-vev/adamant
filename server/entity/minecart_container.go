@@ -167,9 +167,7 @@ func (m *minecartContainer) generateLoot(tx *world.Tx, user item.User) {
 			tx.World().Log().Error("resolve minecart loot sequence", slog.String("table", b.lootTable), slog.Any("error", err))
 		}
 		b.lootTable, b.lootSeed = "", 0
-		delete(m.Ent.data.NativeNBT, "LootTable")
-		delete(m.Ent.data.NativeNBT, "LootTableSeed")
-		delete(m.Ent.data.NativeNBT, "Items")
+		m.clearLootNBT()
 		return
 	}
 	random := tx.LootRandomSequence(sequence, b.lootSeed)
@@ -189,9 +187,19 @@ func (m *minecartContainer) generateLoot(tx *world.Tx, user item.User) {
 	}
 	fillMinecartInventory(tx.World().Log(), b.inv, stacks, random)
 	b.lootTable, b.lootSeed = "", 0
-	delete(m.Ent.data.NativeNBT, "LootTable")
-	delete(m.Ent.data.NativeNBT, "LootTableSeed")
-	delete(m.Ent.data.NativeNBT, "Items")
+	m.clearLootNBT()
+}
+
+// A retained payload may still be owned by the caller. Drop consumed loot
+// from both locations on a private copy so it cannot be rolled a second time.
+func (m *minecartContainer) clearLootNBT() {
+	native := world.CloneNativeEntityNBT(m.Ent.data.NativeNBT)
+	for _, tags := range []map[string]any{native, vehicleExtraState(native)} {
+		delete(tags, "LootTable")
+		delete(tags, "LootTableSeed")
+		delete(tags, "Items")
+	}
+	m.Ent.data.NativeNBT = native
 }
 
 func fillMinecartInventory(log *slog.Logger, inv *inventory.Inventory, stacks []item.Stack, random *vanilla.Random) {
@@ -331,6 +339,7 @@ func (chestMinecartType) BBox(e world.Entity) cube.BBox { return minecartBBox(e)
 func (chestMinecartType) NetworkOffset() float64        { return minecartNetworkOffset }
 
 func (chestMinecartType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	m = vehicleNBTFields(m)
 	conf := chestMinecartConf
 	beh := conf.New()
 	readMinecartDisplayNBT(beh.minecartBehaviour, m)
@@ -338,8 +347,6 @@ func (chestMinecartType) DecodeNBT(m map[string]any, data *world.EntityData) {
 	beh.lootSeed = nbtconv.Int64(m, "LootTableSeed")
 	if beh.lootTable == "" {
 		nbtconv.InvFromNBT(beh.inv, nbtconv.Slice(m, "Items"), m)
-	} else {
-		delete(data.NativeNBT, "Items")
 	}
 	data.Data = beh
 }
@@ -349,7 +356,13 @@ func (chestMinecartType) EncodeNBT(data *world.EntityData) map[string]any {
 	m := make(map[string]any)
 	if b.lootTable != "" {
 		m["LootTable"] = loot.BedrockTablePath(b.lootTable)
-		if b.lootSeed != 0 {
+		// Override stale inventory and seed tags on save without deleting
+		// anything from the caller's retained payload during decode.
+		retained := vehicleNBTFields(data.NativeNBT)
+		if retained["Items"] != nil {
+			m["Items"] = []map[string]any{}
+		}
+		if b.lootSeed != 0 || retained["LootTableSeed"] != nil {
 			m["LootTableSeed"] = b.lootSeed
 		}
 	} else if items := nbtconv.InvToNBT(b.inv); items != nil {
@@ -358,7 +371,7 @@ func (chestMinecartType) EncodeNBT(data *world.EntityData) map[string]any {
 		m["Items"] = []map[string]any{}
 	}
 	writeMinecartDisplayNBT(b.minecartBehaviour, m)
-	return m
+	return vehicleNBTWithState(data, m)
 }
 
 var chestMinecartConf = minecartContainerBehaviourConfig{

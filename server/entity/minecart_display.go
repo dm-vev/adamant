@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"maps"
+
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
@@ -56,32 +58,67 @@ func (b *minecartBehaviour) SetDisplayOffset(offset int) {
 	b.displayOffset = offset
 }
 
+// Vehicle saves use root tags. Partial saves may override individual fields
+// in the extended compound, including zero values and empty inventories.
+func vehicleNBTFields(m map[string]any) map[string]any {
+	extra := vehicleExtraState(m)
+	if len(extra) == 0 {
+		return m
+	}
+	fields := maps.Clone(m)
+	maps.Copy(fields, extra)
+	return fields
+}
+
+func vehicleExtraState(m map[string]any) map[string]any {
+	state, ok := m["adamant:state"].(map[string]any)
+	if !ok {
+		state, _ = m["adamant:java"].(map[string]any)
+	}
+	return state
+}
+
+// The world merges these tags into its own copy of NativeNBT. Refresh only
+// existing overrides so stale values cannot mask subsequent changes.
+func vehicleNBTWithState(data *world.EntityData, tags map[string]any) map[string]any {
+	state := vehicleExtraState(data.NativeNBT)
+	var updates map[string]any
+	for key, value := range tags {
+		if _, ok := state[key]; ok {
+			if updates == nil {
+				updates = make(map[string]any)
+			}
+			updates[key] = value
+		}
+	}
+	if updates != nil {
+		tags["adamant:state"] = updates
+	}
+	return tags
+}
+
 func readMinecartDisplayNBT(b *minecartBehaviour, m map[string]any) {
 	if b == nil {
 		return
 	}
-	if _, ok := m["CustomDisplayTile"]; ok {
-		if readNBTBool(m["CustomDisplayTile"]) {
-			b.customDisplay = true
-			b.displayTile = int32(readNBTInt(m["DisplayTile"]))
-			b.displayOffset = int(readNBTInt(m["DisplayOffset"]))
-			if bl, ok := blockFromDisplayTile(b.displayTile); ok {
-				b.displayBlock = bl
-			}
+	if flag, ok := m["CustomDisplayTile"]; ok {
+		if !readNBTBool(flag) {
+			b.SetDisplayBlock(nil, false)
+			return
 		}
-		return
-	}
-	if b.displayBlock != nil {
-		if b.displayTile == 0 {
-			if tile, ok := displayTileFromBlock(b.displayBlock); ok {
-				b.displayTile = tile
+		b.customDisplay = true
+		if tile, ok := m["DisplayTile"]; ok {
+			b.displayTile = readNBTInt(tile)
+			if (b.displayTile == 46 || b.displayTile == 154) && readNBTBool(m["adamant:runtime_display"]) {
+				b.displayBlock, _ = world.BlockByRuntimeID(uint32(b.displayTile))
 			} else {
-				b.displayTile = int32(world.BlockRuntimeID(b.displayBlock))
+				b.displayBlock, _ = blockFromDisplayTile(b.displayTile)
 			}
 		}
-		if b.displayOffset == 0 {
-			b.displayOffset = minecartDisplayOffset
-		}
+	}
+	// A built-in display can have an offset even if the flag is absent.
+	if offset, ok := m["DisplayOffset"]; ok && b.CustomDisplay() {
+		b.displayOffset = int(readNBTInt(offset))
 	}
 }
 
@@ -89,44 +126,32 @@ func writeMinecartDisplayNBT(b *minecartBehaviour, m map[string]any) {
 	if b == nil {
 		return
 	}
-	hasDisplay := b.customDisplay || b.displayBlock != nil || b.displayTile != 0
+	hasDisplay := b.CustomDisplay()
 	m["CustomDisplayTile"] = boolByte(hasDisplay)
-	if !hasDisplay {
-		return
-	}
-	displayTile := b.displayTile
-	if b.displayBlock != nil {
-		if tile, ok := displayTileFromBlock(b.displayBlock); ok {
-			displayTile = tile
-		} else if displayTile == 0 {
-			displayTile = int32(world.BlockRuntimeID(b.displayBlock))
+	if hasDisplay {
+		m["DisplayTile"] = b.displayTile
+		m["DisplayOffset"] = int32(b.displayOffset)
+		// A runtime block can share an ID with a legacy display. Mark only
+		// ambiguous IDs so both blocks can round-trip in this palette.
+		if b.displayTile == 46 || b.displayTile == 154 {
+			_, legacy := displayTileFromBlock(b.displayBlock)
+			m["adamant:runtime_display"] = boolByte(!legacy)
 		}
 	}
-	offset := b.displayOffset
-	if offset == 0 && b.displayBlock != nil {
-		offset = minecartDisplayOffset
-	}
-	m["DisplayTile"] = displayTile
-	m["DisplayOffset"] = int32(offset)
 }
 
 func blockFromDisplayTile(tile int32) (world.Block, bool) {
-	if bl, ok := world.BlockByRuntimeID(uint32(tile)); ok {
-		return bl, true
-	}
-
-	id := int(tile & 0xffff)
-	meta := int((uint32(tile) >> 16) & 0xffff)
-	switch id {
+	// The encoder uses packed legacy IDs for these three displays. Their
+	// low values also occur in the runtime palette (e.g. TNT is 46).
+	switch tile {
 	case 46:
 		return block.TNT{}, true
-	case 54:
-		return block.Chest{Facing: legacyHorizontalMetaToDirection(meta)}, true
-	case 154:
-		return block.Hopper{Facing: legacyHopperMetaToFace(meta)}, true
-	default:
-		return nil, false
+	case 54 | 2<<16, 54 | 3<<16, 54 | 4<<16, 54 | 5<<16:
+		return block.Chest{Facing: legacyHorizontalMetaToDirection(int(tile >> 16))}, true
+	case 154, 154 | 2<<16, 154 | 3<<16, 154 | 4<<16, 154 | 5<<16:
+		return block.Hopper{Facing: legacyHopperMetaToFace(int(tile >> 16))}, true
 	}
+	return world.BlockByRuntimeID(uint32(tile))
 }
 
 func displayTileFromBlock(bl world.Block) (int32, bool) {

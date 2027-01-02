@@ -196,6 +196,7 @@ func (chestBoatType) BBox(world.Entity) cube.BBox {
 }
 
 func (chestBoatType) DecodeNBT(m map[string]any, data *world.EntityData) {
+	m = vehicleNBTFields(m)
 	conf := chestBoatConf
 	beh := conf.New()
 	if v, ok := m["Variant"]; ok {
@@ -210,10 +211,10 @@ func (chestBoatType) EncodeNBT(data *world.EntityData) map[string]any {
 	if !ok {
 		return map[string]any{}
 	}
-	return map[string]any{
+	return vehicleNBTWithState(data, map[string]any{
 		"Variant": beh.variant,
 		"Items":   nbtconv.InvToNBT(beh.inv),
-	}
+	})
 }
 
 var chestBoatConf = chestBoatBehaviourConfig{
