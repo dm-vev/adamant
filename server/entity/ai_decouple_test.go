@@ -71,7 +71,7 @@ func TestAIAnimalTemptation(t *testing.T) {
 }
 
 // A rider must expose its UUID when the mount reopens it from its seat.
-type aiRiderType struct{ round3PlayerType }
+type aiRiderType struct{ testPlayerType }
 type aiRider struct{ *Ent }
 
 func (aiRiderType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) world.Entity {
@@ -86,7 +86,7 @@ func TestAIMountTamingThreshold(t *testing.T) {
 	mustDo(t, w, func(tx *world.Tx) {
 		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}, SpawnFinalized: true}
 		h := tx.AddEntity(NewHorse(opts)).(*horse)
-		rider := tx.AddEntity(opts.New(aiRiderType{}, round3NoopConfig{})).(*aiRider)
+		rider := tx.AddEntity(opts.New(aiRiderType{}, emptyEntityConfig{})).(*aiRider)
 		m := h.b().ai.Mob(h.Ent, h)
 		g := runAroundLikeCrazyGoal{mount: h.b()}
 		// This stream rolls 0 for the 1-in-25 attempt, then 44 for temper.

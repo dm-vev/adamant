@@ -126,3 +126,22 @@ func BenchmarkMobEquipment(b *testing.B) {
 		}
 	})
 }
+
+func TestEncodeNativeMobItemsDamageInt16(t *testing.T) {
+	t.Parallel()
+	slot := int32(2)
+	encoded := encodeNativeMobItems([]nativeMobItem{
+		{Name: "minecraft:potion", Count: 1, Damage: 17, WasPickedUp: 0, Slot: &slot},
+		{Name: "minecraft:custom", Count: 1, Damage: 40000, WasPickedUp: 1},
+	}, "ChestItems")
+	first := encoded[0].(map[string]any)
+	dmg, ok := first["Damage"].(int16)
+	if !ok || dmg != 17 {
+		t.Fatalf("Damage = %#v (%T), want int16(17)", first["Damage"], first["Damage"])
+	}
+	second := encoded[1].(map[string]any)
+	dmg32, ok := second["Damage"].(int32)
+	if !ok || dmg32 != 40000 {
+		t.Fatalf("out-of-range Damage = %#v (%T), want int32(40000)", second["Damage"], second["Damage"])
+	}
+}

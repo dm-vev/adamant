@@ -114,3 +114,32 @@ func TestObjectDispenserMountEquipment(t *testing.T) {
 		}
 	})
 }
+
+func TestEvokerFangsYCheckWarmupAndTargets(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		fangPos := mgl64.Vec3{0.5, 64, 0.5}
+		fang := tx.AddEntity(NewEvokerFangs(world.EntitySpawnOpts{Position: fangPos}, nil, 5)).(*Ent)
+		fb := fang.Behaviour().(*evokerFangsBehaviour)
+		// During warmup, age must not increment.
+		for range 5 {
+			fb.Tick(fang, tx)
+		}
+		if fb.warmup != 0 || fb.age != 0 {
+			t.Fatalf("after 5 warmup ticks: warmup=%d age=%d, want 0, 0", fb.warmup, fb.age)
+		}
+		cowGround := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: fangPos})).(Living)
+		cowHigh := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: fangPos.Add(mgl64.Vec3{0, 200, 0})})).(Living)
+		for range 14 {
+			fb.Tick(fang, tx)
+		}
+		if cowGround.Health() >= cowGround.MaxHealth() {
+			t.Fatal("evoker fangs did not hurt living entity at ground level")
+		}
+		if cowHigh.Health() < cowHigh.MaxHealth() {
+			t.Fatal("evoker fangs hit entity 200 blocks above")
+		}
+	})
+}

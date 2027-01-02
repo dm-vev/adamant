@@ -9,6 +9,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // mapProvider is a provider that keeps map data in memory.
@@ -60,6 +61,23 @@ func TestPlayerExploreMap(t *testing.T) {
 		}
 		if _, err := p.ExploreMap(created.ID + 1000); err == nil {
 			t.Fatal("ExploreMap of a map that does not exist succeeded")
+		}
+	})
+}
+
+func TestTrackedMapObjectsSkipsNonCarriersAndVanishPearls(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		if objs := p.trackedMapObjects(1, nil); len(objs) != 0 {
+			t.Fatalf("trackedMapObjects returned %d objects for non-carrier, want 0", len(objs))
+		}
+		tx.World().SetGameRule("ender_pearls_vanish_on_death", true)
+		pearl := tx.AddEntity(entity.NewEnderPearl(world.EntitySpawnOpts{Position: pos}, p))
+		p.vanishEnderPearls()
+		if !pearl.H().Closed() {
+			t.Fatal("vanishEnderPearls did not close player's pearl")
 		}
 	})
 }

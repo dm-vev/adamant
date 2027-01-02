@@ -3,11 +3,14 @@ package player
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/client"
 	"github.com/dm-vev/adamant/server/client/clienttest"
+	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/event"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/player/anticheat"
@@ -186,6 +189,158 @@ func TestElytraLastUsableDurability(t *testing.T) {
 		}
 		if !p.speedJudged(ac, m) || !p.ascendJudged(ac, m) {
 			t.Error("glide exemptions survived the last usable point of durability")
+		}
+	})
+}
+
+func TestTeleportClearsLastMoveVel(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.bindTx(tx)
+		p.data.Rot = cube.Rotation{-90, 0} // facing +x
+		spear := item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
+		p.SetHeldItems(spear, item.Stack{})
+
+		p.Move(mgl64.Vec3{1.0, 0, 0}, 0, 0)
+		if p.lastMoveVel.ApproxEqual(mgl64.Vec3{}) {
+			t.Fatal("expected lastMoveVel to be populated after Move")
+		}
+		dest := mgl64.Vec3{10.5, tickBenchmarkGround, 0.5}
+		p.teleport(dest)
+		if !p.lastMoveVel.ApproxEqual(mgl64.Vec3{}) || p.lastMoveTick != 0 {
+			t.Fatalf("teleport did not clear lastMoveVel/lastMoveTick: vel=%v tick=%d", p.lastMoveVel, p.lastMoveTick)
+		}
+		if kv := p.kineticVelocity(); !kv.ApproxEqual(mgl64.Vec3{}) {
+			t.Fatalf("kineticVelocity() after teleport = %v, want zero", kv)
+		}
+
+		target := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: dest.Add(mgl64.Vec3{3.0, 0.5, 0})})).(entity.Living)
+		startHP := target.Health()
+		p.startItemUse(spear)
+		p.usingTicks = 40
+		p.tryKineticWeapon(spear.Item().(item.KineticWeapon))
+		if target.Health() != startHP {
+			t.Fatalf("kinetic spear hit target using stale pre-teleport velocity: hp %v -> %v", startHP, target.Health())
+		}
+	})
+}
+
+func TestClipMoveAgainstSourceBoundsDelta(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		for _, delta := range []mgl64.Vec3{
+			{1e9, 0, 0},
+			{0, -1e9, 0},
+			{0, 0, 16.1},
+			{math.NaN(), 0, 0},
+			{math.Inf(1), 0, 0},
+		} {
+			if got := p.clipMoveAgainstSource(tx, pos, delta); got != (mgl64.Vec3{}) {
+				t.Errorf("clipMoveAgainstSource(%v) = %v, want zero", delta, got)
+			}
+		}
+	})
+}
+
+func TestJumpBoostAddsToBaseVelocity(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.onGround = true
+		p.AddEffect(effect.New(effect.JumpBoost, 1, 10*time.Second))
+		p.Jump()
+		if math.Abs(p.Velocity()[1]-0.52) > 1e-6 {
+			t.Fatalf("Jump Boost I Y velocity = %v, want 0.52", p.Velocity()[1])
+		}
+	})
+}
+
+func TestZeroDeltaMoveDoesNotSetOnGround(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround + 10, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.onGround = false
+		p.Move(mgl64.Vec3{}, 0, 0)
+		if p.OnGround() {
+			t.Fatal("Move(0,0,0) forced onGround=true in mid-air")
+		}
+	})
+}
+
+func TestSwimmingAndClipBoxValidation(t *testing.T) {
+	w := traceWorld(t)
+	start := laneStart(laneStone)
+	withCheckedPlayer(t, w, clienttest.New(), anticheat.Default(), start, func(tx *world.Tx, p *Player) {
+		p.StartSwimming()
+		if p.Swimming() {
+			t.Fatal("StartSwimming allowed swimming on dry land")
+		}
+		// Raw client posture flags must NOT shrink clipBox on open dry land.
+		standing := Type.BBox(p)
+		for _, tc := range []struct {
+			name string
+			m    client.Move
+		}{
+			{"gliding", client.Move{Gliding: true}},
+			{"swimming", client.Move{Swimming: true}},
+			{"crawling", client.Move{Crawling: true}},
+		} {
+			got := p.clipBox(tc.m)
+			if got != standing {
+				t.Fatalf("clipBox(%s) shrank hitbox on dry open land: got %v, want %v", tc.name, got, standing)
+			}
+		}
+		// In water, StartSwimming and clipBox swimming work.
+		tx.SetLiquid(cube.PosFromVec3(start), block.Water{Still: true, Depth: 8})
+		if got := p.clipBox(client.Move{Swimming: true}); got.Max()[1] > 0.61 {
+			t.Fatalf("clipBox(swimming) did not allow 0.6 height in water: %v", got)
+		}
+		p.StartSwimming()
+		if !p.Swimming() {
+			t.Fatal("StartSwimming failed while touching water")
+		}
+		// Remove water and tick: swimming stops.
+		tx.SetLiquid(cube.PosFromVec3(start), nil)
+		p.tickSwimming()
+		if p.Swimming() {
+			t.Fatal("tickSwimming did not stop swimming after leaving water")
+		}
+		// Ceiling block forces crawling clipBox.
+		tx.SetBlock(cube.PosFromVec3(start).Add(cube.Pos{0, 1, 0}), block.Stone{}, nil)
+		if got := p.clipBox(client.Move{Crawling: true}); got.Max()[1] > 0.61 {
+			t.Fatalf("clipBox(crawling) did not allow 0.6 height under ceiling: %v", got)
+		}
+	})
+}
+
+func TestStartCrawlingAndAutoUncrawl(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		// No ceiling above: StartCrawling must refuse.
+		p.StartCrawling()
+		if p.Crawling() {
+			t.Fatal("StartCrawling succeeded without a solid ceiling")
+		}
+		// Place ceiling at y+1: StartCrawling succeeds.
+		ceilPos := cube.PosFromVec3(pos).Add(cube.Pos{0, 1, 0})
+		tx.SetBlock(ceilPos, block.Stone{}, nil)
+		p.StartCrawling()
+		if !p.Crawling() {
+			t.Fatal("StartCrawling failed under a solid ceiling")
+		}
+		// Remove ceiling: tickCrawling clears crawling.
+		tx.SetBlock(ceilPos, block.Air{}, nil)
+		p.tickCrawling()
+		if p.Crawling() {
+			t.Fatal("tickCrawling did not clear crawling after ceiling was removed")
 		}
 	})
 }

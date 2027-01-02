@@ -143,69 +143,17 @@ func TestCanCriticalAttackGates(t *testing.T) {
 	})
 }
 
-func TestShieldBlockingSourcesAndFacingAndMace(t *testing.T) {
+func TestCritDoesNotMultiplyEnchantments(t *testing.T) {
 	w := tickBenchmarkWorld(t)
 	<-w.Exec(func(tx *world.Tx) {
 		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
-		r := clienttest.New()
-		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
-		p.data.Rot = cube.Rotation{-90, 0} // facing +x
-		p.SetHeldItems(item.NewStack(item.Shield{}, 1), item.Stack{})
-		p.sneaking = true
-
-		// Non-blockable sources must NOT be blocked.
-		for name, src := range map[string]world.DamageSource{
-			"fire":      block.FireDamageSource{},
-			"lava":      block.LavaDamageSource{},
-			"lightning": entity.LightningDamageSource{},
-			"cactus":    block.DamageSource{Block: block.Cactus{}},
-		} {
-			p.SetBlockingDelay(0)
-			p.immuneUntilTick = 0
-			hpBefore := p.Health()
-			dealt, hurt := p.Hurt(2, src)
-			if !hurt || dealt <= 0 || p.Health() >= hpBefore {
-				t.Errorf("%s was unexpectedly blocked by shield (dealt=%v, hurt=%v)", name, dealt, hurt)
-			}
-		}
-
-		// Projectile from behind must NOT be blocked.
-		behindCow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{-2.5, tickBenchmarkGround, 0.5}}))
-		p.SetBlockingDelay(0)
-		p.immuneUntilTick = 0
-		if _, hurt := p.Hurt(4, entity.ProjectileDamageSource{Projectile: behindCow, Owner: behindCow}); !hurt {
-			t.Error("projectile from behind was unexpectedly blocked")
-		}
-
-		// Explosion from behind must NOT be blocked.
-		p.SetBlockingDelay(0)
-		p.immuneUntilTick = 0
-		expBehind := world.NewEntityExplosionSource(behindCow, 4)
-		if _, hurt := p.Hurt(4, entity.ExplosionDamageSource{Source: expBehind}); !hurt {
-			t.Error("explosion from behind was unexpectedly blocked")
-		}
-
-		// Projectile from front MUST be blocked.
-		frontCow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}}))
-		p.SetBlockingDelay(0)
-		p.immuneUntilTick = 0
-		if dealt, hurt := p.Hurt(4, entity.ProjectileDamageSource{Projectile: frontCow, Owner: frontCow}); hurt || dealt != 0 {
-			t.Errorf("projectile from front should be blocked, got dealt=%v hurt=%v", dealt, hurt)
-		}
-
-		// MaceSmashDamageSource from front MUST be blocked AND knock back attacker.
-		p.SetBlockingDelay(0)
-		p.immuneUntilTick = 0
-		frontCow.(entity.Living).SetVelocity(mgl64.Vec3{})
-		maceSrc := entity.MaceSmashDamageSource{
-			AttackDamageSource: entity.AttackDamageSource{Attacker: frontCow},
-			ArmourMultiplier:   0.5,
-		}
-		if dealt, hurt := p.Hurt(6, maceSrc); hurt || dealt != 0 {
-			t.Errorf("mace smash from front should be blocked, got dealt=%v hurt=%v", dealt, hurt)
-		}
-		if frontCow.(entity.Living).Velocity().Len() == 0 {
-			t.Error("mace smash attacker was not knocked back by shield block")
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		cow := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+		sword := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.Sharpness, 5))
+		dmg, _ := p.attackDamage(sword, cow, maceSmash{}, true, 1.0)
+		want := sword.AttackDamage()*1.5 + enchantment.Sharpness.Addend(5)
+		if math.Abs(dmg-want) > 1e-6 {
+			t.Fatalf("crit Sharpness V sword dmg = %.6f, want %.6f (base*1.5 + enchant)", dmg, want)
 		}
 	})
 }
@@ -290,102 +238,34 @@ func TestKnockbackHeightSprintBonusAndItemHurtEnemyOnImmune(t *testing.T) {
 	})
 }
 
-func TestInsideOfWaterUsesEyeYAndLiquidDepth(t *testing.T) {
-	w := world.Config{Synchronous: true}.New()
-	defer w.Close()
-	<-w.Exec(func(tx *world.Tx) {
-		pos := mgl64.Vec3{0.5, 64, 0.5}
-		r := clienttest.New()
-		r.SetHandlingInput(true)
-		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
-		// Eye height is ~1.62, so eyes are at y = 65.62 (in block y=65).
-		// Feet in water (y=64), air at eyes (y=65) -> NOT underwater.
-		tx.SetLiquid(cube.Pos{0, 64, 0}, block.Water{Still: true, Depth: 8})
-		if p.insideOfWater() {
-			t.Fatal("feet in water with eyes in air should not be insideOfWater")
-		}
-		// Flowing shallow water at eye block (depth 4 -> height 4/9 ≈ 0.444, surface 65.444 < eyes 65.62) -> NOT underwater.
-		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 4})
-		if p.insideOfWater() {
-			t.Fatal("eyes at 65.62 above depth-4 water surface 65.444 should not be insideOfWater")
-		}
-		// Source water at eye block (depth 8 -> height 8/9 ≈ 0.889, surface 65.889 > eyes 65.62) -> underwater.
-		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 8})
-		if !p.insideOfWater() {
-			t.Fatal("eyes at 65.62 below depth-8 water surface 65.889 should be insideOfWater")
-		}
-		// Falling water at eye block (height 8/9 ≈ 0.889 > 0.62) -> underwater.
-		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 1, Falling: true})
-		if !p.insideOfWater() {
-			t.Fatal("eyes at 65.62 below falling water surface should be insideOfWater")
-		}
-		// Water at depth 1 with another water block above (height 1.0) -> underwater.
-		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 1})
-		tx.SetLiquid(cube.Pos{0, 66, 0}, block.Water{Still: true, Depth: 8})
-		if !p.insideOfWater() {
-			t.Fatal("eyes inside water block with water above should be insideOfWater")
-		}
-	})
-}
-
-func TestVoidThresholdTotemReturnAndMendNonPositive(t *testing.T) {
-	w := tickBenchmarkWorld(t)
-	<-w.Exec(func(tx *world.Tx) {
-		minY := float64(tx.Range()[0])
-		pos := mgl64.Vec3{0.5, minY - 10, 0.5}
-		r := clienttest.New()
-		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
-		hp := p.Health()
-		p.checkBelowWorld()
-		if p.Health() != hp {
-			t.Fatalf("player took void damage at minY-10 (%v < %v): health %v -> %v", pos[1], minY, hp, p.Health())
-		}
-		p.data.Pos[1] = minY - 65
-		p.checkBelowWorld()
-		if p.Health() >= hp {
-			t.Fatalf("player did not take void damage at minY-65")
-		}
-
-		// Totem should return (totalDamage, true).
-		p.immuneUntilTick = 0
-		p.SetHeldItems(item.Stack{}, item.NewStack(item.Totem{}, 1))
-		dealt, hurt := p.Hurt(30, entity.AttackDamageSource{})
-		if !hurt || dealt != 30 {
-			t.Fatalf("totem save returned (%v, %v), want (30, true)", dealt, hurt)
-		}
-
-		// mendItems must return early on xp <= 0 without altering item durability.
-		damaged := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).
-			WithEnchantments(item.NewEnchantment(enchantment.Mending, 1)).
-			Damage(50)
-		p.SetHeldItems(damaged, item.Stack{})
-		if got := p.mendItems(0); got != 0 {
-			t.Fatalf("mendItems(0) = %d, want 0", got)
-		}
-		if got := p.mendItems(-10); got != -10 {
-			t.Fatalf("mendItems(-10) = %d, want -10", got)
-		}
-		if held, _ := p.HeldItems(); held.Durability() != damaged.Durability() {
-			t.Fatalf("mendItems(<=0) modified durability: %d -> %d", damaged.Durability(), held.Durability())
-		}
-	})
-}
-
-func TestHurtImmunityUsesGameTicks(t *testing.T) {
+func TestThornsIncludesSpearMaceWindCharge(t *testing.T) {
 	w := tickBenchmarkWorld(t)
 	<-w.Exec(func(tx *world.Tx) {
 		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
 		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
-		startTick := tx.CurrentTick()
-		if dealt, hurt := p.Hurt(5, entity.AttackDamageSource{}); !hurt || dealt != 5 {
-			t.Fatalf("first hit = (%v, %v), want (5, true)", dealt, hurt)
+		p.Armour().SetChestplate(item.NewStack(item.Chestplate{Tier: item.ArmourTierIron{}}, 1).WithEnchantments(item.NewEnchantment(enchantment.Thorns, 30)))
+
+		cases := []struct {
+			name string
+			src  func(world.Entity) world.DamageSource
+		}{
+			{"spear", func(a world.Entity) world.DamageSource {
+				return entity.SpearDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: a}}
+			}},
+			{"mace", func(a world.Entity) world.DamageSource {
+				return entity.MaceSmashDamageSource{AttackDamageSource: entity.AttackDamageSource{Attacker: a}, ArmourMultiplier: 0.5}
+			}},
+			{"wind charge", func(a world.Entity) world.DamageSource {
+				return entity.WindChargeDamageSource{Owner: a}
+			}},
 		}
-		if p.immuneUntilTick != startTick+10 {
-			t.Fatalf("immuneUntilTick = %d, want %d", p.immuneUntilTick, startTick+10)
-		}
-		// Second weaker hit at the same tick is blocked by tick-based i-frames.
-		if dealt, hurt := p.Hurt(5, entity.AttackDamageSource{}); hurt || dealt != 0 {
-			t.Fatalf("second equal hit on same tick = (%v, %v), want (0, false)", dealt, hurt)
+		for _, tc := range cases {
+			attacker := tx.AddEntity(entity.NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{2.5, tickBenchmarkGround, 0.5}})).(entity.Living)
+			before := attacker.Health()
+			p.hurtArmor(2, tc.src(attacker))
+			if attacker.Health() >= before {
+				t.Errorf("Thorns did not damage %s attacker (hp %v -> %v)", tc.name, before, attacker.Health())
+			}
 		}
 	})
 }

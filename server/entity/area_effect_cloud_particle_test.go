@@ -58,3 +58,18 @@ func TestAreaEffectCloudParticleNBTRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestAreaEffectCloudIgnoresDead(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	mustDo(t, w, func(tx *world.Tx) {
+		cloud := tx.AddEntity(NewAreaEffectCloud(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64, 0.5}}, potion.Poison())).(*Ent)
+		cb := cloud.Behaviour().(*AreaEffectCloudBehaviour)
+		deadCow := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 64, 0.5}})).(*Cow)
+		deadCow.Hurt(1000, VoidDamageSource{})
+		if cb.applyEffects(cloud.Position(), cloud, tx) {
+			t.Fatal("area effect cloud applied effects to a dead entity")
+		}
+	})
+}

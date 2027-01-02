@@ -6,9 +6,13 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/server/client"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/event"
+	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 func TestNonFiniteHealthInputs(t *testing.T) {
@@ -147,4 +151,122 @@ func BenchmarkPlayerHealth(b *testing.B) {
 			})
 		})
 	}
+}
+
+func TestHurtImmunityUsesGameTicks(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		startTick := tx.CurrentTick()
+		if dealt, hurt := p.Hurt(5, entity.AttackDamageSource{}); !hurt || dealt != 5 {
+			t.Fatalf("first hit = (%v, %v), want (5, true)", dealt, hurt)
+		}
+		if p.immuneUntilTick != startTick+10 {
+			t.Fatalf("immuneUntilTick = %d, want %d", p.immuneUntilTick, startTick+10)
+		}
+		// Second weaker hit at the same tick is blocked by tick-based i-frames.
+		if dealt, hurt := p.Hurt(5, entity.AttackDamageSource{}); hurt || dealt != 0 {
+			t.Fatalf("second equal hit on same tick = (%v, %v), want (0, false)", dealt, hurt)
+		}
+	})
+}
+
+func TestEscalatingHitDoesNotResetImmunityTick(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		startTick := tx.CurrentTick()
+		if _, hurt := p.Hurt(5, entity.AttackDamageSource{}); !hurt {
+			t.Fatal("first hit did not hurt")
+		}
+		wantUntil := startTick + 10
+		if p.immuneUntilTick != wantUntil {
+			t.Fatalf("initial immuneUntilTick = %d, want %d", p.immuneUntilTick, wantUntil)
+		}
+		// Advance 4 ticks and deal an escalating hit.
+		tx.World()
+		p.immuneUntilTick = startTick + 10
+		if _, hurt := p.Hurt(8, entity.AttackDamageSource{}); !hurt {
+			t.Fatal("escalating hit did not hurt")
+		}
+		if p.immuneUntilTick != wantUntil || p.lastDamage != 8 {
+			t.Fatalf("escalating hit changed immunity: until=%d (want %d) lastDamage=%v (want 8)", p.immuneUntilTick, wantUntil, p.lastDamage)
+		}
+	})
+}
+
+func TestClearCombatMemoryClearsImmunity(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival})).(*Player)
+		p.immuneUntilTick = tx.CurrentTick() + 100000
+		p.lastDamage = 99
+		p.clearCombatMemory()
+		if p.immuneUntilTick != 0 || p.lastDamage != 0 {
+			t.Fatalf("clearCombatMemory left immuneUntilTick=%d lastDamage=%v, want 0, 0", p.immuneUntilTick, p.lastDamage)
+		}
+	})
+}
+
+func TestVoidThresholdTotemReturnAndMendNonPositive(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		minY := float64(tx.Range()[0])
+		pos := mgl64.Vec3{0.5, minY - 10, 0.5}
+		r := clienttest.New()
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
+		hp := p.Health()
+		p.checkBelowWorld()
+		if p.Health() != hp {
+			t.Fatalf("player took void damage at minY-10 (%v < %v): health %v -> %v", pos[1], minY, hp, p.Health())
+		}
+		p.data.Pos[1] = minY - 65
+		p.checkBelowWorld()
+		if p.Health() >= hp {
+			t.Fatalf("player did not take void damage at minY-65")
+		}
+
+		// Totem should return (totalDamage, true).
+		p.immuneUntilTick = 0
+		p.SetHeldItems(item.Stack{}, item.NewStack(item.Totem{}, 1))
+		dealt, hurt := p.Hurt(30, entity.AttackDamageSource{})
+		if !hurt || dealt != 30 {
+			t.Fatalf("totem save returned (%v, %v), want (30, true)", dealt, hurt)
+		}
+
+		// mendItems must return early on xp <= 0 without altering item durability.
+		damaged := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).
+			WithEnchantments(item.NewEnchantment(enchantment.Mending, 1)).
+			Damage(50)
+		p.SetHeldItems(damaged, item.Stack{})
+		if got := p.mendItems(0); got != 0 {
+			t.Fatalf("mendItems(0) = %d, want 0", got)
+		}
+		if got := p.mendItems(-10); got != -10 {
+			t.Fatalf("mendItems(-10) = %d, want -10", got)
+		}
+		if held, _ := p.HeldItems(); held.Durability() != damaged.Durability() {
+			t.Fatalf("mendItems(<=0) modified durability: %d -> %d", damaged.Durability(), held.Durability())
+		}
+	})
+}
+
+func TestTickFireReturnsEarlyAfterExtinguish(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.SetOnFire(time.Millisecond * 50) // 1 tick remaining
+		before := p.Health()
+		p.tickFire()
+		if p.OnFireDuration() != 0 {
+			t.Fatalf("expected fire extinguished, got %v", p.OnFireDuration())
+		}
+		if p.Health() != before {
+			t.Fatalf("phantom fire damage after extinguish: health %v -> %v", before, p.Health())
+		}
+	})
 }

@@ -85,3 +85,17 @@ func TestBreakingTheSameBlockKeepsItsStart(t *testing.T) {
 		}
 	})
 }
+
+func TestDestroyBlockChecksReachBeforeRefuseAndExemptBound(t *testing.T) {
+	off := withPolicy(anticheat.BlockReach, func(p *anticheat.Policy) { p.Enabled = false })
+	withBreaker(t, off, func(tx *world.Tx, p *Player, r *clienttest.Recorder, h *violationRecorder, tick func(int)) {
+		far := cube.Pos{100000, 100, 100000}
+		if p.canReachBlock(far) {
+			t.Fatal("exempt/disabled BlockReach allowed reaching 100k blocks away")
+		}
+		p.DestroyBlock(far)
+		if h.count(anticheat.BreakTime) != 0 {
+			t.Fatalf("DestroyBlock reached refuseDestroy for unreachable block: %+v", h.violations)
+		}
+	})
+}

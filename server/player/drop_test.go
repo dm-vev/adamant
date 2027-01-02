@@ -3,10 +3,15 @@ package player
 import (
 	"testing"
 
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // dropInventoryHandler records the drops an inventory sees and cancels them
@@ -130,5 +135,49 @@ func TestPlayerDropFromInventoryCancelled(t *testing.T) {
 				t.Fatalf("slot 0 holds %v after a cancelled drop, want 4 apples and nothing dropped", it)
 			}
 		})
+	})
+}
+
+func TestMoveItemsToInventoryPreservesCancelledDrop(t *testing.T) {
+	w, _ := clientTestWorld(t)
+	withClientPlayer(t, w, nil, func(tx *world.Tx, p *Player) {
+		p.Handle(cancelItemDropHandler{})
+		for i := range p.Inventory().Size() {
+			_ = p.Inventory().SetItem(i, item.NewStack(block.Cobblestone{}, 64))
+		}
+		diamond := item.NewStack(item.Diamond{}, 3)
+		_ = p.ui.SetItem(0, diamond)
+		p.MoveItemsToInventory()
+		got, _ := p.ui.Item(0)
+		if !got.Equal(diamond) || got.Count() != 3 {
+			t.Fatalf("cancelled drop lost UI item: got %v, want 3 diamonds", got)
+		}
+	})
+}
+
+func TestDropItemsClearsUIAndHonoursVanishing(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		// Fill entire main inventory with stone so MoveItemsToInventory could not move UI items.
+		for i := range p.inv.Size() {
+			_ = p.inv.SetItem(i, item.NewStack(block.Stone{}, 64))
+		}
+		vanishing := item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1).WithEnchantments(item.NewEnchantment(enchantment.CurseOfVanishing, 1))
+		_ = p.ui.SetItem(0, vanishing)
+		p.dropItems()
+		if got, _ := p.ui.Item(0); !got.Empty() {
+			t.Fatalf("UI slot 0 was not cleared on death: %v", got)
+		}
+		for e := range tx.EntitiesWithin(cube.Box(-3, tickBenchmarkGround-2, -3, 4, tickBenchmarkGround+4, 4)) {
+			if ent, ok := e.(*entity.Ent); ok {
+				if ib, ok := ent.Behaviour().(*entity.ItemBehaviour); ok {
+					if name, _ := ib.Item().Item().EncodeItem(); name == "minecraft:diamond_sword" {
+						t.Fatal("Curse of Vanishing item in UI slot dropped on death")
+					}
+				}
+			}
+		}
 	})
 }

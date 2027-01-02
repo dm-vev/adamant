@@ -51,3 +51,43 @@ type playerTestExplosionSource struct{ pos mgl64.Vec3 }
 
 func (s playerTestExplosionSource) Position() mgl64.Vec3 { return s.pos }
 func (playerTestExplosionSource) Size() float64          { return 1 }
+
+func TestExplodeSkipsKnockbackForDeadSpectatorFlying(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	pos := mgl64.Vec3{1, 2, 3}
+	initVel := mgl64.Vec3{0, 0, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		// Dead player.
+		deadP := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{
+			Position: pos, Velocity: initVel, Health: 1, MaxHealth: 20, GameMode: world.GameModeSurvival,
+		})).(*Player)
+		deadP.Explode(playerTestExplosionSource{pos: pos}, 0.5)
+		if !deadP.Dead() {
+			t.Fatal("expected player to die from explosion")
+		}
+		if deadP.Velocity() != initVel {
+			t.Fatalf("dead player got explosion knockback: %v", deadP.Velocity())
+		}
+
+		// Spectator player.
+		specP := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{
+			Position: pos, Velocity: initVel, Health: 20, MaxHealth: 20, GameMode: world.GameModeSpectator,
+		})).(*Player)
+		specP.Explode(playerTestExplosionSource{pos: pos}, 0.5)
+		if specP.Velocity() != initVel {
+			t.Fatalf("spectator player got explosion knockback: %v", specP.Velocity())
+		}
+
+		// Flying creative player.
+		flyP := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{
+			Position: pos, Velocity: initVel, Health: 20, MaxHealth: 20, GameMode: world.GameModeCreative,
+		})).(*Player)
+		flyP.StartFlying()
+		flyP.Explode(playerTestExplosionSource{pos: pos}, 0.5)
+		if flyP.Velocity() != initVel {
+			t.Fatalf("flying creative player got explosion knockback: %v", flyP.Velocity())
+		}
+	})
+}

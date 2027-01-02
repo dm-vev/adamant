@@ -16,6 +16,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // updateSpawnRules rewrites the golden file of TestSpawnRulesMatch to what checkSpawnRules decides now.
@@ -246,3 +247,31 @@ func TestSpawnRulesMatch(t *testing.T) {
 
 // spawnRuleIDs returns the identifiers of the table of spawn rules, sorted.
 func spawnRuleIDs() []string { return slices.Sorted(maps.Keys(spawnRules)) }
+
+func TestPhantomAndCatSpawnersOverworldOnly(t *testing.T) {
+	t.Parallel()
+	for _, dim := range []world.Dimension{world.Nether, world.End} {
+		w := world.Config{Synchronous: true, Dim: dim}.New()
+		t.Cleanup(func() { _ = w.Close() })
+		spawned := 0
+		w.EntityRegistry().Config().SpawnMob = func(string, world.EntitySpawnOpts) *world.EntityHandle {
+			spawned++
+			return nil
+		}
+		mustDo(t, w, func(tx *world.Tx) {
+			p := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}}.New(testPlayerType{}, emptyEntityConfig{}))
+			r := vanilla.NewLegacyRandom(1)
+			phantomSpawnTick(tx, []world.Entity{p}, &r)
+			if _, ok := phantomNextTicks.Load(w); ok {
+				t.Fatalf("phantomSpawnTick progressed timer in dimension %v", dim)
+			}
+			catSpawnTick(tx, &r)
+			if _, ok := customSpawnerStates.Load(w); ok {
+				t.Fatalf("catSpawnTick progressed timer in dimension %v", dim)
+			}
+			if spawned != 0 {
+				t.Fatalf("unexpected mob spawns in dimension %v: %d", dim, spawned)
+			}
+		})
+	}
+}

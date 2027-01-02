@@ -13,6 +13,7 @@ import (
 	"github.com/dm-vev/adamant/server/item/inventory"
 	"github.com/dm-vev/adamant/server/logging"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 func TestHopperMinecartPullAndCooldown(t *testing.T) {
@@ -273,4 +274,69 @@ func TestMinecartLootOverfillWarns(t *testing.T) {
 	if rec.Level != "WARN" || rec.Component != logging.World || rec.Msg != "loot table tried to over-fill a minecart container" {
 		t.Fatalf("logged %+v, want a warning of the world component", rec)
 	}
+}
+
+func TestMinecartContainerDestroyNoDoubleDrop(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	mustDo(t, w, func(tx *world.Tx) {
+		cart := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}}.New(entityChestMinecartType, chestMinecartConf)).(*minecartContainer)
+		if err := cart.Inventory().SetItem(0, item.NewStack(item.Diamond{}, 4)); err != nil {
+			t.Fatal(err)
+		}
+		cart.Destroy(tx, ExplosionDamageSource{}, nil)
+		cart.Destroy(tx, ExplosionDamageSource{}, nil)
+		diamonds, carts := 0, 0
+		for e := range tx.Entities() {
+			if ie, ok := e.(*Ent); ok && ie.H().Type() == ItemType {
+				s := ie.Behaviour().(*ItemBehaviour).Item()
+				switch s.Item().(type) {
+				case item.Diamond:
+					diamonds += s.Count()
+				case item.MinecartChest:
+					carts += s.Count()
+				}
+			}
+		}
+		if diamonds != 4 || carts != 1 {
+			t.Fatalf("diamonds=%d carts=%d, want 4 and 1", diamonds, carts)
+		}
+	})
+}
+
+func TestHopperMinecartRespectsHopperExtractable(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		above := cube.Pos{0, 2, 0}
+		f := block.NewFurnace(cube.North)
+		inv := f.Inventory(tx, above)
+		_ = inv.SetItem(0, item.NewStack(item.RawIron{}, 4)) // input slot: must NOT be extracted
+		_ = inv.SetItem(1, item.NewStack(item.Coal{}, 4))    // fuel slot: must NOT be extracted
+		tx.SetBlock(above, f, nil)
+
+		b := hopperMinecartConf.New()
+		if b.pull(above, tx) {
+			t.Fatalf("hopper minecart extracted ore/fuel from furnace: %v", b.inv.Items())
+		}
+		// Result slot MUST be extractable.
+		_ = inv.SetItem(2, item.NewStack(item.IronIngot{}, 2))
+		if !b.pull(above, tx) {
+			t.Fatal("hopper minecart did not extract smelted result from furnace")
+		}
+		got, _ := b.inv.Item(0)
+		if got.Count() != 1 {
+			t.Fatalf("extracted count = %d, want 1", got.Count())
+		}
+		// Second pull must stack onto slot 0 (Count() change check).
+		if !b.pull(above, tx) {
+			t.Fatal("hopper minecart did not extract second smelted result")
+		}
+		got, _ = b.inv.Item(0)
+		if got.Count() != 2 {
+			t.Fatalf("stacked extracted count = %d, want 2", got.Count())
+		}
+	})
 }

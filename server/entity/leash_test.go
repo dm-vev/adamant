@@ -118,3 +118,118 @@ func TestTyingLeadsReusesTheKnot(t *testing.T) {
 		}
 	})
 }
+
+type leashSpectatorType struct{}
+
+func (leashSpectatorType) EncodeEntity() string { return "test:spectator" }
+func (leashSpectatorType) BBox(world.Entity) cube.BBox {
+	return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3)
+}
+func (leashSpectatorType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) world.Entity {
+	return &leashSpectator{Ent: &Ent{tx: tx, handle: h, data: d}}
+}
+func (leashSpectatorType) DecodeNBT(map[string]any, *world.EntityData) {}
+func (leashSpectatorType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
+
+type leashSpectator struct{ *Ent }
+
+func (*leashSpectator) GameMode() world.GameMode { return world.GameModeSpectator }
+
+func countDroppedLeads(tx *world.Tx) int {
+	count := 0
+	for e := range tx.Entities() {
+		if ent, ok := e.(*Ent); ok {
+			if ib, ok := ent.Behaviour().(*ItemBehaviour); ok {
+				if name, _ := ib.Item().Item().EncodeItem(); name == "minecraft:lead" {
+					count += ib.Item().Count()
+				}
+			}
+		}
+	}
+	return count
+}
+
+func TestLeashLifecycleFixes(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Entities: DefaultRegistry, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	<-w.Exec(func(tx *world.Tx) {
+		// A dead holder releases the leash and drops one lead.
+		cow := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}})).(*Cow)
+		holder := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, 65, 0.5}})).(*Cow)
+		cow.AttachLeash(holder, tx)
+		holder.behaviour().health.AddHealth(-holder.MaxHealth())
+		tickLeash(cow.Ent, tx, nil)
+		if cow.HolderLeashID() != 0 {
+			t.Fatal("cow stayed leashed to dead holder")
+		}
+		if got := countDroppedLeads(tx); got != 1 {
+			t.Fatalf("lead drops after dead holder = %d, want 1", got)
+		}
+
+		// A spectator cannot hold a leash.
+		spec := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, 65, 0.5}}.New(leashSpectatorType{}, emptyEntityConfig{}))
+		cow.AttachLeash(spec, tx)
+		tickLeash(cow.Ent, tx, nil)
+		if cow.HolderLeashID() != 0 {
+			t.Fatal("cow stayed leashed to spectator holder")
+		}
+		if got := countDroppedLeads(tx); got != 2 {
+			t.Fatalf("lead drops after spectator holder = %d, want 2", got)
+		}
+
+		// Death of the leashed mob drops its lead via CloseIn.
+		aliveHolder := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, 65, 0.5}})).(*Cow)
+		cow2 := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}})).(*Cow)
+		cow2.AttachLeash(aliveHolder, tx)
+		cow2.Hurt(100, VoidDamageSource{})
+		if cow2.HolderLeashID() != 0 {
+			t.Fatal("dead cow still has HolderLeashID")
+		}
+		if got := countDroppedLeads(tx); got != 3 {
+			t.Fatalf("lead drops after leashed mob died = %d, want 3", got)
+		}
+
+		// Attacking or interacting with the knot releases its mobs and closes it.
+		fencePos := cube.Pos{5, 64, 5}
+		tx.SetBlock(fencePos, block.WoodFence{}, nil)
+		cow3 := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{5.5, 65, 5.5}})).(*Cow)
+		cow3.AttachLeash(aliveHolder, tx)
+		if !tieLeashedEntities(fencePos, tx, aliveHolder) {
+			t.Fatal("failed to tie cow3")
+		}
+		knotID := cow3.HolderLeashID()
+		knotEnt, ok := tx.EntityByUniqueID(knotID)
+		if !ok {
+			t.Fatal("missing knot")
+		}
+		knotEnt.(*leashKnot).Attack(aliveHolder, tx)
+		if cow3.HolderLeashID() != 0 || !knotEnt.H().Closed() {
+			t.Fatal("leashKnot.Attack did not release mob and close knot")
+		}
+		if got := countDroppedLeads(tx); got != 4 {
+			t.Fatalf("lead drops after knot Attack = %d, want 4", got)
+		}
+
+		cow4 := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{5.5, 65, 5.5}})).(*Cow)
+		cow4.AttachLeash(aliveHolder, tx)
+		if !tieLeashedEntities(fencePos, tx, aliveHolder) {
+			t.Fatal("failed to tie cow4")
+		}
+		knotID = cow4.HolderLeashID()
+		knotEnt, ok = tx.EntityByUniqueID(knotID)
+		if !ok {
+			t.Fatal("missing knot 2")
+		}
+		if !knotEnt.(*leashKnot).Interact(tx, nil, nil) {
+			t.Fatal("leashKnot.Interact returned false")
+		}
+		if cow4.HolderLeashID() != 0 || !knotEnt.H().Closed() {
+			t.Fatal("leashKnot.Interact did not release mob and close knot")
+		}
+		if got := countDroppedLeads(tx); got != 5 {
+			t.Fatalf("lead drops after knot Interact = %d, want 5", got)
+		}
+	})
+}

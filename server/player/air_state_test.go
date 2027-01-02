@@ -7,6 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -139,6 +140,44 @@ func TestTickAirSupplyUnderwaterMatchesTheOldBody(t *testing.T) {
 		}
 		if hurts == 0 {
 			t.Fatal("the player never drowned")
+		}
+	})
+}
+
+func TestInsideOfWaterUsesEyeYAndLiquidDepth(t *testing.T) {
+	w := world.Config{Synchronous: true}.New()
+	defer w.Close()
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, 64, 0.5}
+		r := clienttest.New()
+		r.SetHandlingInput(true)
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: r})).(*Player)
+		// Eye height is ~1.62, so eyes are at y = 65.62 (in block y=65).
+		// Feet in water (y=64), air at eyes (y=65) -> NOT underwater.
+		tx.SetLiquid(cube.Pos{0, 64, 0}, block.Water{Still: true, Depth: 8})
+		if p.insideOfWater() {
+			t.Fatal("feet in water with eyes in air should not be insideOfWater")
+		}
+		// Flowing shallow water at eye block (depth 4 -> height 4/9 ≈ 0.444, surface 65.444 < eyes 65.62) -> NOT underwater.
+		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 4})
+		if p.insideOfWater() {
+			t.Fatal("eyes at 65.62 above depth-4 water surface 65.444 should not be insideOfWater")
+		}
+		// Source water at eye block (depth 8 -> height 8/9 ≈ 0.889, surface 65.889 > eyes 65.62) -> underwater.
+		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 8})
+		if !p.insideOfWater() {
+			t.Fatal("eyes at 65.62 below depth-8 water surface 65.889 should be insideOfWater")
+		}
+		// Falling water at eye block (height 8/9 ≈ 0.889 > 0.62) -> underwater.
+		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 1, Falling: true})
+		if !p.insideOfWater() {
+			t.Fatal("eyes at 65.62 below falling water surface should be insideOfWater")
+		}
+		// Water at depth 1 with another water block above (height 1.0) -> underwater.
+		tx.SetLiquid(cube.Pos{0, 65, 0}, block.Water{Still: true, Depth: 1})
+		tx.SetLiquid(cube.Pos{0, 66, 0}, block.Water{Still: true, Depth: 8})
+		if !p.insideOfWater() {
+			t.Fatal("eyes inside water block with water above should be insideOfWater")
 		}
 	})
 }

@@ -6,7 +6,9 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/entity"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -101,4 +103,54 @@ type fallDamageHandler struct {
 func (h *fallDamageHandler) HandleHurt(_ *Context, _ *float64, _ bool, _ *time.Duration, src world.DamageSource) {
 	h.calls++
 	h.source = src
+}
+
+func TestNoFallZeroDeltaAndSlowFalling(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround + 10, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{
+			Position: pos,
+			GameMode: world.GameModeSurvival,
+			Client:   clienttest.New(),
+		})).(*Player)
+		p.onGround = false
+
+		p.updateFallState(-5)
+		if p.FallDistance() != 5 {
+			t.Fatalf("fallDistance after -5 = %v, want 5", p.FallDistance())
+		}
+		// Zero-Y move while airborne must NOT reset fall distance.
+		p.updateFallState(0)
+		if p.FallDistance() != 5 {
+			t.Fatalf("fallDistance after 0-Y move = %v, want 5", p.FallDistance())
+		}
+		// Upward move resets fall distance.
+		p.updateFallState(0.5)
+		if p.FallDistance() != 0 {
+			t.Fatalf("fallDistance after upward move = %v, want 0", p.FallDistance())
+		}
+
+		// SlowFalling resets fall distance and blocks CauseFallDamage.
+		p.SetFallDistance(20)
+		p.AddEffect(effect.New(effect.SlowFalling, 1, 10*time.Second))
+		p.updateFallState(-5)
+		if p.FallDistance() != 0 {
+			t.Fatalf("fallDistance with SlowFalling = %v, want 0", p.FallDistance())
+		}
+		before := p.Health()
+		p.CauseFallDamage(20, 1, entity.FallDamageSource{})
+		if p.Health() != before {
+			t.Fatalf("SlowFalling player took fall damage: health %v -> %v", before, p.Health())
+		}
+
+		// Levitation also resets fall distance.
+		p.RemoveEffect(effect.SlowFalling)
+		p.SetFallDistance(15)
+		p.AddEffect(effect.New(effect.Levitation, 1, 10*time.Second))
+		p.updateFallState(-5)
+		if p.FallDistance() != 0 {
+			t.Fatalf("fallDistance with Levitation = %v, want 0", p.FallDistance())
+		}
+	})
 }

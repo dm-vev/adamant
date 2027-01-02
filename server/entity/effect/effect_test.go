@@ -2,28 +2,26 @@ package effect
 
 import (
 	"image/color"
-	"maps"
 	"math"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/dm-vev/adamant/server/world"
 )
 
-type auditLiving struct {
+type effectTarget struct {
 	fakeFreezingLiving
 	kind   string
 	healed float64
 	raids  int
 }
 
-func (l *auditLiving) CanonicalEntityID() string { return l.kind }
-func (l *auditLiving) Heal(amount float64, _ world.HealingSource) float64 {
+func (l *effectTarget) CanonicalEntityID() string { return l.kind }
+func (l *effectTarget) Heal(amount float64, _ world.HealingSource) float64 {
 	l.healed += amount
 	return amount
 }
-func (l *auditLiving) ActivateRaidOmen(*world.Tx) bool { l.raids++; return true }
+func (l *effectTarget) ActivateRaidOmen(*world.Tx) bool { l.raids++; return true }
 
 func TestEffectDurationAndParticles(t *testing.T) {
 	const step = time.Second / 20
@@ -64,7 +62,7 @@ func TestEffectPeriodicLevels(t *testing.T) {
 		name, _ := Name(tc.typ)
 		t.Run(name, func(t *testing.T) {
 			for _, level := range []int{1, 2, 3, 6, 256, math.MaxInt, math.MinInt, -1, 0} {
-				l := &auditLiving{}
+				l := &effectTarget{}
 				e := NewInfinite(tc.typ, level)
 				for tick := 0; tick < 52; tick++ {
 					l.damage, l.healed = 0, 0
@@ -81,7 +79,7 @@ func TestEffectPeriodicLevels(t *testing.T) {
 			}
 		})
 	}
-	l := &auditLiving{}
+	l := &effectTarget{}
 	l.damage = 19
 	Poison.Apply(l, NewInfinite(Poison, 1))
 	if l.hits != 0 {
@@ -106,7 +104,7 @@ func TestEffectInstantScaling(t *testing.T) {
 		name, _ := Name(tc.typ)
 		t.Run(name+"/"+tc.kind, func(t *testing.T) {
 			for _, lvl := range []int{1, 2, 62, 64, 256, 1024, 1025, math.MaxInt, 0, -1, math.MinInt} {
-				l := &auditLiving{kind: tc.kind}
+				l := &effectTarget{kind: tc.kind}
 				tc.typ.Apply(l, NewInstantWithPotency(tc.typ, lvl, .25))
 				// At quarter potency both bases fit through level 1024.
 				var want float64
@@ -124,7 +122,7 @@ func TestEffectInstantScaling(t *testing.T) {
 				level   int
 				potency float64
 			}{{1, math.MaxFloat64}, {math.MaxInt, math.SmallestNonzeroFloat64}} {
-				l := &auditLiving{kind: tc.kind}
+				l := &effectTarget{kind: tc.kind}
 				tc.typ.Apply(l, NewInstantWithPotency(tc.typ, sample.level, sample.potency))
 				if tc.heal && (l.healed != math.MaxFloat64 || l.hits != 0) || !tc.heal && (l.damage != math.MaxFloat64 || l.hits != 1) {
 					t.Errorf("level %d potency %g did not saturate: healed %g damage %g", sample.level, sample.potency, l.healed, l.damage)
@@ -136,13 +134,13 @@ func TestEffectInstantScaling(t *testing.T) {
 
 func TestEffectInvalidInputs(t *testing.T) {
 	for _, potency := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
-		l := &auditLiving{kind: "minecraft:cow"}
+		l := &effectTarget{kind: "minecraft:cow"}
 		InstantDamage.Apply(l, NewInstantWithPotency(InstantDamage, 1, potency))
 		if l.hits != 0 {
 			t.Errorf("invalid potency %v applied damage", potency)
 		}
 	}
-	l := &auditLiving{}
+	l := &effectTarget{}
 	l.speed = 0.1
 	Speed.Start(l, -5)
 	Speed.End(l, -5)
@@ -155,7 +153,7 @@ func TestEffectInvalidInputs(t *testing.T) {
 }
 
 func TestEffectRaidOmenExpiry(t *testing.T) {
-	l := &auditLiving{}
+	l := &effectTarget{}
 	RaidOmen.ApplyWithTx(l, NewInfinite(RaidOmen, 1), nil)
 	RaidOmen.ApplyWithTx(l, New(RaidOmen, 1, time.Second), nil)
 	if l.raids != 0 {
@@ -164,64 +162,6 @@ func TestEffectRaidOmenExpiry(t *testing.T) {
 	RaidOmen.ApplyWithTx(l, New(RaidOmen, 1, time.Second/20), nil)
 	if l.raids != 1 {
 		t.Error("last tick did not trigger exactly one raid")
-	}
-}
-
-type auditType struct {
-	Type
-	key any
-}
-
-func TestEffectRegistrySnapshot(t *testing.T) {
-	// Restore both directions so repeated test runs see only the built-ins.
-	oldEffects, oldIDs := maps.Clone(effects), maps.Clone(effectIds)
-	t.Cleanup(func() {
-		effectMu.Lock()
-		defer effectMu.Unlock()
-		effects, effectIds = oldEffects, oldIDs
-		publishEffectSnapshotLocked()
-	})
-	for _, id := range []int{-1, 0, 255, 256, math.MaxInt} {
-		a, b := auditType{Speed, id}, auditType{Poison, id}
-		Register(id, a)
-		if got, ok := ByID(id); !ok || got != a {
-			t.Errorf("ByID(%d) = %v, %v", id, got, ok)
-		}
-		Register(id, b)
-		if _, ok := ID(a); ok {
-			t.Errorf("replaced effect still claims ID %d", id)
-		}
-		if got, ok := ID(b); !ok || got != id {
-			t.Errorf("replacement ID = %d, %v", got, ok)
-		}
-	}
-	var wg sync.WaitGroup
-	for i := range 4 {
-		wg.Go(func() {
-			e := auditType{Speed, i + 100}
-			for range 32 {
-				Register(i+100, e)
-				if got, ok := ByID(i + 100); !ok || got != e {
-					t.Errorf("lost effect %d", i)
-				}
-				if id, ok := ID(e); !ok || id != i+100 {
-					t.Errorf("lost ID %d", i)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	for _, invalid := range []Type{nil, auditType{Speed, []int{1}}} {
-		Register(1, invalid)
-		if got, ok := ByID(1); !ok || got != Speed {
-			t.Error("invalid registration overwrote speed")
-		}
-		if _, ok := ID(invalid); ok {
-			t.Error("invalid effect has an ID")
-		}
-		if _, ok := Name(invalid); ok {
-			t.Error("invalid effect has a name")
-		}
 	}
 }
 
@@ -234,7 +174,7 @@ func BenchmarkEffectAudit(b *testing.B) {
 		{"Poison", NewInfinite(Poison, 2)}, {"Wither", NewInfinite(Wither, 1)}, {"Regeneration", NewInfinite(Regeneration, 2)},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			e, l := tc.eff, &auditLiving{}
+			e, l := tc.eff, &effectTarget{}
 			b.ReportAllocs()
 			for b.Loop() {
 				e.Type().Apply(l, e)

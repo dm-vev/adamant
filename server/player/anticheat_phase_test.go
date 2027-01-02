@@ -3,6 +3,9 @@ package player
 import (
 	"testing"
 
+	"github.com/dm-vev/adamant/server/block"
+	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/player/anticheat"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
@@ -48,4 +51,40 @@ func TestPhaseOffAndExempt(t *testing.T) {
 	if n, _ := runTrace(t, w, creative).count(anticheat.Phase); n != 0 {
 		t.Fatalf("a creative player: %d violations", n)
 	}
+}
+
+func TestPhaseSkipsScaffoldingAndMovingBlockAndUsesClipBox(t *testing.T) {
+	w := traceWorld(t)
+	r := clienttest.New()
+	r.Answers.ChunkRadius = 8
+	start := laneStart(laneStone)
+	withCheckedPlayer(t, w, r, anticheat.Default(), start, func(tx *world.Tx, p *Player) {
+		standThroughJoin(tx, p)
+		scaffPos := cube.PosFromVec3(start).Add(cube.Pos{1, 0, 0})
+		tx.SetBlock(scaffPos, block.Scaffolding{}, nil)
+		tx.SetBlock(scaffPos.Add(cube.Pos{0, 1, 0}), block.MovingBlock{}, nil)
+
+		move := clientMoveAt(start.Add(mgl64.Vec3{1.8, 0, 0}))
+		ac := p.anticheat()
+		delta := move.Position.Sub(p.Position())
+		if p.checkPhase(ac, move, delta) {
+			t.Fatal("Phase refused move through Scaffolding/MovingBlock")
+		}
+		if p.AntiCheatLevel(anticheat.Phase) != 0 {
+			t.Fatalf("Phase VL after Scaffolding/MovingBlock = %v, want 0", p.AntiCheatLevel(anticheat.Phase))
+		}
+
+		// Put a top slab at y+1 (spans [y+1.5, y+2.0]): blocks a standing player (1.8)
+		// but allows a sneaking player (clipBox height 1.49) to pass without Phase VL.
+		tx.SetBlock(scaffPos, block.Air{}, nil)
+		tx.SetBlock(scaffPos.Add(cube.Pos{0, 1, 0}), block.Slab{Block: block.Stone{}, Top: true}, nil)
+		sneak := clientMoveAt(start.Add(mgl64.Vec3{1.8, 0, 0}))
+		sneak.Sneaking = true
+		if p.checkPhase(ac, sneak, sneak.Position.Sub(p.Position())) {
+			t.Fatal("Phase refused sneaking move under top slab at y+1")
+		}
+		if p.AntiCheatLevel(anticheat.Phase) != 0 {
+			t.Fatalf("Phase VL after sneaking under top slab at y+1 = %v, want 0", p.AntiCheatLevel(anticheat.Phase))
+		}
+	})
 }

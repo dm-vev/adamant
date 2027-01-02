@@ -7,6 +7,7 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/client/clienttest"
 	"github.com/dm-vev/adamant/server/cmd"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
@@ -332,5 +333,28 @@ func TestPlayerEditJigsaw(t *testing.T) {
 				t.Fatalf("an edit of air placed %#v", tx.Block(signPos))
 			}
 		})
+	})
+}
+
+func TestTakeLecternBookRequiresEditing(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		lecternPos := cube.PosFromVec3(pos).Add(cube.Pos{1, 0, 0})
+		tx.SetBlock(lecternPos, block.Lectern{Book: item.NewStack(item.WrittenBook{}, 1)}, nil)
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeAdventure, Client: clienttest.New()})).(*Player)
+		if err := p.TakeLecternBook(lecternPos); err == nil {
+			t.Fatal("adventure-mode player was allowed to take lectern book")
+		}
+		if tx.Block(lecternPos).(block.Lectern).Book.Empty() {
+			t.Fatal("lectern book was removed by adventure-mode player")
+		}
+		p.SetGameMode(world.GameModeSurvival)
+		if err := p.TakeLecternBook(lecternPos); err != nil {
+			t.Fatalf("survival-mode player failed to take lectern book: %v", err)
+		}
+		if !tx.Block(lecternPos).(block.Lectern).Book.Empty() {
+			t.Fatal("lectern book was not removed by survival-mode player")
+		}
 	})
 }

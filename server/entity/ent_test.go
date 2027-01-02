@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -81,4 +82,43 @@ func TestCoreEntNativeBinaryNBT(t *testing.T) {
 	if readNativeMobExtraState(wire)["Future"] != int32(7) || patch["CustomName"] != "old" || patch["Fire"] != int16(20) {
 		t.Error("editing shared fields damaged the patch or its unknown extension")
 	}
+}
+
+type emptyEntityConfig struct{}
+
+func (emptyEntityConfig) Apply(*world.EntityData) {}
+
+type testPlayerType struct{}
+
+func (testPlayerType) EncodeEntity() string                        { return "minecraft:player" }
+func (testPlayerType) BBox(world.Entity) cube.BBox                 { return cube.Box(-0.3, 0, -0.3, 0.3, 1.8, 0.3) }
+func (testPlayerType) DecodeNBT(map[string]any, *world.EntityData) {}
+func (testPlayerType) EncodeNBT(*world.EntityData) map[string]any  { return nil }
+func (testPlayerType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) world.Entity {
+	return &Ent{tx: tx, handle: h, data: d}
+}
+
+type entityLinkEvent struct {
+	vehicle  *world.EntityHandle
+	rider    *world.EntityHandle
+	linkType LinkType
+	on       bool
+}
+
+type entityEventViewer struct {
+	world.NopViewer
+	links   []entityLinkEvent
+	actions []world.EntityAction
+}
+
+func (v *entityEventViewer) ViewEntityLinkType(vehicle, rider *world.EntityHandle, linkType LinkType, on bool) {
+	v.links = append(v.links, entityLinkEvent{vehicle: vehicle, rider: rider, linkType: linkType, on: on})
+}
+
+func (v *entityEventViewer) ViewEntityAction(_ world.Entity, a world.EntityAction) {
+	v.actions = append(v.actions, a)
+}
+
+func (v *entityEventViewer) ViewEntityActionShared(_ world.Entity, a world.EntityAction, _ *world.Broadcast) {
+	v.actions = append(v.actions, a)
 }

@@ -21,7 +21,7 @@ func s27World(t *testing.T) *world.World {
 	return w
 }
 
-type s27CustomWither struct{ round3PlayerType }
+type s27CustomWither struct{ testPlayerType }
 
 func (s27CustomWither) EncodeEntity() string { return "minecraft:wither" }
 
@@ -30,7 +30,7 @@ func TestS27PiglinWitherTargets(t *testing.T) {
 		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}, SpawnFinalized: true}
 		p := tx.AddEntity(NewPiglin(opts)).(*Piglin)
 		brute := tx.AddEntity(NewPiglinBrute(opts)).(*PiglinBrute)
-		custom := tx.AddEntity(opts.New(s27CustomWither{}, round3NoopConfig{}))
+		custom := tx.AddEntity(opts.New(s27CustomWither{}, emptyEntityConfig{}))
 		boss := tx.AddEntity(NewWither(opts))
 		skeleton := tx.AddEntity(NewWitherSkeleton(opts))
 		for _, m := range []*Mob{p.p().ai.Mob(p.Ent, p), brute.p().ai.Mob(brute.Ent, brute)} {
@@ -197,7 +197,7 @@ func TestS27StriderAndNautilusSaddles(t *testing.T) {
 	mustDo(t, w, func(tx *world.Tx) {
 		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}, SpawnFinalized: true}
 		s := tx.AddEntity(NewStrider(opts)).(*strider)
-		u := &stubOffhandUser{Entity: tx.AddEntity(opts.New(round3PlayerType{}, round3NoopConfig{})), main: item.NewStack(item.Saddle{}, 1)}
+		u := &stubOffhandUser{Entity: tx.AddEntity(opts.New(testPlayerType{}, emptyEntityConfig{})), main: item.NewStack(item.Saddle{}, 1)}
 		ctx := &item.UseContext{}
 		if !s.Interact(tx, u, ctx) || !s.Saddled() || ctx.CountSub != 1 || r.saddle.Volume != 1 || r.saddle.Pitch != 1 {
 			t.Error("strider saddle must consume one item and play the equip sound at unit volume and pitch")

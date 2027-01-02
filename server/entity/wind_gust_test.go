@@ -139,3 +139,17 @@ func TestWindBurstEmitsParticleAndSound(t *testing.T) {
 		}
 	})
 }
+
+func TestWindChargeExtinguishesLitCandleWithNilOwner(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	mustDo(t, w, func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos, block.Candle{Lit: true}, nil)
+		windChargeTriggerBlocks(tx, pos.Vec3Centre(), windChargeRadius, nil)
+		if tx.Block(pos).(block.Candle).Lit {
+			t.Fatal("expected nil-owner wind charge to extinguish lit candle")
+		}
+	})
+}

@@ -74,3 +74,46 @@ func TestWardenSensorPlayerPriority(t *testing.T) {
 		check(nil)
 	})
 }
+
+func TestWardenIncreaseAngerUsesByUUIDBeforeEviction(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	mustDo(t, w, func(tx *world.Tx) {
+		a := newAngerManagement(nil)
+		for range maxWardenSuspects {
+			h := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}})).H()
+			a.suspects = append(a.suspects, &angerSuspect{h: h, anger: 50})
+		}
+		candidate := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{1.5, 65, 0.5}}))
+		a.byUUID[candidate.H().UUID()] = 40
+		got := a.increaseAnger(candidate, 20)
+		if got != 60 {
+			t.Fatalf("increaseAnger=%d, want 60 (40 from byUUID + 20 should evict 50)", got)
+		}
+		if len(a.suspects) != maxWardenSuspects {
+			t.Fatalf("suspects len=%d, want %d", len(a.suspects), maxWardenSuspects)
+		}
+	})
+}
+
+func TestWardenEvictionUsesSortOrder(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	mustDo(t, w, func(tx *world.Tx) {
+		var a angerManagement
+		for range maxWardenSuspects {
+			c := tx.AddEntity(NewCow(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}}))
+			a.increaseAnger(c, 50)
+		}
+		// Below the anger threshold, a player outranks a mob with higher anger.
+		playerHandle := world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}}.New(testPlayerType{}, emptyEntityConfig{})
+		last := a.suspects[len(a.suspects)-1]
+		cand := &angerSuspect{h: playerHandle, anger: 10}
+		if compareAngerSuspect(cand, last) >= 0 {
+			t.Fatalf("expected player(10) to outrank cow(50) in compareAngerSuspect")
+		}
+		_ = playerHandle.Close()
+	})
+}

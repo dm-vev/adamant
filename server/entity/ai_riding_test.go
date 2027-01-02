@@ -50,7 +50,7 @@ func TestAIRidingCamelHuskLinks(t *testing.T) {
 	defer w.Close()
 	mustDo(t, w, func(tx *world.Tx) {
 		opts := world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 65, .5}, SpawnFinalized: true}
-		viewer := &round5Viewer{}
+		viewer := &entityEventViewer{}
 		loader := world.NewLoader(2, w, viewer)
 		defer loader.Close(tx)
 		loader.Move(tx, opts.Position)
@@ -68,7 +68,7 @@ func TestAIRidingCamelHuskLinks(t *testing.T) {
 			front.state().tickRidingLink(front.Ent, tx)
 			rear.state().tickRidingLink(rear.Ent, tx)
 		}
-		want := []round5LinkEvent{
+		want := []entityLinkEvent{
 			{vehicle: camel.H(), rider: front.H(), linkType: LinkRider, on: true},
 			{vehicle: camel.H(), rider: rear.H(), linkType: LinkPassenger, on: true},
 		}

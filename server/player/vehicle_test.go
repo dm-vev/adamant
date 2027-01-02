@@ -250,3 +250,88 @@ func TestRidingBoatDoesNotSendSelfMoveOrRubberbandOnDismount(t *testing.T) {
 		}
 	})
 }
+
+func TestVehicleClearsStaleCrossWorldHandle(t *testing.T) {
+	w1 := world.Config{Synchronous: true, Dim: world.Overworld}.New()
+	w2 := world.Config{Synchronous: true, Dim: world.Nether}.New()
+	t.Cleanup(func() {
+		_ = w2.Close()
+		_ = w1.Close()
+	})
+	var boatHandle *world.EntityHandle
+	<-w1.Exec(func(tx *world.Tx) {
+		boatHandle = tx.AddEntity(entity.NewBoat(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}}, 0)).H()
+	})
+	<-w2.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, 70, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		p.SetRiding(boatHandle)
+		if p.SteerVehicle(1, 1, false) {
+			t.Fatal("SteerVehicle returned true for cross-world vehicle handle")
+		}
+		if p.Riding() != nil {
+			t.Fatalf("SteerVehicle left stale Riding handle: %v", p.Riding())
+		}
+		p.SetRiding(boatHandle)
+		if p.DismountVehicle() {
+			t.Fatal("DismountVehicle returned true for cross-world vehicle handle")
+		}
+		if p.Riding() != nil {
+			t.Fatalf("DismountVehicle left stale Riding handle: %v", p.Riding())
+		}
+	})
+}
+
+func TestKillDismountsRider(t *testing.T) {
+	w := tickBenchmarkWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		pos := mgl64.Vec3{0.5, tickBenchmarkGround, 0.5}
+		p := tx.AddEntity(world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})).(*Player)
+		boat := tx.AddEntity(entity.NewBoat(world.EntitySpawnOpts{Position: pos}, 0))
+		p.SetRiding(boat.H())
+		p.kill(entity.VoidDamageSource{})
+		if p.Riding() != nil {
+			t.Fatalf("kill left stale Riding handle: %v", p.Riding())
+		}
+	})
+}
+
+func TestTeleportToWorldCleansUpBedAndRiding(t *testing.T) {
+	w1 := world.Config{Synchronous: true, Dim: world.Overworld}.New()
+	w2 := world.Config{Synchronous: true, Dim: world.Nether}.New()
+	t.Cleanup(func() {
+		_ = w2.Close()
+		_ = w1.Close()
+	})
+	var bedHead cube.Pos
+	var h *world.EntityHandle
+	<-w1.Exec(func(tx *world.Tx) {
+		w1.SetTime(18000)
+		pos := mgl64.Vec3{0.5, 65, 0.5}
+		h = world.EntitySpawnOpts{Position: pos}.New(Type, Config{Position: pos, GameMode: world.GameModeSurvival, Client: clienttest.New()})
+		p := tx.AddEntity(h).(*Player)
+		bedHead = sleepInBed(t, tx, p, block.Bed{Facing: cube.North})
+		if !tx.Block(bedHead).(block.Bed).Occupied {
+			t.Fatal("expected bed head to be occupied")
+		}
+		boat := tx.AddEntity(entity.NewBoat(world.EntitySpawnOpts{Position: pos}, 0))
+		p.SetRiding(boat.H())
+		p.TeleportToWorld(tx, w2, mgl64.Vec3{2.5, 70, 2.5})
+	})
+	<-w1.Exec(func(tx *world.Tx) {
+		if tx.Block(bedHead).(block.Bed).Occupied {
+			t.Fatal("TeleportToWorld left bed permanently occupied")
+		}
+	})
+	<-w2.Exec(func(tx *world.Tx) {
+		ent, ok := h.Entity(tx)
+		if !ok {
+			t.Fatal("player did not arrive in destination world")
+		}
+		p := ent.(*Player)
+		if p.Riding() != nil {
+			t.Fatalf("TeleportToWorld left stale cross-world Riding handle: %v", p.Riding())
+		}
+		_ = p.Close()
+	})
+}
