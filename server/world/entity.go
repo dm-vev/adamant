@@ -693,52 +693,102 @@ func (e *EntityHandle) notifyWorldChangedLocked() {
 	e.cond.Broadcast()
 }
 
-// decodeNBT decodes the position, velocity, rotation, age, on-fire duration and
-// name tag of an entity.
+// decodeNBT restores the shared fields and the identity of a newly loaded actor.
 func (e *EntityHandle) decodeNBT(m map[string]any) {
-	e.data.NativeNBT = CloneNativeEntityNBT(m)
-	e.data.Pos = clampEntityPos(readVec3(m, "Pos"))
-	e.data.Vel = readVec3(m, "Motion")
-	for i, v := range e.data.Vel {
-		// Java Entity.load drops a motion over 10 blocks a tick, which
-		// would sweep the collision of the entity over that many blocks.
-		// One that is not a number goes the same way.
-		if !(math.Abs(v) <= 10) {
-			e.data.Vel[i] = 0
+	e.applyNBT(m, nil)
+	// Only restore identity and passenger links on initial load. A patch
+	// must not invalidate the world's indexes or reconnect a dismounted rider.
+	state := entityNBTState(m)
+	if words, ok := state["UUID"].([]int32); ok && len(words) == 4 {
+		var id uuid.UUID
+		for i, word := range words {
+			binary.BigEndian.PutUint32(id[i*4:], uint32(word))
+		}
+		if binary.LittleEndian.Uint64(id[8:]) == binary.LittleEndian.Uint64(e.id[8:]) {
+			e.id = id
 		}
 	}
-	e.data.Rot = readRotation(m)
-	e.data.Age = time.Duration(readInt16(m, "Age")) * (time.Second / 20)
-	e.data.FireDuration = time.Duration(readInt16(m, "Fire")) * time.Second / 20
-	e.data.Name, _ = m["NameTag"].(string)
-	if name, ok := m["CustomName"].(string); ok && e.data.Name == "" {
-		e.data.Name = name
-		if visible, ok := m["CustomNameVisible"].(uint8); ok {
-			e.data.AlwaysShowNameTag = visible != 0
+	if words, ok := state["VehicleUUID"].([]int32); ok && len(words) == 4 {
+		for i, word := range words {
+			binary.BigEndian.PutUint32(e.pendingVehicle[i*4:], uint32(word))
 		}
 	}
-	extraData, ok := m["adamant:state"].(map[string]any)
+}
+
+func entityNBTState(m map[string]any) map[string]any {
+	state, ok := m["adamant:state"].(map[string]any)
 	if !ok {
-		extraData, ok = m["adamant:java"].(map[string]any)
+		state, _ = m["adamant:java"].(map[string]any)
 	}
-	if ok {
-		e.data.SpawnReason, _ = extraData["SpawnReason"].(string)
-		if words, ok := extraData["UUID"].([]int32); ok && len(words) == 4 {
-			var id uuid.UUID
-			for i, word := range words {
-				binary.BigEndian.PutUint32(id[i*4:], uint32(word))
-			}
-			if binary.LittleEndian.Uint64(id[8:]) == binary.LittleEndian.Uint64(e.id[8:]) {
-				e.id = id
+	return state
+}
+
+// applyNBT reads the full snapshot on load. During a merge, only read fields
+// touched by the patch: native floats and short tick counts can be less
+// precise than the current live values.
+func (e *EntityHandle) applyNBT(m, patch map[string]any) {
+	changed := func(key string) bool {
+		if patch == nil {
+			return true
+		}
+		_, ok := patch[key]
+		return ok
+	}
+
+	e.data.NativeNBT = CloneNativeEntityNBT(m)
+	if changed("Pos") {
+		e.data.Pos = clampEntityPos(readVec3(m, "Pos"))
+	}
+	if changed("Motion") {
+		e.data.Vel = readVec3(m, "Motion")
+		for i, v := range e.data.Vel {
+			// Java Entity.load drops a motion over 10 blocks a tick, which
+			// would sweep the collision of the entity over that many blocks.
+			// One that is not a number goes the same way.
+			if !(math.Abs(v) <= 10) {
+				e.data.Vel[i] = 0
 			}
 		}
-		if words, ok := extraData["VehicleUUID"].([]int32); ok && len(words) == 4 {
-			for i, word := range words {
-				binary.BigEndian.PutUint32(e.pendingVehicle[i*4:], uint32(word))
-			}
+	}
+	if changed("Rotation") {
+		e.data.Rot = readRotation(m)
+	} else {
+		if changed("Yaw") {
+			e.data.Rot[0] = entityNBTNumber(m["Yaw"])
+		}
+		if changed("Pitch") {
+			e.data.Rot[1] = entityNBTNumber(m["Pitch"])
 		}
 	}
-	if ecsNBT, ok := m["adamant:ecs"].(map[string]any); ok {
+	if changed("Age") {
+		age, _ := nativeEntityNBTInt(m["Age"])
+		e.data.Age = time.Duration(max(math.MinInt16, min(age, math.MaxInt16))) * entityTick
+	}
+	if changed("Fire") {
+		fire, _ := nativeEntityNBTInt(m["Fire"])
+		e.data.FireDuration = time.Duration(max(0, min(fire, math.MaxInt16))) * entityTick
+	}
+	if changed("OnGround") {
+		ground, _ := nativeEntityNBTInt(m["OnGround"])
+		e.data.OnGround = ground != 0
+	}
+	if changed("FallDistance") {
+		e.data.FallDistance = entityFallDistance(entityNBTNumber(m["FallDistance"]))
+	}
+	if changed("NameTag") || changed("CustomName") {
+		e.data.Name, _ = m["NameTag"].(string)
+		if e.data.Name == "" {
+			e.data.Name, _ = m["CustomName"].(string)
+		}
+	}
+	if changed("CustomNameVisible") {
+		visible, present := nativeEntityNBTInt(m["CustomNameVisible"])
+		e.data.AlwaysShowNameTag = !present || visible != 0
+	}
+	if changed("adamant:state") || changed("adamant:java") {
+		e.data.SpawnReason, _ = entityNBTState(m)["SpawnReason"].(string)
+	}
+	if ecsNBT, ok := m["adamant:ecs"].(map[string]any); ok && changed("adamant:ecs") {
 		e.data.Components.DecodeNBT(ecsNBT)
 	}
 }
@@ -771,14 +821,32 @@ func entityNBTLoadable(m map[string]any) bool {
 	return true
 }
 
-// encodeNBT encodes the position, velocity, rotation, age, on-fire duration and
-// name tag of an entity.
+const entityTick = time.Second / 20
+
+// entityFallDistance keeps invalid or unrepresentable distances out of both
+// the live fall calculation and the native float tag.
+func entityFallDistance(distance float64) float64 {
+	if distance >= 0 && distance <= math.MaxFloat32 {
+		return distance
+	}
+	return 0
+}
+
+// encodeNBT builds a detached snapshot of the shared and retained actor data.
 func (e *EntityHandle) encodeNBT() map[string]any {
-	var data map[string]any
-	if len(e.data.NativeNBT) > 0 {
-		data = cloneNativeEntityNBTWithExtra(e.data.NativeNBT, 12)
-	} else {
-		data = make(map[string]any, 16)
+	data := make(map[string]any, max(16, len(e.data.NativeNBT)))
+	for key, value := range e.data.NativeNBT {
+		switch key {
+		case blockRegistryNBTKey, "Pos", "Motion", "Rotation", "adamant:ecs":
+			// Do not deep-copy lists and compounds about to be replaced.
+		case "CustomName", "CustomNameVisible":
+			// Written below only when the live state needs them.
+		case "UniqueID":
+			// MCDB supplies the actor ID separately on new entities.
+			data[key] = e.UniqueID()
+		default:
+			data[key] = cloneNativeEntityNBTValue(value, false)
+		}
 	}
 	data["Pos"] = []float32{float32(e.data.Pos[0]), float32(e.data.Pos[1]), float32(e.data.Pos[2])}
 	data["Motion"] = []float32{float32(e.data.Vel[0]), float32(e.data.Vel[1]), float32(e.data.Vel[2])}
@@ -787,33 +855,30 @@ func (e *EntityHandle) encodeNBT() map[string]any {
 	data["Rotation"] = []float32{float32(e.data.Rot[0]), float32(e.data.Rot[1])}
 	data["Yaw"] = float32(e.data.Rot[0])
 	data["Pitch"] = float32(e.data.Rot[1])
-	fireTicks := e.data.FireDuration.Seconds() * 20
-	if math.IsNaN(fireTicks) || fireTicks < 0 {
-		fireTicks = 0
-	} else if fireTicks > math.MaxInt16 {
-		fireTicks = math.MaxInt16
+	data["Fire"] = int16(max(0, min(e.data.FireDuration/entityTick, math.MaxInt16)))
+	data["Age"] = int16(max(math.MinInt16, min(e.data.Age/entityTick, math.MaxInt16)))
+	data["OnGround"] = byte(0)
+	if e.data.OnGround {
+		data["OnGround"] = byte(1)
 	}
-	data["Fire"] = int16(fireTicks)
-	data["Age"] = int16(min(e.data.Age/(time.Second/20), math.MaxInt16))
+	data["FallDistance"] = float32(entityFallDistance(e.data.FallDistance))
 	data["NameTag"] = e.data.Name
 	if e.data.Name != "" {
-		// The name as BDS saves it.
 		data["CustomName"] = e.data.Name
-		data["CustomNameVisible"] = uint8(0)
-		if e.data.AlwaysShowNameTag {
-			data["CustomNameVisible"] = uint8(1)
-		}
+		data["CustomNameVisible"] = byte(1)
+	}
+	if !e.data.AlwaysShowNameTag {
+		data["CustomNameVisible"] = byte(0)
 	}
 	if e.data.SpawnReason != "" || binary.BigEndian.Uint64(e.id[:8]) != 0 || e.data.Riding != nil || e.pendingVehicle != uuid.Nil || data["adamant:state"] != nil || data["adamant:java"] != nil {
-		extraData, ok := data["adamant:state"].(map[string]any)
-		if !ok {
-			extraData, _ = data["adamant:java"].(map[string]any)
-		}
+		extraData := entityNBTState(data)
 		if extraData == nil {
 			extraData = make(map[string]any, 4)
 		}
 		if e.data.SpawnReason != "" {
 			extraData["SpawnReason"] = e.data.SpawnReason
+		} else {
+			delete(extraData, "SpawnReason")
 		}
 		if binary.BigEndian.Uint64(e.id[:8]) != 0 {
 			words := make([]int32, 4)
@@ -821,6 +886,8 @@ func (e *EntityHandle) encodeNBT() map[string]any {
 				words[i] = int32(binary.BigEndian.Uint32(e.id[i*4:]))
 			}
 			extraData["UUID"] = words
+		} else {
+			delete(extraData, "UUID")
 		}
 		delete(extraData, "VehicleUUID")
 		vehicle := e.pendingVehicle
@@ -838,9 +905,7 @@ func (e *EntityHandle) encodeNBT() map[string]any {
 		data["adamant:state"] = extraData
 	}
 	if ecsNBT := e.data.Components.EncodeNBT(); len(ecsNBT) > 0 {
-		data["adamant:ecs"] = ecsNBT
-	} else {
-		delete(data, "adamant:ecs")
+		data["adamant:ecs"] = CloneNativeEntityNBT(ecsNBT)
 	}
 	return data
 }
@@ -1150,50 +1215,58 @@ func (reg EntityRegistry) Types() []EntityType {
 	return slices.Collect(maps.Values(reg.ent))
 }
 
-func readVec3(x map[string]any, k string) mgl64.Vec3 {
-	if i, ok := x[k].([]any); ok {
-		if len(i) != 3 {
-			return mgl64.Vec3{}
-		}
-		var v mgl64.Vec3
-		for index, f := range i {
-			f32, _ := f.(float32)
-			v[index] = float64(f32)
-		}
+func entityNBTNumber(value any) float64 {
+	switch v := value.(type) {
+	case float32:
+		return float64(v)
+	case float64:
 		return v
-	} else if i, ok := x[k].([]float32); ok {
-		if len(i) != 3 {
-			return mgl64.Vec3{}
-		}
-		return mgl64.Vec3{float64(i[0]), float64(i[1]), float64(i[2])}
+	default:
+		n, _ := nativeEntityNBTInt(value)
+		return float64(n)
 	}
-	return mgl64.Vec3{}
 }
 
-func readFloat32(m map[string]any, k string) float32 {
-	v, _ := m[k].(float32)
+// readEntityFloats accepts both typed input and the lists returned by the
+// binary NBT decoder. Keep doubles intact until after load validation.
+func readEntityFloats(value any, dst []float64) bool {
+	switch list := value.(type) {
+	case []any:
+		if len(list) != len(dst) {
+			return false
+		}
+		for i, v := range list {
+			dst[i] = entityNBTNumber(v)
+		}
+	case []float32:
+		if len(list) != len(dst) {
+			return false
+		}
+		for i, v := range list {
+			dst[i] = float64(v)
+		}
+	case []float64:
+		if len(list) != len(dst) {
+			return false
+		}
+		copy(dst, list)
+	default:
+		return false
+	}
+	return true
+}
+
+func readVec3(m map[string]any, key string) (v mgl64.Vec3) {
+	readEntityFloats(m[key], v[:])
 	return v
 }
 
 // readRotation reads the rotation BDS saves as a list of yaw and pitch, or
 // the Yaw and Pitch earlier Adamant versions saved.
 func readRotation(m map[string]any) cube.Rotation {
-	switch r := m["Rotation"].(type) {
-	case []float32:
-		if len(r) == 2 {
-			return cube.Rotation{float64(r[0]), float64(r[1])}
-		}
-	case []any:
-		if len(r) == 2 {
-			yaw, _ := r[0].(float32)
-			pitch, _ := r[1].(float32)
-			return cube.Rotation{float64(yaw), float64(pitch)}
-		}
+	var rot cube.Rotation
+	if !readEntityFloats(m["Rotation"], rot[:]) {
+		rot = cube.Rotation{entityNBTNumber(m["Yaw"]), entityNBTNumber(m["Pitch"])}
 	}
-	return cube.Rotation{float64(readFloat32(m, "Yaw")), float64(readFloat32(m, "Pitch"))}
-}
-
-func readInt16(m map[string]any, k string) int16 {
-	v, _ := m[k].(int16)
-	return v
+	return rot
 }

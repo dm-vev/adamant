@@ -1,16 +1,13 @@
 package world
 
-import (
-	"errors"
-	"maps"
-)
+import "errors"
 
 // NBT returns a detached native NBT representation of the entity in tx.
 func (h *EntityHandle) NBT(tx *Tx) map[string]any {
 	if h == nil || tx == nil || tx.World() == nil || h.w != tx.World() {
 		return nil
 	}
-	return CloneNativeEntityNBT(h.encodeNBT())
+	return h.encodeNBT()
 }
 
 // MergeNBT merges patch into the entity's native NBT and refreshes its live
@@ -23,17 +20,34 @@ func (h *EntityHandle) MergeNBT(tx *Tx, patch map[string]any) error {
 	if len(patch) == 0 {
 		return nil
 	}
-	before := h.encodeNBT()
-	merged := CloneNativeEntityNBT(before)
+	merged := h.encodeNBT()
+	_, hadID := merged["UniqueID"]
 	mergeNBTMaps(merged, patch)
+	// The snapshot contains both aliases. A change to just one must not
+	// be shadowed by the previous value of the other.
+	_, nameTag := patch["NameTag"]
+	_, customName := patch["CustomName"]
+	if nameTag && !customName {
+		delete(merged, "CustomName")
+	} else if customName && !nameTag {
+		delete(merged, "NameTag")
+	}
+	_, yaw := patch["Yaw"]
+	_, pitch := patch["Pitch"]
+	if _, rotation := patch["Rotation"]; !rotation && (yaw || pitch) {
+		delete(merged, "Rotation")
+	}
 	if !entityNBTLoadable(merged) {
 		return errors.New("entity has an invalid position or rotation")
 	}
-	// Keep the engine-owned Bedrock actor identifier. It is not command NBT.
-	if id, ok := before["UniqueID"]; ok {
-		merged["UniqueID"] = id
+	// The Bedrock actor identifier belongs to the engine, even on an
+	// entity that has not yet been saved by MCDB.
+	if hadID {
+		merged["UniqueID"] = h.UniqueID()
+	} else {
+		delete(merged, "UniqueID")
 	}
-	h.decodeNBT(merged)
+	h.applyNBT(merged, patch)
 	h.t.DecodeNBT(merged, &h.data)
 	if state := h.state; state != nil {
 		// Entity.Close is a removal operation for most entity types, so replace
@@ -60,13 +74,6 @@ func mergeNBTMaps(destination, patch map[string]any) {
 			destination[key] = current
 			continue
 		}
-		destination[key] = cloneNBTValue(value)
+		destination[key] = cloneNativeEntityNBTValue(value, false)
 	}
-}
-
-func cloneNBTValue(value any) any {
-	if nested, ok := value.(map[string]any); ok {
-		return maps.Clone(nested)
-	}
-	return value
 }
