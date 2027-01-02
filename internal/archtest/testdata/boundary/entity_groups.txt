@@ -24,6 +24,7 @@
 
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_blocks.go ai
@@ -200,6 +201,7 @@ mob_breath.go core
 mob_category.go core
 mob_despawn.go core
 mob_equipment.go core
+mob_equipment_nbt.go core
 mob_kinetic.go core
 mob_knockback.go core
 mob_loot.go core
@@ -207,6 +209,8 @@ monster.go hostile
 mooshroom.go passive
 mount_ai.go ai
 mount_base.go passive
+mount_container.go passive
+mount_nbt.go passive
 move_tracker.go ai
 movement.go ai
 native_mob_nbt.go core
@@ -249,6 +253,7 @@ rabbit_ai.go passive
 raid_spawn.go spawn
 raider_ai.go villager
 raider_banner.go villager
+raider_crossbow.go villager
 raider_mobs_ai.go villager
 random.go ai
 random_pos.go ai
@@ -304,6 +309,7 @@ villager_social.go villager
 villager_trades.go villager
 villager_work.go villager
 wandering_trader.go villager
+wandering_trader_ai.go villager
 wandering_trader_spawner.go spawn
 warden.go hostile
 warden_anger.go hostile

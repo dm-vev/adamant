@@ -65,7 +65,7 @@
 #	object     from passive       8
 #	object     from projectile    1
 #	object     from villager      1
-#	passive    from ai          315
+#	passive    from ai          316
 #	passive    from aquatic       3
 #	passive    from core         88
 #	passive    from hostile      27
