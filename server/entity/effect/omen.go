@@ -46,7 +46,7 @@ func (raidOmen) Apply(world.Entity, Effect) {}
 
 // ApplyWithTx starts a raid when the transition effect reaches its last tick.
 func (raidOmen) ApplyWithTx(e world.Entity, eff Effect, tx *world.Tx) {
-	if eff.Duration() > time.Second/20 {
+	if eff.Infinite() || eff.Duration() > time.Second/20 {
 		return
 	}
 	if target, ok := e.(interface{ ActivateRaidOmen(*world.Tx) bool }); ok && target.ActivateRaidOmen(tx) {

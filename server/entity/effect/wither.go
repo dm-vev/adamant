@@ -15,8 +15,7 @@ type wither struct {
 
 // Apply ...
 func (wither) Apply(e world.Entity, eff Effect) {
-	interval := max(80>>eff.Level(), 1)
-	if eff.Tick()%interval == 0 {
+	if eff.due(40) {
 		if l, ok := e.(living); ok {
 			l.Hurt(1, WitherDamageSource{})
 		}

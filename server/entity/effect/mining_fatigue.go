@@ -15,7 +15,7 @@ type miningFatigue struct {
 
 // Multiplier returns the mining speed multiplier from this effect.
 func (miningFatigue) Multiplier(lvl int) float64 {
-	return math.Pow(3, float64(lvl))
+	return min(math.MaxFloat64, math.Pow(3, float64(lvl)))
 }
 
 // RGBA ...

@@ -1,7 +1,7 @@
 package effect
 
 import (
-	"maps"
+	"reflect"
 	"sync"
 	"sync/atomic"
 )
@@ -9,7 +9,8 @@ import (
 type effectRegistrySnapshot struct {
 	byID      []Type
 	extraByID map[int]Type
-	byType    map[Type]int
+	byType    map[reflect.Type]int
+	byValue   map[Type]int
 }
 
 const maxDirectEffectID = 256
@@ -18,10 +19,18 @@ const maxDirectEffectID = 256
 // effects, which the world format saves effects by and Bedrock clients are
 // sent. An Effect instance may be created by creating a struct instance in
 // this package like effect.regeneration{}.
+// Nil and non-comparable values cannot be registry keys and are ignored.
 func Register(id int, e Type) {
+	v := reflect.ValueOf(e)
+	if !v.Comparable() || (v.Kind() == reflect.Pointer && v.IsNil()) || e != e {
+		return
+	}
 	effectMu.Lock()
 	defer effectMu.Unlock()
 
+	if old, ok := effects[id]; ok && effectIds[old] == id {
+		delete(effectIds, old)
+	}
 	effects[id] = e
 	effectIds[e] = id
 	publishEffectSnapshotLocked()
@@ -110,12 +119,25 @@ func publishEffectSnapshotLocked() {
 			extra[id] = e
 		}
 	}
-	byType := make(map[Type]int, len(effectIds))
-	maps.Copy(byType, effectIds)
+	// All built-ins are zero-sized. Their concrete type uniquely identifies
+	// them. Stateful plugin effects still need exact value equality.
+	byType := make(map[reflect.Type]int, len(effectIds))
+	var byValue map[Type]int
+	for e, id := range effectIds {
+		if typ := reflect.TypeOf(e); typ.Size() == 0 {
+			byType[typ] = id
+		} else {
+			if byValue == nil {
+				byValue = make(map[Type]int)
+			}
+			byValue[e] = id
+		}
+	}
 	effectSnap.Store(&effectRegistrySnapshot{
 		byID:      byID,
 		extraByID: extra,
 		byType:    byType,
+		byValue:   byValue,
 	})
 }
 
@@ -141,13 +163,14 @@ func ByID(id int) (Type, bool) {
 // ID attempts to return the ID an effect was registered with. If found, the id is returned and
 // the bool true.
 func ID(e Type) (int, bool) {
-	if e == nil {
-		return 0, false
-	}
 	snap := effectSnap.Load()
 	if snap == nil {
 		return 0, false
 	}
-	id, ok := snap.byType[e]
+	id, ok := snap.byType[reflect.TypeOf(e)]
+	if ok || snap.byValue == nil || !reflect.ValueOf(e).Comparable() {
+		return id, ok
+	}
+	id, ok = snap.byValue[e]
 	return id, ok
 }

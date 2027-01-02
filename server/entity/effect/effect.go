@@ -120,12 +120,30 @@ func (e Effect) Type() Type {
 // Effect.
 func (e Effect) TickDuration() Effect {
 	if _, ok := e.t.(LastingType); ok {
-		if !e.Infinite() {
-			e.d = max(0, e.d-time.Second/20)
+		if !e.infinite {
+			// Clamp before subtracting so even the minimum duration expires.
+			e.d = max(e.d, time.Second/20) - time.Second/20
 		}
 		e.tick++
 	}
 	return e
+}
+
+// due halves the level-one interval at each higher level, down to one
+// tick. Apply may also be called directly without manager validation.
+func (e *Effect) due(interval int) bool {
+	// Keep the divisor constant after inlining at the two common levels.
+	switch e.lvl {
+	case 1:
+		return e.tick%interval == 0
+	case 2:
+		return e.tick%(interval/2) == 0
+	}
+	if e.lvl <= 0 {
+		return false
+	}
+	interval >>= e.lvl - 1
+	return interval <= 1 || e.tick%interval == 0
 }
 
 // Tick returns the current tick of the Effect. This is the number of ticks that

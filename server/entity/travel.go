@@ -43,8 +43,10 @@ type PortalTravelComputer struct {
 	travelling     bool
 	timedOut       bool
 	pending        *world.World
-	deniedDim      world.Dimension
-	deniedActive   bool
+	// Denied and delayed contacts are mutually exclusive. Track the
+	// dimension of the current contact for both.
+	deniedDim    world.Dimension
+	deniedActive bool
 	// deferred queues portal travel until the end of the tick of the entity.
 	// The computer keeps it rather than the Ent, as each wrapper of the
 	// entity the blocks it touches see opens an Ent of its own.
@@ -80,13 +82,17 @@ func capturePortalTravelOrigin(e Traveller) portalTravelOrigin {
 	return origin
 }
 
+func (o portalTravelOrigin) valid() bool {
+	return isFiniteVec3(o.position) && isFiniteVec3(o.velocity) && isFiniteFloat(o.rotation.Yaw()) && isFiniteFloat(o.rotation.Pitch())
+}
+
 type portalTravelHandler interface {
 	HandlePortalTravel(source, destination world.Dimension)
 }
 
 // EnterPortal handles an entity touching a portal block.
 func (t *PortalTravelComputer) EnterPortal(e Traveller, tx *world.Tx, target world.Dimension) {
-	if !netherEntryAllowed(tx, target) {
+	if !netherEntryAllowed(tx, target) || e == nil || !isFiniteVec3(e.Position()) {
 		return
 	}
 	destination := t.portalDestination(tx, target)
@@ -94,7 +100,6 @@ func (t *PortalTravelComputer) EnterPortal(e Traveller, tx *world.Tx, target wor
 		t.notifyDenied(e, tx, target)
 		return
 	}
-	t.clearDenied()
 	if t.enterPortalDestination(t.delay(tx, target), destination) {
 		t.travelQueued(e, tx, destination)
 	}
@@ -126,15 +131,18 @@ func (t *PortalTravelComputer) enterPortal(tx *world.Tx, target world.Dimension)
 func (t *PortalTravelComputer) enterPortalDestination(delay time.Duration, destination *world.World) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.inside = true
-	if t.timedOut || time.Now().Before(t.cooldownUntil) {
+	t.inside, t.deniedActive = true, false
+	if destination == nil || t.timedOut || (!t.cooldownUntil.IsZero() && time.Now().Before(t.cooldownUntil)) {
 		return false
 	}
-	travelNow := delay <= 0 || (t.awaitingTravel && time.Since(t.start) >= delay)
-	if !travelNow && !t.awaitingTravel {
-		t.start, t.awaitingTravel = time.Now(), true
+	if delay <= 0 {
+		return true
 	}
-	return travelNow && destination != nil
+	if !t.awaitingTravel || t.deniedDim != destination.Dimension() {
+		t.start, t.awaitingTravel, t.deniedDim = time.Now(), true, destination.Dimension()
+		return false
+	}
+	return time.Since(t.start) >= delay
 }
 
 func (t *PortalTravelComputer) delay(tx *world.Tx, target world.Dimension) time.Duration {
@@ -191,6 +199,9 @@ func (t *PortalTravelComputer) travel(e Traveller, tx *world.Tx, destination *wo
 	}
 	sourceDim, destinationDim := source.Dimension(), destination.Dimension()
 	origin := capturePortalTravelOrigin(e)
+	if !origin.valid() || e.H().Closed() {
+		return false
+	}
 	pos := translatePortalPosition(cube.PosFromVec3(origin.position), sourceDim, destinationDim)
 
 	probe, ok := world.BeginTransfer(tx)
@@ -212,6 +223,9 @@ func (t *PortalTravelComputer) travelQueued(e Traveller, tx *world.Tx, destinati
 	}
 	sourceDim, destinationDim := source.Dimension(), destination.Dimension()
 	origin := capturePortalTravelOrigin(e)
+	if !origin.valid() || e.H().Closed() {
+		return
+	}
 	pos := translatePortalPosition(cube.PosFromVec3(origin.position), sourceDim, destinationDim)
 
 	t.beginTravel()
@@ -283,11 +297,15 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 		if tr, ok := e.(Traveller); ok {
 			latest = capturePortalTravelOrigin(tr)
 		}
+		if !latest.valid() {
+			return nil, nil
+		}
 		transfer, ok := world.BeginTransfer(tx)
 		if !ok {
 			held = true
 			return nil, nil
 		}
+		defer transfer.Cancel() // End the transfer even if a source callback panics before Remove.
 		if waker, ok := e.(interface{ Wake() }); ok {
 			waker.Wake()
 		}
@@ -297,6 +315,7 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 				r.SetRiding(nil)
 			}
 		}
+		dismountPortalPassengers(e, tx)
 		if fisher, ok := e.(interface{ StopFishing(*world.Tx, bool) int }); ok {
 			fisher.StopFishing(tx, false)
 		}
@@ -309,6 +328,36 @@ func removeForTransfer(handle *world.EntityHandle, source *world.World, origin p
 		return nil, latest, held
 	}
 	return removed, latest, held
+}
+
+// Only the traveller changes worlds. Unlink its passengers while both
+// ends are still available in the source transaction.
+func dismountPortalPassengers(e world.Entity, tx *world.Tx) {
+	vehicle, ok := e.(PassengerDismounter)
+	if !ok {
+		return
+	}
+	if l, ok := e.(Linker); ok {
+		// Empty the rear seat first so a boat does not promote a rider.
+		links := l.Links()
+		for i := len(links) - 1; i >= 0; i-- {
+			if link := links[i]; link.Ridden == e.H() {
+				if p, ok := link.Rider.Entity(tx); ok {
+					vehicle.Dismount(tx, p)
+				}
+			}
+		}
+		return
+	}
+	if ent, ok := entOf(e); ok {
+		if d, ok := ent.Behaviour().(dismounter); ok {
+			d.DismountAll(ent, tx)
+			return
+		}
+	}
+	for _, p := range passengersOf(tx, e) {
+		vehicle.Dismount(tx, p)
+	}
 }
 
 func (t *PortalTravelComputer) preloadDestination(destination *world.World, sourceDim world.Dimension, pos cube.Pos) {
@@ -435,7 +484,8 @@ func (t *PortalTravelComputer) destinationSpawn(tx *world.Tx, sourceDim world.Di
 	}
 	if sourceDim == world.End {
 		if t.SpawnPoint != nil {
-			return t.SpawnPoint(tx), true
+			spawn := t.SpawnPoint(tx)
+			return spawn, isFiniteVec3(spawn)
 		}
 		return tx.World().Spawn().Vec3Middle(), true
 	}
@@ -497,7 +547,7 @@ func applyPortalRotation(e Traveller, rotation cube.Rotation) {
 }
 
 func (t *PortalTravelComputer) finishTravel(e Traveller, pos mgl64.Vec3, source, destination world.Dimension, rotation cube.Rotation, applyRotation bool) bool {
-	if t.TeleportAllowed != nil && !t.TeleportAllowed(e, pos) {
+	if !isFiniteVec3(pos) || (t.TeleportAllowed != nil && !t.TeleportAllowed(e, pos)) {
 		return false
 	}
 	endTransition := source == world.End || destination == world.End
@@ -520,6 +570,9 @@ func (t *PortalTravelComputer) finishTravel(e Traveller, pos mgl64.Vec3, source,
 	if destination == world.End && source != world.End {
 		rotation = cube.Rotation{90, e.Rotation().Pitch()}
 		applyRotation = true
+	}
+	if !isFiniteFloat(rotation.Yaw()) || !isFiniteFloat(rotation.Pitch()) || !isFiniteVec3(velocity) {
+		return false
 	}
 	if t.Teleport != nil {
 		t.Teleport(e, pos, rotation, velocity)
@@ -565,7 +618,7 @@ func translatePortalPosition(pos cube.Pos, source, target world.Dimension) cube.
 func (t *PortalTravelComputer) notifyDenied(e Traveller, tx *world.Tx, dim world.Dimension) {
 	msg := tx.World().PortalDisabledMessage(dim)
 	t.mu.Lock()
-	t.inside = true
+	t.inside, t.awaitingTravel = true, false
 	if msg == "" {
 		t.mu.Unlock()
 		return
@@ -581,16 +634,13 @@ func (t *PortalTravelComputer) notifyDenied(e Traveller, tx *world.Tx, dim world
 	}
 }
 
-func (t *PortalTravelComputer) clearDenied() {
-	t.mu.Lock()
-	t.deniedActive = false
-	t.mu.Unlock()
-}
-
 // SetPortalCooldown ports Entity.setPortalCooldown: the entity may not travel
 // through a portal again until its cooldown has passed.
 func (t *PortalTravelComputer) SetPortalCooldown() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.cooldownUntil = time.Now().Add(t.Cooldown)
+	if t.Cooldown > 0 {
+		t.pending = nil
+	}
 }

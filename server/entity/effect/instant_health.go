@@ -2,6 +2,7 @@ package effect
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/dm-vev/adamant/server/internal/gamedata"
 	"github.com/dm-vev/adamant/server/world"
@@ -17,17 +18,23 @@ type instantHealth struct{}
 // Apply instantly heals the world.Entity passed for a bit of health, depending on the effect level and
 // potency. Undead entities (#minecraft:inverted_healing_and_harm) take magic damage instead.
 func (i instantHealth) Apply(e world.Entity, eff Effect) {
+	applyInstant(e, eff, true)
+}
+
+func applyInstant(e world.Entity, eff Effect, heal bool) {
 	l, ok := e.(living)
-	if !ok {
+	if !ok || eff.lvl <= 0 || !(eff.potency >= 0 && eff.potency <= math.MaxFloat64) {
 		return
 	}
-	if inv, _ := gamedata.EntityTypeTagContains("inverted_healing_and_harm", world.CanonicalEntityID(e)); inv {
-		base := 3 << eff.Level()
-		l.Hurt(float64(base)*eff.potency, InstantDamageSource{})
-		return
+	inverted, _ := gamedata.EntityTypeTagContains("inverted_healing_and_harm", world.CanonicalEntityID(e))
+	// The full float64 exponent span takes even the smallest non-zero
+	// potency to overflow. Bound the exponent before Ldexp adds to it.
+	level := min(eff.lvl, 1024+1074)
+	if heal != inverted {
+		l.Heal(min(math.MaxFloat64, math.Ldexp(2*eff.potency, level)), InstantHealingSource{})
+	} else {
+		l.Hurt(min(math.MaxFloat64, math.Ldexp(3*eff.potency, level)), InstantDamageSource{})
 	}
-	base := 2 << eff.Level()
-	l.Heal(float64(base)*eff.potency, InstantHealingSource{})
 }
 
 // RGBA ...

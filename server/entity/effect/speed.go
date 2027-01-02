@@ -15,6 +15,9 @@ type speed struct {
 
 // Start ...
 func (speed) Start(e world.Entity, lvl int) {
+	if lvl <= 0 {
+		return
+	}
 	speed := 1 + float64(lvl)*0.2
 	if l, ok := e.(living); ok {
 		l.SetSpeed(l.Speed() * speed)
@@ -23,6 +26,9 @@ func (speed) Start(e world.Entity, lvl int) {
 
 // End ...
 func (speed) End(e world.Entity, lvl int) {
+	if lvl <= 0 {
+		return
+	}
 	speed := 1 + float64(lvl)*0.2
 	if l, ok := e.(living); ok {
 		l.SetSpeed(l.Speed() / speed)

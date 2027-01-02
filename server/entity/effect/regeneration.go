@@ -16,8 +16,7 @@ type regeneration struct {
 
 // Apply applies health to the world.Entity passed if the duration of the effect is at the right tick.
 func (regeneration) Apply(e world.Entity, eff Effect) {
-	interval := max(50>>(eff.Level()-1), 1)
-	if eff.Tick()%interval == 0 {
+	if eff.due(50) {
 		if l, ok := e.(living); ok {
 			l.Heal(1, RegenerationHealingSource{})
 		}

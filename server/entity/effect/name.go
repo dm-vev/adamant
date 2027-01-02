@@ -1,6 +1,9 @@
 package effect
 
-import "strings"
+import (
+	"reflect"
+	"strings"
+)
 
 // names holds the effects by their names: the identifiers of Java's
 // mob_effect registry without the minecraft namespace, and fatal_poison,
@@ -21,11 +24,12 @@ var names = map[string]Type{
 	"freezing": Freezing,
 }
 
-// typeNames is the inverse of names.
-var typeNames = func() map[Type]string {
-	m := make(map[Type]string, len(names))
+// Named effects are stateless. A type key also permits looking up an
+// unnamed plugin effect with an unhashable value.
+var typeNames = func() map[reflect.Type]string {
+	m := make(map[reflect.Type]string, len(names))
 	for name, t := range names {
-		m[t] = name
+		m[reflect.TypeOf(t)] = name
 	}
 	return m
 }()
@@ -34,7 +38,7 @@ var typeNames = func() map[Type]string {
 // "hero_of_the_village", and false if the type has none, as effects
 // registered by plugins do.
 func Name(t Type) (string, bool) {
-	name, ok := typeNames[t]
+	name, ok := typeNames[reflect.TypeOf(t)]
 	return name, ok
 }
 

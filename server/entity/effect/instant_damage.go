@@ -3,7 +3,6 @@ package effect
 import (
 	"image/color"
 
-	"github.com/dm-vev/adamant/server/internal/gamedata"
 	"github.com/dm-vev/adamant/server/world"
 )
 
@@ -16,17 +15,7 @@ type instantDamage struct{}
 
 // Apply damages living entities, or heals undead entities (#minecraft:inverted_healing_and_harm).
 func (i instantDamage) Apply(e world.Entity, eff Effect) {
-	l, ok := e.(living)
-	if !ok {
-		return
-	}
-	if inv, _ := gamedata.EntityTypeTagContains("inverted_healing_and_harm", world.CanonicalEntityID(e)); inv {
-		base := 2 << eff.Level()
-		l.Heal(float64(base)*eff.potency, InstantHealingSource{})
-		return
-	}
-	base := 3 << eff.Level()
-	l.Hurt(float64(base)*eff.potency, InstantDamageSource{})
+	applyInstant(e, eff, false)
 }
 
 // RGBA ...
