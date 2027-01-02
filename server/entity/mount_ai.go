@@ -3,6 +3,7 @@ package entity
 import (
 	"math"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
@@ -12,116 +13,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// This file ports the goals of Java's AbstractHorse, Llama and TraderLlama,
-// the behaviours of CamelAi as goals, and the riding of AbstractHorse and
-// Camel.
-
-// registerGoals registers the goals of the species.
-func (b *mountBehaviour) registerGoals(m *Mob) {
-	switch {
-	case b.camel():
-		b.registerCamelGoals(m)
-	case b.llama():
-		b.registerLlamaGoals(m)
-	default:
-		b.registerHorseGoals(m)
-	}
-}
-
-// registerHorseGoals ports AbstractHorse.registerGoals with the
-// addBehaviourGoals of the horse species: skeleton horses neither float,
-// panic nor follow food, and zombie horses do not panic.
-func (b *mountBehaviour) registerHorseGoals(m *Mob) {
-	ai := m.AI
-	ai.Goals.Add(1, &runAroundLikeCrazyGoal{goalFlags: goalFlags{GoalMove}, mount: b})
-	ai.Goals.Add(2, newBreedGoal(1))
-	ai.Goals.Add(4, newFollowParentGoal(1))
-	ai.Goals.Add(6, newWaterAvoidingRandomStrollGoal(.7))
-	ai.Goals.Add(7, newLookAtPlayerGoal(6))
-	ai.Goals.Add(8, newRandomLookAroundGoal())
-	if b.horseRearing() {
-		ai.Goals.Add(9, &randomStandGoal{mount: b, nextStand: -400})
-	}
-	switch b.kind {
-	case mountSkeletonHorse:
-		ai.Goals.Add(1, &skeletonTrapGoal{mount: b})
-	case mountZombieHorse:
-		ai.Goals.Add(0, newFloatGoal(m))
-		ai.Goals.Add(3, newTemptGoal(1.25, (&Mount{Ent: m.Ent}).breedingFood, false))
-	default:
-		ai.Goals.Add(0, newFloatGoal(m))
-		// AbstractHorse.MountPanicGoal: a horse a mob steers does not panic.
-		b.panic = newPanicGoal(1.2)
-		b.panic.Causes = func(src world.DamageSource) bool { return !b.mobControlled() && panicCause(src) }
-		ai.Goals.Add(1, b.panic)
-		ai.Goals.Add(3, newTemptGoal(1.25, func(s item.Stack) bool {
-			return itemNamed(s, "minecraft:golden_carrot", "minecraft:golden_apple", "minecraft:enchanted_golden_apple")
-		}, false))
-	}
-}
-
-// registerLlamaGoals ports Llama.registerGoals and the goals TraderLlama
-// adds: trader llamas panic faster and defend their trader from those who
-// hurt it, zombies and illagers.
-func (b *mountBehaviour) registerLlamaGoals(m *Mob) {
-	ai := m.AI
-	ai.Goals.Add(0, newFloatGoal(m))
-	ai.Goals.Add(1, &runAroundLikeCrazyGoal{goalFlags: goalFlags{GoalMove}, mount: b})
-	ai.Goals.Add(2, &llamaFollowCaravanGoal{goalFlags: goalFlags{GoalMove}, mount: b, speed: 2.1})
-	ai.Goals.Add(3, newRangedAttackGoal(1.25, 40, 20, func(m *Mob, target world.Entity, _ float64) {
-		(&Mount{Ent: m.Ent}).spit(m.tx, target)
-	}))
-	b.panic = newPanicGoal(1.2)
-	ai.Goals.Add(3, b.panic)
-	ai.Goals.Add(4, newBreedGoal(1))
-	ai.Goals.Add(5, newTemptGoal(1.25, func(s item.Stack) bool { return itemNamed(s, "minecraft:hay_block") }, false))
-	ai.Goals.Add(6, newFollowParentGoal(1))
-	ai.Goals.Add(7, newWaterAvoidingRandomStrollGoal(.7))
-	ai.Goals.Add(8, newLookAtPlayerGoal(6))
-	ai.Goals.Add(9, newRandomLookAroundGoal())
-	ai.Targets.Add(1, llamaHurtByTargetGoal{newHurtByTargetGoal(), b})
-	// LlamaAttackWolfGoal spits at untamed wolves within a quarter of the
-	// follow range it can reach.
-	wolves := &nearestAttackableTargetGoal{targetGoal: newTargetGoal(false, true), RandomInterval: reducedTickDelay(16),
-		IsType: func(e world.Entity) bool { return e.H().Type() == entityWolfType },
-		Selector: func(_ *Mob, e world.Entity) bool {
-			w, ok := e.(*Wolf)
-			return ok && !w.Tamed()
-		}}
-	wolves.followScale = .25
-	ai.Targets.Add(2, wolves)
-	if b.kind != mountTraderLlama {
-		return
-	}
-	b.panic = newPanicGoal(2)
-	ai.Goals.Add(1, b.panic)
-	ai.Targets.Add(1, &traderLlamaDefendTraderGoal{targetGoal: newTargetGoal(false, false), stamp: -1})
-	ai.Targets.Add(2, newNearestAttackableTargetGoal(func(e world.Entity) bool {
-		id := e.H().Type().EncodeEntity()
-		return zombieClass[id] && id != "minecraft:zombified_piglin"
-	}, true))
-	ai.Targets.Add(2, newNearestAttackableTargetGoal(func(e world.Entity) bool {
-		switch e.H().Type().EncodeEntity() {
-		case "minecraft:pillager", "minecraft:vindicator", "minecraft:evoker", "minecraft:illusioner":
-			return true
-		}
-		return false
-	}, true))
-}
-
-// registerCamelGoals ports the controls of the constructor of Camel, whose
-// brain stands in for goals.
-func (b *mountBehaviour) registerCamelGoals(m *Mob) {
-	ai := m.AI
-	ai.MaxHeadYaw = 30
-	ai.nav.SetCanWalkOverFences(true)
-	ai.moveOverride = camelMoveControl{b}
-	ai.lookOverride = camelLookControl{b}
-}
-
 // playerController ports AbstractHorse.getControllingPassenger: a saddled
 // mount is steered by the player riding it first.
-func (b *mountBehaviour) playerController(tx *world.Tx) world.Entity {
+func (b *mountBase) playerController(tx *world.Tx) world.Entity {
 	if !b.controlled() {
 		return nil
 	}
@@ -135,21 +29,33 @@ func (b *mountBehaviour) playerController(tx *world.Tx) world.Entity {
 // travel ports LivingEntity.travelRidden for mounts a player steers, with
 // AbstractHorse.tickRidden, getRiddenInput and getRiddenSpeed, and
 // Camel.travel, which keeps a sitting camel in place.
-func (b *mountBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
-	refuse := b.refuseToMove(m.tx) && m.OnGround()
+func (b *mountBase) travel(m *Mob, input mgl64.Vec3) bool {
+	control, _ := m.Behaviour().(mountRideControl)
+	refuse := control != nil && control.refuseToMove(m.tx) && m.OnGround()
 	if c := b.playerController(m.tx); c != nil && m.Alive() {
-		b.tickRidden(m, c)
+		speed := b.movementSpeed
+		blocked := false
+		if control != nil {
+			control.tickRidden(m)
+			blocked = control.refuseToMove(m.tx)
+			speed = control.riddenSpeed(c)
+		}
+		if !blocked {
+			rot := c.Rotation()
+			m.data.Rot = cube.Rotation{rot.Yaw(), rot.Pitch() * .5}
+			m.AI.headYaw, m.AI.bodyYaw = rot.Yaw(), rot.Yaw()
+		}
 		strafe, forward := b.strafe*.5, b.forward
 		if forward <= 0 {
 			forward *= .25
 		}
-		if m.OnGround() && b.standCounter > 0 || b.refuseToMove(m.tx) {
+		if m.OnGround() && b.standCounter > 0 || blocked {
 			strafe, forward = 0, 0
 		}
 		if refuse {
 			m.data.Vel[0], m.data.Vel[2] = 0, 0
 		}
-		m.AI.travelRidden(m, mgl64.Vec3{strafe, 0, forward}, b.riddenSpeed(c))
+		m.AI.travelRidden(m, mgl64.Vec3{strafe, 0, forward}, speed)
 		return true
 	}
 	if !refuse {
@@ -165,48 +71,10 @@ func (b *mountBehaviour) travel(m *Mob, input mgl64.Vec3) bool {
 	return true
 }
 
-// tickRidden ports AbstractHorse.tickRidden and Camel.tickRidden: the mount
-// turns the way its rider looks unless it is a camel that sits, and riding
-// forward stands a sitting camel up.
-func (b *mountBehaviour) tickRidden(m *Mob, rider world.Entity) {
-	if b.camel() && b.forward > 0 && b.sitting && !b.inPoseTransition(m.tx) {
-		b.standUp(&Mount{Ent: m.Ent})
-	}
-	if b.refuseToMove(m.tx) {
-		return
-	}
-	rot := rider.Rotation()
-	m.data.Rot = cube.Rotation{rot.Yaw(), rot.Pitch() * .5}
-	m.AI.headYaw, m.AI.bodyYaw = rot.Yaw(), rot.Yaw()
-}
-
-// riddenSpeed ports getRiddenSpeed: the movement speed of the mount, and
-// for a camel that may dash 0.1 more while its rider sprints.
-func (b *mountBehaviour) riddenSpeed(rider world.Entity) float64 {
-	speed := b.movementSpeed
-	if b.camel() {
-		if s, ok := rider.(interface{ Sprinting() bool }); ok && s.Sprinting() && b.dashCooldown == 0 {
-			speed += .1
-		}
-	}
-	return speed
-}
-
 // immobile ports AbstractHorse.isImmobile and Llama.isImmobile: a horse
 // stands still while it eats or rears.
-func (b *mountBehaviour) immobile() bool {
-	if b.llama() {
-		return b.eating
-	}
+func (b *mountBase) immobile() bool {
 	return b.eating || b.standCounter > 0
-}
-
-// waterSlowDown ports getWaterSlowDown: skeleton horses swim faster.
-func (b *mountBehaviour) waterSlowDown() float64 {
-	if b.kind == mountSkeletonHorse {
-		return .96
-	}
-	return .8
 }
 
 // runAroundLikeCrazyGoal ports RunAroundLikeCrazyGoal: an untamed mount
@@ -215,7 +83,7 @@ func (b *mountBehaviour) waterSlowDown() float64 {
 // or bucks its rider off and grows more tempered.
 type runAroundLikeCrazyGoal struct {
 	goalFlags
-	mount *mountBehaviour
+	mount *mountBase
 	pos   mgl64.Vec3
 }
 
@@ -247,7 +115,7 @@ func (g *runAroundLikeCrazyGoal) Tick(m *Mob) {
 	}
 	mount := &Mount{Ent: m.Ent}
 	if rider, ok := b.passengers[0].Entity(m.tx); ok && isPlayerEntity(rider) {
-		if b.maxTemper() > 0 && int(m.Random().NextInt(int32(b.maxTemper()))) < b.temper {
+		if b.species.maxTemper > 0 && int(m.Random().NextInt(int32(b.species.maxTemper))) < b.temper {
 			if p, ok := rider.(interface{ UUID() uuid.UUID }); ok {
 				b.tameWithName(mount, p.UUID())
 			}
@@ -260,182 +128,6 @@ func (g *runAroundLikeCrazyGoal) Tick(m *Mob) {
 	mount.viewAction(TameAction{Succeeded: false})
 }
 
-// randomStandGoal ports RandomStandGoal: every 20 seconds and more often the
-// longer it waited, a horse rears up one time in ten.
-type randomStandGoal struct {
-	goalFlags
-	mount     *mountBehaviour
-	nextStand int
-}
-
-func (g *randomStandGoal) CanUse(m *Mob) bool {
-	g.nextStand++
-	if g.nextStand <= 0 || int(m.Random().NextInt(1000)) >= g.nextStand {
-		return false
-	}
-	g.nextStand = -400
-	return !g.mount.immobile() && m.Random().NextInt(10) == 0
-}
-
-func (g *randomStandGoal) Start(m *Mob) {
-	g.mount.standIfPossible(&Mount{Ent: m.Ent})
-	m.tx.PlaySound(m.data.Pos, sound.Event{Name: "ambient", Entity: m.H().Type().EncodeEntity()})
-}
-
-func (g *randomStandGoal) CanContinueToUse(*Mob) bool { return false }
-
-func (g *randomStandGoal) RequiresUpdateEveryTick() bool { return true }
-
-// llamaFollowCaravanGoal ports LlamaFollowCaravanGoal: a free llama joins
-// the end of a caravan within nine blocks, or starts one behind a leashed
-// llama, as long as a leashed llama leads it, and walks up to two blocks
-// behind the llama ahead of it.
-type llamaFollowCaravanGoal struct {
-	goalFlags
-	mount     *mountBehaviour
-	speed     float64
-	distCheck int
-}
-
-func (g *llamaFollowCaravanGoal) CanUse(m *Mob) bool {
-	b := g.mount
-	self := &Mount{Ent: m.Ent}
-	if self.leashed() || b.llamaState.caravanHead != nil {
-		return false
-	}
-	var closest *Mount
-	best := math.MaxFloat64
-	box := m.BBox().GrowVec3(mgl64.Vec3{9, 4, 9})
-	for _, pass := range [2]func(*Mount) bool{
-		func(o *Mount) bool { return o.b().llamaState.caravanHead != nil },
-		func(o *Mount) bool { return o.leashed() },
-	} {
-		for e := range m.tx.EntitiesWithin(box) {
-			o := mountFromEntity(e)
-			if o == nil || e.H() == m.H() || !o.b().llama() || o.b().llamaState.caravanTail != nil || !pass(o) {
-				continue
-			}
-			if d := m.DistanceToSqr(e); d <= best {
-				closest, best = o, d
-			}
-		}
-		if closest != nil {
-			break
-		}
-	}
-	if closest == nil || best < 4 || !closest.leashed() && !caravanLeashed(m.tx, closest, 1) {
-		return false
-	}
-	b.llamaState.caravanHead = closest.H()
-	closest.b().llamaState.caravanTail = m.H()
-	return true
-}
-
-func (g *llamaFollowCaravanGoal) CanContinueToUse(m *Mob) bool {
-	b := g.mount
-	head := llamaMount(m.tx, b.llamaState.caravanHead)
-	if head == nil || !caravanLeashed(m.tx, &Mount{Ent: m.Ent}, 0) {
-		return false
-	}
-	if m.DistanceToSqr(head) > 676 {
-		if g.speed <= 3 {
-			g.speed *= 1.2
-			g.distCheck = reducedTickDelay(40)
-			return true
-		}
-		if g.distCheck == 0 {
-			return false
-		}
-	}
-	if g.distCheck > 0 {
-		g.distCheck--
-	}
-	return true
-}
-
-func (g *llamaFollowCaravanGoal) Stop(m *Mob) {
-	g.mount.leaveCaravan(m.tx)
-	g.speed = 2.1
-}
-
-func (g *llamaFollowCaravanGoal) Tick(m *Mob) {
-	head := llamaMount(m.tx, g.mount.llamaState.caravanHead)
-	if head == nil || (&Mount{Ent: m.Ent}).leashedToKnot(m.tx) {
-		return
-	}
-	d := head.Position().Sub(m.data.Pos)
-	if d.Len() == 0 {
-		return
-	}
-	to := m.data.Pos.Add(d.Normalize().Mul(math.Max(d.Len()-2, 0)))
-	m.AI.nav.MoveToPos(m, to[0], to[1], to[2], g.speed)
-}
-
-// llamaHurtByTargetGoal ports Llama.LlamaHurtByTargetGoal: a llama spits at
-// whoever hurt it once and leaves it be.
-type llamaHurtByTargetGoal struct {
-	*hurtByTargetGoal
-	mount *mountBehaviour
-}
-
-func (g llamaHurtByTargetGoal) CanContinueToUse(m *Mob) bool {
-	if g.mount.llamaState.didSpit {
-		g.mount.llamaState.didSpit = false
-		return false
-	}
-	return g.hurtByTargetGoal.CanContinueToUse(m)
-}
-
-// traderLlamaDefendTraderGoal ports
-// TraderLlama.TraderLlamaDefendWanderingTraderGoal: a trader llama targets
-// whoever hurt the wandering trader holding its lead.
-type traderLlamaDefendTraderGoal struct {
-	targetGoal
-	attacker *world.EntityHandle
-	stamp    int64
-}
-
-func (g *traderLlamaDefendTraderGoal) CanUse(m *Mob) bool {
-	trader, ok := leashedTrader(m.Ent, m.tx)
-	if !ok {
-		return false
-	}
-	attacker, stamp, ok := trader.lastAttacker(m.tx)
-	if !ok || stamp == g.stamp || !g.canAttack(m, attacker, forCombat()) {
-		return false
-	}
-	g.attacker = attacker.H()
-	return true
-}
-
-func (g *traderLlamaDefendTraderGoal) Start(m *Mob) {
-	if attacker, ok := g.attacker.Entity(m.tx); ok {
-		m.SetTarget(attacker)
-	}
-	if trader, ok := leashedTrader(m.Ent, m.tx); ok {
-		if _, stamp, ok := trader.lastAttacker(m.tx); ok {
-			g.stamp = stamp
-		}
-	}
-	g.start()
-}
-
-func (g *traderLlamaDefendTraderGoal) CanContinueToUse(m *Mob) bool { return g.canContinue(m) }
-
-func (g *traderLlamaDefendTraderGoal) Stop(m *Mob) { g.stop(m) }
-
-// camelMoveControl ports CamelMoveControl: a sitting camel off its lead
-// that wants to walk somewhere stands up first.
-type camelMoveControl struct{ mount *mountBehaviour }
-
-func (c camelMoveControl) tick(m *Mob) {
-	b := c.mount
-	if m.AI.move.HasWanted() && m.Ent.HolderLeashID() == 0 && b.sitting && !b.inPoseTransition(m.tx) {
-		b.standUp(&Mount{Ent: m.Ent})
-	}
-	m.AI.move.tick(m)
-}
-
 // mountJumpPower ports LivingEntity.getJumpPower for the jump of a mount at
 // the charge passed.
 func mountJumpPower(m *Mob, strength, amount float64) float64 {
@@ -446,4 +138,210 @@ func mountJumpPower(m *Mob, strength, amount float64) float64 {
 func yawSinCos(yaw float64) (float64, float64) {
 	r := float64(float32(yaw) * float32(math.Pi/180))
 	return float64(vanilla.Sin(r)), float64(vanilla.Cos(r))
+}
+
+// mobControlled ports isMobControlled: zombie horses and camel husks ridden
+// by a mob let it steer.
+func (b *mountBase) mobControlled() bool {
+	if !b.species.mobSteered || b.passengers[0] == nil {
+		return false
+	}
+	return b.passengers[0].Type().EncodeEntity() != "minecraft:player"
+}
+
+// controlled reports whether a player steers the mount: a saddled mount
+// carrying a player first.
+func (b *mountBase) controlled() bool {
+	return b.saddled && b.riddenByPlayer()
+}
+
+// tickHorse ports what AbstractHorse.tick and aiStep do besides the AI: the
+// rearing of a horse ends after a second, and a mount heals now and then
+// and, unless it is a llama, lowers its head now and then to eat the grass
+// block it stands on for 50 ticks.
+func (b *mountBase) tickHorse(m *Mount, tx *world.Tx) {
+	if b.standCounter > 0 {
+		if b.standCounter--; b.standCounter == 0 {
+			m.updateState()
+		}
+	}
+	if m.Dead() {
+		return
+	}
+	r := b.ai.Mob(m.Ent, m).Random()
+	if r.NextInt(900) == 0 {
+		m.Heal(1, nil)
+	}
+
+	if !b.species.grazes {
+		return
+	}
+	if !b.eating && !b.vehicle() && r.NextInt(300) == 0 {
+		if _, grass := tx.Block(cube.PosFromVec3(m.Position()).Side(cube.FaceDown)).(block.Grass); grass {
+			b.eating = true
+			m.updateState()
+		}
+	}
+	if b.eating {
+		if b.eatingCounter++; b.eatingCounter > 50 {
+			b.eatingCounter, b.eating = 0, false
+			m.updateState()
+		}
+	}
+}
+
+// vehicle reports whether anything rides the mount.
+func (b *mountBase) vehicle() bool {
+	for _, h := range b.passengers {
+		if h != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// standIfPossible ports AbstractHorse.standIfPossible: the horse rears up for
+// a second, stopping eating.
+func (b *mountBase) standIfPossible(m *Mount) {
+	if !b.species.rears {
+		return
+	}
+	b.eating, b.eatingCounter, b.standCounter = false, 0, 20
+	m.updateState()
+}
+
+// makeMad ports AbstractHorse.makeMad: the horse rears up and neighs angrily.
+func (b *mountBase) makeMad(m *Mount) {
+	if b.standCounter > 0 {
+		return
+	}
+	b.standIfPossible(m)
+	m.tx.PlaySound(m.Position(), sound.Event{Name: "mad", Entity: m.H().Type().EncodeEntity()})
+}
+
+// tameWithName ports AbstractHorse.tameWithName.
+func (b *mountBase) tameWithName(m *Mount, owner uuid.UUID) {
+	b.owner, b.tamed = owner.String(), true
+	m.viewAction(TameAction{Succeeded: true})
+	m.updateState()
+}
+
+// modifyTemper ports AbstractHorse.modifyTemper.
+func (b *mountBase) modifyTemper(amount int) {
+	b.temper = max(0, min(b.temper+amount, b.species.maxTemper))
+}
+
+// feed applies a horse or llama food's healing, growth, temper and love effects.
+func (b *mountBase) feed(m *Mount, user item.User, heal float64, grow, temper int, love bool) bool {
+	used := false
+	if love && b.tamed && b.ageTicks == 0 && b.canFallInLove() {
+		used = true
+		b.setInLove(m, user)
+	}
+	if m.Health() < m.MaxHealth() && heal > 0 {
+		m.Heal(heal, FoodHealingSource{})
+		used = true
+	}
+	if b.canAgeUp() && grow > 0 {
+		ageUp(m, grow, false)
+		used = true
+	}
+	if temper > 0 && (used || !b.tamed) && b.temper < b.species.maxTemper {
+		b.modifyTemper(temper)
+		used = true
+	}
+	if used {
+		m.tx.EmitGameEvent(world.GameEventEat, m.Position(), world.GameEventContext{Source: m})
+	}
+	return used
+}
+
+// canAgeUp ports AgeableMob.canAgeUp: a baby that is not age locked, unless
+// it is a skeleton or zombie horse.
+func (b *mountBase) canAgeUp() bool {
+	return b.ageTicks < 0 && !b.breeding.ageLocked && b.species != skeletonHorseType && b.species != zombieHorseType
+}
+
+// canFallInLove ports Animal.canFallInLove, which zombie horses and camel
+// husks deny.
+func (b *mountBase) canFallInLove() bool {
+	return b.breeding.inLove <= 0 && b.species != zombieHorseType && b.species != camelHuskType && b.species != skeletonHorseType
+}
+
+// setInLove ports Animal.setInLove.
+func (b *mountBase) setInLove(m *Mount, user item.User) {
+	b.breeding.inLove = loveDuration
+	if p, ok := user.(interface{ UUID() uuid.UUID }); ok {
+		b.breeding.loveCause = p.UUID()
+	}
+	viewBreederAction(m, LoveHeartsAction{})
+	viewBreederState(m)
+}
+
+// canParent ports AbstractHorse.canParent: a tamed adult at full health
+// that nothing rides and that is in love.
+func (b *mountBase) canParent(m *Mount) bool {
+	return !b.vehicle() && b.tamed && b.ageTicks >= 0 && m.Health() >= m.MaxHealth() && b.breeding.InLove()
+}
+
+func (m *Mount) matesWith(partner breeder) bool {
+	other, ok := partner.(interface{ mount() *Mount })
+	if !ok {
+		return false
+	}
+	o := other.mount()
+	return m.mountData().canMate(o) && m.b().canParent(m) && o.b().canParent(o)
+}
+
+// mount returns the mount of a species wrapper.
+func (m *Mount) mount() *Mount { return m }
+
+// Attribute ranges of AbstractHorse.setOffspringAttributes.
+var (
+	horseHealthRange = [2]float64{15, 15 + 7 + 8}
+	horseJumpRange   = [2]float64{.4, .4 + .2*3}
+	horseSpeedRange  = [2]float64{.45 * .25, (.45 + .3*3) * .25}
+)
+
+func (m *Mount) breedOffspring(_ *world.Tx, partner breeder) *world.EntityHandle {
+	o := partner.(interface{ mount() *Mount }).mount()
+	c := m.mountData().offspring(m, o, randomOf(m.tx, m))
+	c.AgeTicks = babyStartAge
+	return c.spawn(babyAt(m))
+}
+
+// inheritedMountConfig mixes the parents' attributes before the family
+// chooses the offspring's markings or strength.
+func inheritedMountConfig(kind uint8, m, o *Mount, r *vanilla.Random) mountConfig {
+	b, ob := m.b(), o.b()
+	c := defaultMountConfig(kind)
+	c.MaxHealth = offspringAttribute(r, m.MaxHealth(), o.MaxHealth(), horseHealthRange)
+	c.Health = c.MaxHealth
+	c.JumpStrength = offspringAttribute(r, b.jumpStrength, ob.jumpStrength, horseJumpRange)
+	c.Speed = offspringAttribute(r, b.movementSpeed, ob.movementSpeed, horseSpeedRange)
+
+	return c
+}
+
+// offspringAttribute ports AbstractHorse.createOffspringAttribute: the
+// average of the parents, spread by their difference plus 15% of the range
+// either way and reflected back into the range.
+func offspringAttribute(rng *vanilla.Random, a, b float64, r [2]float64) float64 {
+	a, b = max(r[0], min(a, r[1])), max(r[0], min(b, r[1]))
+	margin := .15 * (r[1] - r[0])
+	spread := math.Abs(a-b) + margin*2
+	quality := (rng.NextDouble()+rng.NextDouble()+rng.NextDouble())/3 - .5
+	v := (a+b)/2 + spread*quality
+	switch {
+	case v > r[1]:
+		return r[1] - (v - r[1])
+	case v < r[0]:
+		return r[0] + (r[0] - v)
+	}
+	return v
+}
+
+// horseMaxHealth ports AbstractHorse.generateMaxHealth.
+func horseMaxHealth(random *vanilla.Random) float64 {
+	return float64(15 + random.NextInt(8) + random.NextInt(9))
 }

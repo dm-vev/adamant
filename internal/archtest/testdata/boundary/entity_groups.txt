@@ -12,6 +12,7 @@
 # Blank lines and lines starting with # are ignored. Entries are sorted.
 
 
+
 action.go core
 ai_behaviors.go ai
 ai_behaviors_jump.go ai
@@ -59,6 +60,7 @@ breeding.go passive
 breeze.go hostile
 breeze_ai.go hostile
 breeze_wind_charge.go projectile
+camel.go passive
 camel_ai.go passive
 canonical_nbt.go spawn
 cat.go passive
@@ -97,6 +99,7 @@ ender_pearl.go projectile
 enderman_ai.go hostile
 enderman_carry.go hostile
 ent.go core
+equine_horses.go passive
 evoker_fangs.go object
 experience.go object
 experience_orb.go object
@@ -146,6 +149,7 @@ level.go core
 lightning.go object
 lingering_potion.go projectile
 living.go core
+llama.go passive
 llama_ai.go passive
 magma_cube.go nether
 merchant.go villager
@@ -163,8 +167,8 @@ mob_kinetic.go core
 mob_knockback.go core
 mob_loot.go core
 mooshroom.go passive
-mount.go passive
 mount_ai.go ai
+mount_base.go passive
 move_tracker.go ai
 movement.go ai
 native_mob_nbt.go core

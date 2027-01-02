@@ -20,7 +20,7 @@ func TestShearsTakeEquipmentOffMounts(t *testing.T) {
 		conf.Saddled, conf.Tamed = true, true
 		e := tx.AddEntity(world.EntitySpawnOpts{Position: mgl64.Vec3{.5, 64, .5}}.New(horseType, conf))
 		horse := mountFromEntity(e)
-		horse.b().armor = item.NewStack(item.IronHorseArmour{}, 1)
+		horse.b().setBodyItem(item.NewStack(item.IronHorseArmour{}, 1))
 		dropped := func() []item.Stack {
 			var out []item.Stack
 			for e := range tx.Entities() {
@@ -30,7 +30,7 @@ func TestShearsTakeEquipmentOffMounts(t *testing.T) {
 			}
 			return out
 		}
-		if !horse.ShearEquipment(tx, nil) || !horse.b().armor.Empty() || !horse.b().saddled {
+		if !horse.ShearEquipment(tx, nil) || !horse.Armor().Empty() || !horse.b().saddled {
 			t.Fatal("shears did not take the armour off a saddled horse first")
 		}
 		if !horse.ShearEquipment(tx, nil) || horse.b().saddled {

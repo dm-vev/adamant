@@ -28,9 +28,8 @@ func (m *Mount) ShearEquipment(tx *world.Tx, user world.Entity) bool {
 		return false
 	}
 	seat := m.H().Type().BBox(m).Height() * .75
-	if !b.armor.Empty() {
-		armor := b.armor
-		b.armor = item.Stack{}
+	if armor := b.bodyItem(); !armor.Empty() {
+		b.setBodyItem(item.Stack{})
 		m.viewArmour(tx)
 		m.updateState()
 		shearOff(tx, m, user, armor, seat, "armor.unequip_generic")

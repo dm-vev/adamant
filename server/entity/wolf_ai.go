@@ -175,7 +175,7 @@ func (g wolfAvoidLlamaGoal) CanUse(m *Mob) bool {
 		return false
 	}
 	llama := mountFromEntity(e)
-	return llama != nil && llama.b().strength >= int(m.Random().NextInt(5))
+	return llama != nil && llama.Strength() >= int(m.Random().NextInt(5))
 }
 
 func (g wolfAvoidLlamaGoal) Start(m *Mob) {

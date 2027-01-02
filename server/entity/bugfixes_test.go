@@ -4,11 +4,11 @@ import (
 	"math"
 	"testing"
 
+	"github.com/dm-vev/adamant/net/nbt"
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
-	"github.com/dm-vev/adamant/net/nbt"
 )
 
 type stubOffhandUser struct {
@@ -66,14 +66,14 @@ func TestMountDropEquipmentClearsAndKeepsSlice(t *testing.T) {
 	t.Cleanup(func() { _ = w.Close() })
 	mustDo(t, w, func(tx *world.Tx) {
 		dm := tx.AddEntity(NewDonkey(world.EntitySpawnOpts{Position: mgl64.Vec3{0.5, 65, 0.5}})).(*donkey)
-		b := dm.b()
+		b := dm.Behaviour().(*equineBehaviour)
 		b.tamed, b.saddled = true, true
 		b.armor = item.NewStack(item.IronHorseArmour{}, 1)
 		gear := dm.gearInventory()
 		if !dm.attachChest(tx) {
 			t.Fatal("failed to attach chest to donkey")
 		}
-		inv := b.chestInventory()
+		inv := dm.Inventory()
 		if err := inv.SetItem(0, item.NewStack(item.Diamond{}, 3)); err != nil {
 			t.Fatal(err)
 		}
@@ -121,11 +121,11 @@ func TestMountNativeNBTPreservesDamagedAndNamedItems(t *testing.T) {
 	t.Parallel()
 	sword := item.NewStack(item.Sword{Tier: item.ToolTierDiamond}, 1).Damage(250).WithCustomName("Blade")
 	d := &world.EntityData{}
-	mt := mountType{kind: mountDonkey, native: "donkey", width: 1.3965, height: 1.5}
+	mt := donkeyType
 	cfg := defaultMountConfig(mountDonkey)
 	cfg.Chested = true
 	cfg.Apply(d)
-	b := d.Data.(*mountBehaviour)
+	b := d.Data.(*equineBehaviour)
 	b.chestItems = make([]item.Stack, b.chestSize())
 	b.chestItems[0] = sword
 
@@ -140,7 +140,7 @@ func TestMountNativeNBTPreservesDamagedAndNamedItems(t *testing.T) {
 	}
 	decoded := &world.EntityData{}
 	mt.DecodeNBT(roundTripped, decoded)
-	chest := decoded.Data.(*mountBehaviour).chestItems
+	chest := decoded.Data.(*equineBehaviour).chestItems
 	if len(chest) == 0 {
 		t.Fatal("decoded chestItems is empty")
 	}
