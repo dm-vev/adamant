@@ -73,13 +73,9 @@ func (b *drownedBehaviour) registerDrownedGoals(m *Mob) {
 	ai.Goals.Add(8, newRandomLookAroundGoal())
 	ai.Goals.Add(1, &drownedGoToWaterGoal{goalFlags: goalFlags{GoalMove}})
 	ai.Goals.Add(2, newDrownedTridentAttackGoal())
-	attack := newMeleeAttackGoal(1, false)
-	raiseArmTicks := 0
-	attack.OnTick = func(m *Mob, g *meleeAttackGoal) {
-		raiseArmTicks++
-		m.SetAggressive(raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
-	}
-	ai.Goals.Add(2, &drownedAttackGoal{zombieAttackGoal{meleeAttackGoal: attack, raiseArmTicks: &raiseArmTicks}})
+	attack := &drownedAttackGoal{}
+	attack.initAttack()
+	ai.Goals.Add(2, attack)
 	ai.Goals.Add(5, &drownedGoToBeachGoal{goalFlags: goalFlags{GoalMove | GoalJump}})
 	ai.Goals.Add(6, &drownedSwimUpGoal{})
 	ai.Goals.Add(7, newRandomStrollGoal(1))

@@ -551,3 +551,17 @@ var _ Interactable = (*CopperGolem)(nil)
 var _ = sound.Custom{}
 
 func (b *copperGolemBehaviour) effectManager() *EffectManager { return b.effects }
+
+// ShearIfReady ports CopperGolem.readyForShearing and shear: a copper golem
+// with a poppy on its antenna sheds it.
+func (c *CopperGolem) ShearIfReady(tx *world.Tx) bool {
+	b := c.b()
+	if c.Dead() || !inItemTag(b.antenna, "shearable_from_copper_golem") {
+		return false
+	}
+	tx.PlaySound(c.Position(), sound.Custom{Name: "entity.copper_golem.shear", Volume: 1, Pitch: 1})
+	antenna := b.antenna
+	b.antenna = item.Stack{}
+	dropShorn(tx, c.Position().Add(mgl64.Vec3{0, 1.5}), antenna)
+	return true
+}

@@ -170,16 +170,6 @@ func parrotTreePos(m *Mob) (mgl64.Vec3, bool) {
 	return mgl64.Vec3{}, false
 }
 
-// waterAvoidingRandomFlyingPos ports WaterAvoidingRandomFlyingGoal.getPosition:
-// a spot ahead of the mob hovering over the ground, or else in the air.
-func waterAvoidingRandomFlyingPos(m *Mob) (mgl64.Vec3, bool) {
-	dir := m.data.Rot.Vec3()
-	if pos, ok := hoverRandomPos(m, 8, 7, dir[0], dir[2], math.Pi/2, 3, 1); ok {
-		return pos, true
-	}
-	return airAndWaterRandomPos(m, 8, 4, -2, dir[0], dir[2], math.Pi/2)
-}
-
 // shoulderCarrier is implemented by players a parrot may sit on, as
 // ServerPlayer.setEntityOnShoulder.
 type shoulderCarrier interface {

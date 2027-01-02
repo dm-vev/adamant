@@ -1,8 +1,6 @@
 package entity
 
 import (
-	"encoding/binary"
-	"encoding/hex"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
@@ -209,56 +207,6 @@ func wolfVariantFromBedrock(v int32) (int, bool) {
 	}
 	return 0, false
 }
-func uuidString(value any) string {
-	var parts []int32
-	switch uuid := value.(type) {
-	case []int32:
-		parts = uuid
-	case [4]int32:
-		parts = uuid[:]
-	case []any:
-		if len(uuid) != 4 {
-			return ""
-		}
-		parts = make([]int32, 4)
-		for i, part := range uuid {
-			switch n := part.(type) {
-			case int32:
-				parts[i] = n
-			case int:
-				parts[i] = int32(n)
-			case int64:
-				parts[i] = int32(n)
-			default:
-				return ""
-			}
-		}
-	default:
-		return ""
-	}
-	if len(parts) != 4 {
-		return ""
-	}
-	raw := make([]byte, 16)
-	for i, part := range parts {
-		binary.BigEndian.PutUint32(raw[i*4:], uint32(part))
-	}
-	encoded := hex.EncodeToString(raw)
-	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
-}
-
 func uuidFromHalves(most, least int64) string {
 	return uuidString([]int32{int32(uint64(most) >> 32), int32(most), int32(uint64(least) >> 32), int32(least)})
-}
-
-func uuidIntArray(uuid string) []int32 {
-	raw, err := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
-	if err != nil || len(raw) != 16 {
-		return nil
-	}
-	parts := make([]int32, 4)
-	for i := range parts {
-		parts[i] = int32(binary.BigEndian.Uint32(raw[i*4:]))
-	}
-	return parts
 }

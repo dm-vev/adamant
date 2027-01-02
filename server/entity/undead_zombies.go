@@ -9,7 +9,6 @@ import (
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/go-gl/mathgl/mgl64"
 )
 
 var (
@@ -71,62 +70,6 @@ func (b *zombieState) afterAiStep(m *Mob) {
 	}
 }
 
-type zombieSpawnGroupData struct {
-	baby                  bool
-	canSpawnJockey        bool
-	triedToSpawnCamelHusk bool
-}
-
-// chickenJockey is how Zombie.finalizeSpawn makes a baby zombie a chicken
-// jockey.
-type chickenJockey int
-
-const (
-	noChickenJockey chickenJockey = iota
-	// nearbyChickenJockey rides a chicken near that nothing rides.
-	nearbyChickenJockey
-	// newChickenJockey rides a chicken that spawns with it.
-	newChickenJockey
-)
-
-// finalizeZombieSpawn ports what Zombie.finalizeSpawn decides for all
-// zombies. populate fills in the equipment of the kind, as its
-// populateDefaultEquipmentSlots does, before its spawn equipment may be
-// enchanted and, on Halloween, a pumpkin put on its head.
-func finalizeZombieSpawn(reason string, difficulty world.LocalDifficulty, r *vanilla.Random, group *world.EntitySpawnGroup, h equipmentHolder, populate func()) (baby, canBreakDoors, canPickupLoot bool, jockey chickenJockey) {
-	if r == nil {
-		return
-	}
-	if reason != "conversion" {
-		canPickupLoot = float64(r.NextFloat()) < .55*float64(difficulty.SpecialMultiplier())
-	}
-	data := (*zombieSpawnGroupData)(nil)
-	if group != nil {
-		data, _ = group.Data.(*zombieSpawnGroupData)
-	}
-	if data == nil {
-		data = &zombieSpawnGroupData{baby: r.NextFloat() < .05, canSpawnJockey: true}
-		if group != nil {
-			group.Data = data
-		}
-	}
-	baby = data.baby
-	if baby && data.canSpawnJockey {
-		if r.NextFloat() < .05 {
-			jockey = nearbyChickenJockey
-		} else if r.NextFloat() < .05 {
-			jockey = newChickenJockey
-		}
-	}
-	canBreakDoors = float64(r.NextFloat()) < float64(difficulty.SpecialMultiplier())*.1
-	if reason != "conversion" {
-		populate()
-		populateDefaultEnchantments(h, r, difficulty.SpecialMultiplier())
-	}
-	halloweenHead(h, r)
-	return
-}
-
 func (m *zombieMob) FinalizeSpawn(reason string, r *vanilla.Random) {
 	if r == nil {
 		return
@@ -174,31 +117,6 @@ func (m *zombieMob) FinalizeSpawn(reason string, r *vanilla.Random) {
 	}
 }
 
-// rideChickenJockey makes a baby zombie a chicken jockey as
-// Zombie.finalizeSpawn does: it gets on the first chicken near that nothing
-// rides, or on one that spawns with it.
-func rideChickenJockey(tx *world.Tx, rider world.Entity, jockey chickenJockey) {
-	var chicken *Chicken
-	switch jockey {
-	case nearbyChickenJockey:
-		box := rider.H().Type().BBox(rider).Translate(rider.Position()).GrowVec3(mgl64.Vec3{5, 3, 5})
-		for e := range tx.EntitiesWithin(box) {
-			if c, ok := e.(*Chicken); ok && !c.Dead() && len(passengersOf(tx, c)) == 0 {
-				chicken = c
-				break
-			}
-		}
-	case newChickenJockey:
-		opts := world.EntitySpawnOpts{Position: rider.Position(), Rotation: cube.Rotation{rider.Rotation().Yaw(), 0}, SpawnReason: "jockey"}
-		chicken, _ = tx.AddEntity(NewChicken(opts, ChickenBehaviourConfig{})).(*Chicken)
-	}
-	if chicken == nil {
-		return
-	}
-	chicken.behaviour().jockey = true
-	mobStartRiding(tx, rider, chicken, false)
-}
-
 func (m *zombieMob) finalizeHuskCamel(reason string, r *vanilla.Random) {
 	group := m.H().SpawnGroup()
 	if group == nil {
@@ -215,7 +133,8 @@ func (m *zombieMob) finalizeHuskCamel(reason string, r *vanilla.Random) {
 		return
 	}
 	pos := m.Position()
-	if !spawnNoCollision(m.tx, camelHuskType.BBox(nil).Translate(pos)) {
+	camelType, ok := DefaultRegistry.Lookup("minecraft:camel_husk")
+	if !ok || !spawnNoCollision(m.tx, camelType.BBox(nil).Translate(pos)) {
 		return
 	}
 	data.triedToSpawnCamelHusk = true
@@ -224,25 +143,16 @@ func (m *zombieMob) finalizeHuskCamel(reason string, r *vanilla.Random) {
 	}
 	m.state().main = item.NewStack(item.Spear{Tier: item.ToolTierIron}, 1)
 	opts := world.EntitySpawnOpts{Position: pos, Rotation: m.Rotation(), SpawnReason: "natural"}
-	entity := m.tx.AddEntity(NewCamelHusk(opts))
-	var camel *Mount
-	switch v := entity.(type) {
-	case *CamelHusk:
-		camel = v.Mount
-	case *Mount:
-		camel = v
-	}
-	if camel == nil {
+	camel, ok := m.tx.AddEntity(NewCamelHusk(opts)).(interface {
+		seatSpawnRider(int, world.Entity) bool
+	})
+	if !ok || !camel.seatSpawnRider(0, m) {
 		return
 	}
-	camel.b().passengers[0] = m.H()
-	seatRider(m, camel)
 	m.state().ridingLinkPending = true
 	rider := m.tx.AddEntity(NewParched(opts))
 	if parched, ok := rider.(*Parched); ok {
-		camel.b().passengers[1] = parched.H()
-		seatRider(parched, camel)
-		parched.state().ridingLinkPending = true
+		parched.state().ridingLinkPending = camel.seatSpawnRider(1, parched)
 	}
 }
 
@@ -312,15 +222,10 @@ func (b *zombieState) callReinforcements(m *hostileLiving, src world.DamageSourc
 	}
 	for range 50 {
 		pos := cube.Pos{x + nextInt(7, 40)*nextInt(-1, 1), y + nextInt(7, 40)*nextInt(-1, 1), z + nextInt(7, 40)*nextInt(-1, 1)}
-		if !spawnPositionOk(tx, b.kind, pos) || !checkSpawnRules(tx, b.kind, pos, r) {
+		if !canSpawnReinforcement(tx, t, b.kind, pos, r) {
 			continue
 		}
-		at := pos.Vec3()
-		box := t.BBox(nil).Translate(at)
-		if nearbyAlivePlayer(tx, at, 7) || livingEntityIn(tx, box) || !spawnNoCollision(tx, box) || liquidIn(tx, box) {
-			continue
-		}
-		handle := spawn(b.kind, world.EntitySpawnOpts{Position: at, SpawnReason: "reinforcement", SpawnSeed: r.NextLong()})
+		handle := spawn(b.kind, world.EntitySpawnOpts{Position: pos.Vec3(), SpawnReason: "reinforcement", SpawnSeed: r.NextLong()})
 		if handle == nil {
 			return
 		}
@@ -347,14 +252,8 @@ func (b *zombieState) registerGoals(m *Mob) {
 	ai := m.AI
 	ai.Goals.Add(8, newLookAtPlayerGoal(8))
 	ai.Goals.Add(8, newRandomLookAroundGoal())
-	attack := newMeleeAttackGoal(1, false)
-	raiseArmTicks := 0
-	attack.OnTick = func(m *Mob, g *meleeAttackGoal) {
-		raiseArmTicks++
-		m.SetAggressive(raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
-	}
 	ai.Goals.Add(2, newSpearUseGoal(1, 1, 10, 2))
-	ai.Goals.Add(3, &zombieAttackGoal{meleeAttackGoal: attack, raiseArmTicks: &raiseArmTicks})
+	ai.Goals.Add(3, newZombieAttackGoal())
 	ai.Goals.Add(7, newWaterAvoidingRandomStrollGoal(1))
 	if b.canBreakDoors {
 		ai.nav.SetCanOpenDoors(true)
@@ -372,23 +271,6 @@ func (b *zombieState) registerGoals(m *Mob) {
 		return ok && baby.Baby() && !pathWater(m.tx, cube.PosFromVec3(target.Position()))
 	}
 	ai.Targets.Add(5, turtles)
-}
-
-// zombieAttackGoal is Java's ZombieAttackGoal: a melee attack that lowers
-// the arms of the zombie when it stops.
-type zombieAttackGoal struct {
-	*meleeAttackGoal
-	raiseArmTicks *int
-}
-
-func (g *zombieAttackGoal) Start(m *Mob) {
-	g.meleeAttackGoal.Start(m)
-	*g.raiseArmTicks = 0
-}
-
-func (g *zombieAttackGoal) Stop(m *Mob) {
-	g.meleeAttackGoal.Stop(m)
-	m.SetAggressive(false)
 }
 
 // doHurtTarget ports Mob.doHurtTarget with the overrides of Zombie and Husk:

@@ -587,3 +587,24 @@ var _ PiercingWeaponTarget = (*nautilus)(nil)
 var _ VehicleInput = (*nautilus)(nil)
 var _ VehicleController = (*nautilus)(nil)
 var _ Interactable = (*nautilus)(nil)
+
+func (b *nautilusBehaviour) equipFromDispenser(tx *world.Tx, e saddleWearer, stack item.Stack) bool {
+	if !b.tamed || e.Age() < 0 || e.Dead() {
+		return false
+	}
+	switch it := stack.Item().(type) {
+	case item.Saddle:
+		if e.Saddled() {
+			return false
+		}
+		b.saddle = true
+		playSaddleEquip(tx, e, "item.nautilus_saddle_equip")
+		return true
+	case item.NautilusArmor:
+		// Both nautilus variants only require a non-nil user.
+		// The dispenser handles stack consumption.
+		wearer, ok := e.(BodyArmorable)
+		return ok && wearer.EquipBodyArmor(tx, e, it)
+	}
+	return false
+}

@@ -249,6 +249,11 @@ func evokerSummonVexes(m *Mob) {
 	}
 }
 
+type wololoSheep interface {
+	WoolColor() int
+	setWoolColor(item.Colour)
+}
+
 // evokerWololoSpellGoal ports Evoker.EvokerWololoSpellGoal: an idle evoker
 // turns a blue sheep red.
 type evokerWololoSpellGoal struct{ spellUseGoal }
@@ -262,7 +267,7 @@ func (g *evokerWololoSpellGoal) CanUse(m *Mob) bool {
 	c.rangeLimit = 16
 	var sheep []world.Entity
 	for e := range m.tx.EntitiesWithin(m.BBox().GrowVec3(mgl64.Vec3{16, 4, 16})) {
-		if s, ok := e.(*Sheep); ok && s.behaviour().color == sheepColor("blue") && c.test(m, e) {
+		if s, ok := e.(wololoSheep); ok && s.WoolColor() == int(item.ColourBlue().Uint8()) && c.test(m, e) {
 			sheep = append(sheep, e)
 		}
 	}
@@ -285,9 +290,7 @@ func (g *evokerWololoSpellGoal) Tick(m *Mob) {
 	}
 	if target := illagerOf(m).wololoTarget; target != nil {
 		if s, ok := target.Entity(m.tx); ok && entityAlive(s) {
-			sheep := s.(*Sheep)
-			sheep.behaviour().color = sheepColor("red")
-			sheep.updateState()
+			s.(wololoSheep).setWoolColor(item.ColourRed())
 		}
 	}
 	m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "entity.evoker.cast_spell", Volume: 1, Pitch: 1})

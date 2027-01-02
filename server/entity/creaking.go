@@ -366,12 +366,13 @@ func (s *creakingState) responsiblePlayer(src world.DamageSource, tx *world.Tx) 
 	}
 	if source != nil && source.H().Type().EncodeEntity() == "minecraft:player" {
 		s.lastHurtByPlayer, s.lastHurtByPlayerMemoryTime = source.H().UUID(), 100
-	} else if wolf, ok := source.(*Wolf); ok && wolf.Tamed() {
-		s.lastHurtByPlayer, _ = uuid.Parse(wolf.behaviour().ownerUUID)
-		if s.lastHurtByPlayer != uuid.Nil {
-			s.lastHurtByPlayerMemoryTime = 100
-		} else {
+	} else if c, ok := source.(killCreditor); ok {
+		if owner, credit := c.killCreditOwner(); credit {
+			s.lastHurtByPlayer, _ = uuid.Parse(owner)
 			s.lastHurtByPlayerMemoryTime = 0
+			if s.lastHurtByPlayer != uuid.Nil {
+				s.lastHurtByPlayerMemoryTime = 100
+			}
 		}
 	}
 	if s.lastHurtByPlayer == uuid.Nil {

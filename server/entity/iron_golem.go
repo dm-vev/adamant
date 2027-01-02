@@ -1,8 +1,6 @@
 package entity
 
 import (
-	"encoding/binary"
-
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
@@ -103,36 +101,6 @@ func (ironGolemType) EncodeNBT(d *world.EntityData) map[string]any {
 		delete(state, "AngryAt")
 	}
 	return mergeNativeMobExtraState(native, state)
-}
-
-func golemUUIDNBT(raw string) []int32 {
-	id, err := uuid.Parse(raw)
-	if err != nil {
-		return nil
-	}
-	return []int32{int32(binary.BigEndian.Uint32(id[0:4])), int32(binary.BigEndian.Uint32(id[4:8])), int32(binary.BigEndian.Uint32(id[8:12])), int32(binary.BigEndian.Uint32(id[12:16]))}
-}
-
-func golemUUIDString(raw any) string {
-	parts, ok := raw.([]int32)
-	if !ok || len(parts) != 4 {
-		if text, ok := raw.(string); ok {
-			id, err := uuid.Parse(text)
-			if err == nil {
-				return id.String()
-			}
-		}
-		return ""
-	}
-	var bytes [16]byte
-	for i, part := range parts {
-		binary.BigEndian.PutUint32(bytes[i*4:], uint32(part))
-	}
-	id, err := uuid.FromBytes(bytes[:])
-	if err != nil {
-		return ""
-	}
-	return id.String()
 }
 
 type ironGolem struct{ *Ent }

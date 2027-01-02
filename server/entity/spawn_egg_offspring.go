@@ -1,8 +1,6 @@
 package entity
 
 import (
-	"strings"
-
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -27,7 +25,9 @@ func spawnEggOffspring(tx *world.Tx, parent, spawner world.Entity) *world.Entity
 	if b, ok := parent.(breeder); ok && !spawnEggNoOffspring[id] {
 		h = b.breedOffspring(tx, b)
 	}
-	if v, ok := parent.(*Villager); ok {
+	if v, ok := parent.(interface {
+		eggOffspring(*world.Tx) *world.EntityHandle
+	}); ok {
 		h = v.eggOffspring(tx)
 	}
 	if h == nil {
@@ -74,16 +74,4 @@ func spawnEggBabyNBT(tx *world.Tx, parent world.Entity, id string) map[string]an
 		return nil
 	}
 	return data
-}
-
-// eggOffspring ports Villager.getBreedOffspring with itself as the partner:
-// the baby takes the biome's type half of the time, otherwise the parent's.
-func (v *Villager) eggOffspring(tx *world.Tx) *world.EntityHandle {
-	biome := world.CanonicalBiomeName(tx.Biome(cube.PosFromVec3(v.Position())))
-	variant := templateVillagerType("minecraft:" + strings.TrimPrefix(biome, "minecraft:"))
-	if tx.RegionRandom().NextDouble() >= 0.5 {
-		variant = v.Variant()
-	}
-	conf := villagerBehaviourConfig{Profession: "minecraft:none", Type: variant, Level: 1, Age: newbornAge, Finalized: true}
-	return world.EntitySpawnOpts{Position: v.Position()}.New(v.H().Type(), conf)
 }

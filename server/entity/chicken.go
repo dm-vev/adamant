@@ -293,3 +293,5 @@ func (c *Chicken) baseExperience() (int, bool) {
 // removesWhenFarAway ports Chicken.removeWhenFarAway: a chicken jockey leaves
 // when far from players.
 func (c *Chicken) removesWhenFarAway() bool { return c.behaviour().jockey }
+
+func (c *Chicken) markChickenJockey() { c.behaviour().jockey = true }

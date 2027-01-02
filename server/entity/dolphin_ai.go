@@ -391,11 +391,7 @@ func (g *dolphinJumpGoal) Tick(m *Mob) {
 func dolphinItems(m *Mob) []world.Entity {
 	var items []world.Entity
 	for e := range m.tx.EntitiesWithin(m.BBox().Grow(8)) {
-		i, ok := e.(*Ent)
-		if !ok || i.H().Type() != ItemType {
-			continue
-		}
-		if b, ok := i.Behaviour().(*ItemBehaviour); ok && b.pickupDelay == 0 && aquaticTouchesWater(m.tx, e) {
+		if _, ok := readyGroundItem(e); ok && aquaticTouchesWater(m.tx, e) {
 			items = append(items, e)
 		}
 	}

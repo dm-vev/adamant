@@ -247,8 +247,8 @@ func (b *breeze) DeflectProjectile(projectile *Ent, movement *Movement, velocity
 	}
 	reflected := velocity.Mul(-1)
 	projectile.SetVelocity(reflected)
-	behaviour.conf.Owner = b.H()
-	behaviour.leftOwner = false
+	var deflected deflectableProjectile = behaviour
+	deflected.resetProjectileOwner(b.H())
 	movement.vel = reflected
 	movement.dvel = reflected.Sub(velocity)
 	movement.rot = cube.Rotation{

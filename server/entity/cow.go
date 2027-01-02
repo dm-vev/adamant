@@ -1,7 +1,6 @@
 package entity
 
 import (
-	"maps"
 	"strings"
 
 	"github.com/dm-vev/adamant/server/block/cube"
@@ -38,26 +37,6 @@ func (cowType) BBox(entity world.Entity) cube.BBox {
 		return cube.Box(-0.225, 0, -0.225, 0.225, 0.7, 0.225)
 	}
 	return cube.Box(-0.45, 0, -0.45, 0.45, 1.4, 0.45)
-}
-
-// mobStateWithFallback returns a read-only view for decoding. A save may have
-// only a few tags in adamant:state and the rest at the root. Explicit zeros
-// and false flags in the state take precedence.
-func mobStateWithFallback(m map[string]any, aliases ...[2]string) map[string]any {
-	state := readNativeMobExtraState(m)
-	if state == nil {
-		return m
-	}
-	out := maps.Clone(m)
-	// Resolve the source of a field before choosing between its spellings.
-	for _, pair := range aliases {
-		if state[pair[0]] != nil || state[pair[1]] != nil {
-			delete(out, pair[0])
-			delete(out, pair[1])
-		}
-	}
-	maps.Copy(out, state)
-	return out
 }
 
 // mobHealthFromNBT reads the current and maximum health independently, as

@@ -254,9 +254,8 @@ type shulkerBulletConf struct {
 }
 
 func (c shulkerBulletConf) Apply(data *world.EntityData) {
-	projectile := ProjectileBehaviourConfig{
+	var conf fixedDamageProjectileConfig = ProjectileBehaviourConfig{
 		Owner: c.owner, Gravity: 0, Drag: 0, Damage: 4,
-		damageCalculator: func(float64, float64, bool, int) float64 { return 4 },
 		Hit: func(e *Ent, tx *world.Tx, hit trace.Result) {
 			if result, ok := hit.(trace.EntityResult); ok {
 				if living, ok := result.Entity().(Living); ok {
@@ -268,8 +267,11 @@ func (c shulkerBulletConf) Apply(data *world.EntityData) {
 			tx.AddParticle(e.Position(), particle.HugeExplosion{})
 			tx.PlaySound(e.Position(), sound.Custom{Name: "entity.shulker_bullet.hit", Volume: 1, Pitch: 1})
 		},
-	}.New()
-	data.Data = &shulkerBulletBehaviour{owner: c.owner, target: c.target, avoid: c.avoid, projectile: projectile, steps: -1}
+	}
+	data.Data = &shulkerBulletBehaviour{
+		owner: c.owner, target: c.target, avoid: c.avoid,
+		projectile: conf.newWithFixedDamage(), steps: -1,
+	}
 }
 
 type shulkerBulletBehaviour struct {

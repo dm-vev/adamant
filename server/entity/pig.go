@@ -509,3 +509,14 @@ var _ Linker = (*Pig)(nil)
 var _ Interactable = (*Pig)(nil)
 
 func (b *pigBehaviour) effectManager() *EffectManager { return b.effects }
+
+// dispenserEquip ports LivingEntity.canEquipWithDispenser and
+// Pig.canDispenserEquipIntoSlot: an adult pig takes a saddle, which it does not
+// wear yet, whether tame or not.
+func (p *Pig) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
+	if _, saddle := stack.Item().(item.Saddle); !saddle || !p.Saddle() {
+		return false
+	}
+	playSaddleEquip(tx, p, "entity.pig.saddle")
+	return true
+}

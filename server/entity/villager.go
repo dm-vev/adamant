@@ -618,3 +618,15 @@ var _ Living = (*Villager)(nil)
 var _ Merchant = (*Villager)(nil)
 var _ Interactable = (*Villager)(nil)
 var _ Collector = (*Villager)(nil)
+
+// eggOffspring ports Villager.getBreedOffspring with itself as the partner:
+// the baby takes the biome's type half of the time, otherwise the parent's.
+func (v *Villager) eggOffspring(tx *world.Tx) *world.EntityHandle {
+	biome := world.CanonicalBiomeName(tx.Biome(cube.PosFromVec3(v.Position())))
+	variant := villagerTypeForBiome(biome)
+	if tx.RegionRandom().NextDouble() >= 0.5 {
+		variant = v.Variant()
+	}
+	conf := villagerBehaviourConfig{Profession: "minecraft:none", Type: variant, Level: 1, Age: newbornAge, Finalized: true}
+	return world.EntitySpawnOpts{Position: v.Position()}.New(v.H().Type(), conf)
+}

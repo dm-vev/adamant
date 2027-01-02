@@ -8,6 +8,7 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube/trace"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -238,3 +239,15 @@ func (golemFireDamage) IgnoreTotem() bool         { return false }
 
 var _ Living = (*snowGolem)(nil)
 var _ world.EntityType = snowGolemType{}
+
+// ShearIfReady ports SnowGolem.readyForShearing and shear: a snow golem that
+// wears its pumpkin sheds it.
+func (m *snowGolem) ShearIfReady(tx *world.Tx) bool {
+	if m.Dead() || !m.HasPumpkin() {
+		return false
+	}
+	m.SetPumpkin(false)
+	tx.PlaySound(m.Position(), sound.Custom{Name: "entity.snow_golem.shear", Volume: 1, Pitch: 1})
+	dropShorn(tx, EyePosition(m), item.NewStack(block.Pumpkin{Carved: true}, 1))
+	return true
+}

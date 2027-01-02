@@ -397,3 +397,5 @@ type Collector interface {
 	// collect any items in the first place.
 	Collect(stack item.Stack) (n int, ok bool)
 }
+
+func (i *ItemBehaviour) pickupReady() bool { return i.pickupDelay == 0 }

@@ -108,6 +108,12 @@ func (conf ProjectileBehaviourConfig) Apply(data *world.EntityData) {
 	data.Data = conf.New()
 }
 
+// newWithFixedDamage uses Damage directly for hits at any velocity.
+func (conf ProjectileBehaviourConfig) newWithFixedDamage() *ProjectileBehaviour {
+	conf.damageCalculator = func(damage, _ float64, _ bool, _ int) float64 { return damage }
+	return conf.New()
+}
+
 // ownerHandle returns the handle of the owner of a projectile, or nil if it has
 // none, as a projectile a dispenser or a command creates.
 func ownerHandle(owner world.Entity) *world.EntityHandle {

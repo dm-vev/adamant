@@ -123,10 +123,10 @@ type sulfurCubeBehaviour struct {
 	ai      MobAI
 	cubeAI
 	size, age, pickupTimer, pushSoundCooldown, fuse, maxFuse int
-	fromBucket, dead                                bool
-	bodyItem                                        item.Stack
-	archetype                                       *sulfurCubeArchetype
-	tempt                                           *temptGoal
+	fromBucket, dead                                         bool
+	bodyItem                                                 item.Stack
+	archetype                                                *sulfurCubeArchetype
+	tempt                                                    *temptGoal
 	// goalsRegistered reports if the cube has goals, which it drops while
 	// it holds a block.
 	goalsRegistered bool
@@ -283,7 +283,7 @@ func (s *SulfurCube) die(src world.DamageSource) {
 			zd := (float64(i/2) - .5) * offset
 			// SulfurCube.setUpSplitCube makes the halves babies.
 			opts := world.EntitySpawnOpts{Position: s.Position().Add(mgl64.Vec3{xd, .5, zd}), Rotation: cube.Rotation{float64(r.NextFloat()) * 360, 0}, SpawnReason: "triggered", SpawnFinalized: true}
-			s.tx.AddEntity(opts.New(SulfurCubeType, SulfurCubeBehaviourConfig{Size: b.size / 2, Age: babyStartAge}))
+			s.tx.AddEntity(opts.New(SulfurCubeType, SulfurCubeBehaviourConfig{Size: b.size / 2, Age: newbornAge}))
 		}
 	}
 	_ = s.CloseIn(s.tx)
@@ -617,3 +617,5 @@ func (s *SulfurCube) canFreeze() bool { return s.b().bodyItem.Empty() }
 func (s *SulfurCube) canBreatheUnderwater() bool {
 	return !s.Behaviour().(*sulfurCubeBehaviour).bodyItem.Empty()
 }
+
+func (s *SulfurCube) Baby() bool { return s.b().age < 0 }

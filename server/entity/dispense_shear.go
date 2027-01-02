@@ -1,9 +1,7 @@
 package entity
 
 import (
-	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -60,14 +58,6 @@ func shearOffLeashes(tx *world.Tx, e world.Entity, by world.Entity) bool {
 	return true
 }
 
-// dropShorn spawns what an entity sheds when it is sheared at the position
-// given, as spawnAtLocation does: one item to an entity.
-func dropShorn(tx *world.Tx, at mgl64.Vec3, shorn item.Stack) {
-	for range shorn.Count() {
-		tx.AddEntity(NewItemDrop(tx, world.EntitySpawnOpts{Position: at}, shorn.Grow(1-shorn.Count())))
-	}
-}
-
 // ShearIfReady ports Sheep.readyForShearing and shear: a sheep that is not a
 // lamb and has its fleece loses it.
 func (s *Sheep) ShearIfReady(tx *world.Tx) bool {
@@ -94,32 +84,6 @@ func (m *Mooshroom) ShearIfReady(tx *world.Tx) bool {
 	at := m.Position().Add(mgl64.Vec3{0, m.H().Type().BBox(m).Height()})
 	tx.PlaySound(m.Position(), sound.Custom{Name: "entity.mooshroom.shear", Volume: 1, Pitch: 1})
 	dropShorn(tx, at, m.Shear(tx))
-	return true
-}
-
-// ShearIfReady ports SnowGolem.readyForShearing and shear: a snow golem that
-// wears its pumpkin sheds it.
-func (m *snowGolem) ShearIfReady(tx *world.Tx) bool {
-	if m.Dead() || !m.HasPumpkin() {
-		return false
-	}
-	m.SetPumpkin(false)
-	tx.PlaySound(m.Position(), sound.Custom{Name: "entity.snow_golem.shear", Volume: 1, Pitch: 1})
-	dropShorn(tx, EyePosition(m), item.NewStack(block.Pumpkin{Carved: true}, 1))
-	return true
-}
-
-// ShearIfReady ports CopperGolem.readyForShearing and shear: a copper golem
-// with a poppy on its antenna sheds it.
-func (c *CopperGolem) ShearIfReady(tx *world.Tx) bool {
-	b := c.b()
-	if c.Dead() || !inItemTag(b.antenna, "shearable_from_copper_golem") {
-		return false
-	}
-	tx.PlaySound(c.Position(), sound.Custom{Name: "entity.copper_golem.shear", Volume: 1, Pitch: 1})
-	antenna := b.antenna
-	b.antenna = item.Stack{}
-	dropShorn(tx, c.Position().Add(mgl64.Vec3{0, 1.5}), antenna)
 	return true
 }
 

@@ -3,6 +3,7 @@ package entity
 import (
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/block/cube/trace"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 	"github.com/google/uuid"
@@ -304,11 +305,23 @@ func creakingLookingAt(e *Ent, p world.Entity, tx *world.Tx) bool {
 		if to.Len() == 0 || direction.Dot(to.Normalize()) <= .5 {
 			continue
 		}
-		if dragonLineOfSight(tx, origin, target) {
+		if creakingSightClear(tx, origin, target) {
 			return true
 		}
 	}
 	return false
+}
+
+// creakingSightClear treats an unloaded block as opaque and never loads
+// chunks while checking a player's view.
+func creakingSightClear(tx *world.Tx, from, to mgl64.Vec3) bool {
+	clear := true
+	trace.TraverseBlocks(from, to, func(pos cube.Pos) bool {
+		b, loaded := tx.BlockLoaded(pos)
+		clear = loaded && !trace.BlockIntersects(pos, tx, b, from, to)
+		return clear
+	})
+	return clear
 }
 
 // stuckInPlayer ports Creaking.playerIsStuckInYou: the eyes of a player

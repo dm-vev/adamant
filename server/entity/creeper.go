@@ -1,13 +1,17 @@
 package entity
 
 import (
+	"time"
+
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 const defaultCreeperFuse = 30
@@ -241,4 +245,21 @@ func (g *swellGoal) Tick(m *Mob) {
 	default:
 		s.setSwellDir(m.Ent, 1)
 	}
+}
+
+// newCreeperCloud returns the cloud Creeper.spawnLingeringCloud leaves of
+// the effects of an exploding creeper: radius 2.5 shrinking by 0.5 a use
+// and 2.5/300 a tick for 300 ticks after a wait of 10, a quarter of the
+// effects' durations.
+func newCreeperCloud(pos mgl64.Vec3, effects []effect.Effect) *world.EntityHandle {
+	return newCloud(world.EntitySpawnOpts{Position: pos}, AreaEffectCloudBehaviourConfig{
+		Radius:             2.5,
+		RadiusUseGrowth:    -0.5,
+		RadiusTickGrowth:   -2.5 / 300,
+		Duration:           15 * time.Second,
+		ReapplicationDelay: time.Second,
+		WaitTime:           time.Second / 2,
+		DurationScale:      0.25,
+		Effects:            effects,
+	})
 }

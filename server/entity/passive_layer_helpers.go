@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"math"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
@@ -137,4 +139,177 @@ func sheepColourForClimate(random *vanilla.Random, climate string) int {
 		return 6
 	}
 	return common
+}
+
+// dropShorn spawns what an entity sheds when it is sheared at the position
+// given, as spawnAtLocation does: one item to an entity.
+func dropShorn(tx *world.Tx, at mgl64.Vec3, shorn item.Stack) {
+	for range shorn.Count() {
+		tx.AddEntity(NewItemDrop(tx, world.EntitySpawnOpts{Position: at}, shorn.Grow(1-shorn.Count())))
+	}
+}
+
+// playSaddleEquip plays the sound a mob makes when it is saddled, as
+// LivingEntity.onEquipItem does with the getEquipSound of the mob: Pig and
+// Strider override the horse saddle sound of the Equippable of a saddle with
+// their own.
+func playSaddleEquip(tx *world.Tx, e world.Entity, name string) {
+	tx.PlaySound(e.Position(), sound.Custom{Name: name, Volume: 1, Pitch: 1})
+}
+
+// shootVelocity ports Projectile.getMovementToShoot: the direction, spread
+// by a triangular distribution growing with the uncertainty, at the power
+// passed.
+func shootVelocity(r *vanilla.Random, d mgl64.Vec3, power, uncertainty float64) mgl64.Vec3 {
+	spread := .0172275 * uncertainty
+	triangle := func() float64 { return spread * (r.NextDouble() - r.NextDouble()) }
+	return d.Normalize().Add(mgl64.Vec3{triangle(), triangle(), triangle()}).Mul(power)
+}
+
+// waterAvoidingRandomFlyingPos ports WaterAvoidingRandomFlyingGoal.getPosition:
+// a spot ahead of the mob hovering over the ground, or else in the air.
+func waterAvoidingRandomFlyingPos(m *Mob) (mgl64.Vec3, bool) {
+	dir := m.data.Rot.Vec3()
+	if pos, ok := hoverRandomPos(m, 8, 7, dir[0], dir[2], math.Pi/2, 3, 1); ok {
+		return pos, true
+	}
+	return airAndWaterRandomPos(m, 8, 4, -2, dir[0], dir[2], math.Pi/2)
+}
+
+// tickWaterSensitive ports the damage water deals in LivingEntity.aiStep to
+// mobs sensitive to water while they stand in water or rain.
+func tickWaterSensitive(m *Mob) {
+	top := mgl64.Vec3{m.data.Pos[0], m.BBox().Max()[1], m.data.Pos[2]}
+	if m.InWater() || m.tx.RainingAt(m.BlockPos()) || m.tx.RainingAt(cube.PosFromVec3(top)) {
+		if l, ok := m.Self.(Living); ok {
+			l.Hurt(1, DrowningDamageSource{})
+		}
+	}
+}
+
+// nearbyAlivePlayer ports Level.hasNearbyAlivePlayer.
+func nearbyAlivePlayer(tx *world.Tx, pos mgl64.Vec3, dist float64) bool {
+	for p := range tx.Players() {
+		if !spectator(p) && entityAlive(p) && p.Position().Sub(pos).LenSqr() < dist*dist {
+			return true
+		}
+	}
+	return false
+}
+
+// neutralMob is implemented by the behaviours of mobs angered as Java's
+// NeutralMob.
+type neutralMob interface {
+	forgetCurrentTargetAndRefreshUniversalAnger(m *Mob)
+}
+
+// resetUniversalAngerTargetGoal makes a mob hit by a player angry at all
+// players under the universal_anger game rule, ported from Java's
+// ResetUniversalAngerTargetGoal.
+type resetUniversalAngerTargetGoal struct {
+	goalFlags
+	lastHurtByPlayer int
+	// alertSameType makes the mobs of the same type around angry at all
+	// players too.
+	alertSameType bool
+}
+
+func (g *resetUniversalAngerTargetGoal) CanUse(m *Mob) bool {
+	if !m.tx.World().GameRuleBool("universal_anger") {
+		return false
+	}
+	attacker, timestamp := m.LastHurtBy()
+	return attacker != nil && isPlayerEntity(attacker) && timestamp > g.lastHurtByPlayer
+}
+
+func (g *resetUniversalAngerTargetGoal) Start(m *Mob) {
+	_, g.lastHurtByPlayer = m.LastHurtBy()
+	if n, ok := m.Behaviour().(neutralMob); ok {
+		n.forgetCurrentTargetAndRefreshUniversalAnger(m)
+	}
+	if !g.alertSameType {
+		return
+	}
+	r := m.AI.FollowRange
+	for e := range m.tx.EntitiesWithin(m.BBox().GrowVec3(mgl64.Vec3{r, 10, r})) {
+		if e.H() == m.H() || e.H().Type() != m.H().Type() || spectator(e) {
+			continue
+		}
+		if other, ok := mobOf(e); ok {
+			if n, ok := other.Behaviour().(neutralMob); ok {
+				n.forgetCurrentTargetAndRefreshUniversalAnger(other)
+			}
+		}
+	}
+}
+
+// newUniversalAngerGoal gives each neutral mob its own hit timestamp.
+// Wolves, bees and zombified piglins alert nearby members of their species.
+func newUniversalAngerGoal(alertSameType bool) Goal {
+	return &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: alertSameType}
+}
+
+// spawnNoCollision ports Level.noCollision for a spawn box: no block and no
+// boat or shulker collides with it. Like BlockCollisions, which skips the
+// cells of chunks that are not loaded, it takes those for empty: the cells it
+// searches a block further than the box include those of the chunk beside the
+// one a mob spawns at the edge of, which a newly generated chunk may have no
+// neighbours loaded for.
+func spawnNoCollision(tx *world.Tx, box cube.BBox) bool {
+	for x := int(math.Floor(box.Min()[0])) - 1; x <= int(math.Ceil(box.Max()[0])); x++ {
+		for y := int(math.Floor(box.Min()[1])) - 1; y <= int(math.Ceil(box.Max()[1])); y++ {
+			for z := int(math.Floor(box.Min()[2])) - 1; z <= int(math.Ceil(box.Max()[2])); z++ {
+				pos := cube.Pos{x, y, z}
+				b, ok := tx.BlockLoaded(pos)
+				if !ok {
+					continue
+				}
+				for _, bb := range b.Model().BBox(pos, tx) {
+					if bb.Translate(pos.Vec3()).IntersectsWith(box) {
+						return false
+					}
+				}
+			}
+		}
+	}
+	for e := range tx.EntitiesWithin(box) {
+		switch e.H().Type().EncodeEntity() {
+		case "minecraft:boat", "minecraft:chest_boat", "minecraft:shulker":
+			if e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// zombieAttackGoal is Java's ZombieAttackGoal: a melee attack that lowers
+// the arms of the zombie when it stops.
+type zombieAttackGoal struct {
+	*meleeAttackGoal
+	raiseArmTicks int
+}
+
+func newZombieAttackGoal() *zombieAttackGoal {
+	goal := &zombieAttackGoal{}
+	goal.initAttack()
+	return goal
+}
+
+func (goal *zombieAttackGoal) initAttack() {
+	goal.meleeAttackGoal = newMeleeAttackGoal(1, false)
+	goal.OnTick = func(m *Mob, g *meleeAttackGoal) {
+		goal.raiseArmTicks++
+		m.SetAggressive(goal.raiseArmTicks >= 5 && g.TicksUntilNextAttack() < g.AttackInterval()/2)
+	}
+}
+
+func (g *zombieAttackGoal) Start(m *Mob) {
+	g.meleeAttackGoal.Start(m)
+	g.raiseArmTicks = 0
+}
+
+func (g *zombieAttackGoal) Stop(m *Mob) {
+	g.meleeAttackGoal.Stop(m)
+	m.SetAggressive(false)
 }

@@ -4589,6 +4589,7 @@ server/entity.Drowned	server/entity.VehicleInput	value
 server/entity.Drowned	server/entity.knockBackable	value
 server/entity.Drowned	server/entity.mobPersistenceRequired	value
 server/entity.Drowned	server/entity.moveTracked	value
+server/entity.Drowned	server/entity.saddleWearer	value
 server/entity.Drowned	server/entity.seatHolder	value
 server/entity.Drowned	server/entity.teleporter	value
 server/entity.Drowned	server/entity/effect.living	value
@@ -4959,6 +4960,7 @@ server/entity.Husk	server/world.Prefetcher	value
 server/entity.Husk	server/world.TickerEntity	value
 server/entity.IndirectMagicDamageSource	server/world.DamageSource	value
 server/entity.ItemBehaviour	server/entity.Behaviour	*
+server/entity.ItemBehaviour	server/entity.groundItem	*
 server/entity.ItemBehaviour	server/entity.lootItem	*
 server/entity.ItemBehaviour	server/entity.mutableItemStack	*
 server/entity.ItemBehaviour	server/entity.pistonMovable	*
@@ -5370,6 +5372,7 @@ server/entity.Pig	server/entity.breeder	*
 server/entity.Pig	server/entity.knockBackable	value
 server/entity.Pig	server/entity.mobPersistenceRequired	value
 server/entity.Pig	server/entity.moveTracked	value
+server/entity.Pig	server/entity.saddleWearer	*
 server/entity.Pig	server/entity.seatHolder	value
 server/entity.Pig	server/entity.teleporter	*
 server/entity.Pig	server/entity/effect.living	*
@@ -5562,6 +5565,7 @@ server/entity.ProjectileBehaviour	server/entity.Behaviour	*
 server/entity.ProjectileBehaviour	server/entity.deflectableProjectile	*
 server/entity.ProjectileBehaviour	server/entity.portalTravelComputerProvider	*
 server/entity.ProjectileBehaviour	server/entity.portalTravelHandler	*
+server/entity.ProjectileBehaviourConfig	server/entity.fixedDamageProjectileConfig	value
 server/entity.ProjectileBehaviourConfig	server/world.EntityConfig	value
 server/entity.ProjectileDamageSource	server/item/enchantment.AffectedDamageSource	value
 server/entity.ProjectileDamageSource	server/world.DamageSource	value
@@ -5684,6 +5688,7 @@ server/entity.Sheep	server/entity.moveTracked	value
 server/entity.Sheep	server/entity.seatHolder	value
 server/entity.Sheep	server/entity.shearable	*
 server/entity.Sheep	server/entity.teleporter	*
+server/entity.Sheep	server/entity.wololoSheep	*
 server/entity.Sheep	server/entity/effect.living	*
 server/entity.Sheep	server/item.chorusTeleporter	value
 server/entity.Sheep	server/loot.LootComponentHolder	*
@@ -6242,6 +6247,7 @@ server/entity.ZombieNautilus	server/entity.knockBackable	value
 server/entity.ZombieNautilus	server/entity.mobPersistenceRequired	value
 server/entity.ZombieNautilus	server/entity.moveTracked	value
 server/entity.ZombieNautilus	server/entity.passengerPositioner	*
+server/entity.ZombieNautilus	server/entity.saddleWearer	value
 server/entity.ZombieNautilus	server/entity.seatHolder	value
 server/entity.ZombieNautilus	server/entity.teleporter	value
 server/entity.ZombieNautilus	server/entity/effect.living	value
@@ -7274,6 +7280,7 @@ server/entity.elderGuardian	server/entity.VehicleInput	value
 server/entity.elderGuardian	server/entity.knockBackable	value
 server/entity.elderGuardian	server/entity.mobPersistenceRequired	value
 server/entity.elderGuardian	server/entity.moveTracked	value
+server/entity.elderGuardian	server/entity.saddleWearer	value
 server/entity.elderGuardian	server/entity.seatHolder	value
 server/entity.elderGuardian	server/entity.teleporter	value
 server/entity.elderGuardian	server/entity/effect.living	value
@@ -7918,6 +7925,7 @@ server/entity.guardian	server/entity.VehicleInput	value
 server/entity.guardian	server/entity.knockBackable	value
 server/entity.guardian	server/entity.mobPersistenceRequired	value
 server/entity.guardian	server/entity.moveTracked	value
+server/entity.guardian	server/entity.saddleWearer	value
 server/entity.guardian	server/entity.seatHolder	value
 server/entity.guardian	server/entity.teleporter	value
 server/entity.guardian	server/entity/effect.living	value
@@ -7981,6 +7989,7 @@ server/entity.guardianMob	server/entity.VehicleInput	value
 server/entity.guardianMob	server/entity.knockBackable	value
 server/entity.guardianMob	server/entity.mobPersistenceRequired	value
 server/entity.guardianMob	server/entity.moveTracked	value
+server/entity.guardianMob	server/entity.saddleWearer	value
 server/entity.guardianMob	server/entity.seatHolder	value
 server/entity.guardianMob	server/entity.teleporter	value
 server/entity.guardianMob	server/entity/effect.living	value
@@ -8741,6 +8750,7 @@ server/entity.nautilus	server/entity.knockBackable	value
 server/entity.nautilus	server/entity.mobPersistenceRequired	value
 server/entity.nautilus	server/entity.moveTracked	value
 server/entity.nautilus	server/entity.passengerPositioner	*
+server/entity.nautilus	server/entity.saddleWearer	value
 server/entity.nautilus	server/entity.seatHolder	value
 server/entity.nautilus	server/entity.teleporter	value
 server/entity.nautilus	server/entity/effect.living	value
@@ -8825,6 +8835,7 @@ server/entity.oceanMob	server/entity.VehicleInput	*
 server/entity.oceanMob	server/entity.knockBackable	value
 server/entity.oceanMob	server/entity.mobPersistenceRequired	value
 server/entity.oceanMob	server/entity.moveTracked	value
+server/entity.oceanMob	server/entity.saddleWearer	*
 server/entity.oceanMob	server/entity.seatHolder	value
 server/entity.oceanMob	server/entity.teleporter	*
 server/entity.oceanMob	server/entity/effect.living	*
@@ -9923,6 +9934,7 @@ server/entity.strider	server/entity.mobPassengerSeater	*
 server/entity.strider	server/entity.mobPersistenceRequired	value
 server/entity.strider	server/entity.moveTracked	value
 server/entity.strider	server/entity.passengerPositioner	*
+server/entity.strider	server/entity.saddleWearer	*
 server/entity.strider	server/entity.seatHolder	value
 server/entity.strider	server/entity.teleporter	*
 server/entity.strider	server/entity.waterSensitive	*

@@ -171,6 +171,11 @@ func (s *Sheep) viewAction(a world.EntityAction) {
 // WoolColor reports the inherited fleece dye index (white is zero).
 func (s *Sheep) WoolColor() int { return s.behaviour().color }
 
+func (s *Sheep) setWoolColor(colour item.Colour) {
+	s.behaviour().color = int(colour.Uint8())
+	s.updateState()
+}
+
 // Sheared reports whether the sheep currently has no fleece.
 func (s *Sheep) Sheared() bool { return s.behaviour().sheared }
 

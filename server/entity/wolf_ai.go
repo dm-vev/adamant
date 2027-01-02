@@ -55,12 +55,6 @@ func (b *wolfBehaviour) registerGoals(m *Mob) {
 	ai.Targets.Add(8, newUniversalAngerGoal(true))
 }
 
-// newUniversalAngerGoal gives each neutral mob its own hit timestamp.
-// Wolves and bees also alert nearby members of their species.
-func newUniversalAngerGoal(alertSameType bool) Goal {
-	return &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1, alertSameType: alertSameType}
-}
-
 // turtleBabyOnLand ports Turtle.BABY_ON_LAND_SELECTOR.
 func turtleBabyOnLand(m *Mob, e world.Entity) bool {
 	t, ok := e.(*Turtle)

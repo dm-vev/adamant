@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
@@ -15,6 +16,12 @@ import (
 type mutableItemStack interface {
 	Item() item.Stack
 	setCount(e *Ent, count int, tx *world.Tx)
+}
+
+// fixedDamageProjectileConfig builds a projectile whose impact damage
+// is independent of its speed.
+type fixedDamageProjectileConfig interface {
+	newWithFixedDamage() *ProjectileBehaviour
 }
 
 // cloudConfig supplies the entity type matching the cloud behaviour so
@@ -194,4 +201,350 @@ func (p *passiveBehaviour) Tick(e *Ent, tx *world.Tx) *Movement {
 		}
 	}
 	return m
+}
+
+// A saddleWearer exposes the eligibility checks used by its behaviour
+// when a dispenser offers a saddle or body armour.
+type saddleWearer interface {
+	world.Entity
+	Behaviour() Behaviour
+	Age() int
+	Dead() bool
+	Saddled() bool
+}
+
+type groundItem interface {
+	Item() item.Stack
+	pickupReady() bool
+}
+
+// readyGroundItem checks the exact zero delay used by foxes, pandas and dolphins.
+// pickableItem also permits negative delays and rejects empty stacks.
+func readyGroundItem(e world.Entity) (groundItem, bool) {
+	i, ok := e.(*Ent)
+	if !ok || i.H().Type() != ItemType {
+		return nil, false
+	}
+	b, ok := i.Behaviour().(groundItem)
+	return b, ok && b.pickupReady()
+}
+
+// oceanBase shares living state and its save format between nautili,
+// guardians and drowned. Structure and dispenser equipment is allocated
+// on first use, even for mobs that spawn without gear.
+type oceanBase struct {
+	ai                                                      MobAI
+	health                                                  *HealthManager
+	effects                                                 *EffectManager
+	gear                                                    *[equipmentSlots]item.Stack
+	dropChances                                             map[string]float64
+	speed, followRange, knockbackResistance                 float64
+	age, air                                                int
+	dead, fromBucket, leftHanded, canPickupLoot, baby, warm bool
+}
+
+type oceanMob struct {
+	*Ent
+	state *oceanBase
+}
+
+func mobBBox(width, height float64) cube.BBox {
+	return cube.Box(-width/2, 0, -width/2, width/2, height, width/2)
+}
+
+type oceanAttributes struct {
+	Health, MaxHealth, Speed, FollowRange, KnockbackResistance float64
+	healthSet                                                  bool
+}
+
+func (c *oceanAttributes) setAttribute(name string, base, current float64) {
+	switch name {
+	case "minecraft:health":
+		c.MaxHealth = base
+		if !c.healthSet {
+			c.Health, c.healthSet = current, true
+		}
+	case "minecraft:max_health", "minecraft:generic.max_health":
+		c.MaxHealth = current
+	case "minecraft:movement", "minecraft:movement_speed", "minecraft:generic.movement_speed":
+		c.Speed = current
+	case "minecraft:follow_range", "minecraft:generic.follow_range":
+		c.FollowRange = current
+	case "minecraft:knockback_resistance", "minecraft:generic.knockback_resistance":
+		c.KnockbackResistance = current
+	}
+}
+
+func (b *oceanBase) init(m map[string]any, maxHealth, speed, followRange float64) {
+	var c oceanAttributes
+	if _, ok := m["Health"]; ok {
+		c.Health = float64(nbtconv.Float32(m, "Health"))
+		c.healthSet = true
+	}
+	if _, ok := m["MaxHealth"]; ok {
+		c.MaxHealth = float64(nbtconv.Float32(m, "MaxHealth"))
+	}
+	for _, attr := range readNativeMobAttributes(m) {
+		c.setAttribute(attr.Name, attr.Base, attr.Current)
+	}
+	attributes, _ := m["attributes"].([]any)
+	for _, value := range attributes {
+		raw, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := raw["id"].(string)
+		base := oceanNumber(raw["base"])
+		current := oceanAttributeValue(base, raw["modifiers"])
+		c.setAttribute(name, base, current)
+	}
+
+	if c.MaxHealth <= 0 {
+		c.MaxHealth = maxHealth
+	}
+	// LivingEntity.getMaxHealth exposes the double attribute as a float.
+	maxHealth = float64(float32(c.MaxHealth))
+	if !c.healthSet {
+		c.Health = maxHealth
+	}
+	if c.Speed <= 0 {
+		c.Speed = speed
+	}
+	if c.FollowRange <= 0 {
+		c.FollowRange = followRange
+	}
+	b.health, b.effects = NewHealthManager(c.Health, maxHealth), NewEffectManager()
+	b.speed, b.followRange, b.knockbackResistance = c.Speed, c.FollowRange, c.KnockbackResistance
+	if m == nil {
+		b.air = 300
+		return
+	}
+	b.fromBucket = oceanBool(m, "FromBucket")
+	b.canPickupLoot = oceanBool(m, "CanPickUpLoot")
+	b.baby = oceanBool(m, "IsBaby")
+	b.leftHanded = oceanBool(m, "LeftHanded")
+	b.age = int(nbtconv.Int32(m, "Age"))
+	b.air = int(nbtconv.Int16(m, "Air"))
+
+	if b.air == 0 {
+		b.air = 300
+	}
+	variant, _ := m["variant"].(string)
+	b.warm = oceanVariant(variant) == "warm"
+	b.decodeEquipment(m)
+}
+
+func (b *oceanBase) decodeEquipment(m map[string]any) {
+	if equipment, ok := m["equipment"].(map[string]any); ok {
+		for slot, name := range equipmentSlotNames {
+			b.setStack(slot, decodeOceanStack(equipment, name))
+		}
+	}
+	native := readNativeMobEquipment(m)
+	// A native list takes precedence over a Java slot even when it is empty.
+	load := func(slot int, list []nativeMobItem, i int) {
+		var stack item.Stack
+		if i < len(list) {
+			stack = item.ReadNBT(list[i].Raw)
+		}
+		b.setStack(slot, stack)
+	}
+	if _, ok := m["Mainhand"]; ok {
+		load(slotMainhand, native.Mainhand, 0)
+	}
+	if _, ok := m["Offhand"]; ok {
+		load(slotOffhand, native.Offhand, 0)
+	}
+	if _, ok := m["Armor"]; ok {
+		for i := range 4 {
+			load(slotHead-i, native.Armor, i)
+		}
+	}
+	if chances, ok := m["drop_chances"].(map[string]any); ok {
+		b.dropChances = make(map[string]float64, len(chances))
+		for slot, raw := range chances {
+			if value, ok := oceanFloat(raw); ok {
+				b.dropChances[slot] = value
+			}
+		}
+	}
+}
+
+func (b *oceanBase) encodeNBT(d *world.EntityData, m map[string]any) map[string]any {
+	m["Health"], m["MaxHealth"], m["Air"] = float32(b.health.Health()), float32(b.health.MaxHealth()), int16(b.air)
+	if b.fromBucket {
+		m["FromBucket"] = byte(1)
+	}
+	m["LeftHanded"] = boolByte(b.leftHanded)
+	if len(b.dropChances) != 0 {
+		chances := make(map[string]any, len(b.dropChances))
+		for k, v := range b.dropChances {
+			chances[k] = float32(v)
+		}
+		m["drop_chances"] = chances
+	}
+	// Saving an actor is a native Bedrock operation, not a Java item export.
+	// Native map UUIDs need no fabricated Java map ID to survive this path.
+	equipment := readNativeMobEquipment(d.NativeNBT)
+	equipment.Mainhand = []nativeMobItem{nativeMobItemFromStack(b.stack(slotMainhand))}
+	equipment.Offhand = []nativeMobItem{nativeMobItemFromStack(b.stack(slotOffhand))}
+	if len(equipment.Armor) < 4 {
+		armor := make([]nativeMobItem, 4)
+		copy(armor, equipment.Armor)
+		equipment.Armor = armor
+	}
+
+	for i := range 4 {
+		equipment.Armor[i] = nativeMobItemFromStack(b.stack(slotHead - i))
+	}
+	encoded := mergeNativeMobNBT(d.NativeNBT, m)
+	for key, value := range encodeNativeMobEquipment(equipment) {
+		encoded[key] = value
+	}
+	delete(encoded, "HandItems")
+	if oldEquipment, ok := encoded["equipment"].(map[string]any); ok {
+		for _, slot := range [...]string{"mainhand", "offhand", "head", "body", "saddle", "minecraft:mainhand", "minecraft:offhand", "minecraft:head", "minecraft:body", "minecraft:saddle"} {
+			delete(oldEquipment, slot)
+		}
+		if len(oldEquipment) == 0 {
+			delete(encoded, "equipment")
+		}
+	}
+	return encoded
+}
+
+func decodeOceanStack(equipment map[string]any, slot string) item.Stack {
+	raw, ok := equipment[slot].(map[string]any)
+	if !ok {
+		raw, ok = equipment["minecraft:"+slot].(map[string]any)
+	}
+	if !ok {
+		return item.Stack{}
+	}
+	stack, _ := item.StackFromStructureNBT(raw)
+	return stack
+}
+
+func oceanBool(data map[string]any, key string) bool {
+	switch value := data[key].(type) {
+	case bool:
+		return value
+	case byte:
+		return value == 1
+	default:
+		return nbtconv.Bool(data, key)
+	}
+}
+
+func oceanAttributeValue(base float64, raw any) float64 {
+	modifiers, ok := raw.([]any)
+	if !ok {
+		return base
+	}
+	add, multipliedBase, multipliedTotal := 0.0, 0.0, 1.0
+	for _, value := range modifiers {
+		modifier, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		amount := oceanNumber(modifier["amount"])
+		switch modifier["operation"] {
+		case "add_value":
+			add += amount
+		case "add_multiplied_base":
+			multipliedBase += amount
+		case "add_multiplied_total":
+			multipliedTotal *= 1 + amount
+		}
+	}
+	base += add
+	return (base + base*multipliedBase) * multipliedTotal
+}
+
+func (b *oceanBase) stack(slot int) item.Stack {
+	if b.gear == nil {
+		return item.Stack{}
+	}
+	return b.gear[slot]
+}
+
+func (b *oceanBase) setStack(slot int, s item.Stack) {
+	if b.gear != nil || !s.Empty() {
+		*b.equipment(slot) = s
+	}
+}
+
+func (b *oceanBase) equipment(slot int) *item.Stack {
+	if b.gear == nil {
+		b.gear = new([equipmentSlots]item.Stack)
+	}
+	return &b.gear[slot]
+}
+
+func (b *oceanBase) dropChance(slot int) float32 {
+	if chance, ok := b.dropChances[equipmentSlotNames[slot]]; ok {
+		return float32(chance)
+	}
+	return defaultDropChance
+}
+
+func (b *oceanBase) setDropChance(slot int, chance float32) {
+	if b.dropChances == nil {
+		b.dropChances = make(map[string]float64)
+	}
+	b.dropChances[equipmentSlotNames[slot]] = float64(chance)
+}
+
+func (b *oceanBase) canPickUpLoot() bool { return b.canPickupLoot }
+
+func (b *oceanBase) setCanPickUpLoot(v bool) { b.canPickupLoot = v }
+
+func (b *oceanBase) effectManager() *EffectManager { return b.effects }
+
+func (b *oceanBase) mobAI() *MobAI { return &b.ai }
+
+func (*oceanBase) keepsOwnAirSupply() {}
+
+func (b *oceanBase) walkTargetValue(m *Mob, pos cube.Pos) float64 { return monsterWalkTarget(m, pos) }
+
+// meleeAttack applies the mob's weapon bonus and knockback on a successful hit.
+func (b *oceanBase) meleeAttack(m *Mob, target world.Entity, damage float64) bool {
+	l, ok := target.(Living)
+	if !ok {
+		return false
+	}
+	if w, ok := b.stack(slotMainhand).Item().(item.Weapon); ok {
+		damage += w.AttackDamage() - 1
+	}
+	if _, hurt := l.Hurt(damage, AttackDamageSource{Attacker: m.Self}); !hurt {
+		return false
+	}
+	l.KnockBack(m.data.Pos, .4, .4)
+
+	return true
+}
+
+func oceanVariant(variant string) string {
+	switch variant {
+	case "warm", "minecraft:warm":
+		return "warm"
+	default:
+		return "temperate"
+	}
+}
+
+type deflectableProjectile interface {
+	resetProjectileOwner(*world.EntityHandle)
+}
+
+// boxCollides reports if box overlaps a collision box of a block, as
+// Level.noCollision reports the opposite.
+func boxCollides(tx *world.Tx, box cube.BBox) bool {
+	var stackBoxes [16]cube.BBox
+	for _, b := range blockBBoxsAround(tx, box, stackBoxes[:0]) {
+		if b.IntersectsWith(box) {
+			return true
+		}
+	}
+	return false
 }

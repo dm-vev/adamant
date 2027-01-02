@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -143,3 +144,7 @@ type villagerConversion interface {
 // The villager family binds its built-in codec once at package initialisation.
 // Zombie saves and cures must work independently of any world or registry.
 var conversionVillagers villagerConversion
+
+// The villager family supplies the patrol spawner. Natural spawning
+// schedules it between phantoms and cats on the same random stream.
+var patrolSpawnTick func(*world.Tx, *vanilla.Random)

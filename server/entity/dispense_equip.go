@@ -26,42 +26,11 @@ func equipWithDispenser(tx *world.Tx, e world.Entity, v any) bool {
 		if b, ok := e.Behaviour().(*armourStandBehaviour); ok {
 			return b.dispenserEquip(e, tx, stack)
 		}
-	case interface {
-		world.Entity
-		Behaviour() Behaviour
-		Age() int
-		Dead() bool
-		Saddled() bool
-	}:
-		// Striders and both nautilus variants expose their equipment
-		// checks, but only their behaviours can set the saddle flag.
-		switch b := e.Behaviour().(type) {
-		case *striderState:
-			if _, saddle := stack.Item().(item.Saddle); !saddle || e.Saddled() || e.Age() < 0 || e.Dead() {
-				return false
-			}
-			b.saddled = true
-			playSaddleEquip(tx, e, "entity.strider.saddle")
-			return true
-		case *nautilusBehaviour:
-			if !b.tamed || e.Age() < 0 || e.Dead() {
-				return false
-			}
-			switch it := stack.Item().(type) {
-			case item.Saddle:
-				if e.Saddled() {
-					return false
-				}
-				b.saddle = true
-				tx.PlaySound(e.Position(), sound.Custom{Name: "item.nautilus_saddle_equip", Volume: 1, Pitch: 1})
-				return true
-			case item.NautilusArmor:
-				// Both nautilus variants only require a non-nil user.
-				// The dispenser handles stack consumption.
-				wearer, ok := e.(BodyArmorable)
-				return ok && wearer.EquipBodyArmor(tx, e, it)
-			}
-			return false
+	case saddleWearer:
+		if b, ok := e.Behaviour().(interface {
+			equipFromDispenser(*world.Tx, saddleWearer, item.Stack) bool
+		}); ok {
+			return b.equipFromDispenser(tx, e, stack)
 		}
 	}
 	return dispenserEquipGear(tx, e, stack)
@@ -164,23 +133,4 @@ func (a *armourStandBehaviour) dispenserEquip(e *Ent, tx *world.Tx, stack item.S
 	a.updateArmours(e)
 	tx.PlaySound(e.Position(), sound.EquipItem{Item: stack.Item()})
 	return true
-}
-
-// dispenserEquip ports LivingEntity.canEquipWithDispenser and
-// Pig.canDispenserEquipIntoSlot: an adult pig takes a saddle, which it does not
-// wear yet, whether tame or not.
-func (p *Pig) dispenserEquip(tx *world.Tx, stack item.Stack) bool {
-	if _, saddle := stack.Item().(item.Saddle); !saddle || !p.Saddle() {
-		return false
-	}
-	playSaddleEquip(tx, p, "entity.pig.saddle")
-	return true
-}
-
-// playSaddleEquip plays the sound a mob makes when it is saddled, as
-// LivingEntity.onEquipItem does with the getEquipSound of the mob: Pig and
-// Strider override the horse saddle sound of the Equippable of a saddle with
-// their own.
-func playSaddleEquip(tx *world.Tx, e world.Entity, name string) {
-	tx.PlaySound(e.Position(), sound.Custom{Name: name, Volume: 1, Pitch: 1})
 }

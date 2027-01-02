@@ -33,29 +33,6 @@ func animalNBT(n map[string]any) map[string]any {
 	return state
 }
 
-// animalHealth reads the health attribute and falls back to flat tags for
-// missing fields. Cats and parrots also write those tags on every save,
-// so their Health and MaxHealth take precedence over the attribute.
-func animalHealth(state map[string]any, preferTags bool) (health, maximum float64, set bool) {
-	a, _ := nativeMobAttribute(state, "minecraft:health")
-	health, maximum = a.Current, a.Base
-	_, set = a.Raw["Current"]
-	_, hasBase := a.Raw["Base"]
-	if h, ok := state["Health"].(float32); ok && (preferTags || !set) {
-		health, set = float64(h), true
-	}
-	if h, ok := state["MaxHealth"].(float32); ok && (preferTags || !hasBase) {
-		maximum = float64(h)
-	}
-	if !isFiniteFloat(maximum) {
-		maximum = 0
-	}
-	if !isFiniteFloat(health) {
-		health, set = 0, false
-	}
-	return health, maximum, set
-}
-
 // encodeNBT adds the Java InLove, LoveCause, ForcedAge and AgeLocked tags.
 func (b *breeding) encodeNBT(m map[string]any) map[string]any {
 	m["InLove"], m["ForcedAge"], m["AgeLocked"] = int32(b.inLove), int32(b.forcedAge), boolByte(b.ageLocked)

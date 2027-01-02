@@ -619,3 +619,15 @@ func (m *Mount) SetSpeed(v float64)         { m.b().movementSpeed = v }
 func (m *Mount) AddEffect(e effect.Effect)  { m.b().effects.Add(e, m) }
 func (m *Mount) RemoveEffect(e effect.Type) { m.b().effects.Remove(e, m) }
 func (m *Mount) Effects() []effect.Effect   { return m.b().effects.Effects() }
+
+// seatSpawnRider reserves a fixed seat without broadcasting the link.
+// Each rider announces its link on its first tick.
+func (m *Mount) seatSpawnRider(index int, passenger world.Entity) bool {
+	r, ok := passenger.(Rider)
+	if !ok {
+		return false
+	}
+	m.b().passengers[index] = passenger.H()
+	seatRider(r, m)
+	return true
+}

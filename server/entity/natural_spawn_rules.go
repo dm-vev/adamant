@@ -485,36 +485,17 @@ func liquidIn(tx *world.Tx, box cube.BBox) bool {
 	return false
 }
 
-// spawnNoCollision ports Level.noCollision for a spawn box: no block and no
-// boat or shulker collides with it. Like BlockCollisions, which skips the
-// cells of chunks that are not loaded, it takes those for empty: the cells it
-// searches a block further than the box include those of the chunk beside the
-// one a mob spawns at the edge of, which a newly generated chunk may have no
-// neighbours loaded for.
-func spawnNoCollision(tx *world.Tx, box cube.BBox) bool {
-	for x := int(math.Floor(box.Min()[0])) - 1; x <= int(math.Ceil(box.Max()[0])); x++ {
-		for y := int(math.Floor(box.Min()[1])) - 1; y <= int(math.Ceil(box.Max()[1])); y++ {
-			for z := int(math.Floor(box.Min()[2])) - 1; z <= int(math.Ceil(box.Max()[2])); z++ {
-				pos := cube.Pos{x, y, z}
-				b, ok := tx.BlockLoaded(pos)
-				if !ok {
-					continue
-				}
-				for _, bb := range b.Model().BBox(pos, tx) {
-					if bb.Translate(pos.Vec3()).IntersectsWith(box) {
-						return false
-					}
-				}
-			}
-		}
+func init() {
+	canSpawnReinforcement = validReinforcementPosition
+}
+
+// validReinforcementPosition applies the natural spawn rules before
+// checking the uncentred box used by Zombie.hurtServer.
+func validReinforcementPosition(tx *world.Tx, t world.EntityType, kind string, pos cube.Pos, r *vanilla.Random) bool {
+	if !spawnPositionOk(tx, kind, pos) || !checkSpawnRules(tx, kind, pos, r) {
+		return false
 	}
-	for e := range tx.EntitiesWithin(box) {
-		switch e.H().Type().EncodeEntity() {
-		case "minecraft:boat", "minecraft:chest_boat", "minecraft:shulker":
-			if e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
-				return false
-			}
-		}
-	}
-	return true
+	at := pos.Vec3()
+	box := t.BBox(nil).Translate(at)
+	return !nearbyAlivePlayer(tx, at, 7) && !livingEntityIn(tx, box) && spawnNoCollision(tx, box) && !liquidIn(tx, box)
 }

@@ -137,18 +137,6 @@ func orbEyeInWater(tx *world.Tx, pos mgl64.Vec3, bbox cube.BBox) bool {
 	return kind == liquidKindWater && eyeY <= float64(eye[1])+liquidHeightInfo(tx, reg, eye, kind, depth, falling)
 }
 
-// boxCollides reports if box overlaps a collision box of a block, as
-// Level.noCollision reports the opposite.
-func boxCollides(tx *world.Tx, box cube.BBox) bool {
-	var stackBoxes [16]cube.BBox
-	for _, b := range blockBBoxsAround(tx, box, stackBoxes[:0]) {
-		if b.IntersectsWith(box) {
-			return true
-		}
-	}
-	return false
-}
-
 // follow ports ExperienceOrb.followNearbyPlayer: an orb is pulled towards
 // the collector it follows, harder the closer it is.
 func (exp *ExperienceOrbBehaviour) follow(e *Ent, tx *world.Tx, vel mgl64.Vec3) mgl64.Vec3 {

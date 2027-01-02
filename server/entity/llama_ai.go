@@ -3,7 +3,6 @@ package entity
 import (
 	"math"
 
-	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
@@ -133,15 +132,6 @@ func (m *Mount) spit(tx *world.Tx, target world.Entity) {
 	tx.AddEntity(NewLlamaSpit(world.EntitySpawnOpts{Position: origin, Velocity: shootVelocity(randomOf(tx, m), d, 1.5, 10)}, m))
 	tx.PlaySound(m.Position(), sound.Event{Name: "spit", Entity: m.H().Type().EncodeEntity()})
 	m.llamaBehaviour().didSpit = true
-}
-
-// shootVelocity ports Projectile.getMovementToShoot: the direction, spread
-// by a triangular distribution growing with the uncertainty, at the power
-// passed.
-func shootVelocity(r *vanilla.Random, d mgl64.Vec3, power, uncertainty float64) mgl64.Vec3 {
-	spread := .0172275 * uncertainty
-	triangle := func() float64 { return spread * (r.NextDouble() - r.NextDouble()) }
-	return d.Normalize().Add(mgl64.Vec3{triangle(), triangle(), triangle()}).Mul(power)
 }
 
 // llamaFollowCaravanGoal ports LlamaFollowCaravanGoal: a free llama joins

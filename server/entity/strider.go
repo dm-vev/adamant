@@ -502,3 +502,12 @@ var _ Linker = (*strider)(nil)
 var _ item.ItemSteerable = (*strider)(nil)
 
 func (b *striderState) effectManager() *EffectManager { return b.effects }
+
+func (b *striderState) equipFromDispenser(tx *world.Tx, e saddleWearer, stack item.Stack) bool {
+	if _, saddle := stack.Item().(item.Saddle); !saddle || e.Saddled() || e.Age() < 0 || e.Dead() {
+		return false
+	}
+	b.saddled = true
+	playSaddleEquip(tx, e, "entity.strider.saddle")
+	return true
+}

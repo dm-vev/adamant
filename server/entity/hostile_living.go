@@ -563,3 +563,10 @@ func (b *hostileBase) encodeFamilyHealth(native, extra map[string]any) {
 		}
 	}
 }
+
+// Baby reports whether the mob is a baby (Java AgeableMob.isBaby or the baby
+// flag of zombies and piglins). Loot predicates and the death drops use it.
+func (m *hostileLiving) Baby() bool {
+	b, ok := m.Behaviour().(interface{ Baby() bool })
+	return ok && b.Baby()
+}

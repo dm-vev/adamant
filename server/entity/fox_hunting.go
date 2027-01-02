@@ -341,17 +341,6 @@ type foxSearchForItemsGoal struct {
 	fox *foxState
 }
 
-// readyGroundItem checks the exact zero delay used by foxes and pandas.
-// pickableItem also permits negative delays and rejects empty stacks.
-func readyGroundItem(e world.Entity) (*ItemBehaviour, bool) {
-	i, ok := e.(*Ent)
-	if !ok || i.H().Type() != ItemType {
-		return nil, false
-	}
-	b, ok := i.Behaviour().(*ItemBehaviour)
-	return b, ok && b.pickupDelay == 0
-}
-
 // items returns the item entities within eight blocks a fox may pick up.
 func (g *foxSearchForItemsGoal) items(m *Mob) []world.Entity {
 	var items []world.Entity

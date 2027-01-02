@@ -314,16 +314,6 @@ func (g *skeletonTrapGoal) CanUse(m *Mob) bool {
 
 func (g *skeletonTrapGoal) Tick(m *Mob) { g.mount.springSkeletonTrap(m) }
 
-// nearbyAlivePlayer ports Level.hasNearbyAlivePlayer.
-func nearbyAlivePlayer(tx *world.Tx, pos mgl64.Vec3, dist float64) bool {
-	for p := range tx.Players() {
-		if !spectator(p) && entityAlive(p) && p.Position().Sub(pos).LenSqr() < dist*dist {
-			return true
-		}
-	}
-	return false
-}
-
 // springSkeletonTrap ports SkeletonTrapGoal.tick: the horse is tamed and,
 // under a lightning bolt that only flashes, it and three more skeleton
 // horses spawn ridden by armoured skeletons with enchanted gear.

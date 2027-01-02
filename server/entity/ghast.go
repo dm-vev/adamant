@@ -104,10 +104,6 @@ func (b *ghastFireballBehaviour) Attack(e *Ent, attacker world.Entity, tx *world
 	deflectGhastFireball(b, e, attacker, tx)
 }
 
-type deflectableProjectile interface {
-	resetProjectileOwner(*world.EntityHandle)
-}
-
 func deflectGhastFireball(b deflectableProjectile, e *Ent, attacker world.Entity, tx *world.Tx) {
 	direction := attacker.Rotation().Vec3()
 	if direction.LenSqr() == 0 {

@@ -452,14 +452,3 @@ func (s *ghastState) setGhastCharging(m *Mob, charging bool) {
 		m.updateState()
 	}
 }
-
-// tickWaterSensitive ports the damage water deals in LivingEntity.aiStep to
-// mobs sensitive to water while they stand in water or rain.
-func tickWaterSensitive(m *Mob) {
-	top := mgl64.Vec3{m.data.Pos[0], m.BBox().Max()[1], m.data.Pos[2]}
-	if m.InWater() || m.tx.RainingAt(m.BlockPos()) || m.tx.RainingAt(cube.PosFromVec3(top)) {
-		if l, ok := m.Self.(Living); ok {
-			l.Hurt(1, DrowningDamageSource{})
-		}
-	}
-}

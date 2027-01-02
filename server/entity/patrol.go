@@ -14,8 +14,12 @@ import (
 // does not persist either.
 var patrolSpawners sync.Map
 
-// patrolSpawnTick ports PatrolSpawner.tick for the overworld.
-func patrolSpawnTick(tx *world.Tx, random *vanilla.Random) {
+func init() {
+	patrolSpawnTick = tickPatrol
+}
+
+// tickPatrol ports PatrolSpawner.tick for the overworld.
+func tickPatrol(tx *world.Tx, random *vanilla.Random) {
 	w := tx.World()
 	if w.Dimension() != world.Overworld || w.Difficulty() == world.DifficultyPeaceful || !w.MonsterSpawningEnabled() || !w.GameRuleBool("spawn_patrols") {
 		return

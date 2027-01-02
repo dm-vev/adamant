@@ -41,7 +41,7 @@ func (s *endermanState) registerEndermanGoals(m *Mob) {
 	ai.Targets.Add(1, &endermanLookForPlayerGoal{nearestAttackableTargetGoal: newNearestAttackableTargetGoal(nil, false)})
 	ai.Targets.Add(2, newHurtByTargetGoal())
 	ai.Targets.Add(3, newNearestAttackableTypesGoal(entityTypes{"minecraft:endermite"}, true))
-	ai.Targets.Add(4, &resetUniversalAngerTargetGoal{lastHurtByPlayer: -1})
+	ai.Targets.Add(4, newUniversalAngerGoal(false))
 }
 
 // targetSet ports Enderman.setTarget: an enderman with a target screams and
@@ -382,52 +382,6 @@ func (g *endermanLookForPlayerGoal) Tick(m *Mob) {
 		g.teleportTime++
 		if waited >= adjustedTickDelay(g, 30) && endermanTeleportTowards(m, t) {
 			g.teleportTime = 0
-		}
-	}
-}
-
-// neutralMob is implemented by the behaviours of mobs angered as Java's
-// NeutralMob.
-type neutralMob interface {
-	forgetCurrentTargetAndRefreshUniversalAnger(m *Mob)
-}
-
-// resetUniversalAngerTargetGoal makes a mob hit by a player angry at all
-// players under the universal_anger game rule, ported from Java's
-// ResetUniversalAngerTargetGoal without alerting others.
-type resetUniversalAngerTargetGoal struct {
-	goalFlags
-	lastHurtByPlayer int
-	// alertSameType makes the mobs of the same type around angry at all
-	// players too.
-	alertSameType bool
-}
-
-func (g *resetUniversalAngerTargetGoal) CanUse(m *Mob) bool {
-	if !m.tx.World().GameRuleBool("universal_anger") {
-		return false
-	}
-	attacker, timestamp := m.LastHurtBy()
-	return attacker != nil && isPlayerEntity(attacker) && timestamp > g.lastHurtByPlayer
-}
-
-func (g *resetUniversalAngerTargetGoal) Start(m *Mob) {
-	_, g.lastHurtByPlayer = m.LastHurtBy()
-	if n, ok := m.Behaviour().(neutralMob); ok {
-		n.forgetCurrentTargetAndRefreshUniversalAnger(m)
-	}
-	if !g.alertSameType {
-		return
-	}
-	r := m.AI.FollowRange
-	for e := range m.tx.EntitiesWithin(m.BBox().GrowVec3(mgl64.Vec3{r, 10, r})) {
-		if e.H() == m.H() || e.H().Type() != m.H().Type() || spectator(e) {
-			continue
-		}
-		if other, ok := mobOf(e); ok {
-			if n, ok := other.Behaviour().(neutralMob); ok {
-				n.forgetCurrentTargetAndRefreshUniversalAnger(other)
-			}
 		}
 	}
 }
