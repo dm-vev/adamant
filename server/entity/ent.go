@@ -1,13 +1,15 @@
 package entity
 
 import (
+	"maps"
+	"sync"
+	"time"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/ecs"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
-	"sync"
-	"time"
 )
 
 // Behaviour implements the behaviour of an Ent.
@@ -259,6 +261,7 @@ func (e *Ent) SetOnFire(duration time.Duration) {
 	}
 	stateChanged := (e.data.FireDuration > 0) != (duration > 0)
 
+	e.discardRetainedFields("Fire")
 	e.data.FireDuration = duration
 	if stateChanged {
 		e.updateState()
@@ -268,9 +271,6 @@ func (e *Ent) SetOnFire(duration time.Duration) {
 // tickFire ports the fire of Entity.baseTick: a mob on fire takes a point of
 // damage every second it is out of lava, until the fire burns out.
 func (e *Ent) tickFire(tx *world.Tx) {
-	if e.data.FireDuration <= 0 {
-		return
-	}
 	if ticks := int64(e.data.FireDuration / (time.Second / 20)); ticks%20 == 19 {
 		inLava := false
 		if lrid, ok := tx.LiquidRID(cube.PosFromVec3(e.data.Pos)); ok {
@@ -329,6 +329,7 @@ func (e *Ent) NameTag() string {
 // SetNameTag changes the name tag of an entity. The name tag is removed if an
 // empty string is passed.
 func (e *Ent) SetNameTag(s string) {
+	e.discardRetainedFields("NameTag", "CustomName", "CustomNameVisible")
 	e.data.Name = s
 	e.updateState()
 }
@@ -342,8 +343,44 @@ func (e *Ent) AlwaysShowNameTag() bool {
 // SetAlwaysShowNameTag changes whether the name tag of the entity is shown at
 // all distances instead of only when the entity is looked at from up close.
 func (e *Ent) SetAlwaysShowNameTag(alwaysShow bool) {
+	e.discardRetainedFields("CustomNameVisible")
 	e.data.AlwaysShowNameTag = alwaysShow
 	e.updateState()
+}
+
+// discardRetainedFields prevents an old actor snapshot from overriding the
+// live value when a species codec is merged into the world's save. Repeated
+// changes, such as fire ticking down, only copy a map on the first change.
+func (e *Ent) discardRetainedFields(keys ...string) {
+	native := e.data.NativeNBT
+	if len(native) == 0 {
+		return
+	}
+	state := nativeMobExtraState(native)
+	var rootChanged, stateChanged bool
+	for _, k := range keys {
+		rootChanged = rootChanged || native[k] != nil
+		stateChanged = stateChanged || state[k] != nil
+	}
+	if !rootChanged && !stateChanged {
+		return
+	}
+	out := maps.Clone(native)
+	for _, k := range keys {
+		delete(out, k)
+	}
+	if stateChanged {
+		state = maps.Clone(state)
+		for _, k := range keys {
+			delete(state, k)
+		}
+		if _, ok := native["adamant:state"].(map[string]any); ok {
+			out["adamant:state"] = state
+		} else {
+			out["adamant:java"] = state
+		}
+	}
+	e.data.NativeNBT = out
 }
 
 // updateState updates the state of the entity for all viewers of the entity.
@@ -415,7 +452,10 @@ func (e *Ent) Tick(tx *world.Tx, current int64) {
 		_ = e.CloseIn(tx)
 		return
 	}
-	if e.tickFire(tx); e.handle.Closed() {
+	if e.data.FireDuration > 0 {
+		e.tickFire(tx)
+	}
+	if e.handle.Closed() {
 		return
 	}
 	if e.data.Riding != nil {
@@ -438,7 +478,9 @@ func (e *Ent) Tick(tx *world.Tx, current int64) {
 		e.data.OnGround = m.onGround
 		e.tickFall(tx, m)
 	}
-	tickLeash(e, tx, m)
+	if e.data.NativeNBT != nil {
+		tickLeash(e, tx, m)
+	}
 	// The blocks act on the concrete mob, whose Hurt and SetOnFire may
 	// differ from those of Ent, as a strider is immune to fire.
 	living := e.living()
@@ -456,7 +498,10 @@ func (e *Ent) Tick(tx *world.Tx, current int64) {
 			e.updateState()
 		}
 	}
-	if tc != nil && tc.finishPendingPortalTravel(e, tx) {
+	// Without a movement to send there are no callbacks between the two
+	// portal operations. Check for an idle computer under a single lock.
+	checkPortal := tc != nil && (m != nil || !tc.idlePortalContact())
+	if checkPortal && tc.finishPendingPortalTravel(e, tx) {
 		if m != nil {
 			m.releaseViewers()
 		}
@@ -470,10 +515,19 @@ func (e *Ent) Tick(tx *world.Tx, current int64) {
 		}
 		m.Send()
 	}
-	if tc != nil {
+	if checkPortal {
 		tc.StopPortalContact()
 	}
 	e.data.Age += time.Second / 20
+}
+
+// idlePortalContact reports whether both finishing pending travel and
+// stopping contact would leave the computer unchanged.
+func (t *PortalTravelComputer) idlePortalContact() bool {
+	t.mu.Lock()
+	idle := t.pending == nil && !t.inside && !t.awaitingTravel && !t.timedOut && !t.deniedActive
+	t.mu.Unlock()
+	return idle
 }
 
 // OnGround reports whether the entity's last movement ended on a surface.

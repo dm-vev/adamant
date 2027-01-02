@@ -2,7 +2,10 @@ package entity
 
 import (
 	"fmt"
+	"maps"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
@@ -16,30 +19,80 @@ type canonicalNBTConfig struct {
 
 func (c canonicalNBTConfig) Apply(data *world.EntityData) {
 	source := world.CloneCanonicalEntityNBT(c.data)
-	if c.native != nil {
-		data.NativeNBT = c.native
+	state := nativeMobExtraState(source)
+	decoded := c.data
+	id := c.typeOf.EncodeEntity()
+	if c.native != nil || id == "minecraft:cat" || id == "minecraft:witch" {
+		// Projected actors retain the Java payload as their extended state.
+		// Fold a partial namespace into it once, including explicit zeroes.
+		delete(source, "adamant:java")
+		delete(source, "adamant:state")
+		maps.Copy(source, state)
+		data.NativeNBT = cloneNativeMobNBT(c.native)
+		if data.NativeNBT == nil {
+			data.NativeNBT = make(map[string]any, 1)
+		}
 		delete(data.NativeNBT, "adamant:java")
 		data.NativeNBT["adamant:state"] = source
-		decoded := make(map[string]any, len(source)+len(c.native))
-		for key, value := range source {
-			decoded[key] = value
+		if c.native != nil {
+			decoded = make(map[string]any, len(source)+len(data.NativeNBT))
+			maps.Copy(decoded, source)
+			maps.Copy(decoded, data.NativeNBT)
 		}
-		for key, value := range c.native {
-			decoded[key] = value
-		}
-		c.typeOf.DecodeNBT(decoded, data)
-		decodePersistence(data, decoded)
-		return
-	}
-	switch c.typeOf.EncodeEntity() {
-	case "minecraft:cat", "minecraft:witch":
-		// Their codecs use the adamant:state namespace for spawn-only fields.
-		data.NativeNBT = map[string]any{"adamant:state": source}
-	default:
+	} else {
 		data.NativeNBT = source
 	}
-	c.typeOf.DecodeNBT(c.data, data)
-	decodePersistence(data, c.data)
+	c.typeOf.DecodeNBT(decoded, data)
+	applyCanonicalEntityData(data, decoded, state)
+}
+
+// applyCanonicalEntityData loads the shared fields of a structure entity.
+// The spawn options already contain the transformed position and rotation,
+// an optional explicit name, and the vehicle chosen by structure placement.
+func applyCanonicalEntityData(d *world.EntityData, source, state map[string]any) {
+	field := func(key string) any {
+		if v, ok := state[key]; ok {
+			return v
+		}
+		return source[key]
+	}
+	if d.Name == "" {
+		d.Name, _ = field("CustomName").(string)
+	}
+	if visible, ok := canonicalFlag(field("CustomNameVisible")); ok {
+		d.AlwaysShowNameTag = visible
+	}
+	if ticks, ok := nativeNBTInt64(field("Fire")); ok {
+		// The world codec stores a non-negative short, in ticks.
+		d.FireDuration = time.Duration(min(max(0, ticks), math.MaxInt16)) * (time.Second / 20)
+	}
+	if value := field("FallDistance"); value != nil {
+		if distance := nativeNBTNumber(value); isFiniteFloat(distance) {
+			d.FallDistance = max(0, distance)
+		}
+	}
+	if ground, ok := canonicalFlag(field("OnGround")); ok {
+		d.OnGround = ground
+	}
+
+	// Pass only the resolved flags to the shared decoder. Copying the whole
+	// extended state here would also copy equipment, passengers and attributes.
+	if _, ok := d.Data.(mobAIBehaviour); ok {
+		required, _ := canonicalFlag(field("PersistenceRequired"))
+		persistent, _ := canonicalFlag(field("Persistent"))
+		noAI, _ := canonicalFlag(field("NoAI"))
+		decodePersistence(d, map[string]any{
+			"Persistent": persistent || required, "NoAI": noAI, "Air": field("Air"),
+		})
+	}
+}
+
+func canonicalFlag(value any) (bool, bool) {
+	if v, ok := value.(bool); ok {
+		return v, true
+	}
+	n, ok := nativeNBTInt64(value)
+	return n != 0, ok
 }
 
 // NewFromStructureNBT constructs a worldless entity handle of a type of

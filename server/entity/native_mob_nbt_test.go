@@ -1,6 +1,12 @@
 package entity
 
-import "testing"
+import (
+	"math"
+	"reflect"
+	"testing"
+
+	"github.com/dm-vev/adamant/server/world"
+)
 
 func TestMergeNativeMobNBTPreservesUnknownActorState(t *testing.T) {
 	t.Parallel()
@@ -105,5 +111,177 @@ func TestNativeMobEquipmentAndActorFieldCodecs(t *testing.T) {
 	}
 	if color, ok := nativeMobColor(encoded); !ok || color != 5 {
 		t.Fatalf("native Color=%d, ok=%t", color, ok)
+	}
+}
+
+func TestCoreNativeBinaryAttributes(t *testing.T) {
+	input := binaryNBT(t, map[string]any{
+		"UniqueID": int64(1<<54 + 1), "OwnerNew": int16(-1), "Variant": byte(9), "Color": int16(255),
+		"Attributes": []any{
+			map[string]any{"Name": ""},
+			map[string]any{"Name": "speed", "Base": byte(2), "Current": int16(3), "DefaultMin": int32(-4),
+				"DefaultMax": int64(5), "Min": float32(-6.5), "Max": float64(7.25),
+				"Future": []any{map[string]any{"Level": int64(1 << 42)}}},
+			map[string]any{"Name": "speed", "Current": float32(8)},
+		},
+	})
+	if id, ok := nativeMobUniqueID(input); !ok || id != 1<<54+1 {
+		t.Errorf("UniqueID=%d, ok=%t", id, ok)
+	}
+	if id, ok := nativeMobOwnerID(input); !ok || id != -1 {
+		t.Errorf("OwnerNew=%d, ok=%t", id, ok)
+	}
+	if v, ok := nativeMobVariant(input); !ok || v != 9 {
+		t.Errorf("Variant=%d, ok=%t", v, ok)
+	}
+	if c, ok := nativeMobColor(input); !ok || c != 255 {
+		t.Errorf("Color=%d, ok=%t", c, ok)
+	}
+	if _, ok := nativeMobColor(map[string]any{"Color": int16(256)}); ok {
+		t.Error("accepted an overflowing colour")
+	}
+	if _, ok := nativeMobVariant(map[string]any{"Variant": int64(1 << 32)}); ok {
+		t.Error("accepted an overflowing variant")
+	}
+	before := world.CloneNativeEntityNBT(input)
+	attrs := readNativeMobAttributes(input)
+	first, ok := nativeMobAttribute(input, "speed")
+	if len(attrs) != 2 || !ok || !reflect.DeepEqual(first, attrs[0]) || first.Base != 2 || first.Current != 3 || first.DefaultMin != -4 || first.DefaultMax != 5 || first.Min != -6.5 || first.Max != 7.25 {
+		t.Fatalf("unexpected numeric projection or duplicate lookup: %+v", first)
+	}
+	first.Raw["Future"].([]any)[0].(map[string]any)["Level"] = int64(1)
+	encoded := encodeNativeMobAttributes(attrs[:1], []nativeMobAttr{{Name: "speed", Current: 4}})
+	got := binaryNBT(t, map[string]any{"Attributes": encoded})["Attributes"].([]any)[0].(map[string]any)
+	if got["Current"] != float32(4) || got["Future"].([]any)[0].(map[string]any)["Level"] != int64(1<<42) {
+		t.Errorf("lost extension or numeric type: %#v", got)
+	}
+	encoded[0].(map[string]any)["Future"].([]any)[0].(map[string]any)["Level"] = int64(2)
+	if !reflect.DeepEqual(input, before) || !reflect.DeepEqual(attrs, readNativeMobAttributes(before)) {
+		t.Error("lookup, read or encode shared a mutable attribute")
+	}
+}
+
+func TestCoreNativeNonFiniteAttributes(t *testing.T) {
+	bad := map[string]any{"Name": "speed", "Base": math.NaN(), "Current": float32(math.Inf(1)), "Min": math.Inf(-1), "Max": float64(100)}
+	wire := binaryNBT(t, map[string]any{"Attributes": []any{bad}})
+	a, ok := nativeMobAttribute(wire, "speed")
+	if !ok || a.Base != 0 || a.Current != 0 || a.Min != 0 || a.Max != 100 {
+		t.Errorf("non-finite attribute entered live values: %+v", a)
+	}
+	out := encodeNativeMobAttributes(nil, []nativeMobAttr{{
+		Name: "speed", Base: math.NaN(), Current: math.MaxFloat64, Min: math.Inf(-1), Max: 100,
+	}})
+	m := binaryNBT(t, map[string]any{"Attributes": out})["Attributes"].([]any)[0].(map[string]any)
+	if m["Base"] != float32(0) || m["Current"] != float32(0) || m["Min"] != float32(0) || m["Max"] != float32(100) {
+		t.Errorf("invalid float32 projection: %#v", m)
+	}
+}
+
+func TestCoreNativeAttributeFloatBits(t *testing.T) {
+	attr := nativeMobAttr{
+		Name: "speed", Base: math.Copysign(0, -1), Current: 1,
+		Raw: map[string]any{"Base": float32(0), "Current": int16(1)},
+	}
+	raw := encodeNativeMobAttributes([]nativeMobAttr{attr}, nil)
+	wire := binaryNBT(t, map[string]any{"Attributes": raw})
+	m := wire["Attributes"].([]any)[0].(map[string]any)
+	if math.Float32bits(m["Base"].(float32)) != 1<<31 || m["Current"] != float32(1) {
+		t.Errorf("changed sign or width: %#v", m)
+	}
+}
+
+func TestCoreNativeAttributeOrderAndOverlays(t *testing.T) {
+	existing := []nativeMobAttr{
+		{Name: "a", Raw: map[string]any{"stale": byte(1)}},
+		{Name: "b"}, {},
+		{Name: "a", Raw: map[string]any{"x": map[string]any{"old": byte(1)}}},
+	}
+	updates := []nativeMobAttr{
+		{Name: "c"},
+		{Name: "a", Raw: map[string]any{"x": map[string]any{"new": byte(1)}}},
+		{Name: "a", Base: 2},
+	}
+	raw := encodeNativeMobAttributes(existing, updates)
+	if len(raw) != 3 || raw[0].(map[string]any)["Name"] != "a" || raw[1].(map[string]any)["Name"] != "b" || raw[2].(map[string]any)["Name"] != "c" {
+		t.Fatalf("unexpected order: %#v", raw)
+	}
+	a := raw[0].(map[string]any)
+	if a["stale"] != nil || a["Base"] != float32(2) || !reflect.DeepEqual(a["x"], map[string]any{"old": byte(1), "new": byte(1)}) {
+		t.Errorf("unexpected overlay: %#v", a)
+	}
+}
+
+func TestCoreNativeMergeParity(t *testing.T) {
+	old := binaryNBT(t, map[string]any{
+		"UniqueID": int64(-75),
+		"Attributes": []any{
+			map[string]any{"Name": "a", "Future": map[string]any{"keep": byte(1)}},
+			map[string]any{"Name": "b", "Current": float32(3)},
+		},
+		"Mainhand": []any{map[string]any{"Name": "old", "Count": byte(1), "tag": map[string]any{"stale": byte(1)}}},
+	})
+	a := map[string]any{"Name": "a", "Future": map[string]any{"add": byte(1)}}
+	b := map[string]any{"Name": "b", "Current": float32(6)}
+	for _, list := range [][]any{{a, b}, {b, a}, {a, a}, {b}, {}, {a, map[string]any{"Name": "c"}}, {a, 1}, {a, map[string]any{}}} {
+		patch := map[string]any{"Attributes": list}
+		for range 2 {
+			before, changes := world.CloneNativeEntityNBT(old), world.CloneNativeEntityNBT(patch)
+			want := world.MergeNativeEntityNBT(old, patch)
+			got := mergeNativeMobNBT(old, patch)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("different from world merge for %#v: %#v", patch, got)
+			}
+			got["Attributes"].([]any)[0].(map[string]any)["Future"].(map[string]any)["keep"] = byte(0)
+			got["Mainhand"].([]any)[0].(map[string]any)["Count"] = byte(0)
+			if !reflect.DeepEqual(old, before) || !reflect.DeepEqual(patch, changes) {
+				t.Fatal("merge mutated or aliased an input")
+			}
+			patch["Mainhand"] = []any{map[string]any{"Name": "new", "Count": byte(1)}}
+		}
+	}
+}
+
+func TestCoreNativeExtraStateRootTags(t *testing.T) {
+	data := binaryNBT(t, map[string]any{
+		"Tags":          []string{"root"},
+		"adamant:state": map[string]any{"Age": int32(7)},
+	})
+	before := world.CloneNativeEntityNBT(data)
+	state := readNativeMobExtraState(data)
+	if state["Age"] != int32(7) || !reflect.DeepEqual(state["Tags"], data["Tags"]) {
+		t.Fatalf("partial state lost root tags or age: %#v", state)
+	}
+	state["Tags"].([]any)[0] = "changed"
+	if !reflect.DeepEqual(data, before) {
+		t.Fatal("partial state shares tags with its source")
+	}
+	data["adamant:state"].(map[string]any)["Tags"] = []string{}
+	if tags := readNativeMobExtraState(data)["Tags"].([]string); len(tags) != 0 {
+		t.Fatalf("explicit empty tags replaced with root tags: %v", tags)
+	}
+}
+
+func TestCoreNativeExtraStateOwnership(t *testing.T) {
+	state := map[string]any{
+		"Tags": []string{"one"}, "Passengers": []any{map[string]any{"id": "minecraft:pig"}},
+		"UUID": []int32{1, 2, 3, 4}, "Motion": []float32{1, 2, 3},
+	}
+	old := binaryNBT(t, map[string]any{"adamant:java": state, "Unknown": []int32{1, 2}})
+	before := world.CloneNativeEntityNBT(old)
+	extra := readNativeMobExtraState(old)
+	next := mergeNativeMobExtraState(old, extra)
+	extra["Passengers"].([]any)[0].(map[string]any)["id"] = "changed"
+	extra["UUID"].([]int32)[0] = 10
+	extra["Motion"].([]any)[0] = float32(10)
+	typed := readNativeMobExtraState(map[string]any{"adamant:state": state})
+	typed["Motion"].([]float32)[0] = 10
+	if state["Motion"].([]float32)[0] != 1 {
+		t.Fatal("snapshot shared a typed motion list")
+	}
+	if !reflect.DeepEqual(readNativeMobExtraState(next), before["adamant:java"]) || next["adamant:java"] != nil || !reflect.DeepEqual(old, before) {
+		t.Fatal("legacy migration mutated or shared extra state")
+	}
+	if readNativeMobExtraState(mergeNativeMobExtraState(next, nil)) != nil {
+		t.Error("clearing state resurrected an old namespace")
 	}
 }

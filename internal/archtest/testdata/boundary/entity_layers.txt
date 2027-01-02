@@ -73,7 +73,7 @@
 #	registry   from villager      3
 #	spawn      from ai           13
 #	spawn      from aquatic       3
-#	spawn      from core         33
+#	spawn      from core         37
 #	spawn      from hostile       1
 #	spawn      from passive       7
 #	spawn      from villager      7
