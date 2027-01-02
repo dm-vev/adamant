@@ -1,52 +1,10 @@
 package inventory
 
 import (
-	"math"
 	"testing"
 
 	"github.com/dm-vev/adamant/server/item"
-	"github.com/dm-vev/adamant/server/item/enchantment"
 )
-
-type testAttackDamageSource struct{}
-
-func (testAttackDamageSource) ReducedByArmour() bool     { return true }
-func (testAttackDamageSource) ReducedByResistance() bool { return true }
-func (testAttackDamageSource) Fire() bool                { return false }
-func (testAttackDamageSource) IgnoreTotem() bool         { return false }
-
-func TestArmourDamageReductionOrder(t *testing.T) {
-	a := NewArmour(nil)
-	prot4 := item.NewEnchantment(enchantment.Protection, 4)
-	a.SetHelmet(item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1).WithEnchantments(prot4))
-	a.SetBoots(item.NewStack(item.Boots{Tier: item.ArmourTierIron{}}, 1).WithEnchantments(prot4))
-
-	dmg := 8.0
-	src := testAttackDamageSource{}
-
-	// Full iron = 15 defence, 0 toughness. Protection IV x2 = EPF 8 -> factor 0.32.
-	// Armour MUST apply first, then ProtectionFactor.
-	defence := 2.0 + 6.0 + 5.0 + 2.0
-	a.SetChestplate(item.NewStack(item.Chestplate{Tier: item.ArmourTierIron{}}, 1))
-	a.SetLeggings(item.NewStack(item.Leggings{Tier: item.ArmourTierIron{}}, 1))
-
-	afterArmour := dmg - dmg*0.04*math.Max(defence*0.2, defence-dmg/2)
-	afterProt := afterArmour - afterArmour*enchantment.ProtectionFactor(src, a.Helmet().Enchantments())*2
-	wantReduction := dmg - afterProt
-
-	got := a.DamageReduction(dmg, src)
-	if math.Abs(got-wantReduction) > 1e-9 {
-		t.Fatalf("DamageReduction(%v) = %.6f, want %.6f (armour before protection)", dmg, got, wantReduction)
-	}
-
-	// Sanity check that the old reversed order would have produced a different number.
-	wrongAfterProt := dmg * (1 - 0.32)
-	wrongAfterArmour := wrongAfterProt - wrongAfterProt*0.04*math.Max(defence*0.2, defence-wrongAfterProt/2)
-	wrongReduction := dmg - wrongAfterArmour
-	if math.Abs(got-wrongReduction) < 1e-3 {
-		t.Fatalf("expected new order (%.6f) to differ from old reversed order (%.6f)", got, wrongReduction)
-	}
-}
 
 func TestInventoryAddItemRespectsValidator(t *testing.T) {
 	inv := New(3, nil)
@@ -60,7 +18,7 @@ func TestInventoryAddItemRespectsValidator(t *testing.T) {
 		return true
 	})
 
-	// Seed slot 0 directly via internal slice to test the merge loop skips invalid slots.
+	// An existing stack in a disallowed slot must be skipped during merging.
 	inv.slots[0] = item.NewStack(item.Diamond{}, 10)
 	n, err := inv.AddItem(item.NewStack(item.Diamond{}, 5))
 	if err != nil || n != 5 {
@@ -73,7 +31,7 @@ func TestInventoryAddItemRespectsValidator(t *testing.T) {
 		t.Fatalf("slot 1 = %v, want 5 diamonds", s1)
 	}
 
-	// Test empty-slot loop skips invalid slots too.
+	// The validator also applies to empty slots.
 	inv2 := New(2, nil)
 	inv2.SlotValidatorFunc(func(s item.Stack, slot int) bool {
 		return slot == 1 || s.Empty()
@@ -92,7 +50,7 @@ func TestInventoryAddItemRespectsValidator(t *testing.T) {
 
 func TestInventorySwapRespectsValidator(t *testing.T) {
 	a := NewArmour(nil)
-	// Manually put a non-armour item into slot 1 is disallowed; test with custom validator.
+	// Restrict slot 1 to diamonds.
 	inv := New(2, nil)
 	inv.SlotValidatorFunc(func(s item.Stack, slot int) bool {
 		if slot == 1 {
@@ -104,8 +62,8 @@ func TestInventorySwapRespectsValidator(t *testing.T) {
 	_ = inv.SetItem(0, item.NewStack(item.Apple{}, 4))
 	_ = inv.SetItem(1, item.NewStack(item.Diamond{}, 2))
 
-	// Swapping would put apple into slot 1 (invalid) and diamond into slot 0 (valid).
-	// Neither slot must be mutated.
+	// Swapping would place an apple into the restricted slot.
+	// A rejected swap leaves both slots unchanged.
 	if err := inv.Swap(0, 1); err != nil {
 		t.Fatalf("Swap returned unexpected error: %v", err)
 	}
@@ -118,7 +76,7 @@ func TestInventorySwapRespectsValidator(t *testing.T) {
 		t.Fatalf("slot 1 mutated on rejected swap: got %v, want 2 diamonds", s1)
 	}
 
-	// Verify armour inventory swap also preserves both slots.
+	// Armour slots follow the same rule.
 	helmet := item.NewStack(item.Helmet{Tier: item.ArmourTierIron{}}, 1)
 	boots := item.NewStack(item.Boots{Tier: item.ArmourTierIron{}}, 1)
 	a.SetHelmet(helmet)

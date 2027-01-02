@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -228,4 +229,45 @@ func (e *exactOriginExplosionEntity) Explode(_ world.ExplosionSource, impact flo
 	record := e.data.Data.(*exactOriginExplosionRecord)
 	record.calls++
 	record.impact = impact
+}
+
+func TestIceExplosionWithNilUser(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos.Side(cube.FaceDown), Stone{}, nil)
+		tx.SetBlock(pos, Ice{}, nil)
+		ExplosionConfig{RandSource: rand.NewPCG(1, 2), ItemDropChance: 1}.Explode(tx, exactOriginExplosionSource{pos: pos.Vec3Centre(), size: 4})
+	})
+}
+
+func TestExplosionRemovesBothFlowerHalvesWithOneDrop(t *testing.T) {
+	t.Parallel()
+	var dropped []item.Stack
+	w := newDropRecordingWorld(t, &dropped)
+
+	<-w.Exec(func(tx *world.Tx) {
+		base := cube.Pos{0, 64, 0}
+		lower := base.Side(cube.FaceUp)
+		upper := lower.Side(cube.FaceUp)
+		tx.SetBlock(base, Grass{}, nil)
+		tx.SetBlock(lower, DoubleFlower{Type: RoseBush(), UpperPart: false}, nil)
+		tx.SetBlock(upper, DoubleFlower{Type: RoseBush(), UpperPart: true}, nil)
+
+		blast := map[cube.Pos]struct{}{base: {}, lower: {}, upper: {}}
+		tx.SetBlock(base, nil, nil)
+		removeDependents(base, tx, blast)
+
+		if _, isAir := tx.Block(lower).(Air); !isAir {
+			t.Fatalf("lower half still present: %T", tx.Block(lower))
+		}
+		if _, isAir := tx.Block(upper).(Air); !isAir {
+			t.Fatalf("upper half still present: %T", tx.Block(upper))
+		}
+		if len(dropped) != 1 {
+			t.Fatalf("cascading removeDependents dropped %d items, want 1", len(dropped))
+		}
+	})
 }

@@ -194,3 +194,34 @@ func TestStalactiteGrowsOnlyUnderWaterSource(t *testing.T) {
 		})
 	}
 }
+
+func TestSpeleothemMergeDoesNotOverwriteFloorOrCeilingAndIcicleAttached(t *testing.T) {
+	t.Parallel()
+	w := newMultifaceTestWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(cube.Pos{0, 12, 0}, Bedrock{}, nil)
+		tx.SetBlock(cube.Pos{0, 11, 0}, PointedDripstone{Hanging: true, Thickness: SpeleothemTip}, nil)
+		tx.SetBlock(cube.Pos{0, 10, 0}, PointedDripstone{Hanging: false, Thickness: SpeleothemTip}, nil)
+		tx.SetBlock(cube.Pos{0, 9, 0}, Bedrock{}, nil)
+
+		speleothemGrow(PointedDripstone{Hanging: true}, tx, cube.Pos{0, 11, 0}, true)
+		if _, ok := tx.Block(cube.Pos{0, 9, 0}).(Bedrock); !ok {
+			t.Fatal("downward tip merge destroyed floor bedrock")
+		}
+		if got := tx.Block(cube.Pos{0, 11, 0}); got != (PointedDripstone{Hanging: true, Thickness: SpeleothemTipMerge}) {
+			t.Fatalf("top segment = %#v", got)
+		}
+		if got := tx.Block(cube.Pos{0, 10, 0}); got != (PointedDripstone{Hanging: false, Thickness: SpeleothemTipMerge}) {
+			t.Fatalf("bottom segment = %#v", got)
+		}
+
+		// Only the ceiling icicle is attached.
+		tx.SetBlock(cube.Pos{2, 12, 0}, PackedIce{}, nil)
+		root := Icicle{Hanging: true, Thickness: SpeleothemTip, Attached: true}
+		tx.SetBlock(cube.Pos{2, 11, 0}, root, nil)
+		speleothemGrow(root, tx, cube.Pos{2, 11, 0}, true)
+		if grown := tx.Block(cube.Pos{2, 10, 0}).(Icicle); grown.Attached {
+			t.Fatal("mid-air grown icicle inherited Attached=true")
+		}
+	})
+}

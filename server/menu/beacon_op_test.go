@@ -189,3 +189,69 @@ func TestPayBeaconRefuses(t *testing.T) {
 		})
 	})
 }
+
+func TestBeaconPayTwiceAndMissingBlock(t *testing.T) {
+	pos := cube.Pos{0, 64, 0}
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		beaconOfLevel(tx, pos, 4)
+		m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+		b, inv := testBatch(tx, m, nil)
+		_ = inv.UI.SetItem(menu.UIBeaconPayment, item.NewStack(item.IronIngot{}, 2))
+		if err := b.PayBeacon(effect.Speed, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.PayBeacon(nil, effect.Regeneration); err != nil {
+			t.Fatal(err)
+		}
+		b.Commit()
+		got := tx.Block(pos).(block.Beacon)
+		if got.Primary != effect.Speed || got.Secondary != effect.Regeneration {
+			t.Fatalf("beacon effects = (%T, %T), want (Speed, Regeneration)", got.Primary, got.Secondary)
+		}
+
+		// Beacon removed before Commit must not be recreated.
+		b, inv = testBatch(tx, m, nil)
+		_ = inv.UI.SetItem(menu.UIBeaconPayment, item.NewStack(item.IronIngot{}, 1))
+		if err := b.PayBeacon(effect.Haste, nil); err != nil {
+			t.Fatal(err)
+		}
+		tx.SetBlock(pos, block.Air{}, nil)
+		b.Commit()
+		if _, air := tx.Block(pos).(block.Air); !air {
+			t.Fatalf("removed beacon was recreated as %T", tx.Block(pos))
+		}
+	})
+}
+
+func TestBeaconRejectsInvalidEffectCombinations(t *testing.T) {
+	pos := cube.Pos{0, 64, 0}
+	cases := []struct {
+		name               string
+		primary, secondary effect.LastingType
+		wantOK             bool
+	}{
+		{"regen primary rejected", effect.Regeneration, nil, false},
+		{"regen II rejected", effect.Regeneration, effect.Regeneration, false},
+		{"speed + haste rejected", effect.Speed, effect.Haste, false},
+		{"speed + regen allowed", effect.Speed, effect.Regeneration, true},
+		{"speed II allowed", effect.Speed, effect.Speed, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+			t.Cleanup(func() { _ = w.Close() })
+			<-w.Exec(func(tx *world.Tx) {
+				beaconOfLevel(tx, pos, 4)
+				m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+				b, inv := testBatch(tx, m, nil)
+				_ = inv.UI.SetItem(menu.UIBeaconPayment, item.NewStack(item.IronIngot{}, 1))
+				err := b.PayBeacon(tc.primary, tc.secondary)
+				if (err == nil) != tc.wantOK {
+					t.Fatalf("PayBeacon(%T, %T) err = %v, wantOK = %v", tc.primary, tc.secondary, err, tc.wantOK)
+				}
+			})
+		})
+	}
+}

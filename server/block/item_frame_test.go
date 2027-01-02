@@ -157,7 +157,7 @@ func TestItemFrameBreakSound(t *testing.T) {
 			t.Cleanup(func() { _ = w.Close() })
 
 			pos := cube.Pos{0, 65, 0}
-			viewer := &round5SoundViewer{}
+			viewer := &blockSoundRecorder{}
 			loader := world.NewLoader(1, w, viewer)
 			runWorld(w, func(tx *world.Tx) {
 				loader.Move(tx, mgl64.Vec3{0, 65, 0})

@@ -199,3 +199,26 @@ func TestBatchEnablesCrafterSlots(t *testing.T) {
 		}
 	})
 }
+
+func TestCrafterRollbackRestoresDisabledSlots(t *testing.T) {
+	inTx(t, func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		c := block.NewCrafter()
+		c, ok := c.SetSlotDisabled(0, true)
+		if !ok {
+			t.Fatal("failed to disable crafter slot 0")
+		}
+		tx.SetBlock(pos, c, nil)
+		m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+		b, inv := ownerBatch(tx, m, &fakeOwner{mode: world.GameModeSurvival})
+		_ = inv.Main.SetItem(0, apples(1))
+		if err := b.Move(ref(inv.Main, 0, 1), ref(m.Inventory(), 0, 2), 1); err != nil {
+			t.Fatal(err)
+		}
+		b.Rollback()
+		got := tx.Block(pos).(block.Crafter)
+		if got.DisabledSlots&(1<<0) == 0 {
+			t.Fatalf("Rollback did not restore crafter DisabledSlots bit 0 (mask=%#x)", got.DisabledSlots)
+		}
+	})
+}

@@ -167,3 +167,44 @@ func TestGrindRefused(t *testing.T) {
 		})
 	})
 }
+
+func TestGrindSumsExperienceFromBothInputs(t *testing.T) {
+	w, _ := newWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		first := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.Sharpness, 1))
+		second := item.NewStack(item.Sword{Tier: item.ToolTierIron}, 1).WithEnchantments(item.NewEnchantment(enchantment.Smite, 5))
+		c1, _ := enchantment.Sharpness.Cost(1)
+		c2, _ := enchantment.Smite.Cost(5)
+		total := c1 + c2
+		minXP := (total + 1) / 2
+
+		b, _ := stationBatch(t, tx, cube.Pos{}, block.Grindstone{}, &stationOwner{}, map[int]item.Stack{
+			menu.UIGrindstoneFirst:  first,
+			menu.UIGrindstoneSecond: second,
+		})
+		if err := b.Grind(); err != nil {
+			t.Fatal(err)
+		}
+		b.Commit()
+		got, _ := orbs(tx)
+		if got < minXP || got > total {
+			t.Fatalf("grind XP = %d, want in [%d, %d] (costs %d + %d)", got, minXP, total, c1, c2)
+		}
+	})
+}
+
+func TestGrindPreservesAnvilCostOnSingleUnenchanted(t *testing.T) {
+	w, _ := newWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		worked := item.NewStack(item.Pickaxe{Tier: item.ToolTierIron}, 1).WithAnvilCost(7)
+		b, inv := stationBatch(t, tx, cube.Pos{}, block.Grindstone{}, &stationOwner{}, map[int]item.Stack{
+			menu.UIGrindstoneFirst: worked,
+		})
+		if err := b.Grind(); err != nil {
+			t.Fatalf("single unenchanted item should match BDS grind behavior: %v", err)
+		}
+		if got := uiSlot(inv, menu.UIResult).AnvilCost(); got != 7 {
+			t.Fatalf("result AnvilCost = %d, want 7 (must not wipe penalty without disenchant/merge)", got)
+		}
+	})
+}

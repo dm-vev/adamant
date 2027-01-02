@@ -266,3 +266,27 @@ func (e shulkerPushEntity) Displace(delta mgl64.Vec3) {
 	e.data.Pos = e.data.Pos.Add(delta)
 	e.data.Data.(*shulkerPushEntityState).displacements++
 }
+
+func TestShulkerBoxBreakClearsOldInventoryAndKeepsDrop(t *testing.T) {
+	t.Parallel()
+	var dropped []item.Stack
+	w := newDropRecordingWorld(t, &dropped)
+	pos := cube.Pos{0, 64, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		s := NewShulkerBox()
+		oldInv := s.inventory
+		_ = oldInv.SetItem(0, item.NewStack(item.Diamond{}, 64))
+		tx.SetBlock(pos, s, nil)
+		breakBlock(s, pos, tx)
+		if !oldInv.Empty() {
+			t.Fatal("old shulker box inventory was not cleared on break")
+		}
+		if len(dropped) != 1 {
+			t.Fatalf("dropped %d stacks, want 1", len(dropped))
+		}
+		dropBox := dropped[0].Item().(ShulkerBox)
+		if st, _ := dropBox.inventory.Item(0); st.Count() != 64 {
+			t.Fatalf("dropped shulker lost items: %v", st)
+		}
+	})
+}

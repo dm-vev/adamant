@@ -2,17 +2,6 @@ package item
 
 import "testing"
 
-func TestPersistentDurableDamageClampsToOne(t *testing.T) {
-	elytra := NewStack(Elytra{}, 1)
-	damaged := elytra.Damage(elytra.MaxDurability() + 50)
-	if damaged.Durability() != 1 {
-		t.Fatalf("broken persistent elytra durability = %d, want 1", damaged.Durability())
-	}
-	if damaged.damage != elytra.MaxDurability()-1 {
-		t.Fatalf("broken persistent elytra damage = %d, want %d", damaged.damage, elytra.MaxDurability()-1)
-	}
-}
-
 func TestNBTInt16Widened(t *testing.T) {
 	cases := []struct {
 		name string

@@ -356,3 +356,32 @@ func TestTakeTrade(t *testing.T) {
 		})
 	}
 }
+
+func TestTradeLockedSecondaryInput(t *testing.T) {
+	t.Run("rejected when secondary input is used", func(t *testing.T) {
+		tradeTest(t, func(_ *world.Tx, b *menu.Tx, inv menu.Inventories, _ *tradeViewer, _ entity.Merchant) {
+			_ = inv.UI.SetItem(menu.UITradeInputA, item.NewStack(item.Emerald{}, 1))
+			_ = inv.UI.SetItem(menu.UITradeInputB, item.NewStack(item.Stick{}, 1).WithLockMode(item.LockInSlot))
+			if err := b.Trade(tradeSword, 1); err == nil {
+				t.Fatal("expected trade using locked secondary input to be rejected")
+			}
+			if len(b.Changes()) != 0 {
+				t.Fatalf("rejected trade mutated %d slots", len(b.Changes()))
+			}
+		})
+	})
+
+	t.Run("allowed when secondary input is unused", func(t *testing.T) {
+		tradeTest(t, func(_ *world.Tx, b *menu.Tx, inv menu.Inventories, _ *tradeViewer, _ entity.Merchant) {
+			_ = inv.UI.SetItem(menu.UITradeInputA, item.NewStack(item.Emerald{}, 2))
+			lockedStick := item.NewStack(item.Stick{}, 1).WithLockMode(item.LockInSlot)
+			_ = inv.UI.SetItem(menu.UITradeInputB, lockedStick)
+			if err := b.Trade(tradeBread, 1); err != nil {
+				t.Fatalf("trade not using secondary input failed: %v", err)
+			}
+			if got := uiSlot(inv, menu.UITradeInputB); !got.Equal(lockedStick) {
+				t.Fatalf("unused secondary input changed to %#v, want %#v", got, lockedStick)
+			}
+		})
+	})
+}

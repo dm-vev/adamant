@@ -400,3 +400,23 @@ func TestIceCrystalLightAndSupport(t *testing.T) {
 		}
 	})
 }
+
+func TestBrittleIceChainShattersAge3Neighbour(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	pos, adj := cube.Pos{0, 10, 0}, cube.Pos{1, 10, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(pos, BrittleIce{Age: 3}, nil)
+		tx.SetBlock(adj, BrittleIce{Age: 3}, nil)
+		tx.Block(pos).(BrittleIce).shatter(pos, tx)
+	})
+	for range 12 {
+		w.AdvanceTick()
+	}
+	<-w.Exec(func(tx *world.Tx) {
+		if _, air := tx.Block(adj).(Air); !air {
+			t.Fatalf("adjacent age-3 brittle ice did not chain-shatter, got %#v", tx.Block(adj))
+		}
+	})
+}

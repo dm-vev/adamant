@@ -197,3 +197,122 @@ func TestCraftDynamic(t *testing.T) {
 		}
 	})
 }
+
+func TestCraftAndAutoCraftGridSizeAndShapedLayout(t *testing.T) {
+	iron := item.NewStack(item.IronIngot{}, 1)
+	stick := item.NewStack(item.Stick{}, 1)
+	empty := item.Stack{}
+	// Each of these recipes exceeds the player's 2x2 grid.
+	oneByThree := recipe.NewShaped(
+		[]recipe.Item{iron, iron, iron},
+		item.NewStack(item.Bucket{}, 1),
+		recipe.Shape{1, 3},
+		"crafting_table",
+	)
+	threeByOne := recipe.NewShaped(
+		[]recipe.Item{iron, iron, iron},
+		item.NewStack(item.Bucket{}, 1),
+		recipe.Shape{3, 1},
+		"crafting_table",
+	)
+	threeByThree := recipe.NewShaped(
+		[]recipe.Item{iron, iron, iron, iron, iron, iron, iron, iron, iron},
+		item.NewStack(block.Iron{}, 1),
+		recipe.Shape{3, 3},
+		"crafting_table",
+	)
+	fiveShapeless := recipe.NewShapeless(
+		[]recipe.Item{iron, iron, iron, iron, iron},
+		item.NewStack(block.Iron{}, 1),
+		"crafting_table",
+	)
+	// An asymmetric recipe distinguishes a mirror image from a misplaced ingredient.
+	asym := recipe.NewShaped(
+		[]recipe.Item{iron, empty, stick, iron},
+		item.NewStack(item.Shears{}, 1),
+		recipe.Shape{2, 2},
+		"crafting_table",
+	)
+
+	inTx(t, func(tx *world.Tx) {
+		b, inv := ownerBatch(tx, nil, &fakeOwner{mode: world.GameModeSurvival})
+		for _, tc := range []struct {
+			name string
+			r    recipe.Recipe
+		}{
+			{"1x3", oneByThree},
+			{"3x1", threeByOne},
+			{"3x3", threeByThree},
+			{"5-shapeless", fiveShapeless},
+		} {
+			if _, err := b.BeginAutoCraft(tc.r, 1); err == nil {
+				t.Errorf("BeginAutoCraft allowed %s in 2x2 inventory", tc.name)
+			}
+			if err := b.Craft(tc.r, 1); err == nil {
+				t.Errorf("Craft allowed %s in 2x2 inventory", tc.name)
+			}
+		}
+
+		// Shaped layout mismatch in 2x2 must be refused.
+		_ = inv.UI.SetItem(menu.UICraftingSmall+0, iron)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+1, iron)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+2, stick)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+3, empty)
+		if err := b.Craft(asym, 1); err == nil {
+			t.Fatal("Craft accepted wrong shaped layout for asymmetric 2x2 recipe")
+		}
+
+		// Horizontally mirrored shaped layout must be accepted.
+		_ = inv.UI.SetItem(menu.UICraftingSmall+0, empty)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+1, iron)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+2, iron)
+		_ = inv.UI.SetItem(menu.UICraftingSmall+3, stick)
+		if err := b.Craft(asym, 1); err != nil {
+			t.Fatalf("Craft refused valid mirrored shaped layout: %v", err)
+		}
+		if got := slotOf(inv.UI, menu.UIResult); got.Item() != (item.Shears{}) {
+			t.Fatalf("result = %v, want shears", got)
+		}
+
+		// 3x3 table allows 1x3 recipe at valid column and rejects wrong shape.
+		m := craftingMenu(tx)
+		b, inv = ownerBatch(tx, m, &fakeOwner{mode: world.GameModeSurvival})
+		_ = inv.UI.SetItem(menu.UICraftingLarge+0, iron)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+1, iron)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+2, iron)
+		if err := b.Craft(oneByThree, 1); err == nil {
+			t.Fatal("Craft accepted horizontal row for 1x3 vertical recipe")
+		}
+		_ = inv.UI.SetItem(menu.UICraftingLarge+0, empty)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+1, iron)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+2, empty)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+4, iron)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+7, iron)
+		if err := b.Craft(oneByThree, 1); err != nil {
+			t.Fatalf("Craft refused valid 1x3 layout in crafting table: %v", err)
+		}
+	})
+}
+
+func TestCraftDynamicChecksLocksBeforeConsuming(t *testing.T) {
+	inTx(t, func(tx *world.Tx) {
+		b, inv := ownerBatch(tx, craftingMenu(tx), &fakeOwner{mode: world.GameModeSurvival})
+		armour := item.NewStack(item.WolfArmor{}, 1)
+		lockedDye := item.NewStack(item.Dye{Colour: item.ColourLime()}, 3).WithLockMode(item.LockInSlot)
+		_ = inv.UI.SetItem(menu.UICraftingLarge, armour)
+		_ = inv.UI.SetItem(menu.UICraftingLarge+4, lockedDye)
+
+		if err := b.CraftDynamic(1); err == nil {
+			t.Fatal("expected CraftDynamic with locked dye to fail")
+		}
+		if len(b.Changes()) != 0 {
+			t.Fatalf("failed CraftDynamic mutated %d slots", len(b.Changes()))
+		}
+		if got := slotOf(inv.UI, menu.UICraftingLarge); !got.Equal(armour) {
+			t.Fatalf("first grid slot mutated to %#v, want %#v", got, armour)
+		}
+		if got := slotOf(inv.UI, menu.UICraftingLarge+4); !got.Equal(lockedDye) {
+			t.Fatalf("second grid slot mutated to %#v, want %#v", got, lockedDye)
+		}
+	})
+}

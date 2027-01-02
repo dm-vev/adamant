@@ -63,3 +63,47 @@ func TestChiseledBookshelfSlotsAndActorRoundTrip(t *testing.T) {
 	})
 	<-done
 }
+
+func TestChiseledBookshelfRetrieveSetsHeldItemSetAndBreakDropsBooks(t *testing.T) {
+	t.Parallel()
+	var dropped []item.Stack
+	w := newDropRecordingWorld(t, &dropped)
+	pos := cube.Pos{0, 64, 0}
+	user := &chiseledBookshelfUser{held: item.NewStack(item.Book{}, 1), inv: inventory.New(36, nil)}
+	<-w.Exec(func(tx *world.Tx) {
+		b := NewChiseledBookshelf()
+		b.Facing = cube.North
+		tx.SetBlock(pos, b, nil)
+		b.ActivateAt(pos, cube.FaceNorth, mgl64.Vec3{0.1, 0.8, 0.5}, tx, user, &item.UseContext{})
+		user.held = item.Stack{}
+		ctx := &item.UseContext{}
+		tx.Block(pos).(ChiseledBookshelf).ActivateAt(pos, cube.FaceNorth, mgl64.Vec3{0.1, 0.8, 0.5}, tx, user, ctx)
+		if !ctx.HeldItemSet {
+			t.Fatal("empty-hand retrieve did not set ctx.HeldItemSet")
+		}
+		full := NewChiseledBookshelf()
+		full.Items[0] = item.NewStack(item.Book{}, 1)
+		full.Items[3] = item.NewStack(item.EnchantedBook{}, 1)
+		tx.SetBlock(pos, full, nil)
+		breakBlock(full, pos, tx)
+		if len(dropped) != 2 {
+			t.Fatalf("breaking chiseled bookshelf dropped %d books, want 2", len(dropped))
+		}
+	})
+}
+
+func TestChiseledBookshelfEmptySlotReturnsFalse(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 65, 0}
+		b := NewChiseledBookshelf()
+		b.Facing = cube.North
+		tx.SetBlock(pos, b, nil)
+		ctx := &item.UseContext{}
+		if b.ActivateAt(pos, cube.FaceNorth, mgl64.Vec3{0.5, 0.5, 0}, tx, &pistonTestUser{}, ctx) {
+			t.Fatal("ActivateAt on empty slot with non-book should return false")
+		}
+	})
+}

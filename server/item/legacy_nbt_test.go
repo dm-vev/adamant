@@ -127,3 +127,60 @@ func TestLegacyTagOfBooksAndPotions(t *testing.T) {
 		t.Errorf("potion contents %v", data["components"])
 	}
 }
+
+func TestReadDamageInt32(t *testing.T) {
+	// Damage above MaxInt16 must retain its full value.
+	base := item.NewStack(item.Pickaxe{Tier: item.ToolTierDiamond}, 1)
+	decoded := item.ReadTag(map[string]any{"Damage": int32(40000)}, base)
+	// A diamond pickaxe breaks after 1561 damage.
+	if !decoded.Empty() {
+		t.Fatalf("ReadTag ignored int32 Damage=40000, got durability %d", decoded.Durability())
+	}
+}
+
+func TestCanonicalAndLegacyNBTUint8(t *testing.T) {
+	s, err := item.StackFromStructureNBT(map[string]any{
+		"id":    "minecraft:diamond_sword",
+		"count": uint8(1),
+		"components": map[string]any{
+			"minecraft:damage":      uint8(10),
+			"minecraft:unbreakable": uint8(1),
+			"minecraft:enchantments": map[string]any{
+				"minecraft:sharpness": uint8(3),
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StackFromStructureNBT failed on uint8 values: %v", err)
+	}
+	if !s.Unbreakable() {
+		t.Fatal("lost uint8 unbreakable component")
+	}
+	if s.MaxDurability()-s.Durability() != 10 {
+		t.Fatalf("damage = %d, want 10", s.MaxDurability()-s.Durability())
+	}
+	if e, ok := s.Enchantment(enchantment.Sharpness); !ok || e.Level() != 3 {
+		t.Fatalf("enchantments = %v, want sharpness 3", s.Enchantments())
+	}
+
+	legacy, err := item.StackFromStructureNBT(map[string]any{
+		"id":    "minecraft:iron_pickaxe",
+		"Count": uint8(1),
+		"tag": map[string]any{
+			"Damage":      uint8(5),
+			"Unbreakable": uint8(1),
+			"Enchantments": []any{
+				map[string]any{"id": "minecraft:efficiency", "lvl": uint8(2)},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StackFromStructureNBT failed on legacy uint8 tag: %v", err)
+	}
+	if !legacy.Unbreakable() || legacy.MaxDurability()-legacy.Durability() != 5 {
+		t.Fatalf("legacy unbreakable=%v damage=%d", legacy.Unbreakable(), legacy.MaxDurability()-legacy.Durability())
+	}
+	if e, ok := legacy.Enchantment(enchantment.Efficiency); !ok || e.Level() != 2 {
+		t.Fatalf("legacy enchantments = %v, want efficiency 2", legacy.Enchantments())
+	}
+}

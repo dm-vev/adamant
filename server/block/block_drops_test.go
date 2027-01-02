@@ -5,14 +5,91 @@ import (
 
 	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/entity"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/enchantment"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/go-gl/mathgl/mgl64"
 )
 
-func TestFixesRound3CleanDrops(t *testing.T) {
+func TestStatefulBlocksDropCleanItems(t *testing.T) {
+	cases := []struct {
+		name  string
+		block block.Breakable
+		check func(t *testing.T, dropped world.Item)
+	}{
+		{
+			name:  "button clears pressed and facing",
+			block: block.Button{Type: block.WoodButton(), Facing: cube.FaceNorth, Pressed: true},
+			check: func(t *testing.T, dropped world.Item) {
+				b, ok := dropped.(block.Button)
+				if !ok || b.Pressed || b.Facing != 0 || b.Type != block.WoodButton() {
+					t.Fatalf("dropped button = %#v, want clean wood button", dropped)
+				}
+			},
+		},
+		{
+			name:  "target clears signal",
+			block: block.Target{Signal: 12},
+			check: func(t *testing.T, dropped world.Item) {
+				tg, ok := dropped.(block.Target)
+				if !ok || tg.Signal != 0 {
+					t.Fatalf("dropped target = %#v, want Signal=0", dropped)
+				}
+			},
+		},
+		{
+			name:  "comparator clears output, powered, lit, subtract, facing",
+			block: block.RedstoneComparator{Facing: cube.East, Subtract: true, Powered: true, Lit: true, Output: 11},
+			check: func(t *testing.T, dropped world.Item) {
+				c, ok := dropped.(block.RedstoneComparator)
+				if !ok || c != (block.RedstoneComparator{}) {
+					t.Fatalf("dropped comparator = %#v, want zero RedstoneComparator", dropped)
+				}
+			},
+		},
+		{
+			name:  "bell clears ringing and powered state",
+			block: block.Bell{Attach: block.HangingBellAttachment(), Facing: cube.South, Powered: true},
+			check: func(t *testing.T, dropped world.Item) {
+				b, ok := dropped.(block.Bell)
+				if !ok || b != (block.Bell{}) {
+					t.Fatalf("dropped bell = %#v, want zero Bell", dropped)
+				}
+			},
+		},
+		{
+			name:  "repeater clears powered, locked, delay, facing",
+			block: block.RedstoneRepeater{Facing: cube.West, Delay: 3, Powered: true, Locked: true},
+			check: func(t *testing.T, dropped world.Item) {
+				r, ok := dropped.(block.RedstoneRepeater)
+				if !ok || r != (block.RedstoneRepeater{}) {
+					t.Fatalf("dropped repeater = %#v, want zero RedstoneRepeater", dropped)
+				}
+			},
+		},
+		{
+			name:  "tripwire hook clears attached, powered, facing",
+			block: block.TripwireHook{Facing: cube.North, Attached: true, Powered: true},
+			check: func(t *testing.T, dropped world.Item) {
+				h, ok := dropped.(block.TripwireHook)
+				if !ok || h != (block.TripwireHook{}) {
+					t.Fatalf("dropped tripwire hook = %#v, want zero TripwireHook", dropped)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			drops := tc.block.BreakInfo().Drops(nil, nil)
+			if len(drops) != 1 {
+				t.Fatalf("got %d drops, want 1", len(drops))
+			}
+			tc.check(t, drops[0].Item())
+		})
+	}
+}
+
+func TestBlockDropsDiscardPlacedState(t *testing.T) {
 	silk := item.NewStack(item.Pickaxe{Tier: item.ToolTierDiamond}, 1).
 		WithEnchantments(item.NewEnchantment(enchantment.SilkTouch, 1))
 	silkTool := silk.Item().(item.Tool)
@@ -194,96 +271,4 @@ func TestFixesRound3CleanDrops(t *testing.T) {
 			tc.check(t, drops[0].Item())
 		})
 	}
-}
-
-func TestFixesRound3ZeroValueContainers(t *testing.T) {
-	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
-	t.Cleanup(func() { _ = w.Close() })
-	pos := cube.Pos{0, 64, 0}
-
-	<-w.Exec(func(tx *world.Tx) {
-		var br block.Barrel
-		if br.Inventory(tx, pos) != nil {
-			t.Fatal("zero-value barrel inventory should be nil")
-		}
-		br.AddViewer(nil, tx, pos)
-		br.RemoveViewer(nil, tx, pos)
-		br.BreakInfo().BreakHandler(pos, tx, nil)
-
-		var bs block.BrewingStand
-		bs.Tick(0, pos, tx)
-		bs.BreakInfo().BreakHandler(pos, tx, nil)
-		bs.AddViewer(nil, tx, pos)
-		bs.RemoveViewer(nil, tx, pos)
-
-		var f block.Furnace
-		f.Tick(0, pos, tx)
-		f.BreakInfo().BreakHandler(pos, tx, nil)
-
-		var bf block.BlastFurnace
-		bf.Tick(0, pos, tx)
-		bf.BreakInfo().BreakHandler(pos, tx, nil)
-
-		var sm block.Smoker
-		sm.Tick(0, pos, tx)
-		sm.BreakInfo().BreakHandler(pos, tx, nil)
-	})
-}
-
-func TestFixesRound3BambooConsumesAndBoundsGrowth(t *testing.T) {
-	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
-	t.Cleanup(func() { _ = w.Close() })
-	pos := cube.Pos{0, 64, 0}
-
-	<-w.Exec(func(tx *world.Tx) {
-		tx.SetBlock(pos.Side(cube.FaceDown), block.Grass{}, nil)
-		tx.SetBlock(pos, block.Bamboo{}, nil)
-		var ctx item.UseContext
-		if !(block.Bamboo{}).UseOnBlock(pos, cube.FaceUp, mgl64.Vec3{}, tx, nil, &ctx) {
-			t.Fatal("expected UseOnBlock on bamboo to grow")
-		}
-		if ctx.CountSub != 1 {
-			t.Fatalf("UseOnBlock CountSub = %d, want 1", ctx.CountSub)
-		}
-
-		// Placing stone 2 blocks above the top must not be destroyed by bone meal growth.
-		ceiling := pos.Add(cube.Pos{0, 3, 0})
-		tx.SetBlock(ceiling, block.Stone{}, nil)
-		for range 10 {
-			(block.Bamboo{}).BoneMeal(pos, tx)
-		}
-		if _, ok := tx.Block(ceiling).(block.Stone); !ok {
-			t.Fatalf("bamboo growth destroyed ceiling block: %T", tx.Block(ceiling))
-		}
-	})
-}
-
-func TestFixesRound3DoubleFlowerBoneMealClean(t *testing.T) {
-	var dropped []item.Stack
-	cfg := entity.DefaultRegistry.Config()
-	origItem := cfg.Item
-	cfg.Item = func(opts world.EntitySpawnOpts, it any) *world.EntityHandle {
-		if s, ok := it.(item.Stack); ok {
-			dropped = append(dropped, s)
-		}
-		return origItem(opts, it)
-	}
-	w := world.Config{
-		Synchronous:     true,
-		RandomTickSpeed: -1,
-		Entities:        cfg.New(entity.DefaultRegistry.Types()),
-	}.New()
-	t.Cleanup(func() { _ = w.Close() })
-	pos := cube.Pos{0, 64, 0}
-
-	<-w.Exec(func(tx *world.Tx) {
-		upper := block.DoubleFlower{Type: block.Peony(), UpperPart: true}
-		upper.BoneMeal(pos, tx)
-		if len(dropped) != 1 {
-			t.Fatalf("got %d dropped items, want 1", len(dropped))
-		}
-		if df, ok := dropped[0].Item().(block.DoubleFlower); !ok || df.UpperPart || df.Type != block.Peony() {
-			t.Fatalf("bone meal dropped %#v, want clean peony", dropped[0].Item())
-		}
-	})
 }

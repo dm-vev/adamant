@@ -273,3 +273,44 @@ func TestStackNBTRoundTrip(t *testing.T) {
 		t.Fatal("an empty or unknown stack has NBT")
 	}
 }
+
+func TestPersistentDurableDamageClampsToOne(t *testing.T) {
+	elytra := NewStack(Elytra{}, 1)
+	damaged := elytra.Damage(elytra.MaxDurability() + 50)
+	if damaged.Durability() != 1 {
+		t.Fatalf("broken persistent elytra durability = %d, want 1", damaged.Durability())
+	}
+	if damaged.damage != elytra.MaxDurability()-1 {
+		t.Fatalf("broken persistent elytra damage = %d, want %d", damaged.damage, elytra.MaxDurability()-1)
+	}
+}
+
+func TestWithDurabilityPersistentElytra(t *testing.T) {
+	elytra := NewStack(Elytra{}, 1)
+	for _, d := range []int{0, -1, -100} {
+		got := elytra.WithDurability(d)
+		if got.Empty() {
+			t.Fatalf("Elytra.WithDurability(%d) broke persistent item", d)
+		}
+		if _, ok := got.Item().(Elytra); !ok {
+			t.Fatalf("Elytra.WithDurability(%d) changed item to %T", d, got.Item())
+		}
+		if got.Durability() != 1 {
+			t.Fatalf("Elytra.WithDurability(%d).Durability() = %d, want 1", d, got.Durability())
+		}
+	}
+}
+
+func TestTridentAndMaceRepairability(t *testing.T) {
+	var tr any = Trident{}
+	if _, ok := tr.(Repairable); ok {
+		t.Fatal("Trident should not implement Repairable (prevents anvil combine path)")
+	}
+	m := Mace{}
+	if !m.RepairableBy(NewStack(BreezeRod{}, 1)) {
+		t.Fatal("Mace should be repairable by breeze rod")
+	}
+	if m.RepairableBy(NewStack(Mace{}, 1)) {
+		t.Fatal("Mace should not report RepairableBy(Mace{})")
+	}
+}

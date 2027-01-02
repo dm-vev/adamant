@@ -266,3 +266,128 @@ func TestMultiCraftMapsAtTheCartographyTable(t *testing.T) {
 		}
 	})
 }
+
+func TestMultiCraftMapRollbackDoesNotAllocate(t *testing.T) {
+	p := &mapProvider{maps: map[int64]world.MapData{42: {ID: 42, Scale: 1, Colors: make([]byte, 128*128)}}, nextID: 42}
+	w := world.Config{Provider: p, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos, block.CartographyTable{}, nil)
+		m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+		b, inv := ownerBatch(tx, m, &fakeOwner{mode: world.GameModeSurvival})
+		source := item.NewStack(item.FilledMap{NativeID: 42, HasNativeID: true}, 1)
+		_ = inv.UI.SetItem(menu.UICartographyInput, source)
+		_ = inv.UI.SetItem(menu.UICartographyAdditional, item.NewStack(block.GlassPane{}, 1))
+
+		mc, err := b.BeginMultiCraft(multi(mapLockUUID), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range mc.Inputs() {
+			if err := mc.Consume(r, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mc.Finish(func(r item.Stack) bool { return r.Equal(source) }); err != nil {
+			t.Fatal(err)
+		}
+		b.Rollback()
+
+		p.mu.Lock()
+		nextID := p.nextID
+		_, exists := p.maps[43]
+		p.mu.Unlock()
+		if nextID != 42 || exists {
+			t.Fatalf("Rollback leaked map allocation: nextID=%d exists43=%v", nextID, exists)
+		}
+		if _, err := w.MapData(43); err == nil {
+			t.Fatal("Rollback left staged map 43 in world")
+		}
+		if got := slotOf(inv.UI, menu.UICartographyInput); !got.Equal(source) {
+			t.Fatalf("input slot = %v, want restored source map", got)
+		}
+		if got := slotOf(inv.UI, menu.UIResult); !got.Empty() {
+			t.Fatalf("result slot = %v, want empty after Rollback", got)
+		}
+	})
+}
+
+func TestMultiCraftCartographyRecipesRequireCartographyTable(t *testing.T) {
+	const (
+		mapExtendCartographyUUID = "8b36268c-1829-483c-a0f1-993b7156a8f2"
+		mapCloneCartographyUUID  = "442d85ed-8272-4543-a6f1-418f90ded05d"
+	)
+	inTx(t, func(tx *world.Tx) {
+		b, _ := ownerBatch(tx, nil, &fakeOwner{mode: world.GameModeSurvival})
+		for _, id := range []string{mapLockUUID, mapExtendCartographyUUID, mapCloneCartographyUUID} {
+			if _, err := b.BeginMultiCraft(multi(id), 1); err == nil {
+				t.Errorf("cartography recipe %s allowed in 2x2 inventory without Cartography Table", id)
+			}
+		}
+	})
+}
+
+func TestMultiCraftRejectsMapWithOtherPendingResults(t *testing.T) {
+	p := &mapProvider{maps: map[int64]world.MapData{42: {ID: 42, Scale: 1, Colors: make([]byte, 128*128)}}, nextID: 42}
+	w := world.Config{Provider: p, Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		tx.SetBlock(pos, block.CartographyTable{}, nil)
+		m := menu.OpenBlock(tx, pos, &fakeViewer{}, nil)
+		source := item.NewStack(item.FilledMap{NativeID: 42, HasNativeID: true}, 1)
+
+		// An earlier result in the batch prevents crafting a map.
+		b, inv := ownerBatch(tx, m, &fakeOwner{mode: world.GameModeSurvival})
+		if err := b.AddResults(item.NewStack(item.Stick{}, 1)); err != nil {
+			t.Fatal(err)
+		}
+		_ = inv.UI.SetItem(menu.UICartographyInput, source)
+		_ = inv.UI.SetItem(menu.UICartographyAdditional, item.NewStack(block.GlassPane{}, 1))
+		mc, err := b.BeginMultiCraft(multi(mapLockUUID), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range mc.Inputs() {
+			if err := mc.Consume(r, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mc.Finish(func(r item.Stack) bool { return r.Equal(source) }); err == nil {
+			t.Fatal("expected map craft after prior result to fail")
+		}
+		b.Rollback()
+
+		// A pending map prevents all further results in the same batch.
+		b, inv = ownerBatch(tx, m, &fakeOwner{mode: world.GameModeSurvival})
+		_ = inv.UI.SetItem(menu.UICartographyInput, source)
+		_ = inv.UI.SetItem(menu.UICartographyAdditional, item.NewStack(block.GlassPane{}, 1))
+		mc, err = b.BeginMultiCraft(multi(mapLockUUID), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range mc.Inputs() {
+			if err := mc.Consume(r, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := mc.Finish(func(r item.Stack) bool { return r.Equal(source) }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.BeginMultiCraft(multi(mapLockUUID), 1); err == nil {
+			t.Fatal("expected second multi craft after deferred map craft to fail")
+		}
+		if err := b.AddResults(item.NewStack(item.Stick{}, 1)); err == nil {
+			t.Fatal("expected AddResults after deferred map craft to fail")
+		}
+		b.Rollback()
+
+		p.mu.Lock()
+		nextID := p.nextID
+		p.mu.Unlock()
+		if nextID != 42 {
+			t.Fatalf("leaked map ID: nextID = %d, want 42", nextID)
+		}
+	})
+}

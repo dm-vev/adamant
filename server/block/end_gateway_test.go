@@ -297,3 +297,10 @@ func TestEndGatewayEnderPearlTeleportsOwner(t *testing.T) {
 		}
 	})
 }
+
+func TestEndGatewayNotReplaceable(t *testing.T) {
+	t.Parallel()
+	if _, ok := any(EndGateway{}).(Replaceable); ok {
+		t.Fatal("EndGateway must not implement Replaceable")
+	}
+}

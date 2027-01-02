@@ -8,6 +8,7 @@ import (
 	_ "github.com/dm-vev/adamant/server/internal/nbtconv"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/item/enchantment"
+	"github.com/dm-vev/adamant/server/item/potion"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/go-gl/mathgl/mgl64"
 )
@@ -110,3 +111,73 @@ func (arrowTestEntity) Close() error              { return nil }
 func (e arrowTestEntity) H() *world.EntityHandle  { return e.handle }
 func (e arrowTestEntity) Position() mgl64.Vec3    { return e.data.Pos }
 func (e arrowTestEntity) Rotation() cube.Rotation { return e.data.Rot }
+
+func TestBowInfinityConsumesOnlyTippedArrows(t *testing.T) {
+	cases := []struct {
+		name        string
+		arrow       item.Stack
+		wantConsume bool
+		wantPickup  bool
+	}{
+		{
+			name:        "untipped arrow not consumed with infinity",
+			arrow:       item.NewStack(item.Arrow{}, 1),
+			wantConsume: false,
+			wantPickup:  false,
+		},
+		{
+			name:        "tipped arrow consumed with infinity",
+			arrow:       item.NewStack(item.Arrow{Tip: potion.Swiftness()}, 1),
+			wantConsume: true,
+			wantPickup:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var conf world.ArrowSpawnConfig
+			registry := world.EntityRegistryConfig{Arrow: func(opts world.EntitySpawnOpts, got world.ArrowSpawnConfig) *world.EntityHandle {
+				conf = got
+				return opts.New(arrowTestEntityType{}, arrowTestEntityConfig{})
+			}}.New([]world.EntityType{arrowTestEntityType{}})
+			w := world.Config{Synchronous: true, Entities: registry}.New()
+			t.Cleanup(func() { _ = w.Close() })
+
+			releaser := &arrowTestReleaser{
+				rotation: cube.Rotation{90, 0},
+				held:     item.NewStack(item.Bow{}, 1).WithEnchantments(item.NewEnchantment(enchantment.Infinity, 1)),
+			}
+			ctx := &item.UseContext{FirstFunc: func(match func(item.Stack) bool) (item.Stack, bool) {
+				return tc.arrow, match(tc.arrow)
+			}}
+			w.Do(func(tx *world.Tx) {
+				item.Bow{}.Release(releaser, tx, ctx, time.Second)
+			})
+			consumed := len(ctx.ConsumedItems) > 0
+			if consumed != tc.wantConsume {
+				t.Fatalf("consumed = %v, want %v (items=%#v)", consumed, tc.wantConsume, ctx.ConsumedItems)
+			}
+			if conf.ObtainArrowOnPickup != tc.wantPickup {
+				t.Fatalf("ObtainArrowOnPickup = %v, want %v", conf.ObtainArrowOnPickup, tc.wantPickup)
+			}
+		})
+	}
+}
+
+func TestCrossbowInvalidChargedItemNoPanic(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		cb := item.Crossbow{Item: item.NewStack(item.Apple{}, 1)}
+		r := &arrowTestReleaser{held: item.NewStack(cb, 1)}
+		ctx := &item.UseContext{}
+		defer func() {
+			if rec := recover(); rec != nil {
+				t.Fatalf("Crossbow.ReleaseCharge panicked on non-arrow charged item: %v", rec)
+			}
+		}()
+		if !cb.ReleaseCharge(r, tx, ctx) {
+			t.Fatal("expected ReleaseCharge to clear invalid charged item")
+		}
+	})
+}

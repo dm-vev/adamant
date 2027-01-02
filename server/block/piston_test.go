@@ -285,3 +285,117 @@ func TestBlockedPistonWantsToExtend(t *testing.T) {
 		}
 	})
 }
+
+type containerCloseViewer struct {
+	ContainerViewer
+	closed int
+}
+
+func (v *containerCloseViewer) ViewSlotChange(int, item.Stack) {}
+func (v *containerCloseViewer) CloseMenu(bool)                 { v.closed++ }
+
+func TestPistonMoveBarrelResetsOpenAndClearsOldInventory(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	pistonPos, from, to := cube.Pos{0, 64, 0}, cube.Pos{1, 64, 0}, cube.Pos{2, 64, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		b := NewBarrel()
+		b.Open = true
+		oldInv := b.inventory
+		_ = oldInv.SetItem(0, item.NewStack(item.IronIngot{}, 9))
+		tx.SetBlock(pistonPos, Piston{Facing: cube.FaceEast}, nil)
+		tx.SetBlock(from, b, nil)
+		p := tx.Block(pistonPos).(Piston)
+		if !p.spawnMovingBlocks(pistonPos, []cube.Pos{from}, cube.FaceEast, true, tx) {
+			t.Fatal("spawnMovingBlocks failed")
+		}
+		if !oldInv.Empty() {
+			t.Fatal("old barrel inventory was not cleared when moved by piston")
+		}
+		mb := tx.Block(to).(MovingBlock)
+		if mb.Moving.(Barrel).Open {
+			t.Fatal("moved barrel retained Open=true")
+		}
+		mb.restore(to, tx)
+		moved := tx.Block(to).(Barrel)
+		if moved.Open {
+			t.Fatal("restored barrel is Open=true")
+		}
+		if st, _ := moved.inventory.Item(0); st.Count() != 9 {
+			t.Fatalf("restored barrel lost items: %v", st)
+		}
+	})
+}
+
+func TestPistonDetachesFurnacesAndBrewingStand(t *testing.T) {
+	pos := cube.Pos{0, 64, 0}
+
+	checkSmelter := func(name string, b world.Block, s *smelter) {
+		t.Run(name, func(t *testing.T) {
+			_ = s.inventory.SetItem(0, item.NewStack(item.IronIngot{}, 4))
+			s.storedXP = 12
+			v := &containerCloseViewer{}
+			s.AddViewer(v, nil, pos)
+			detachAndClearMovedContainer(pos, b, nil, nil)
+			if !s.inventory.Empty() {
+				t.Fatalf("%s inventory not cleared", name)
+			}
+			if got := s.Experience(); got != 0 {
+				t.Fatalf("%s stored XP = %d, want 0", name, got)
+			}
+			if len(s.viewers) != 0 || v.closed != 1 {
+				t.Fatalf("%s viewers=%d closed=%d, want 0 and 1", name, len(s.viewers), v.closed)
+			}
+		})
+	}
+
+	f := NewFurnace(cube.North)
+	checkSmelter("furnace", f, f.smelter)
+
+	bf := NewBlastFurnace(cube.North)
+	checkSmelter("blast_furnace", bf, bf.smelter)
+
+	sm := NewSmoker(cube.North)
+	checkSmelter("smoker", sm, sm.smelter)
+
+	t.Run("brewing_stand", func(t *testing.T) {
+		bs := NewBrewingStand()
+		_ = bs.inventory.SetItem(0, item.NewStack(item.BlazePowder{}, 3))
+		v := &containerCloseViewer{}
+		bs.AddViewer(v, nil, pos)
+		detachAndClearMovedContainer(pos, bs, nil, nil)
+		if !bs.inventory.Empty() {
+			t.Fatal("brewing stand inventory not cleared")
+		}
+		if len(bs.viewers) != 0 || v.closed != 1 {
+			t.Fatalf("brewing stand viewers=%d closed=%d, want 0 and 1", len(bs.viewers), v.closed)
+		}
+	})
+}
+
+func TestPistonBreaksDoubleFlowerOnce(t *testing.T) {
+	var dropped []item.Stack
+	w := newDropRecordingWorld(t, &dropped)
+
+	<-w.Exec(func(tx *world.Tx) {
+		pistonPos := cube.Pos{0, 64, 0}
+		p := Piston{Facing: cube.FaceEast, Sticky: true}
+		tx.SetBlock(pistonPos, p, nil)
+		tx.SetBlock(cube.Pos{1, 64, 0}, Slime{}, nil)
+		tx.SetBlock(cube.Pos{1, 65, 0}, Slime{}, nil)
+		tx.SetBlock(cube.Pos{2, 64, 0}, DoubleFlower{Type: RoseBush(), UpperPart: false}, nil)
+		tx.SetBlock(cube.Pos{2, 65, 0}, DoubleFlower{Type: RoseBush(), UpperPart: true}, nil)
+
+		if !p.doMove(pistonPos, tx, true) {
+			t.Fatal("expected piston push to succeed")
+		}
+		if len(dropped) != 1 {
+			t.Fatalf("piston pushed 2-block flower dropped %d items (%v), want 1", len(dropped), dropped)
+		}
+		df, ok := dropped[0].Item().(DoubleFlower)
+		if !ok || df != (DoubleFlower{Type: RoseBush()}) {
+			t.Fatalf("dropped item = %#v, want clean RoseBush", dropped[0].Item())
+		}
+	})
+}

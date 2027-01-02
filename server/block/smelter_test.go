@@ -202,3 +202,19 @@ func TestSmelterOneCoalSmeltsEightItems(t *testing.T) {
 		t.Fatalf("furnace stayed lit after tick 1601 with litTime=%d", s.litTime)
 	}
 }
+
+func TestSmelterWetSpongePreservesStackedBuckets(t *testing.T) {
+	t.Parallel()
+	s := newSmelter()
+	_ = s.inventory.SetItem(0, item.NewStack(Sponge{Wet: true}, 1))
+	_ = s.inventory.SetItem(1, item.NewStack(item.Coal{}, 1))
+	s.tickSmelting(item.Smelting, false)
+	_ = s.inventory.SetItem(1, item.NewStack(item.Bucket{}, 16))
+	for range 199 {
+		s.tickSmelting(item.Smelting, false)
+	}
+	fuel, _ := s.inventory.Item(1)
+	if fuel.Count() != 16 {
+		t.Fatalf("stacked empty buckets overwritten: count = %d, want 16", fuel.Count())
+	}
+}

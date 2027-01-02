@@ -6,7 +6,9 @@ import (
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/gamedata"
 	"github.com/dm-vev/adamant/server/item"
+	"github.com/dm-vev/adamant/server/player/chat"
 	"github.com/dm-vev/adamant/server/world"
+	"github.com/google/uuid"
 )
 
 func TestBedOccupancyFollowsPairedHalf(t *testing.T) {
@@ -66,4 +68,58 @@ func TestBedCanonicalStateKeepsItsColour(t *testing.T) {
 	if err != nil || back.(Bed).Colour != bed.Colour || back.(Bed).Facing != bed.Facing || !back.(Bed).Head {
 		t.Fatalf("bed state %v did not round trip: %v, %v", state, back, err)
 	}
+}
+
+type testSleeper struct {
+	chiseledBookshelfUser
+}
+
+func (*testSleeper) Name() string                      { return "tester" }
+func (*testSleeper) UUID() uuid.UUID                   { return uuid.Nil }
+func (*testSleeper) Messaget(chat.Translation, ...any) {}
+func (*testSleeper) SendSleepingIndicator(int, int)    {}
+func (*testSleeper) Sleep(cube.Pos)                    {}
+func (*testSleeper) Sleeping() (cube.Pos, bool)        { return cube.Pos{}, false }
+func (*testSleeper) Wake()                             {}
+
+func TestBedSafeSpawnAndRespawnAnchorReturn(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1, Dim: world.Overworld}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	<-w.Exec(func(tx *world.Tx) {
+		footPos, headPos := cube.Pos{0, 64, 0}, cube.Pos{0, 64, 1}
+		foot := Bed{Facing: cube.South}
+		head := Bed{Facing: cube.South, Head: true}
+		tx.SetBlock(footPos, foot, nil)
+		tx.SetBlock(headPos, head, nil)
+		// Give each spawn candidate a solid floor and block its headroom.
+		for x := -2; x <= 2; x++ {
+			for z := -2; z <= 3; z++ {
+				tx.SetBlock(cube.Pos{x, 63, z}, Stone{}, nil)
+				tx.SetBlock(cube.Pos{x, 65, z}, Stone{}, nil)
+			}
+		}
+		if pos, ok := foot.SafeSpawn(footPos, tx); ok {
+			t.Fatalf("SafeSpawn accepted blocked y+1 position %v", pos)
+		}
+		// Glass at foot level blocks spawning even with headroom.
+		tx.SetBlock(cube.Pos{1, 64, 0}, Glass{}, nil)
+		tx.SetBlock(cube.Pos{1, 65, 0}, Air{}, nil)
+		if pos, ok := foot.SafeSpawn(footPos, tx); ok {
+			t.Fatalf("SafeSpawn accepted solid Glass at %v", pos)
+		}
+		// Clearing the candidate makes it safe.
+		tx.SetBlock(cube.Pos{1, 64, 0}, Air{}, nil)
+		if pos, ok := foot.SafeSpawn(footPos, tx); !ok || pos != (cube.Pos{1, 64, 0}) {
+			t.Fatalf("SafeSpawn = (%v, %v), want ({1 64 0}, true)", pos, ok)
+		}
+
+		// An exploding anchor still counts as an activation.
+		anchorPos := cube.Pos{10, 64, 0}
+		tx.SetBlock(anchorPos, RespawnAnchor{Charge: 1}, nil)
+		u := &testSleeper{}
+		if !tx.Block(anchorPos).(RespawnAnchor).Activate(anchorPos, cube.FaceUp, tx, u, &item.UseContext{}) {
+			t.Fatal("RespawnAnchor explosion in Overworld returned false")
+		}
+	})
 }

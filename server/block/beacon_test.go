@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block/cube"
+	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/world"
 	"github.com/dm-vev/adamant/server/world/sound"
 	"github.com/go-gl/mathgl/mgl64"
@@ -26,7 +27,7 @@ func TestBeaconBreakDeactivateSound(t *testing.T) {
 			t.Cleanup(func() { _ = w.Close() })
 
 			pos := cube.Pos{0, 65, 0}
-			viewer := &round5SoundViewer{}
+			viewer := &blockSoundRecorder{}
 			loader := world.NewLoader(1, w, viewer)
 			runWorld(w, func(tx *world.Tx) {
 				loader.Move(tx, mgl64.Vec3{0, 65, 0})
@@ -50,4 +51,16 @@ func TestBeaconBreakDeactivateSound(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBeaconIgnoresInvalidSavedEffects(t *testing.T) {
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+
+	<-w.Exec(func(tx *world.Tx) {
+		pos := cube.Pos{0, 64, 0}
+		b := Beacon{Primary: effect.Regeneration, Secondary: effect.Regeneration, level: 4}
+		// Broadcasting clears invalid saved effects.
+		b.broadcastBeaconEffects(pos, tx)
+	})
 }

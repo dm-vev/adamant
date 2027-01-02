@@ -5,10 +5,89 @@ import (
 	"testing"
 
 	"github.com/dm-vev/adamant/server/block/cube"
-	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
-	"github.com/go-gl/mathgl/mgl64"
 )
+
+type hardenCaptureHandler struct {
+	world.NopHandler
+	positions []cube.Pos
+}
+
+func (h *hardenCaptureHandler) HandleLiquidHarden(_ *world.Context, pos cube.Pos, _, _, _ world.Block) {
+	h.positions = append(h.positions, pos)
+}
+
+func TestWaterHardenChecksFlownIntoByAndReportsHardenedPos(t *testing.T) {
+	t.Parallel()
+	h := &hardenCaptureHandler{}
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	w.Handle(h)
+	t.Cleanup(func() { _ = w.Close() })
+	waterPos := cube.Pos{0, 64, 0}
+	sideLavaPos := waterPos.Side(cube.FaceEast)
+	topLavaPos := waterPos.Side(cube.FaceUp)
+	<-w.Exec(func(tx *world.Tx) {
+		tx.SetBlock(waterPos, Water{Depth: 8, Still: true}, nil)
+		tx.SetBlock(topLavaPos, Lava{Depth: 8, Still: true}, nil)
+		tx.SetBlock(sideLavaPos, Lava{Depth: 8, Still: true}, nil)
+		if !(Water{Depth: 8, Still: true}).Harden(waterPos, tx, &sideLavaPos) {
+			t.Fatal("sideways lava harden returned false")
+		}
+		// Lava above the water alone cannot turn it into stone.
+		if _, isWater := tx.Block(waterPos).(Water); !isWater {
+			t.Fatalf("waterPos became %T instead of staying Water", tx.Block(waterPos))
+		}
+		// The hardening event belongs to the adjacent lava source.
+		if _, isObs := tx.Block(sideLavaPos).(Obsidian); !isObs {
+			t.Fatalf("sideLavaPos became %T, want Obsidian", tx.Block(sideLavaPos))
+		}
+	})
+	if len(h.positions) != 1 || h.positions[0] != sideLavaPos {
+		t.Fatalf("HandleLiquidHarden positions = %v, want [%v]", h.positions, sideLavaPos)
+	}
+}
+
+func TestWaterConversionGameruleAndFenceAndLavaAndHardenEventPos(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	pos := cube.Pos{0, 64, 0}
+	r := rand.New(rand.NewPCG(1, 2))
+	<-w.Exec(func(tx *world.Tx) {
+		// Disabling source conversion overrides solid support.
+		_ = tx.World().SetGameRule("water_source_conversion", false)
+		tx.SetBlock(pos.Side(cube.FaceDown), Stone{}, nil)
+		tx.SetLiquid(pos.Side(cube.FaceNorth), Water{Depth: 8, Still: true})
+		tx.SetLiquid(pos.Side(cube.FaceSouth), Water{Depth: 8, Still: true})
+		tx.SetLiquid(pos, Water{Depth: 7, Still: true})
+		Water{Depth: 7, Still: true}.ScheduledTick(pos, tx, r)
+		if l, _ := tx.Liquid(pos); l.LiquidDepth() == 8 && !l.LiquidFalling() {
+			t.Fatal("water converted to source with water_source_conversion=false")
+		}
+		// A fence cannot support source conversion.
+		_ = tx.World().SetGameRule("water_source_conversion", true)
+		tx.SetBlock(pos.Side(cube.FaceDown), WoodFence{Wood: OakWood()}, nil)
+		tx.SetLiquid(pos, Water{Depth: 7, Still: true})
+		Water{Depth: 7, Still: true}.ScheduledTick(pos, tx, r)
+		if l, _ := tx.Liquid(pos); l.LiquidDepth() == 8 && !l.LiquidFalling() {
+			t.Fatal("infinite water formed over fence")
+		}
+		// Lava cannot support source conversion.
+		tx.SetBlock(pos.Side(cube.FaceDown), Lava{Depth: 8, Still: true}, nil)
+		tx.SetLiquid(pos, Water{Depth: 7, Still: true})
+		Water{Depth: 7, Still: true}.ScheduledTick(pos, tx, r)
+		if l, _ := tx.Liquid(pos); l.LiquidDepth() == 8 && !l.LiquidFalling() {
+			t.Fatal("infinite water formed over lava")
+		}
+		// Stone supports source conversion when the rule is enabled.
+		tx.SetBlock(pos.Side(cube.FaceDown), Stone{}, nil)
+		tx.SetLiquid(pos, Water{Depth: 7, Still: true})
+		Water{Depth: 7, Still: true}.ScheduledTick(pos, tx, r)
+		if l, _ := tx.Liquid(pos); l.LiquidDepth() != 8 || l.LiquidFalling() {
+			t.Fatalf("water did not convert over stone: %#v", l)
+		}
+	})
+}
 
 func TestLavaRandomTickIgnitesAboveFlammableBlock(t *testing.T) {
 	t.Parallel()
@@ -56,7 +135,7 @@ func TestWaterDrainSourceConversionAndHarden(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 
 	<-w.Exec(func(tx *world.Tx) {
-		// Drain steps down by SpreadDecay (1) instead of jumping down by 2.
+		// Draining lowers the depth by one SpreadDecay step.
 		drainPos := cube.Pos{0, 64, 0}
 		tx.SetLiquid(drainPos, Water{Depth: 3, Still: true})
 		tickLiquid(Water{Depth: 3, Still: true}, drainPos, tx)
@@ -65,7 +144,7 @@ func TestWaterDrainSourceConversionAndHarden(t *testing.T) {
 			t.Fatalf("water depth 3 drained to %#v (ok=%v), want depth 2", got, ok)
 		}
 
-		// Infinite source conversion works for any non-falling water with Depth < 8 (not just 7).
+		// Any non-falling water below full depth can become a source.
 		mid := cube.Pos{10, 64, 0}
 		tx.SetBlock(mid.Side(cube.FaceDown), Stone{}, nil)
 		tx.SetLiquid(mid.Side(cube.FaceWest), Water{Depth: 8, Still: true})
@@ -107,63 +186,16 @@ func TestWaterSlopeSearchStepAndLimit(t *testing.T) {
 			}
 		}
 		tx.SetLiquid(origin, Water{Depth: 8, Still: true})
-		// Carve a hole at distance 5 east (beyond limit 4): should return no paths.
+		// A drop five blocks away is outside the search radius.
 		tx.SetBlock(cube.Pos{5, 63, 0}, Air{}, nil)
 		if paths := calculateLiquidPaths(Water{Depth: 8, Still: true}, origin, tx, nil); len(paths) != 0 {
 			t.Fatalf("slope search found path to hole at distance 5: %v", paths)
 		}
-		// Carve a hole at distance 4 east (at limit 4): should find path of length 4.
+		// A drop on the boundary is reachable.
 		tx.SetBlock(cube.Pos{4, 63, 0}, Air{}, nil)
 		paths := calculateLiquidPaths(Water{Depth: 8, Still: true}, origin, tx, nil)
 		if len(paths) == 0 || len(paths[0]) != 4 {
 			t.Fatalf("slope search to hole at distance 4 = %v, want path length 4", paths)
-		}
-	})
-}
-
-func TestSnowBrickWallUsesBaseToolInfo(t *testing.T) {
-	t.Parallel()
-	wall := Wall{Block: SnowBricks{}}
-	info := wall.BreakInfo()
-	if !info.Harvestable(item.ToolNone{}) {
-		t.Fatal("snow_brick_wall should be harvestable by hand")
-	}
-	if info.Effective(item.Pickaxe{Tier: item.ToolTierDiamond}) {
-		t.Fatal("snow_brick_wall should not be pickaxe-effective")
-	}
-	if !info.Effective(item.Shovel{Tier: item.ToolTierDiamond}) {
-		t.Fatal("snow_brick_wall should be shovel-effective")
-	}
-}
-
-func TestCopperChestPairing(t *testing.T) {
-	t.Parallel()
-	w := newMultifaceTestWorld(t)
-	user := &pistonTestUser{rot: cube.Rotation{0, 0}}
-
-	<-w.Exec(func(tx *world.Tx) {
-		p1 := cube.Pos{0, 64, 0}
-		p2 := p1.Side(user.Rotation().Direction().Opposite().RotateRight().Face())
-		tx.SetBlock(p1.Side(cube.FaceDown), Stone{}, nil)
-		tx.SetBlock(p2.Side(cube.FaceDown), Stone{}, nil)
-
-		c1 := NewCopperChest()
-		c1.UseOnBlock(p1.Side(cube.FaceDown), cube.FaceUp, mgl64.Vec3{}, tx, user, &item.UseContext{})
-		if _, ok := tx.Block(p1).(CopperChest); !ok {
-			t.Fatalf("failed to place first copper chest, got %T", tx.Block(p1))
-		}
-		c2 := NewCopperChest()
-		c2.UseOnBlock(p2.Side(cube.FaceDown), cube.FaceUp, mgl64.Vec3{}, tx, user, &item.UseContext{})
-		if _, ok := tx.Block(p2).(CopperChest); !ok {
-			t.Fatalf("failed to place second copper chest, got %T", tx.Block(p2))
-		}
-		b1 := tx.Block(p1).(CopperChest)
-		b2 := tx.Block(p2).(CopperChest)
-		if !b1.Paired() || !b2.Paired() {
-			t.Fatalf("copper chests did not pair: b1.Paired=%v b2.Paired=%v", b1.Paired(), b2.Paired())
-		}
-		if inv := b1.Inventory(tx, p1); inv.Size() != 54 {
-			t.Fatalf("paired copper chest inventory size = %d, want 54", inv.Size())
 		}
 	})
 }

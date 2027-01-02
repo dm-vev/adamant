@@ -259,3 +259,30 @@ func TestSmithSoundOnCommitAndRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestSmithValidatesBeforeConsuming(t *testing.T) {
+	w, _ := newWorld(t)
+	<-w.Exec(func(tx *world.Tx) {
+		badTemplate := item.NewStack(item.Stick{}, 1)
+		badTrim := recipe.NewSmithingTrim(
+			recipe.NewItemTag("minecraft:trimmable_armors", 1),
+			recipe.NewItemTag("minecraft:trim_materials", 1),
+			badTemplate,
+			"smithing_table",
+		)
+		b, inv := stationBatch(t, tx, cube.Pos{}, block.SmithingTable{}, &stationOwner{}, map[int]item.Stack{
+			menu.UISmithingInput:    item.NewStack(item.Chestplate{Tier: item.ArmourTierDiamond{}}, 1),
+			menu.UISmithingMaterial: item.NewStack(item.IronIngot{}, 1),
+			menu.UISmithingTemplate: badTemplate,
+		})
+		if err := b.Smith(badTrim); err == nil {
+			t.Fatal("expected smithing trim with non-template to fail")
+		}
+		if len(b.Changes()) != 0 {
+			t.Fatalf("failed Smith made %d slot changes, want 0", len(b.Changes()))
+		}
+		if uiSlot(inv, menu.UISmithingInput).Empty() || uiSlot(inv, menu.UISmithingMaterial).Empty() || uiSlot(inv, menu.UISmithingTemplate).Empty() {
+			t.Fatal("failed Smith consumed input slots")
+		}
+	})
+}

@@ -52,3 +52,9 @@ func TestContainerRandomSlotsMatchNativeLoops(t *testing.T) {
 		}
 	}
 }
+
+func TestRandomContainerSlotNilInventory(t *testing.T) {
+	if got := randomContainerSlot(nil, func() uint32 { return 0 }); got != -1 {
+		t.Fatalf("randomContainerSlot(nil) = %d, want -1", got)
+	}
+}

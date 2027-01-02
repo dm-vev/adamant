@@ -263,3 +263,21 @@ func TestDispenserWaterBottleOnDirtEffects(t *testing.T) {
 		t.Errorf("effects in order %v, want the splashes first", got)
 	}
 }
+
+func TestDispenserPowderSnowBlockedByWall(t *testing.T) {
+	dt := newDispenserTest(t, cube.FaceEast)
+	powderBucket := item.NewStack(item.Bucket{Content: item.SolidBucketContent(block.PowderSnow{})}, 1)
+	dt.dispense(func(tx *world.Tx, front cube.Pos) {
+		tx.SetBlock(front, block.Stone{}, nil)
+		tx.SetBlock(front.Side(cube.FaceEast), block.Air{}, nil)
+	}, powderBucket)
+	<-dt.w.Exec(func(tx *world.Tx) {
+		front := dt.pos.Side(cube.FaceEast)
+		if _, isStone := tx.Block(front).(block.Stone); !isStone {
+			t.Fatalf("wall block changed to %T", tx.Block(front))
+		}
+		if _, isPowder := tx.Block(front.Side(cube.FaceEast)).(block.PowderSnow); isPowder {
+			t.Fatal("dispenser placed powder snow through a solid 1-block wall")
+		}
+	})
+}

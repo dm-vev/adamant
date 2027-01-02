@@ -119,3 +119,20 @@ func TestCreakingResinPreservesSourceWater(t *testing.T) {
 		}
 	})
 }
+
+func TestCreakingHeartTickMutatesInPlaceWithoutResettingBlockEntity(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	pos := cube.Pos{0, 64, 0}
+	<-w.Exec(func(tx *world.Tx) {
+		h := NewCreakingHeart()
+		h.State = CreakingHeartDormant
+		h.data.ticker = 5
+		tx.SetBlock(pos, h, nil)
+		h.Tick(1, pos, tx)
+		if h.data.ticker != 4 {
+			t.Fatalf("ticker = %d, want 4", h.data.ticker)
+		}
+	})
+}

@@ -116,3 +116,32 @@ func TestAllCrafterStatesEncodeDistinctOrientations(t *testing.T) {
 		seen[key] = true
 	}
 }
+
+func TestCrafterUserDataShapelessPreservesShulkerContents(t *testing.T) {
+	t.Parallel()
+	w := world.Config{Synchronous: true, RandomTickSpeed: -1}.New()
+	t.Cleanup(func() { _ = w.Close() })
+	src := NewShulkerBox()
+	src.Type = RedShulkerBox()
+	_ = src.inventory.SetItem(0, item.NewStack(item.Diamond{}, 7))
+	dst := ShulkerBox{Type: BlueShulkerBox()}
+	r := recipe.NewUserDataShapeless(
+		[]recipe.Item{item.NewStack(src, 1), item.NewStack(item.Dye{Colour: item.ColourBlue()}, 1)},
+		item.NewStack(dst, 1),
+		"crafting_table",
+	)
+	input := make([]item.Stack, 9)
+	input[0] = item.NewStack(src, 1)
+	input[1] = item.NewStack(item.Dye{Colour: item.ColourBlue()}, 1)
+	out, ok := matchCrafterUserDataShapeless(r, input, w.BlockRegistry())
+	if !ok {
+		t.Fatal("matchCrafterUserDataShapeless failed")
+	}
+	gotBox, ok := out.Item().(ShulkerBox)
+	if !ok {
+		t.Fatalf("output item = %T, want ShulkerBox", out.Item())
+	}
+	if st, _ := gotBox.inventory.Item(0); st.Count() != 7 {
+		t.Fatalf("crafted shulker lost contents: %v", st)
+	}
+}
