@@ -251,7 +251,7 @@ func (b *villagerBehaviour) throwGift(m *Mob, target world.Entity) {
 		return
 	}
 	for _, s := range stacks {
-		throwItemTowards(m, s, target.Position(), mgl64.Vec3{float64(float32(.3)), float64(float32(.3)), float64(float32(.3))}, float64(float32(.3)))
+		throwVillagerItem(m, s, target.Position())
 	}
 }
 

@@ -361,8 +361,9 @@ func (villagerGolemSensor) requires() []memoryType {
 	return []memoryType{memNearestLivingEntities, memGolemDetectedRecently}
 }
 func (villagerGolemSensor) doTick(m *Mob, b *brain) {
+	golem, _ := DefaultRegistry.Lookup("minecraft:iron_golem")
 	for _, e := range nearestLiving(m) {
-		if e.H().Type() == entityIronGolemType {
+		if e.H().Type() == golem {
 			b.setWithExpiry(memGolemDetectedRecently, true, 599)
 			return
 		}
@@ -434,7 +435,11 @@ func ironGolemFits(tx *world.Tx, pos cube.Pos) bool {
 			return false
 		}
 	}
-	box := entityIronGolemType.BBox(nil).Translate(pos.Vec3Middle())
+	golem, ok := DefaultRegistry.Lookup("minecraft:iron_golem")
+	if !ok {
+		return false
+	}
+	box := golem.BBox(nil).Translate(pos.Vec3Middle())
 	for e := range tx.EntitiesWithin(box.Grow(2)) {
 		if e.H().Type().BBox(e).Translate(e.Position()).IntersectsWith(box) {
 			return false

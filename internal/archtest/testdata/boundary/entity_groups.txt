@@ -318,6 +318,7 @@ undead_zombies.go hostile
 villager.go villager
 villager_brain.go villager
 villager_farming.go villager
+villager_layer_helpers.go core
 villager_nbt.go villager
 villager_panic.go villager
 villager_social.go villager

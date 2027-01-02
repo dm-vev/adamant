@@ -3,6 +3,7 @@ package entity
 import (
 	"math"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/item"
 	"github.com/dm-vev/adamant/server/world"
 )
@@ -68,18 +69,27 @@ func (g *obtainRaidLeaderBannerGoal) Tick(m *Mob) {
 	}
 }
 
-// ominousBanner reports whether a stack is the ominous banner.
+// ominousBanner matches the complete captain banner, including the ordered
+// patterns and stack metadata. The Illager flag alone is insufficient.
 func ominousBanner(s item.Stack) bool {
-	return !s.Empty() && s.Comparable(ominousBannerStack())
+	if s.Empty() {
+		return false
+	}
+	banner := block.Banner{Colour: item.ColourWhite(), Illager: true, Patterns: []block.BannerPatternLayer{
+		{Type: block.BorderBannerPattern(), Colour: item.ColourLightGrey()},
+		{Type: block.StripeMiddleBannerPattern(), Colour: item.ColourBlack()},
+		{Type: block.HalfHorizontalBannerPattern(), Colour: item.ColourLightGrey()},
+		{Type: block.CircleBannerPattern(), Colour: item.ColourLightGrey()},
+		{Type: block.BorderBannerPattern(), Colour: item.ColourBlack()},
+	}}
+	return s.Comparable(item.NewStack(banner, 1))
 }
 
 // raiderCanBeLeader ports Raider.canBeLeader: ravagers and witches cannot.
 func raiderCanBeLeader(m *Mob) bool {
-	switch m.H().Type() {
-	case ravagerType, entityWitchType:
-		return false
-	}
-	return true
+	ravager, _ := DefaultRegistry.Lookup("minecraft:ravager")
+	t := m.H().Type()
+	return t != ravager && t != entityWitchType
 }
 
 // raiderCannotPickUpBanner ports ObtainRaidLeaderBannerGoal.cannotPickUpBanner.

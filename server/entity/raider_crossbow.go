@@ -99,9 +99,8 @@ func (g *openDoorGoal) Start(m *Mob) {
 
 func (g *openDoorGoal) Tick(m *Mob) { g.door.tick(m) }
 
-// pillager returns the hostile state of a pillager holding a crossbow.
-func (b *illagerState) holdingCrossbow() bool {
-	_, ok := b.main.Item().(item.Crossbow)
+func holdingCrossbow(m *Mob) bool {
+	_, ok := m.mainHand().Item().(item.Crossbow)
 	return ok
 }
 
@@ -168,11 +167,11 @@ func (g *rangedCrossbowAttackGoal) validTarget(m *Mob) bool {
 }
 
 func (g *rangedCrossbowAttackGoal) CanUse(m *Mob) bool {
-	return g.validTarget(m) && illagerOf(m).holdingCrossbow()
+	return g.validTarget(m) && holdingCrossbow(m)
 }
 
 func (g *rangedCrossbowAttackGoal) CanContinueToUse(m *Mob) bool {
-	return g.validTarget(m) && (g.CanUse(m) || !m.AI.nav.IsDone()) && illagerOf(m).holdingCrossbow()
+	return g.validTarget(m) && (g.CanUse(m) || !m.AI.nav.IsDone()) && holdingCrossbow(m)
 }
 
 func (g *rangedCrossbowAttackGoal) Stop(m *Mob) {
@@ -238,7 +237,7 @@ func (g *rangedCrossbowAttackGoal) Tick(m *Mob) {
 		}
 	case crossbowCharging:
 		g.chargeTicks++
-		duration := crossbowChargeDuration(b.main)
+		duration := crossbowChargeDuration(m.mainHand())
 		switch g.chargeTicks {
 		case duration/5 + 1:
 			m.tx.PlaySound(m.data.Pos, sound.Custom{Name: "item.crossbow.loading_start", Volume: .5, Pitch: 1})

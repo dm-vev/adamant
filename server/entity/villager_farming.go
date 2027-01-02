@@ -408,7 +408,18 @@ func (b *villagerBehaviour) throwHalfStack(m *Mob, match func(item.Stack) bool, 
 			continue
 		}
 		_ = b.inventory.SetItem(i, s.Grow(-n))
-		throwItemTowards(m, s.Grow(n-s.Count()), target.Position(), mgl64.Vec3{float64(float32(.3)), float64(float32(.3)), float64(float32(.3))}, float64(float32(.3)))
+		throwVillagerItem(m, s.Grow(n-s.Count()), target.Position())
 		return
 	}
+}
+
+// Villagers throw gifts and shared food at the same speed along all axes.
+func throwVillagerItem(m *Mob, stack item.Stack, target mgl64.Vec3) {
+	const offset = float64(float32(.3))
+	dir := target.Sub(m.data.Pos)
+	if dir.LenSqr() > 0 {
+		dir = dir.Normalize()
+	}
+	hand := mgl64.Vec3{m.data.Pos[0], m.EyeY() - offset, m.data.Pos[2]}
+	m.tx.AddEntity(NewItem(world.EntitySpawnOpts{Position: hand, Velocity: dir.Mul(offset)}, stack))
 }

@@ -41,9 +41,8 @@ func (witchType) Open(tx *world.Tx, h *world.EntityHandle, d *world.EntityData) 
 func (witchType) EncodeEntity() string        { return "minecraft:witch" }
 func (witchType) BBox(world.Entity) cube.BBox { return cube.Box(-.3, 0, -.3, .3, 1.95, .3) }
 func (witchType) DecodeNBT(m map[string]any, d *world.EntityData) {
-	c := witchConfig{}
-	source := mobStateWithFallback(m)
-	c.Health, c.MaxHealth, c.healthSet = mobHealthFromNBT(m, source)
+	source, health, maximum, set := nativeMobStateAndHealth(m)
+	c := witchConfig{Health: health, MaxHealth: maximum, healthSet: set}
 	c.drinking = nbtconv.Bool(source, "DrinkingPotion")
 	c.PotionUseTime = int(nbtconv.Int32(source, "PotionUseTime"))
 	c.DrinkPotion = potion.From(nbtconv.Int32(source, "DrinkPotionId"))

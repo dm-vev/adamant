@@ -1,6 +1,8 @@
 package entity
 
 import (
+	"math"
+
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/entity/effect"
 	"github.com/dm-vev/adamant/server/item"
@@ -65,7 +67,7 @@ func (b *wanderingTraderBehaviour) registerGoals(m *Mob) {
 	ai.Goals.Add(1, &lookAtTradingPlayerGoal{newLookAtPlayerGoal(8), b})
 	ai.Goals.Add(2, &traderShowTradesGoal{trader: b})
 	ai.Goals.Add(2, &wanderToPositionGoal{goalFlags: goalFlags{GoalMove}, trader: b, stopDistance: 2, speedModifier: .35})
-	ai.Goals.Add(4, &moveTowardsRestrictionGoal{goalFlags: goalFlags{GoalMove}, speedModifier: .35})
+	ai.Goals.Add(4, newTraderReturnHomeGoal())
 	ai.Goals.Add(8, newWaterAvoidingRandomStrollGoal(.35))
 	// InteractGoal: a LookAtPlayerGoal that always looks at a player within
 	// three blocks and holds the trader still meanwhile.
@@ -76,6 +78,32 @@ func (b *wanderingTraderBehaviour) registerGoals(m *Mob) {
 	mobs := newLookAtPlayerGoal(8)
 	mobs.IsType = isMobEntity
 	ai.Goals.Add(10, mobs)
+}
+
+// MoveTowardsRestrictionGoal shares the stroll's path start and continuation
+// hooks. It has no Stop hook: interrupting it leaves the current path intact.
+func newTraderReturnHomeGoal() Goal {
+	walk := newRandomStrollGoal(.35)
+	walk.Position = func(m *Mob) (mgl64.Vec3, bool) {
+		return defaultRandomPosTowards(m, 16, 7, m.Home().pos.Vec3Middle(), math.Pi/2)
+	}
+	return &struct {
+		goalFlags
+		traderHomeTarget
+		goalStarter
+		goalContinuer
+	}{goalFlags{GoalMove}, traderHomeTarget{walk}, walk, walk}
+}
+
+type traderHomeTarget struct{ walk *randomStrollGoal }
+
+func (g traderHomeTarget) CanUse(m *Mob) bool {
+	if m.WithinHome(m.BlockPos()) {
+		return false
+	}
+	// Always try outside the home radius, without a stroll interval draw.
+	g.walk.Trigger()
+	return g.walk.CanUse(m)
 }
 
 // invisible reports if the trader has drunk invisibility.

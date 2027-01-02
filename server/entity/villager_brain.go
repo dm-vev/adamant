@@ -126,30 +126,24 @@ func villagerMinimalLook() prioritizedBehavior {
 
 // villagerFullLook ports VillagerGoalPackages.getFullLookBehavior.
 func villagerFullLook() prioritizedBehavior {
-	category := func(c string) func(world.Entity) bool {
-		return func(e world.Entity) bool { return entityMobCategory(e) == c }
+	category := func(want naturalSpawnCategory) func(world.Entity) bool {
+		return func(e world.Entity) bool {
+			c, ok := mobCategories[world.CanonicalEntityID(e)]
+			return ok && c == want
+		}
 	}
 	return prioritizedBehavior{5, newRunOne(nil,
 		weightedBehavior{newSetEntityLookTarget(func(e world.Entity) bool { return e.H().Type().EncodeEntity() == "minecraft:cat" }, 8), 8},
 		weightedBehavior{newSetEntityLookTarget(isVillagerMob, 8), 2},
 		weightedBehavior{newSetEntityLookTarget(isPlayerType, 8), 2},
-		weightedBehavior{newSetEntityLookTarget(category("creature"), 8), 1},
-		weightedBehavior{newSetEntityLookTarget(category("water_creature"), 8), 1},
-		weightedBehavior{newSetEntityLookTarget(category("axolotls"), 8), 1},
-		weightedBehavior{newSetEntityLookTarget(category("underground_water_creature"), 8), 1},
-		weightedBehavior{newSetEntityLookTarget(category("water_ambient"), 8), 1},
-		weightedBehavior{newSetEntityLookTarget(category("monster"), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnCreature), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnWaterCreature), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnAxolotls), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnUndergroundWaterCreature), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnWaterAmbient), 8), 1},
+		weightedBehavior{newSetEntityLookTarget(category(spawnMonster), 8), 1},
 		weightedBehavior{newDoNothing(30, 60), 2},
 	)}
-}
-
-// entityMobCategory returns the MobCategory of the type of an entity.
-func entityMobCategory(e world.Entity) string {
-	c, ok := mobCategories[world.CanonicalEntityID(e)]
-	if !ok {
-		return "misc"
-	}
-	return spawnCategoryName(c)
 }
 
 func isVillagerMob(e world.Entity) bool { _, ok := e.(*Villager); return ok }

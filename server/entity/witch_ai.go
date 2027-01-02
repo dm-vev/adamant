@@ -82,7 +82,7 @@ func (b *witchBehaviour) tickPotions(m *Mob) {
 	r := m.Random()
 	var drink potion.Potion
 	switch {
-	case r.NextFloat() < .15 && drownedUnderWater(m) && !mobHasEffect(m, effect.WaterBreathing):
+	case r.NextFloat() < .15 && m.AI.waterHeight > m.EyeY()-m.data.Pos[1] && !mobHasEffect(m, effect.WaterBreathing):
 		drink = potion.WaterBreathing()
 	case r.NextFloat() < .15 && (m.OnFireDuration() > 0 || b.lastFireDamage != 0 && m.tx.CurrentTick()+1-b.lastFireDamage <= 40) && !mobHasEffect(m, effect.FireResistance):
 		drink = potion.FireResistance()

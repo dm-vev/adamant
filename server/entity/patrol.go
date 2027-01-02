@@ -4,6 +4,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/dm-vev/adamant/server/block"
 	"github.com/dm-vev/adamant/server/block/cube"
 	"github.com/dm-vev/adamant/server/internal/vanilla"
 	"github.com/dm-vev/adamant/server/world"
@@ -63,7 +64,7 @@ func patrolSpawnTick(tx *world.Tx, random *vanilla.Random) {
 	}
 	group := int(math.Ceil(float64(tx.LocalDifficulty(pos).Effective))) + 1
 	for i := range group {
-		if !columnReady(tx, pos[0], pos[2]) {
+		if !tx.ChunkLoaded(world.ChunkPos{int32(pos[0] >> 4), int32(pos[2] >> 4)}) {
 			// The members drift from the chunks checked above.
 			break
 		}
@@ -89,20 +90,81 @@ func patrolBiomeAllowed(tx *world.Tx, pos cube.Pos) bool {
 // leading the patrol if it is the first, and is then initialised once with
 // the patrol spawn reason.
 func spawnPatrolMember(tx *world.Tx, pos cube.Pos, leader bool, random *vanilla.Random) bool {
-	const id = "minecraft:pillager"
-	if !validEmptySpawnBlock(tx, pos, id) {
+	if !patrolSpawnSpace(tx, pos) {
 		return false
 	}
 	// PatrollingMonster.checkPatrollingMonsterSpawnRules.
-	if tx.BlockLight(pos) > 8 || !checkMobSpawnRules(tx, id, pos) {
+	if tx.BlockLight(pos) > 8 || !patrolSpawnFloor(tx, pos.Side(cube.FaceDown)) {
 		return false
 	}
 	h := NewPillager(world.EntitySpawnOpts{Position: pos.Vec3(), SpawnReason: "patrol", SpawnRandom: random})
 	if m, ok := h.WorldlessEntity(tx).(*Pillager); ok && leader {
-		s := m.state()
+		s := illagerOf(m)
 		s.patrolLeader = true
+		// The initial target uses the first-open stream, before MobAI starts.
 		s.findPatrolTarget(pos, &s.random)
 	}
 	tx.AddEntity(h)
 	return true
+}
+
+// patrolSpawnSpace applies NaturalSpawner.isValidEmptySpawnBlock at the
+// pillager's feet. Patrols do not check a second block at head height.
+func patrolSpawnSpace(tx *world.Tx, pos cube.Pos) bool {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	if shape, ok := blockShape(tx, pos); ok && (shape.CollisionFull || shape.SignalSource) {
+		return false
+	}
+	if _, liquid := tx.Liquid(pos); liquid || blockInTag(b, "prevent_mob_spawning_inside") {
+		return false
+	}
+	// Pillagers have the default block immunities and take fire damage.
+	if blockInTag(b, "default_immune_to") {
+		return true
+	}
+	switch v := b.(type) {
+	case block.Lava, block.Magma, block.Cactus, block.SweetBerries, block.PowderSnow:
+		return false
+	case block.Campfire:
+		return v.Extinguished
+	case block.Cauldron:
+		return v.FillLevel <= 0 || v.Liquid != block.CauldronLava
+	case block.Flower:
+		if v.Type == block.WitherRose() {
+			return false
+		}
+	}
+	return !blockInTag(b, "fire")
+}
+
+// patrolSpawnFloor applies BlockState.isValidSpawn for a pillager. The
+// explicit block exceptions take precedence over sturdiness and light.
+func patrolSpawnFloor(tx *world.Tx, pos cube.Pos) bool {
+	b, loaded := tx.BlockLoaded(pos)
+	if !loaded {
+		return false
+	}
+	switch v := b.(type) {
+	case block.Bedrock, block.Glass, block.StainedGlass, block.Barrier, block.Scaffolding, block.ChorusFlower,
+		block.WoodTrapdoor, block.CopperTrapdoor, block.IronTrapdoor, block.Ice, block.FrostedIce, block.Magma, block.Leaves, block.FireflyBush:
+		return false
+	case block.SoulSand, block.LitPumpkin, block.Mud, block.RedstoneLamp:
+		return true
+	case block.Pumpkin:
+		if v.Carved {
+			return true
+		}
+	}
+	if blockInTag(b, "leaves") || blockInTag(b, "impermeable") || blockInTag(b, "trapdoors") {
+		return false
+	}
+	shape, ok := blockShape(tx, pos)
+	if !ok || shape.Sturdy&(1<<uint(cube.FaceUp)) == 0 {
+		return false
+	}
+	emitter, emits := b.(block.LightEmitter)
+	return !emits || emitter.LightEmissionLevel() < 14
 }

@@ -38,7 +38,7 @@ func raiderOf(m *Mob) *raiderState {
 
 // isRaiderEntity reports if an entity is one of Java's Raider.
 func isRaiderEntity(e world.Entity) bool {
-	return hostileRaidMob(e.H().Type().EncodeEntity()) || e.H().Type().EncodeEntity() == "minecraft:witch"
+	return raiderTypes.is(e)
 }
 
 // hostileIllager reports if a kind is one of Java's AbstractIllager.
@@ -63,16 +63,17 @@ func (r *raiderState) activeRaid(m *Mob) *world.Raid {
 
 // alliedTo ports AbstractIllager.considersEntityAsAlly: raiders and the
 // illager_friends stick together.
-func (b *illagerState) alliedTo(m *Mob, other world.Entity) bool {
-	if !hostileRaidMob(b.kind) {
+func (*illagerState) alliedTo(m *Mob, other world.Entity) bool {
+	kind := m.H().Type().EncodeEntity()
+	if !hostileIllager(kind) && kind != "minecraft:ravager" {
 		return false
 	}
 	if isRaiderEntity(other) || entityTypeInTag(other, "minecraft:illager_friends") {
 		return true
 	}
-	if b.kind == "minecraft:evoker" {
+	if kind == "minecraft:evoker" {
 		if vx, ok := other.(*vex); ok {
-			if owner := vx.state().vexOwner; owner != nil && owner == m.H() {
+			if owner := illagerOf(vx).vexOwner; owner != nil && owner == m.H() {
 				return true
 			}
 		}
@@ -82,8 +83,8 @@ func (b *illagerState) alliedTo(m *Mob, other world.Entity) bool {
 
 // canAttackEntity ports AbstractIllager.canAttack: illagers spare baby
 // villagers.
-func (b *illagerState) canAttackEntity(m *Mob, target world.Entity) bool {
-	if hostileIllager(b.kind) && isVillagerEntity(target) && mobIsBaby(target) {
+func (*illagerState) canAttackEntity(m *Mob, target world.Entity) bool {
+	if hostileIllager(m.H().Type().EncodeEntity()) && isVillagerEntity(target) && mobIsBaby(target) {
 		return false
 	}
 	return true
@@ -366,7 +367,7 @@ func (b *raiderState) setCelebrating(m *Mob, celebrating bool) {
 // open doors only where a raid goes on, and spellcasters count their spell
 // down.
 func (b *illagerState) customServerAiStep(m *Mob) {
-	switch b.kind {
+	switch m.H().Type().EncodeEntity() {
 	case "minecraft:vindicator":
 		m.AI.nav.SetCanOpenDoors(m.tx.Raids().At(m.BlockPos()) != nil)
 	case "minecraft:evoker":
@@ -376,7 +377,9 @@ func (b *illagerState) customServerAiStep(m *Mob) {
 	}
 }
 
-func illagerOf(m *Mob) *illagerState { return m.Behaviour().(*illagerState) }
+func illagerOf(e interface{ Behaviour() Behaviour }) *illagerState {
+	return e.Behaviour().(*illagerState)
+}
 
 // raiderRemoveWhenFarAway ports Raider.removeWhenFarAway and
 // PatrollingMonster's: a raider in a raid stays, and a patrol unless it is
@@ -412,5 +415,9 @@ func (m *hostileLiving) IsRaidLeader() bool {
 // IsCaptain reports whether a raid or patrol leader wears the ominous banner.
 func (m *hostileLiving) IsCaptain() bool {
 	b, ok := m.Behaviour().(raiderBehaviour)
-	return ok && (b.raider().raidLeader || b.raider().patrolLeader) && ominousBanner(m.base().head)
+	if !ok || !(b.raider().raidLeader || b.raider().patrolLeader) {
+		return false
+	}
+	head, _, _, _ := m.EquipmentArmour()
+	return ominousBanner(head)
 }
